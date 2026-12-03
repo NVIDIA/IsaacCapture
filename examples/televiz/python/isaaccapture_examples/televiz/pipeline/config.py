@@ -3,7 +3,9 @@
 """YAML to typed config dataclasses.
 
 Strict: an unknown key is an error, so a typo fails at startup instead of
-being ignored. Relative paths resolve against the config file's directory.
+being ignored. The keys inside ``source.camera`` are the exception: that
+entry goes to camera_viz as it is, and camera_viz ignores a key it does not
+know. Relative paths resolve against the config file's directory.
 """
 
 from __future__ import annotations
@@ -337,6 +339,14 @@ class BindingsConfig:
     size: str = UNBOUND
     height: str = UNBOUND
     stereo_gap: str = UNBOUND
+
+    @property
+    def any_bound(self) -> bool:
+        """Whether any action has a controller input. Without one the app
+        opens no controller."""
+        return any(
+            getattr(self, f.name) != UNBOUND for f in fields(self) if f.name != "hold"
+        )
 
     def __post_init__(self) -> None:
         sticks = [axis.value for axis in Axis]

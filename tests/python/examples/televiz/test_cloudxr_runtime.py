@@ -16,7 +16,13 @@ import pytest
 from _app import ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
+from isaaccapture_examples.televiz.pipeline.config import BindingsConfig
 from isaaccapture_examples.televiz.render import controller_actions
+
+#: What _make_session reads of a config: one that binds a button, and one
+#: that binds none.
+BOUND = SimpleNamespace(bindings=BindingsConfig(recenter="right_primary"))
+NOTHING_BOUND = SimpleNamespace(bindings=BindingsConfig())
 
 
 @pytest.fixture()
@@ -167,7 +173,7 @@ def viz(monkeypatch):
 
 @pytest.mark.parametrize("wait_s", [televiz.WAIT_FOR_HEADSET, 7])
 def test_the_session_is_told_how_long_to_wait_for_the_headset(viz, wait_s):
-    assert televiz._make_session(None, wait_s) == "session"
+    assert televiz._make_session(NOTHING_BOUND, wait_s) == "session"
     assert viz.configs[0].xr_system_wait_seconds == wait_s
 
 
@@ -181,9 +187,24 @@ def test_a_runtime_without_the_controller_extensions_still_gets_a_session(
     )
     viz.refuses = bool  # any session that asks for an extension
     with caplog.at_level("WARNING"):
-        assert televiz._make_session(None) == "session"
+        assert televiz._make_session(BOUND) == "session"
     assert viz.asked == [["XR_controller_extension"], []]
     assert "controller input disabled" in caplog.text
+
+
+def test_a_config_that_binds_nothing_asks_for_no_controller_extensions(
+    viz, monkeypatch, caplog
+):
+    monkeypatch.setattr(
+        controller_actions,
+        "required_extensions_for_controllers",
+        lambda: ["XR_controller_extension"],
+    )
+    viz.refuses = bool  # any session that asks for an extension
+    with caplog.at_level("WARNING"):
+        assert televiz._make_session(NOTHING_BOUND) == "session"
+    assert viz.asked == [[]]
+    assert "controller input disabled" not in caplog.text
 
 
 def test_a_headset_that_does_not_connect_in_time_is_not_waited_for_twice(
@@ -206,7 +227,7 @@ def test_a_headset_that_does_not_connect_in_time_is_not_waited_for_twice(
     with caplog.at_level("WARNING"):
         # The first failure is the one reported, not the retry's.
         with pytest.raises(RuntimeError, match="no headset after 30s"):
-            televiz._make_session(None, 30)
+            televiz._make_session(BOUND, 30)
     assert [c.xr_system_wait_seconds for c in viz.configs] == [30, 0]
     assert "controller input disabled" not in caplog.text
 
@@ -217,5 +238,5 @@ def test_a_session_refused_without_any_extension_is_not_asked_for_twice(
     monkeypatch.setattr(controller_actions, "required_extensions_for_controllers", list)
     viz.refuses = lambda extensions: True
     with pytest.raises(RuntimeError, match="does not support"):
-        televiz._make_session(None)
+        televiz._make_session(BOUND)
     assert viz.asked == [[]]

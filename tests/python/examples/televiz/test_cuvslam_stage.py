@@ -6,6 +6,7 @@ a stand-in for cuVSLAM."""
 from __future__ import annotations
 
 import logging
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -158,3 +159,11 @@ def test_a_stream_that_started_over_before_tracking_began_is_one_map(
         samples = [rig.track(n, restarts=2) for n in range(2)]
     assert len(rig.trackers) == 1 and new_map(*samples) == [False, False]
     assert "started over" not in caplog.text
+
+
+def test_a_missing_cuvslam_is_reported_before_the_first_frame(monkeypatch):
+    monkeypatch.setitem(sys.modules, "cuvslam", None)  # importing it fails
+    monkeypatch.setattr(pose_cuvslam, "_cublas_preloaded", True)
+    stage = Rig(monkeypatch).stage
+    with pytest.raises(RuntimeError, match="needs the cuvslam Python package"):
+        stage.setup()

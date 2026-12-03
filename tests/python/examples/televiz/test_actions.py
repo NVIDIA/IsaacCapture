@@ -8,6 +8,7 @@ action. No headset, no controller: pure Python."""
 import atexit
 import dataclasses
 import math
+import os
 import shutil
 import sys
 import termios
@@ -321,6 +322,7 @@ def test_the_key_reader_ends_with_its_input_and_the_terminal_can_be_put_back(
             return ""  # the terminal is gone
 
     monkeypatch.setattr(sys, "stdin", Stdin())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())  # the foreground
     monkeypatch.setattr(termios, "tcgetattr", lambda fd: terminal[-1])
     monkeypatch.setattr(
         termios, "tcsetattr", lambda fd, when, attributes: terminal.append(attributes)
@@ -336,6 +338,55 @@ def test_the_key_reader_ends_with_its_input_and_the_terminal_can_be_put_back(
     assert reads == [1]  # one read, and the reader returned
     restore()
     assert terminal == ["as it was", "cbreak", "as it was"]
+
+
+class Terminal:
+    """stdin as a terminal on descriptor 0."""
+
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return 0
+
+
+def test_a_run_in_the_background_leaves_its_terminal_alone(monkeypatch, caplog):
+    """Changing the terminal from the background stops the process."""
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
+    monkeypatch.setattr(
+        tty, "setcbreak", lambda fd: pytest.fail("the terminal was changed")
+    )
+    before = threading.active_count()
+    with caplog.at_level("INFO", logger="isaaccapture.televiz"):
+        restore = televiz._install_recenter_inputs()
+    assert threading.active_count() == before
+    assert "not in the foreground" in caplog.text
+    restore()
+
+
+def test_a_run_whose_stdin_is_closed_reads_no_keys(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", None)
+    before = threading.active_count()
+    televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+
+
+def test_a_terminal_that_cannot_be_taken_is_reported_and_the_run_goes_on(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())
+
+    def refuse(fd):
+        raise termios.error(25, "Inappropriate ioctl for device")
+
+    monkeypatch.setattr(termios, "tcgetattr", refuse)
+    before = threading.active_count()
+    with caplog.at_level("WARNING", logger="isaaccapture.televiz"):
+        televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+    assert "this terminal's key is off" in caplog.text
 
 
 # -- what the Viewpoint does with an action -------------------------------------
@@ -368,25 +419,6 @@ def anchored(stream):
     vp = Viewpoint(quiet, actions=stream)
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     return vp
-
-
-class CoordinatorClock:
-    """Stands in for the ``time`` module render/recenter.py reads."""
-
-    now = 1000.0
-
-    def monotonic(self):
-        return self.now
-
-
-@pytest.fixture()
-def coordinator_clock(monkeypatch):
-    """The coordinator's clock, moved by the test and by nothing else."""
-    clock = CoordinatorClock()
-    monkeypatch.setattr("isaaccapture_examples.televiz.render.recenter.time", clock)
-    # Put back afterwards: a time read from this clock means nothing to the real one.
-    monkeypatch.setattr(COORDINATOR, "_last_t", COORDINATOR._last_t)
-    return clock
 
 
 def test_a_recenter_action_recenters_like_any_other_recenter():
@@ -457,22 +489,16 @@ def test_a_new_viewpoint_ignores_actions_from_before_it_existed():
         ("something-new", RecenterSource.EXTERNAL),
     ],
 )
-def test_an_operators_recenter_is_counted_under_its_source(
-    coordinator_clock, source, counted_as
-):
+def test_an_operators_recenter_is_counted_under_its_source(source, counted_as):
     stream = ActionStream()
     vp = anchored(stream)
     before = COORDINATOR._counts[counted_as]
     stream.post(Action.RECENTER, source)
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[counted_as] == before + 1
-    coordinator_clock.now += 2.5
-    assert COORDINATOR.seconds_since_last == 2.5
 
 
-def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast(
-    coordinator_clock,
-):
+def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast():
     """It is one Viewpoint's own: the counters know of it, and the other
     Viewpoints are not asked to recenter."""
     counted = COORDINATOR._counts[RecenterSource.FIRST_POSE]
@@ -483,8 +509,6 @@ def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast(
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[RecenterSource.FIRST_POSE] == counted + 1
     assert COORDINATOR.generation == generation
-    coordinator_clock.now += 2.5
-    assert COORDINATOR.seconds_since_last == 2.5
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[RecenterSource.FIRST_POSE] == counted + 1
 

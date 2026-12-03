@@ -28,13 +28,16 @@ def pose(x=0.0, tilt_deg=0.0):
     return T
 
 
-def frame(n, odometry=None, slam=None, accel=None):
+def frame(n, odometry=None, slam=None, accel=None, imu=None):
+    """``imu`` says whether the camera has one; by default, when the frame
+    carries samples."""
+    has_imu = accel is not None if imu is None else imu
     return TrackedFrame(
         timestamp_ns=n * FRAME_NS,
         odometry=odometry,
         slam=slam,
         imu_accel=accel,
-        R_cam_from_imu=None if accel is None else np.eye(3),
+        R_cam_from_imu=np.eye(3) if has_imu else None,
     )
 
 
@@ -135,9 +138,16 @@ def test_gravity_alignment_holds_then_levels_the_world():
     assert abs(np.degrees(np.arcsin(forward[1]))) == pytest.approx(tilt, abs=1e-6)
 
 
-def test_a_camera_without_an_imu_gives_up_waiting_and_publishes():
+def test_a_camera_without_an_imu_is_published_from_its_first_frame():
     corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=1.0), WORLD_ALIGN)
-    outs = [corrections.apply(frame(n, odometry=pose())) for n in range(200)]
+    c2w, flags = corrections.apply(frame(0, odometry=pose()))
+    assert not flags & PoseFlags.GRAVITY_ALIGNED
+    np.testing.assert_allclose(c2w, WORLD_ALIGN @ pose())
+
+
+def test_an_imu_that_delivers_nothing_is_given_up_and_the_pose_published():
+    corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=1.0), WORLD_ALIGN)
+    outs = [corrections.apply(frame(n, odometry=pose(), imu=True)) for n in range(200)]
     assert outs[0] is None  # waits for a first sample
     c2w, flags = outs[-1]  # 6.6 s in: past the window and the grace period
     assert not flags & PoseFlags.GRAVITY_ALIGNED
@@ -255,7 +265,7 @@ def test_a_measurement_under_way_when_a_new_map_begins_is_begun_again():
     np.testing.assert_allclose(gravity_of(outs[46][0], 20), [0.0, 1.0, 0.0], atol=1e-9)
 
 
-def test_a_looping_recording_without_an_imu_is_not_kept_waiting_by_its_restarts():
+def test_a_looping_recording_whose_imu_is_silent_is_not_kept_waiting_by_its_restarts():
     """Gravity alignment is on and no sample ever comes. The wait for the
     IMU ends as it does without restarts, and later restarts hold nothing."""
     corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=1.0), WORLD_ALIGN)
@@ -263,7 +273,7 @@ def test_a_looping_recording_without_an_imu_is_not_kept_waiting_by_its_restarts(
     for n in range(300):
         if n and n % 90 == 0:
             corrections.restart()  # every three seconds
-        outs[n] = corrections.apply(frame(n, odometry=pose()))
+        outs[n] = corrections.apply(frame(n, odometry=pose(), imu=True))
     first = min(n for n, out in outs.items() if out is not None)
     assert 6.0 <= first * FRAME_NS / 1e9 < 6.1  # the window and the grace period
     assert all(outs[n] is not None for n in range(first, 300))

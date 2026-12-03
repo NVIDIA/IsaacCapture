@@ -224,11 +224,6 @@ class Raycaster:
     def __init__(self):
         self.calls = []
         self.cameras = []
-        self.owned = []
-
-    def own(self, color, stream):
-        self.owned.append((color, stream))
-        return f"copy of {color}"
 
     def draw(self, texture, plane, camera, tan_half_fov, size, head=None):
         self.calls.append((texture, plane, size))
@@ -275,10 +270,8 @@ def test_an_image_is_drawn_on_the_plane_in_front_of_the_headset():
     stage._joined.publish(_joined())
     assert stage.step() is True
     texture, (centre, rotation, size_meters), _ = stage._raycaster.calls[-1]
-    # The stage draws its own copy, taken on the producer's stream: the
-    # camera reuses the buffer while the window keeps redrawing.
-    assert texture == "copy of left image"
-    assert stage._raycaster.owned == [("left image", 5)]
+    # The stage draws from the frame's own image: the camera stage's copy.
+    assert texture == "left image"
     # 2 m ahead of the headset's left eye, which the plane is seated on;
     # facing it; the camera's field of view wide.
     assert np.allclose(centre, LEFT_EYE + (0.0, 0.0, -2.0))
@@ -301,8 +294,7 @@ def test_the_view_is_redrawn_only_when_something_moved():
     stage._camera.orbit(10.0, 0.0)
     assert stage.step() is False
     assert images.version == before + 1
-    assert stage._raycaster.calls[-1][0] == "copy of left image"
-    assert len(stage._raycaster.owned) == 1  # copied once per camera image
+    assert stage._raycaster.calls[-1][0] == "left image"
 
 
 def test_a_resized_window_is_redrawn_at_its_new_size():
@@ -547,15 +539,6 @@ def test_a_picture_under_the_floor_shows_through_it_and_the_floor_is_seen_from_b
     looking_up = under[:60]
     assert (looking_up[..., 0] == looking_up[..., 2]).all()
     assert len(np.unique(looking_up[..., 0])) > 1 and looking_up[..., 0].max() < 50
-
-
-@pytest.mark.skipif(not _HAS_GPU, reason="no CUDA device")
-def test_the_stage_keeps_its_own_copy_of_the_image():
-    source = cp.asarray(_texture())
-    owned = wv.SceneRaycaster().own(source[:, :100], 0)
-    source[...] = 0  # the camera reuses its buffer
-    assert owned.device == source.device and owned.flags.c_contiguous
-    assert np.array_equal(cp.asnumpy(owned), _texture()[:, :100])
 
 
 @pytest.mark.skipif(not _HAS_GPU, reason="no CUDA device")
