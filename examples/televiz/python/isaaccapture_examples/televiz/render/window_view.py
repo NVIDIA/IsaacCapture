@@ -364,7 +364,7 @@ class WindowQuadStage(QuadRenderStage):
         views = self._resolve_views(_eye_views(self._head))
         fresh = self._unsubmitted
         texture = plane = None
-        if self._pending is not None:
+        if self._pending is not None and self._started:
             frame, T_map_from_cam, *_ = self._pending
             # The joined frame is held for as long as it is drawn from, and
             # its image is the camera stage's copy, written before it was
@@ -372,7 +372,7 @@ class WindowQuadStage(QuadRenderStage):
             texture = frame.color
             plane = self._plane(views, _texture_model(frame), T_map_from_cam)
         drawn = (
-            self._joined_version,
+            None if plane is None else self._joined_version,
             camera.tobytes(),
             tan_half_fov,
             size,
@@ -386,8 +386,8 @@ class WindowQuadStage(QuadRenderStage):
                     texture, plane, camera, tan_half_fov, size, self._head
                 )
             )
-        if not fresh:
-            return False  # the same camera image, redrawn or not
+        if not fresh or plane is None:
+            return False  # the same camera image, or none on display yet
         self._unsubmitted = False
         self.last_timestamp_ns = frame.timestamp_ns
         self.last_host_recv_ns = frame.host_recv_ns

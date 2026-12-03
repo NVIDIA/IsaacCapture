@@ -9,7 +9,13 @@
 - cuVSLAM reads GPU arrays through the CUDA array interface. Its poses are
   (rotation xyzw, translation), converted here to 4x4 ``T_map_from_cam``.
 - A stream that started over, as a looping recording does, is tracked by a
-  new tracker from that frame on: the map begins there again.
+  new tracker from that frame on: the map begins there again. The
+  operator's recenter does the same, so that a map that drifted or a
+  vertical that is off does not outlast it.
+- Every frame gets a pose sample. A frame the tracker has no pose for
+  repeats the pose last published, without ``TRACKING_OK``, so the picture
+  stays live while tracking is lost or the up direction is measured again.
+  Before the first tracked pose the view shows no picture.
 
 cuVSLAM is the release that ``fetch_cuvslam`` installs (the guide, "cuVSLAM").
 """
@@ -23,11 +29,18 @@ from typing import Optional
 import numpy as np
 
 from ..fetch_cuvslam import CUVSLAM_VERSION
+from ..pipeline.actions import ACTIONS, Action, ActionStream
 from ..pipeline.config import CorrectionsConfig, PoseConfig
 from ..pipeline.mailbox import Mailbox
-from ..pipeline.messages import CameraModel, PoseSample, StereoFrame, TrackedFrame
+from ..pipeline.messages import (
+    CameraModel,
+    PoseFlags,
+    PoseSample,
+    StereoFrame,
+    TrackedFrame,
+)
 from ..pipeline.stage import Stage
-from .pose_corrections import PoseCorrections
+from .pose_corrections import RECENTER_GRAVITY_S, PoseCorrections
 
 log = logging.getLogger("isaaccapture.televiz.stages.pose_cuvslam")
 
@@ -293,11 +306,19 @@ class CuvslamPoseStage(Stage):
         pose_out: Mailbox,
         *,
         corrections: CorrectionsConfig,
+        actions: Optional[ActionStream] = None,  # None: the process-wide stream
     ) -> None:
         """``config`` is the tracker. This stage only tracks; what is done
         to its pose before publishing is stages/pose_corrections.py."""
         super().__init__("pose:cuvslam")
         self._config = config
+        # Taken now, so a recenter posted before this stage existed does
+        # not start it over.
+        self._action_events = (ACTIONS if actions is None else actions).reader()
+        # What a frame without a pose is published under: the pose last
+        # published, and before any, a camera at the map's origin.
+        self._held = WORLD_ALIGN.copy()
+        self._maps = 0  # maps begun before the one being published
         self._frames_in = frames_in
         self._pose_out = pose_out
         self._seen = 0
@@ -353,6 +374,8 @@ class CuvslamPoseStage(Stage):
         if frame.restarts != self._restarts:
             self._restarts = frame.restarts
             self._start_over()
+        if any(e.action is Action.RECENTER for e in self._action_events.poll()):
+            self._start_over(recentered=True)
         frame = self._maybe_downsample(frame)
         if self._tracker is None:
             # The rig needs the first frame's calibration.
@@ -385,30 +408,44 @@ class CuvslamPoseStage(Stage):
         )
         corrected = self._corrections.apply(tracked)
         if corrected is None:
-            return True  # held while the up direction settles, or lost
-        c2w, flags = corrected
+            # Lost, or the up direction is being measured: the frame is
+            # shown under the pose that was last published.
+            c2w, flags = self._held, PoseFlags.NONE
+        else:
+            c2w, flags = corrected
+            self._held = c2w
+            if flags & PoseFlags.DISCONTINUITY:
+                self._maps += 1
         self._pose_out.publish(
             PoseSample(
                 timestamp_ns=frame.timestamp_ns,  # the join key, unchanged
                 seq=self._seq,
                 T_map_from_cam=c2w,
                 flags=flags,
+                restarts=self._maps,
             )
         )
         self._seq += 1
         return True
 
-    def _start_over(self) -> None:
-        """The stream started over, so nothing the tracker holds continues
-        into this frame: drop it, and a new one is built on the frame."""
+    def _start_over(self, recentered: bool = False) -> None:
+        """Drop the tracker, and a new one is built on this frame: the
+        stream started over, so nothing the tracker holds continues into
+        the frame, or the operator recentered."""
         if self._tracker is None:
             return  # tracking has not begun
-        log.info(
-            "pose:cuvslam: the recording started over, so tracking starts "
-            "again and the pose returns to where it began"
-        )
+        if recentered:
+            log.info(
+                "pose:cuvslam: recenter, so tracking starts again with a new "
+                "map; keep the camera still for a moment"
+            )
+        else:
+            log.info(
+                "pose:cuvslam: the recording started over, so tracking starts "
+                "again and the pose returns to where it began"
+            )
         self._tracker = None
-        self._corrections.restart()
+        self._corrections.restart(RECENTER_GRAVITY_S if recentered else None)
 
     def _maybe_downsample(self, frame: StereoFrame) -> StereoFrame:
         """This stage's own downsampled view of the frame: images and

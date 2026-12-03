@@ -11,7 +11,9 @@ import logging
 import math
 
 import numpy as np
+import pytest
 
+from isaaccapture_examples.televiz.pipeline.actions import Action, ActionStream
 from isaaccapture_examples.televiz.pipeline.config import (
     ConfigError,
     ViewpointConfig,
@@ -139,3 +141,77 @@ def test_latch_value_validation():
 
     with pytest.raises(ConfigError):
         ViewpointConfig(latch="full")  # retired value must fail loudly
+
+
+# -- samples without a tracked pose, and a tracker that starts over -------------
+
+
+def _looks_deg(direction) -> float:
+    """Which way a direction in the XR world points over the ground."""
+    return math.degrees(math.atan2(direction[0], -direction[2]))
+
+
+def _camera_looks_deg(vp, cam) -> float:
+    return _looks_deg(vp.content_pose_xr(cam)[:3, :3] @ np.array([0.0, 0.0, 1.0]))
+
+
+def _head_looks_deg(eyes) -> float:
+    return _looks_deg(eyes[0][:3, :3] @ np.array([0.0, 0.0, -1.0]))
+
+
+def test_a_sample_without_a_tracked_pose_does_not_seat_the_picture(caplog):
+    """A sample without TRACKING_OK repeats an earlier pose. Before the
+    first tracked one that is no pose of the camera's at all."""
+    vp = Viewpoint(ViewpointConfig(), actions=ActionStream())
+    eyes, start = _eyes(yaw=0.5), _cam()
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz"):
+        vp.update(eyes, start, PoseFlags.NONE, 0)
+        bridged = vp.anchor_epoch
+        vp.update(eyes, start, PoseFlags.NONE, 0)
+        assert vp.anchor_epoch == bridged
+        assert "first tracked pose" not in caplog.text
+        tracked = _cam(yaw=-0.3)
+        vp.update(eyes, tracked, CERT, 0)
+    assert vp.anchor_epoch == bridged + 1
+    assert _camera_looks_deg(vp, tracked) == pytest.approx(_head_looks_deg(eyes))
+    assert "first tracked pose" in caplog.text
+
+
+def test_a_sample_without_a_tracked_pose_says_nothing_of_the_vertical(caplog):
+    vp = Viewpoint(ViewpointConfig(), actions=ActionStream())
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.televiz"):
+        vp.update(_eyes(), _cam(), PoseFlags.NONE, 0)
+        assert "does not certify" not in caplog.text
+        vp.update(_eyes(), _cam(), PoseFlags.TRACKING_OK, 0)
+    assert "does not certify" in caplog.text
+
+
+def test_the_new_map_the_operator_s_recenter_asked_for_is_seated_again():
+    """The recenter starts the tracker over, and the new map's origin is
+    where the camera was then: its first pose is seated like the first."""
+    actions = ActionStream()
+    vp = Viewpoint(ViewpointConfig(recenter_on_first_pose=False), actions=actions)
+    eyes, old = _eyes(yaw=0.4), _cam(yaw=0.7)
+    vp.update(eyes, old, CERT, 0)
+    actions.post(Action.RECENTER, "controller")
+    vp.update(eyes, old, CERT, 0)  # at once, in the old map
+    assert _camera_looks_deg(vp, old) == pytest.approx(_head_looks_deg(eyes))
+    vp.update(eyes, old, PoseFlags.NONE, 0)  # held while the tracker starts over
+    seated = vp.anchor_epoch
+    new = _cam()
+    vp.update(eyes, new, CERT, 1)
+    assert vp.anchor_epoch == seated + 1
+    assert _camera_looks_deg(vp, new) == pytest.approx(_head_looks_deg(eyes))
+
+
+@pytest.mark.parametrize("on_first_pose, seats", [(True, 1), (False, 0)])
+def test_a_new_map_nobody_asked_for_is_seated_as_the_config_says(on_first_pose, seats):
+    """A recording that started over."""
+    vp = Viewpoint(
+        ViewpointConfig(recenter_on_first_pose=on_first_pose), actions=ActionStream()
+    )
+    eyes = _eyes()
+    vp.update(eyes, _cam(yaw=0.7), CERT, 0)
+    seated = vp.anchor_epoch
+    vp.update(eyes, _cam(), CERT, 1)
+    assert vp.anchor_epoch == seated + seats
