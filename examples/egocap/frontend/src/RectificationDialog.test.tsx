@@ -1099,6 +1099,22 @@ describe("saving the plans", () => {
     expect([held(saveButton()), savedNote().textContent]).toEqual([false, "Not saved yet: Ego (head)."]);
   });
 
+  it("keeps what is saved for a switched-off camera when one of its fields does not read", async () => {
+    const kept = { enabled: false, output_size_wh: [960, 720] as [number, number], balance: 0.3, fov_scale: 1, allow_border: false, K: null, oversample: 2 };
+    const { backend } = renderWith({ ...UNCORRECTED_HEAD_FIXTURE, plan: kept }, { ...SOUND_LEFT, plan: { ...HEAD_PLAN_FIXTURE, output_size_wh: [640, 480] } });
+    // An odd width is no size, and an emptied scale no scale: neither card describes a geometry now.
+    type(await card("Ego (head)"), "Output width (px)", "961");
+    const left = await card("Left wrist");
+    fireEvent.click(within(left).getByRole("checkbox", { name: "Correct this camera's picture" }));
+    type(left, "Field-of-view scale", "");
+    expect(held(saveButton())).toBe(false);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(backend.save).toHaveBeenCalledTimes(1));
+    // Null would remove the role's entry. The head keeps its entry as saved, and the wrist, switched off in the
+    // same edit, keeps its saved values and is saved as switched off.
+    expect(backend.save.mock.calls[0][1].cameras).toEqual({ ego: kept, wrist_left: { ...HEAD_PLAN_FIXTURE, output_size_wh: [640, 480], enabled: false } });
+  });
+
   it("sends nothing for a switched-off role whose controls hold no size, and its controls' values once they hold one", async () => {
     // The bridge does not carry the left wrist camera, so its card opens with no size to start from.
     const { backend } = renderWith(HEAD, SOUND_LEFT);
