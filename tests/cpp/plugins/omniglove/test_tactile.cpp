@@ -121,6 +121,17 @@ bool bone_matches = true;
 size_t bone_reads = 0;
 size_t bone_timeouts = 0;
 
+struct TactileStartup
+{
+    int config_attempts = 0;
+    int start_attempts = 0;
+    int config_failures = 0;
+    int start_failures = 0;
+    omniglove_stream_callback_t callback = nullptr;
+    void* callback_context = nullptr;
+};
+TactileStartup* left_startup = nullptr;
+
 struct BlockedBoneRead
 {
     std::binary_semaphore entered{ 0 };
@@ -223,6 +234,49 @@ omniglove_device_t* device(bool left = true)
 } // namespace
 
 // Executable-local SDK doubles: no USB access in these contract tests.
+extern "C" omniglove_stream_error_t OMNIGLOVE_CALL omniglove_device_stream_configure(omniglove_device_t* glove,
+                                                                                     const omniglove_stream_config_t* cfg)
+{
+    if (cfg->struct_size != sizeof(*cfg) || cfg->kind != OMNIGLOVE_STREAM_POSE_DATA ||
+        cfg->pose_components != OMNIGLOVE_POSE_COMPONENT_TACTILE ||
+        cfg->output_mode != OMNIGLOVE_STREAM_OUTPUT_DIRECT || !cfg->callback || cfg->source_timeout_ms != 200)
+    {
+        return OMNIGLOVE_STREAM_ERROR_INVALID_ARGUMENT;
+    }
+    if (glove == device() && left_startup)
+    {
+        auto& startup = *left_startup;
+        ++startup.config_attempts;
+        if (startup.config_attempts <= startup.config_failures)
+        {
+            return OMNIGLOVE_STREAM_ERROR_BUSY;
+        }
+        startup.callback = cfg->callback;
+        startup.callback_context = cfg->callback_user_data;
+    }
+    return OMNIGLOVE_STREAM_ERROR_NONE;
+}
+
+extern "C" omniglove_stream_error_t OMNIGLOVE_CALL omniglove_device_stream_start(omniglove_device_t* glove, uint32_t kind)
+{
+    if (kind != OMNIGLOVE_STREAM_POSE_DATA)
+    {
+        return OMNIGLOVE_STREAM_ERROR_INVALID_ARGUMENT;
+    }
+    if (glove == device() && left_startup)
+    {
+        auto& startup = *left_startup;
+        ++startup.start_attempts;
+        if (startup.start_attempts <= startup.start_failures)
+        {
+            return OMNIGLOVE_STREAM_ERROR_SOURCE_START_FAILED;
+        }
+        const Sample first;
+        startup.callback(&first.sample, startup.callback_context);
+    }
+    return OMNIGLOVE_STREAM_ERROR_NONE;
+}
+
 extern "C" size_t OMNIGLOVE_CALL omniglove_device_opaque_token(const omniglove_device_t*, char* out, size_t size)
 {
     if (out && size)
@@ -512,8 +566,9 @@ TEST_CASE("a blocked BONE read leaves the other tactile worker publishing", "[un
     ++reconnect_sample.sample.connection_generation;
     reconnect_sample.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     reconnecting.on_sample(reconnect_sample.sample);
-    reconnect_worker = std::jthread([&](std::stop_token stop) { reconnecting.run(stop, xr_handles, device(), 8ms); });
-    std::jthread healthy_worker([&](std::stop_token stop) { healthy.run(stop, xr_handles, device(false), 8ms); });
+    reconnect_worker =
+        std::jthread([&](std::stop_token stop) { reconnecting.run(stop, xr_handles, device(), 8ms, 200ms); });
+    std::jthread healthy_worker([&](std::stop_token stop) { healthy.run(stop, xr_handles, device(false), 8ms, 200ms); });
     REQUIRE(read.entered.try_acquire_for(1s));
 
     const auto block_start = core::os_monotonic_now_ns();
@@ -625,6 +680,58 @@ TEST_CASE("bounded queues, future frames, metadata refresh and dual collection i
         CHECK(entry.second.starts_with("/test/other"));
 }
 
+TEST_CASE("a tactile worker retries SDK configuration and startup independently", "[unit][omniglove]")
+{
+    using namespace std::chrono_literals;
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    TactileStartup startup{ .config_failures = 1, .start_failures = 1 };
+    struct ResetStartup
+    {
+        ~ResetStartup()
+        {
+            left_startup = nullptr;
+        }
+    };
+    const ResetStartup reset;
+    left_startup = &startup;
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
+    TactileSource healthy(config(), false, "/test/right", collection_creation_mutex);
+    const auto xr_handles = handles();
+    std::jthread worker([&](std::stop_token stop) { source.run(stop, xr_handles, device(), 8ms, 200ms); });
+    using State = TactileSource::State;
+    const auto deadline = std::chrono::steady_clock::now() + 4s;
+    while (source.state() != State::Error && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(source.state() == State::Error);
+
+    Sample unaffected(false);
+    healthy.on_sample(unaffected.sample);
+    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    REQUIRE(healthy.active());
+    {
+        const std::lock_guard lock(publication_mutex);
+        REQUIRE(pushed.size() == 2);
+    }
+
+    while (!source.active() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(source.active());
+    worker.request_stop();
+    worker.join();
+    CHECK(startup.config_attempts == 2);
+    CHECK(startup.start_attempts == 2);
+    REQUIRE(pushed.size() == 4);
+    CHECK(pushed[2].collection == "/test/left/metadata");
+    CHECK(pushed[3].collection == "/test/left");
+    CHECK(collections.size() == 2);
+}
+
 TEST_CASE("tactile worker failures stay local and transient OpenXR errors recover", "[unit][omniglove]")
 {
     using namespace std::chrono_literals;
@@ -669,7 +776,7 @@ TEST_CASE("tactile worker failures stay local and transient OpenXR errors recove
     auto xr_handles = handles();
     Sample affected;
     source.on_sample(affected.sample);
-    std::jthread worker([&](std::stop_token stop) { source.run(stop, xr_handles, device(), 8ms); });
+    std::jthread worker([&](std::stop_token stop) { source.run(stop, xr_handles, device(), 8ms, 200ms); });
     using State = TactileSource::State;
     const auto deadline = std::chrono::steady_clock::now() + 3s;
     while (source.state() != State::Error && std::chrono::steady_clock::now() < deadline)

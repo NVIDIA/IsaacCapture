@@ -65,12 +65,12 @@ public:
                   std::mutex& collection_creation_mutex);
     // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
     bool check_device(omniglove_device_t* device) const;
-    static void stream_callback(const omniglove_stream_sample_t* sample, void* user_data) noexcept;
     void on_sample(const omniglove_stream_sample_t& sample);
     void run(std::stop_token stop,
              const core::OpenXRSessionHandles& handles,
              omniglove_device_t* device,
-             std::chrono::milliseconds interval);
+             std::chrono::milliseconds interval,
+             std::chrono::milliseconds timeout);
     void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
     bool stop();
     bool active() const noexcept
@@ -83,6 +83,8 @@ public:
     }
 
 private:
+    static void stream_callback(const omniglove_stream_sample_t* sample, void* user_data) noexcept;
+
     static constexpr size_t kCapacity = 64;
     std::atomic<State> m_state{ State::NoCurrentData };
     TactileConfig m_config;

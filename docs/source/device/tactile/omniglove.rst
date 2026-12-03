@@ -108,14 +108,21 @@ Timing and troubleshooting
 --------------------------
 
 Metadata is published before forces, periodically during streaming, and again
-on recovery. Invalid or 200 ms stale samples withdraw the collections. The
-producer rejects old/future samples and logs malformed frames, queue drops
+on recovery. Invalid input or 200 ms of silence stops force publication and
+triggers withdrawal of both collections. The producer rejects old and future
+samples and logs malformed frames, queue drops
 and sequence gaps. The plugin checks identity and any BONE snapshot before
 the first publication in each SDK connection generation. After a brief data
-gap in the same generation it uses the previous verification. If a collection
-cannot be withdrawn, the plugin retries closing its handle before recreating
-the collection. Test consumer invalidation and rediscovery with the target
-runtime.
+gap in the same generation it uses the previous verification.
+
+If OpenXR rejects a withdrawal, the plugin reports the tactile path as
+``DEGRADED`` with ``DEVICE_ERROR`` and retries closing the collection before
+recreating it. If both collections remain registered, a live
+``TactileTracker`` can retain its last sample. In an application with device
+monitoring enabled, use
+``TeleopSession.get_device_status("<plugin_root_id>/glove/omniglove_left")``
+or the corresponding right-hand ID and treat the sample as current only while
+that path reports ``CONNECTED``. See :doc:`/references/device_provider_monitoring`.
 
 The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
 clock is preserved in raw nanoseconds; otherwise raw time falls back to common
@@ -123,9 +130,10 @@ time. These are not claims of physical multi-stream synchronization. Each
 glove's tactile worker runs its own BONE read, which can delay recovery for
 that glove.
 
-An invalid config, absent glove or SDK tactile stream startup failure leaves
-the affected side's tactile output unavailable. The plugin continues with
-available hand tracking and the other tactile stream. A BONE read failure
+An invalid config or absent glove leaves the affected side's tactile output
+unavailable. If SDK tactile configuration or startup fails, that side's
+worker retries after one second. The plugin continues with available hand
+tracking and the other tactile stream. A BONE read failure
 pauses that side's tactile output while the plugin retries. A device or BONE
 mismatch, or an OpenXR collection creation or write error, suspends that
 side's tactile output until it can revalidate and publish. Check the device

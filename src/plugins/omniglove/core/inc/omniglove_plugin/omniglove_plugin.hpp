@@ -74,7 +74,6 @@ private:
         omniglove_device_t* device = nullptr;
         std::unique_ptr<TactileSource> tactile;
         bool tactile_requested = false;
-        bool tactile_started = false;
         std::unique_ptr<plugin_utils::HandInjector> injector;
         int64_t last_pushed_ns = 0;
         core::PluginDeviceState state = core::PluginDeviceState_DISCONNECTED;

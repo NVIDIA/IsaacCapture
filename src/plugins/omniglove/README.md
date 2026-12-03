@@ -63,8 +63,12 @@ collection carries the `metadata` tensor. Metadata precedes forces and refreshes
 periodically. Invalid or 200 ms stale samples trigger withdrawal of both
 collections. Recovery waits for any failed withdrawal to succeed before
 recreating the collections. A tactile configuration, startup or publication
-error affects only that side's tactile output. The device monitor reports
-unavailable or degraded tactile paths alongside hand tracking.
+error affects only that side's tactile output. The per-hand worker retries
+SDK stream configuration or startup after one second. The device monitor
+reports disabled, disconnected or degraded tactile paths alongside hand
+tracking. A live tracker can retain its last sample when OpenXR leaves both
+collections registered. Use the device monitor's tactile status to decide
+whether a live sample is current.
 
 Live use retains the hand plugin's runtime/headset and wrist-source requirements.
 The SDK common timestamp is monotonic; a valid device UTC timestamp is preserved

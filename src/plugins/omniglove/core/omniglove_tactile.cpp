@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +29,8 @@ namespace
 {
 constexpr int64_t kStaleNs = 200'000'000;
 constexpr int64_t kMetadataPeriodNs = 1'000'000'000;
-constexpr int64_t kRetryNs = 1'000'000'000;
+constexpr auto kRetryPeriod = std::chrono::seconds(1);
+constexpr int64_t kRetryNs = std::chrono::duration_cast<std::chrono::nanoseconds>(kRetryPeriod).count();
 
 std::vector<uint8_t> read_bytes(const std::filesystem::path& path, size_t max_size)
 {
@@ -305,9 +307,47 @@ void TactileSource::on_sample(const omniglove_stream_sample_t& sample)
 void TactileSource::run(std::stop_token stop_token,
                         const core::OpenXRSessionHandles& handles,
                         omniglove_device_t* device,
-                        std::chrono::milliseconds interval)
+                        std::chrono::milliseconds interval,
+                        std::chrono::milliseconds timeout)
 {
     const auto logger = isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource");
+    omniglove_stream_config_t config{};
+    config.struct_size = sizeof(config);
+    config.kind = OMNIGLOVE_STREAM_POSE_DATA;
+    config.stream_mode = OMNIGLOVE_STREAM_MODE_DEFAULT;
+    config.output_mode = OMNIGLOVE_STREAM_OUTPUT_DIRECT;
+    config.source_interval_ms = static_cast<uint32_t>(interval.count());
+    config.source_timeout_ms = static_cast<uint32_t>(timeout.count());
+    config.pose_components = OMNIGLOVE_POSE_COMPONENT_TACTILE;
+    config.callback = &TactileSource::stream_callback;
+    config.callback_user_data = this;
+    config.callback_queue_capacity = kCapacity;
+
+    std::condition_variable_any retry;
+    std::mutex retry_mutex;
+    bool configured = false;
+    while (!stop_token.stop_requested())
+    {
+        const auto configure_error =
+            configured ? OMNIGLOVE_STREAM_ERROR_NONE : omniglove_device_stream_configure(device, &config);
+        configured = configure_error == OMNIGLOVE_STREAM_ERROR_NONE;
+        const auto error = configured ? omniglove_device_stream_start(device, config.kind) : configure_error;
+        if (error == OMNIGLOVE_STREAM_ERROR_NONE)
+        {
+            m_state.store(State::NoCurrentData, std::memory_order_release);
+            break;
+        }
+        m_state.store(State::Error, std::memory_order_release);
+        logger->warn("{} tactile stream {} failed (error {}); will retry", m_collection_id,
+                     configured ? "start" : "configuration", static_cast<unsigned>(error));
+        if (error == OMNIGLOVE_STREAM_ERROR_NOT_CONFIGURED)
+        {
+            configured = false;
+        }
+        std::unique_lock lock(retry_mutex);
+        retry.wait_for(lock, stop_token, kRetryPeriod, [] { return false; });
+    }
+
     while (!stop_token.stop_requested())
     {
         try
