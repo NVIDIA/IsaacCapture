@@ -159,7 +159,7 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
     monkeypatch.setattr(ss.Stack, "start", record_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
     monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: None)
-    monkeypatch.setattr(ss.subprocess, "run", lambda *_, **__: None)
+    monkeypatch.setattr(ss.subprocess, "run", profile_writing_run())
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS]
     assert ss.main(argv) == 1
@@ -492,6 +492,20 @@ def test_main_refuses_a_station_that_requests_cameras_not_given(monkeypatch, cap
     assert EXAMPLE_CAMERAS[0] in capsys.readouterr().err
 
 
+def profile_writing_run(record=None):
+    """A stand-in for subprocess.run that records the command and writes the detected profile a deploy would."""
+
+    def run(command, **_):
+        if record is not None:
+            record.append(list(command))
+        profile = ss.DEFAULT_SENDER_CONFIG.read_text()
+        if "--detected-out" in command:
+            Path(command[command.index("--detected-out") + 1]).write_text(profile)
+        return SimpleNamespace(returncode=0, stdout=profile if "show-detected" in command else "")
+
+    return run
+
+
 @pytest.fixture
 def recorded_main(monkeypatch, tmp_path: Path):
     # Every child, wait, deploy and sleep is stubbed; the wait loop ends by raising KeyboardInterrupt.
@@ -527,9 +541,7 @@ def recorded_main(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(ss.Stack, "stop_all", lambda self: None)
     monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
     # Every deploy, stop and timesync step is recorded and reports success.
-    monkeypatch.setattr(
-        ss.subprocess, "run", lambda command, **_: deploys.append(list(command)) or SimpleNamespace(returncode=0)
-    )
+    monkeypatch.setattr(ss.subprocess, "run", profile_writing_run(deploys))
     # The supervised helper (time-sync status) is recorded like the other commands.
     monkeypatch.setattr(ss, "run_supervised", lambda _stack, command: deploys.append(list(command)) or 0)
     monkeypatch.setattr(
@@ -1027,7 +1039,7 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
     monkeypatch.setattr(ss.Stack, "start", fake_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
     monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: None)
-    monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **__: runs.append(list(cmd)) or _Done())
+    monkeypatch.setattr(ss.subprocess, "run", profile_writing_run(runs))
     monkeypatch.setattr(ss.time, "sleep", lambda *_: None)
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS, *extra_argv]

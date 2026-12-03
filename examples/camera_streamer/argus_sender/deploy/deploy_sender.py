@@ -34,12 +34,17 @@ by `run` is alive, and otherwise restarts nvargus-daemon.
 from __future__ import annotations
 
 import argparse
+import datetime
+import json
 import re
 import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import camera_detect  # noqa: E402  (a sibling module, found through the line above)
 
 RELEASES = "~/camera-streamer/releases"
 # The uploaded config sits beside the shipped ones, so a path in it that is relative to the config file (the remaps)
@@ -48,6 +53,14 @@ RUN_CONFIG = "src/configs/run-config.yaml"
 SIPL_ROOT = "/usr/src/jetson_sipl_api/sipl"
 SOURCE_ROOT = "examples/camera_streamer/argus_sender"
 # The SHW5G head camera's platform file ships in the release; the driver and tuning files are system-wide.
+# Release-local files written by camera detection; `run` and the launcher read them, never an older deploy's.
+DETECTED_CONFIG = "detected-sender.yaml"
+DETECTED_EVIDENCE = "detected-camera.json"
+LAST_ROUTE = "~/camera-streamer/last-detected-route.json"
+PROBE_LOCK = "/tmp/egocap-camera-probe.lock"
+PROBE_SECONDS = 10
+PROBE_LIMIT_SECONDS = 40
+DETECT_BUDGET_SECONDS = 240
 SIPL_PLATFORM_FILE = "shw5g_csi_cd.json"
 SIPL_PLATFORM_NAME = "SHW5G_2"
 SIPL_SYSTEM_FILES = (
@@ -88,6 +101,17 @@ def remote(target: str, script: str, dry_run: bool) -> None:
     result = subprocess.run(command, check=False)
     if result.returncode != 0:
         raise DeployError(f"remote command failed with exit code {result.returncode}")
+
+
+def remote_capture(target: str, script: str) -> tuple[int, str]:
+    """Run a bash script on the target and return its exit status and combined output instead of printing it."""
+    result = subprocess.run(
+        ssh_command(target, "bash -lc " + shlex.quote(script)),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode, result.stdout + result.stderr
 
 
 def repo_root() -> Path:
@@ -325,7 +349,7 @@ sudo -n true || { echo "passwordless sudo is required on the target" >&2; exit 1
 def cmd_run(
     target: str,
     name: str,
-    config: Path,
+    config: Path | None,
     seconds: int,
     env: list[str],
     dry_run: bool,
@@ -334,14 +358,18 @@ def cmd_run(
     """Run a deployed release for a bounded time, in the foreground, with a config from this machine."""
     if not NAME.fullmatch(name):
         raise DeployError(f"release name {name!r} is not a plain file name")
-    if not config.is_file():
+    if config is not None and not config.is_file():
         raise DeployError(f"{config} is not a file")
     directory = f"{RELEASES}/{name}"
     for item in env:
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", item):
             raise DeployError(f"--env {item!r} is not NAME=VALUE with a plain value")
     env_prefix = "env " + " ".join(env) + " " if env else ""
-    remaps = remap_names(config.read_text(encoding="utf-8", errors="replace"))
+    remaps = (
+        remap_names(config.read_text(encoding="utf-8", errors="replace"))
+        if config is not None
+        else []
+    )
     verbose_flag = " --verbose" if verbose else ""
     guard = f"""
 set -e
@@ -369,13 +397,21 @@ if [[ -n $pointers ]]; then
     exit 1
 fi
 """
-    upload = ssh_command(target, f"cat > {directory}/{RUN_CONFIG}")
-    if dry_run:
-        print("DRY-RUN", shlex.join(upload), "<", config)
+    if config is None:
+        # No config given: run what this release's own detection wrote, never an older deploy's file.
+        remote(
+            target,
+            f'set -e; d={directory}; [[ -f $d/{DETECTED_CONFIG} ]] || {{ echo "no {DETECTED_CONFIG} in $d; deploy it with camera detection or pass --config" >&2; exit 1; }}; cp $d/{DETECTED_CONFIG} $d/{RUN_CONFIG}',
+            dry_run,
+        )
     else:
-        with config.open("rb") as handle:
-            if subprocess.run(upload, stdin=handle, check=False).returncode != 0:
-                raise DeployError("uploading the config failed")
+        upload = ssh_command(target, f"cat > {directory}/{RUN_CONFIG}")
+        if dry_run:
+            print("DRY-RUN", shlex.join(upload), "<", config)
+        else:
+            with config.open("rb") as handle:
+                if subprocess.run(upload, stdin=handle, check=False).returncode != 0:
+                    raise DeployError("uploading the config failed")
     remote(
         target,
         guard
@@ -404,8 +440,186 @@ if [[ $status -ne 0 ]]; then echo "sender exited with status $status" >&2; exit 
     )
 
 
+def _probe_script(route: camera_detect.Route) -> str:
+    """One bounded vendor RAW capture of a route, headless, under an exclusive lock so two probes never overlap."""
+    return f"""
+exec 9>{PROBE_LOCK}
+flock -n 9 || {{ echo "the camera probe lock is held; the camera is busy"; exit 3; }}
+command -v nvsipl_camera >/dev/null || {{ echo "nvsipl_camera: command not found"; exit 127; }}
+# SIGINT first so the tool returns its camera buffers before it exits.
+timeout --signal=INT --kill-after=10 {PROBE_LIMIT_SECONDS} nvsipl_camera -t {shlex.quote(route.platform_path)} \\
+    -c {shlex.quote(route.config_name)} -m "{route.tool_mask()}" -H -s -Z -012R -r {PROBE_SECONDS} -v 4 2>&1
+echo "__EXIT=$?"
+"""
+
+
+def detect_camera(
+    target: str,
+    directory: str,
+    template: Path,
+    detected_out: Path | None,
+    dry_run: bool,
+) -> None:
+    """Find the route the head camera is attached to by capturing RAW frames, and write the sender config for it.
+
+    Candidates are the single-module routes declared by the platform files on the target, the release's own file
+    first. A route is chosen only when it completes frames; anything else fails the deploy with the evidence, so
+    `run` can never start from a stale or guessed profile.
+    """
+    try:
+        import yaml  # a sender profile is YAML; the rest of this script needs no third-party package
+    except ImportError as error:
+        raise DeployError(
+            "camera detection needs PyYAML to write the sender profile"
+        ) from error
+    if not template.is_file():
+        raise DeployError(f"{template} is not a file")
+    print("==> detecting the camera route", flush=True)
+    stale = f"rm -f {directory}/{DETECTED_CONFIG} {directory}/{DETECTED_EVIDENCE}"
+    if dry_run:
+        remote(target, stale, True)
+        route = camera_detect.Route("<platform file>", "<config>", "<module>", 0, 2, 2)
+        remote(target, _probe_script(route), True)
+        return
+    remote(target, stale, False)
+
+    _, text = remote_capture(
+        target,
+        f"""
+pgrep -x -a 'argus_sender|nvsipl_camera' >/dev/null && echo "BUSY_PROCESS"
+systemctl is-active --quiet nvargus-daemon.service 2>/dev/null && echo "DAEMON_ACTIVE"
+command -v nvsipl_camera >/dev/null || echo "NO_TOOL"
+find {directory}/src/configs /opt /usr/share /var/nvidia ~ -maxdepth 6 \\( -iname 'shw5g*.json' -o -iname 'camera-platform*.json' \\) 2>/dev/null
+cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
+""",
+    )
+    if "BUSY_PROCESS" in text:
+        raise DeployError("another camera process is running; stop it and deploy again")
+    if "DAEMON_ACTIVE" in text:
+        raise DeployError(
+            "nvargus-daemon is active and holds the cameras; run 'stop-daemon' first"
+        )
+    if "NO_TOOL" in text:
+        raise DeployError(camera_detect.ADVICE[camera_detect.Outcome.TOOL_MISSING])
+    paths = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip().endswith(".json") and line.startswith("/")
+    ]
+    preferred = None
+    for line in text.splitlines():
+        if line.startswith("LAST="):
+            try:
+                last = json.loads(line[5:])
+                preferred = (
+                    last["config"],
+                    last["module"],
+                    int(last["transport_index"]),
+                    int(last["link_index"]),
+                )
+            except (ValueError, KeyError, TypeError):
+                preferred = None
+    routes, digests = [], {}
+    for path in dict.fromkeys(paths):
+        read_status, body = remote_capture(target, f"cat {shlex.quote(path)}")
+        if read_status != 0:
+            continue
+        digests[path] = camera_detect.file_digest(body)
+        routes += camera_detect.routes_from_platform(path, body)
+    candidates = camera_detect.distinct_routes(routes, preferred)
+    if not candidates:
+        raise DeployError("no platform file on the target declares a camera route")
+
+    results, deadline = [], time.monotonic() + DETECT_BUDGET_SECONDS
+    for route in candidates:
+        if time.monotonic() >= deadline:
+            raise DeployError(
+                f"camera detection ran out of time after {len(results)} of {len(candidates)} routes"
+            )
+        print(
+            f"    probing {route.config_name} link {route.link_index} on deserializer {route.transport_index}"
+            f" ({route.platform_path})",
+            flush=True,
+        )
+        exit_status, output = remote_capture(target, _probe_script(route))
+        marker = re.search(r"__EXIT=(\d+)", output)
+        result = camera_detect.classify_probe(
+            output, int(marker.group(1)) if marker else exit_status
+        )
+        results.append((route, result))
+        print(f"      {result.outcome.value}: {result.frames} frames", flush=True)
+        if result.outcome is camera_detect.Outcome.DETECTED and preferred is not None:
+            break  # the remembered route still works; nothing else needs probing
+    try:
+        chosen = camera_detect.choose(results)
+    except LookupError as error:
+        raise DeployError(str(error)) from error
+    result = next(r for route, r in results if route == chosen)
+    merged = camera_detect.merge_template(yaml.safe_load(template.read_text()), chosen)
+    timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    record = camera_detect.evidence(
+        chosen, result, digests.get(chosen.platform_path, ""), timestamp
+    )
+    config_text = yaml.safe_dump(merged, sort_keys=False)
+    # Written under a temporary name and renamed, so a reader never sees half a file.
+    for name, content in (
+        (DETECTED_CONFIG, config_text),
+        (DETECTED_EVIDENCE, json.dumps(record, indent=2) + "\n"),
+    ):
+        upload = subprocess.run(
+            ssh_command(
+                target,
+                f"cat > {directory}/.{name}.tmp && mv {directory}/.{name}.tmp {directory}/{name}",
+            ),
+            input=content,
+            text=True,
+            check=False,
+        )
+        if upload.returncode != 0:
+            raise DeployError(f"writing {name} on the target failed")
+    remote_capture(
+        target, f"cat > {LAST_ROUTE} <<'EOF'\n{json.dumps(_last_route(chosen))}\nEOF"
+    )
+    if detected_out is not None:
+        detected_out.write_text(config_text)
+    print(
+        f"==> camera detected: {chosen.config_name} link {chosen.link_index} on deserializer {chosen.transport_index},"
+        f" {result.frames} RAW frames, {camera_detect.measured_fps(result) or 'unknown'} fps",
+        flush=True,
+    )
+
+
+def _last_route(route: camera_detect.Route) -> dict:
+    """The remembered route, probed first next time."""
+    return {
+        "config": route.config_name,
+        "module": route.module_name,
+        "transport_index": route.transport_index,
+        "link_index": route.link_index,
+    }
+
+
+def cmd_show_detected(target: str, name: str, dry_run: bool) -> None:
+    """Print the release's detected sender config, so a launcher reusing the release reads exactly that file."""
+    if not NAME.fullmatch(name):
+        raise DeployError(f"release name {name!r} is not a plain file name")
+    remote(
+        target,
+        f'f={RELEASES}/{name}/{DETECTED_CONFIG}; [[ -f $f ]] || {{ echo "no detected config in {name}; deploy it first" >&2; exit 1; }}; cat $f',
+        dry_run,
+    )
+
+
 def cmd_deploy(
-    target: str, with_sipl: bool, name: str | None, dry_run: bool, replace: bool = False
+    target: str,
+    with_sipl: bool,
+    name: str | None,
+    dry_run: bool,
+    replace: bool = False,
+    detect_template: Path | None = None,
+    detected_out: Path | None = None,
 ) -> None:
     root = repo_root()
     if git_output(root, "status", "--porcelain", "--", SOURCE_ROOT):
@@ -504,6 +718,10 @@ echo "SIPL accepts src/configs/{SIPL_PLATFORM_FILE} ({SIPL_PLATFORM_NAME})"
 """,
             dry_run,
         )
+    if detect_template is not None:
+        if not with_sipl:
+            raise DeployError("camera detection needs --with-sipl")
+        detect_camera(target, directory, detect_template, detected_out, dry_run)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -524,7 +742,9 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run a deployed release for a bounded time")
     run.add_argument("--name", required=True, help="release directory name")
     run.add_argument(
-        "--config", required=True, type=Path, help="sender config to upload"
+        "--config",
+        type=Path,
+        help="sender config to upload (default: the release's detected-sender.yaml)",
     )
     run.add_argument("--seconds", type=int, default=60, help="stop after this long")
     run.add_argument(
@@ -549,6 +769,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="delete an existing release of that name first",
     )
+    deploy.add_argument(
+        "--detect-camera-template",
+        type=Path,
+        help="sender profile to use as the template; detect the camera route and write detected-sender.yaml",
+    )
+    deploy.add_argument(
+        "--detected-out",
+        type=Path,
+        help="also write the detected sender profile to this local file",
+    )
+    show = sub.add_parser(
+        "show-detected", help="print a release's detected sender config"
+    )
+    show.add_argument("--name", required=True, help="release directory name")
     reboot = sub.add_parser("reboot", help="reboot the target and wait for ssh")
     reboot.add_argument(
         "--wait", type=int, default=300, help="seconds to wait for it to return"
@@ -566,6 +800,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd_stop_daemon(args.target, args.dry_run)
         elif args.command == "reset":
             cmd_reset(args.target, args.dry_run)
+        elif args.command == "show-detected":
+            cmd_show_detected(args.target, args.name, args.dry_run)
         elif args.command == "reboot":
             cmd_reboot(args.target, args.wait, args.dry_run)
         elif args.command == "linktest":

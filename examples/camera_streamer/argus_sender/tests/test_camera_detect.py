@@ -1,0 +1,375 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+spec = importlib.util.spec_from_file_location(
+    "deploy_sender", DEPLOY / "deploy_sender.py"
+)
+deploy_sender = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy_sender)
+camera_detect = deploy_sender.camera_detect
+Outcome = camera_detect.Outcome
+
+# The stock file: one config, two deserializers, the module on either of two links of the second one.
+STOCK = json.dumps(
+    {
+        "cameraConfigs": [
+            {
+                "name": "SHW5G_2",
+                "cameraModules": [
+                    {"name": "SHW5G_MIX_L2", "linkIndex": 2, "transportIndex": 1},
+                    {"name": "SHW5G_MIX_L3", "linkIndex": 3, "transportIndex": 1},
+                ],
+                "transportSettings": ["ab", "cd"],
+            },
+            {"name": "SHW5G_MIX_L2", "moduleDriverName": "x"},
+        ]
+    }
+)
+# The installed file: the same config, but its one module on the first deserializer.
+INSTALLED = json.dumps(
+    {
+        "cameraConfigs": [
+            {
+                "name": "SHW5G_2",
+                "cameraModules": [
+                    {"name": "SHW5G_MIX_L2", "linkIndex": 2, "transportIndex": 0}
+                ],
+                "transportSettings": ["ab", "cd"],
+            }
+        ]
+    }
+)
+
+NO_FRAMES = """
+Link 2 enabled
+VB1940 selected mode: 60fps
+StartStreaming called
+VI capture setup complete (csi_stream=2, vc=2)
+NOTIF_WARN_ICP_CAPTURE_TIMEOUT
+NOTIF_WARN_ICP_CAPTURE_TIMEOUT
+Frame rate (fps): 0
+Frame captured: 0, drops 0, discontinuities 0
+NOTIF_INFO_ICP_PROCESSING_DONE
+[HSB_METADATA] parse failed status=10
+"""
+FRAMES = """
+Link 2 enabled
+StartStreaming called
+Frame rate (fps): 0
+Frame rate (fps): 59.8
+Frame rate (fps): 60.2
+Frame captured: 598, drops 0, discontinuities 0
+"""
+
+
+def route(path="/p/stock.json", transport=1, link=2, transports=2, name="SHW5G_2"):
+    return camera_detect.Route(path, name, "SHW5G_MIX_L2", transport, link, transports)
+
+
+def test_routes_come_from_configs_that_declare_modules_and_link_masks_sit_on_their_deserializer():
+    routes = camera_detect.routes_from_platform("/p/stock.json", STOCK)
+    assert [(r.link_index, r.transport_index) for r in routes] == [(2, 1), (3, 1)]
+    assert routes[0].link_masks() == [0, 256]
+    assert routes[1].link_masks() == [0, 4096]
+    assert routes[0].tool_mask() == "0x0000 0x0100"
+    (installed,) = camera_detect.routes_from_platform("/opt/p.json", INSTALLED)
+    assert installed.link_masks() == [256, 0]
+
+
+@pytest.mark.parametrize(
+    "text", ["not json", "[]", json.dumps({"cameraConfigs": [{"name": "x"}]})]
+)
+def test_an_unreadable_or_moduleless_platform_file_declares_no_routes(text):
+    assert camera_detect.routes_from_platform("/p", text) == []
+
+
+def test_a_module_naming_a_missing_transport_is_not_a_route():
+    broken = json.dumps(
+        {
+            "cameraConfigs": [
+                {
+                    "name": "c",
+                    "cameraModules": [
+                        {"name": "m", "linkIndex": 2, "transportIndex": 5}
+                    ],
+                    "transportSettings": ["a"],
+                }
+            ]
+        }
+    )
+    assert camera_detect.routes_from_platform("/p", broken) == []
+
+
+def test_equivalent_routes_collapse_and_the_remembered_one_goes_first():
+    first, other = route("/a.json"), route("/b.json", transport=0)
+    duplicate = route("/c.json")
+    assert camera_detect.distinct_routes([first, other, duplicate]) == [first, other]
+    assert camera_detect.distinct_routes([first, other], other.key()) == [other, first]
+
+
+def test_frames_decide_and_an_exit_status_never_does():
+    detected = camera_detect.classify_probe(FRAMES, 0)
+    assert detected.outcome is Outcome.DETECTED and detected.frames == 598
+    assert camera_detect.measured_fps(detected) == pytest.approx(60.0)
+    # A clean exit with a teardown notification and zero frames is not a detection.
+    assert camera_detect.classify_probe(NO_FRAMES, 0).outcome is Outcome.LOCK_NO_FRAMES
+    few = camera_detect.classify_probe("StartStreaming\nFrame captured: 2, drops 0", 0)
+    assert few.outcome is Outcome.LOCK_NO_FRAMES
+
+
+def test_lock_with_zero_frames_counts_the_timeouts_and_has_an_unknown_rate():
+    result = camera_detect.classify_probe(NO_FRAMES, 0)
+    assert (result.timeouts, camera_detect.measured_fps(result)) == (2, None)
+
+
+@pytest.mark.parametrize(
+    ("output", "status", "outcome"),
+    [
+        (
+            "HSL_I2C_ERROR_POLL_TIMEOUT\nFailed to initialize camera module",
+            1,
+            Outcome.INIT_FAILED,
+        ),
+        (
+            "SIPL capture setup failed: no modules left in 'SHW5G_2'",
+            1,
+            Outcome.CONFIG_REJECTED,
+        ),
+        ("bash: nvsipl_camera: command not found", 127, Outcome.TOOL_MISSING),
+        ("the camera probe lock is held; the camera is busy", 3, Outcome.BUSY),
+        ("nothing recognisable", 0, Outcome.INCONCLUSIVE),
+    ],
+)
+def test_failures_are_told_apart(output, status, outcome):
+    assert camera_detect.classify_probe(output, status).outcome is outcome
+
+
+def test_merging_replaces_only_the_sipl_route_and_the_pipeline_index():
+    template = {
+        "sipl": {
+            "platform_config_json": "/old",
+            "platform_config_name": "old",
+            "link_masks": [256, 0],
+            "nito_dir": "/n",
+        },
+        "network": {"port": 5000},
+        "streams": [
+            {"id": "head", "cameras": [{"device": 3, "mode": 0}], "output": {"fps": 30}}
+        ],
+    }
+    merged = camera_detect.merge_template(template, route())
+    assert merged["sipl"] == {
+        "platform_config_json": "/p/stock.json",
+        "platform_config_name": "SHW5G_2",
+        "link_masks": [0, 256],
+        "nito_dir": "/n",
+    }
+    assert merged["streams"][0]["cameras"][0] == {"device": 0, "mode": 0}
+    assert merged["network"] == template["network"] and template["sipl"][
+        "link_masks"
+    ] == [256, 0]
+
+
+def results(*outcomes):
+    return [
+        (
+            route(link=2 + i),
+            camera_detect.RawResult(
+                frames=100 if o is Outcome.DETECTED else 0, outcome=o
+            ),
+        )
+        for i, o in enumerate(outcomes)
+    ]
+
+
+def test_exactly_one_frame_producing_route_is_chosen():
+    chosen = camera_detect.choose(results(Outcome.INIT_FAILED, Outcome.DETECTED))
+    assert chosen.link_index == 3
+
+
+def test_no_route_with_frames_reports_each_outcome_and_the_seating_hint():
+    with pytest.raises(LookupError) as error:
+        camera_detect.choose(results(Outcome.INIT_FAILED, Outcome.LOCK_NO_FRAMES))
+    message = str(error.value)
+    assert (
+        "init_failed" in message and "lock_no_frames" in message and "seated" in message
+    )
+
+
+def test_two_frame_producing_routes_are_refused_not_ranked():
+    with pytest.raises(LookupError, match="more than one route produced frames"):
+        camera_detect.choose(results(Outcome.DETECTED, Outcome.DETECTED))
+
+
+def test_an_empty_candidate_list_is_reported():
+    with pytest.raises(LookupError, match="no candidate routes"):
+        camera_detect.choose([])
+
+
+def test_evidence_records_the_route_counts_and_unknown_rates_as_null():
+    record = camera_detect.evidence(
+        route(),
+        camera_detect.classify_probe(NO_FRAMES, 0),
+        "abc",
+        "2026-12-03T00:00:00+00:00",
+    )
+    assert record["route"]["link_masks"] == [0, 256]
+    assert (
+        record["outcome"],
+        record["frames"],
+        record["fps"],
+        record["platform_file_sha256_12"],
+    ) == (
+        "lock_no_frames",
+        0,
+        None,
+        "abc",
+    )
+
+
+# -- the deploy step, with ssh replaced -------------------------------------------------------------------------
+
+
+class Target:
+    """A fake Jetson: the platform files it holds, what each probe prints, and what was written to it."""
+
+    def __init__(self, files, outputs, preflight=""):
+        self.files, self.outputs, self.preflight = files, outputs, preflight
+        self.probes, self.uploads, self.commands = [], {}, []
+
+    def capture(self, target, script):
+        if "BUSY_PROCESS" in script:
+            return 0, self.preflight + "".join(f"{path}\n" for path in self.files)
+        if script.startswith("cat >"):
+            self.remembered = (
+                script  # the route written back for the next deploy to try first
+            )
+            return 0, ""
+        if script.startswith("cat "):
+            return 0, self.files[script.split(" ", 1)[1].strip("'")]
+        if "nvsipl_camera" in script and "flock" in script:
+            mask = script.split('-m "')[1].split('"')[0]
+            self.probes.append(mask)
+            return 0, self.outputs[mask] + "\n__EXIT=0\n"
+        return 0, ""
+
+    def run(self, command, **kwargs):
+        self.uploads[command[-1]] = kwargs.get("input")
+        return SimpleNamespace(returncode=0)
+
+    def remote(self, target, script, dry_run):
+        self.commands.append(script)
+
+
+def detect(monkeypatch, tmp_path, target, **kwargs):
+    pytest.importorskip("yaml")
+    template = tmp_path / "template.yaml"
+    template.write_text(
+        "sipl:\n  platform_config_json: /old\n  platform_config_name: old\n  link_masks: [256, 0]\n"
+        "streams:\n- id: head\n  cameras:\n  - {device: 2, mode: 0}\n"
+    )
+    monkeypatch.setattr(deploy_sender, "remote_capture", target.capture)
+    monkeypatch.setattr(deploy_sender, "remote", target.remote)
+    monkeypatch.setattr(deploy_sender.subprocess, "run", target.run)
+    out = tmp_path / "detected.yaml"
+    deploy_sender.detect_camera(
+        "user@host", "~/rel/x", template, out, kwargs.get("dry_run", False)
+    )
+    return out
+
+
+FILES = {"/opt/p.json": INSTALLED, "/home/u/stock.json": STOCK}
+
+
+def test_detection_probes_each_distinct_route_and_writes_the_profile_for_the_one_with_frames(
+    monkeypatch, tmp_path, capsys
+):
+    target = Target(
+        FILES,
+        {
+            "0x0100 0x0000": NO_FRAMES,
+            "0x0000 0x0100": FRAMES,
+            "0x0000 0x1000": NO_FRAMES,
+        },
+    )
+    out = detect(monkeypatch, tmp_path, target)
+    assert target.probes == ["0x0100 0x0000", "0x0000 0x0100", "0x0000 0x1000"]
+    import yaml
+
+    profile = yaml.safe_load(out.read_text())
+    assert profile["sipl"]["platform_config_json"] == "/home/u/stock.json"
+    assert profile["sipl"]["link_masks"] == [0, 256]
+    assert profile["streams"][0]["cameras"][0]["device"] == 0
+    (upload,) = [
+        text for key, text in target.uploads.items() if "detected-camera.json" in key
+    ]
+    evidence = json.loads(upload)
+    assert evidence["route"]["link_masks"] == [0, 256] and evidence["frames"] == 598
+    assert target.commands[0].startswith("rm -f ~/rel/x/detected-sender.yaml")
+    assert "camera detected" in capsys.readouterr().out
+
+
+def test_detection_fails_with_the_evidence_and_writes_no_profile_when_no_route_has_frames(
+    monkeypatch, tmp_path
+):
+    target = Target(
+        FILES,
+        {
+            "0x0100 0x0000": NO_FRAMES,
+            "0x0000 0x0100": NO_FRAMES,
+            "0x0000 0x1000": NO_FRAMES,
+        },
+    )
+    with pytest.raises(deploy_sender.DeployError, match="seated"):
+        detect(monkeypatch, tmp_path, target)
+    assert target.uploads == {}
+    assert not (tmp_path / "detected.yaml").exists()
+
+
+def test_detection_refuses_to_pick_between_two_routes_that_both_produce_frames(
+    monkeypatch, tmp_path
+):
+    target = Target(
+        FILES,
+        {"0x0100 0x0000": FRAMES, "0x0000 0x0100": FRAMES, "0x0000 0x1000": NO_FRAMES},
+    )
+    with pytest.raises(deploy_sender.DeployError, match="more than one route"):
+        detect(monkeypatch, tmp_path, target)
+    assert target.uploads == {}
+
+
+@pytest.mark.parametrize(
+    ("marker", "message"),
+    [
+        ("BUSY_PROCESS\n", "another camera process"),
+        ("DAEMON_ACTIVE\n", "nvargus-daemon is active"),
+        ("NO_TOOL\n", "install the SIPL sample tools"),
+    ],
+)
+def test_detection_stops_before_probing_when_the_target_is_not_ready(
+    monkeypatch, tmp_path, marker, message
+):
+    target = Target(FILES, {}, preflight=marker)
+    with pytest.raises(deploy_sender.DeployError, match=message):
+        detect(monkeypatch, tmp_path, target)
+    assert target.probes == []
+
+
+def test_a_target_with_no_platform_files_fails_loudly(monkeypatch, tmp_path):
+    with pytest.raises(deploy_sender.DeployError, match="no platform file"):
+        detect(monkeypatch, tmp_path, Target({}, {}))
+
+
+def test_a_dry_run_prints_the_probe_and_opens_no_hardware(monkeypatch, tmp_path):
+    target = Target(FILES, {})
+    detect(monkeypatch, tmp_path, target, dry_run=True)
+    assert target.probes == [] and target.uploads == {}
+    assert any("nvsipl_camera" in script for script in target.commands)
