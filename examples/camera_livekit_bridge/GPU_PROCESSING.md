@@ -64,7 +64,7 @@ A step derives from `GpuStep` and implements these:
 
 | Method | Called | Does |
 | --- | --- | --- |
-| `set_full_range(full_range)` | before `prepare()` | Optional; ignored by default. Says whether the pictures are full range (0-255) rather than video range (16-235), from `--source-full-range`. A step that writes a fill keeps it. |
+| `set_full_range(full_range)` | before `prepare()` | Optional; ignored by default. Says whether the pictures are full range (0-255) rather than video range (16-235), from the `full_range` the receiver's IPC catalog gives for the stream. A step that writes a fill keeps it. |
 | `prepare(input_size)` | once per picture size, before the first frame | Returns an empty string if the step can run on that size, otherwise the reason. Allocate and upload here: lookup tables, calibration, scratch. Remember the size; `enqueue()` receives planes only. |
 | `output_size(input_size)` | after a successful `prepare()` | The size this step produces. Default: unchanged. Return a different size for a crop or scale; a step may learn it in `prepare()`, as the rectify step does from its table. |
 | `enqueue(in, out, stream)` | every frame | Launch kernels on `stream` and return the CUDA status. |
@@ -170,8 +170,8 @@ sample there. The `rectify` step does the sampling. It does not do the finding.
   a position already in the plane is not moved. U and V are sampled bilinearly at the result. So a chroma sample
   takes the fill only when one of its two luma entries does, and a view that reaches the source's border keeps its
   colour there.
-- **Fill.** Black in the picture's range: luma 16 and chroma 128 for video range, luma 0 and chroma 128 with
-  `--source-full-range`.
+- **Fill.** Black in the picture's range: luma 16 and chroma 128 for video range, luma 0 and chroma 128 for full
+  range, as the receiver's IPC catalog says for the stream.
 
 ### The remap table file
 

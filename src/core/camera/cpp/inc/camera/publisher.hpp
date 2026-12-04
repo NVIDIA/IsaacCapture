@@ -142,6 +142,13 @@ public:
      */
     void restart_group(GroupId group);
 
+    /**
+     * @brief Take back what the camera's side of a group had, for a camera whose backend is let
+     * go of: the slots it took and did not publish are free again, and its slot-free callback
+     * is dropped and no longer running when this returns. What readers hold stays theirs.
+     */
+    void detach_backend(GroupId group);
+
     // ---- reader side -----------------------------------------------------------------------
 
     /**
