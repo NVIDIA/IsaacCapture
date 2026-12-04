@@ -44,6 +44,16 @@ struct Received
     std::vector<UniqueFd> descriptors;
 };
 
+// When a wait of `timeout` ends: the last moment the clock can name, for a timeout that would
+// end later than that.
+std::chrono::steady_clock::time_point deadline_after(std::chrono::milliseconds timeout)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto room =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::time_point::max() - now);
+    return timeout < room ? now + timeout : std::chrono::steady_clock::time_point::max();
+}
+
 // Waits for one message. Nothing on timeout.
 std::optional<Received> receive(MessageSocket& socket, std::span<std::byte> buffer, std::chrono::milliseconds timeout)
 {
@@ -132,7 +142,7 @@ Answer shake_hands(MessageSocket& socket,
     {
         throw CameraDisconnected("the camera plugin closed the connection");
     }
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto deadline = deadline_after(timeout);
     for (;;)
     {
         const auto left =
@@ -355,7 +365,7 @@ public:
     // The next frame event from the socket; nothing on timeout.
     std::optional<FrameEvent> take(std::chrono::milliseconds timeout)
     {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        const auto deadline = deadline_after(timeout);
         for (;;)
         {
             const auto left =
@@ -380,7 +390,7 @@ public:
     // The newest frame set, for a newest-order reader.
     std::optional<FrameEvent> take_newest(std::chrono::milliseconds timeout)
     {
-        auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto deadline = deadline_after(timeout);
         if (asked)
         {
             // An earlier call asked and stopped waiting. A frame set that arrived for it since
