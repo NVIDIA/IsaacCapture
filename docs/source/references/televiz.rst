@@ -265,6 +265,11 @@ OAK-D
 The machine needs the Luxonis udev rule; see :ref:`camera-streaming-oakd-usb`. depthai itself
 comes with the ``oakd`` extra of step 2 in :ref:`televiz-setup`.
 
+``oakd.yaml`` tracks the gray stereo pair and shows the colour camera's picture
+(``mode: stereo_rgb``). That needs a model whose colour camera is frame-synced with the pair:
+the OV9782 sensor, in the OAK-D models whose name ends in 97. With another colour sensor the
+example stops and names it. ``mode: stereo`` shows the gray pair and runs on any OAK-D.
+
 A recording
 ^^^^^^^^^^^
 
