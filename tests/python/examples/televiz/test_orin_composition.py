@@ -8,6 +8,7 @@ import pytest
 from _app import ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
+from isaaccapture_examples.televiz.pipeline import plan
 from isaaccapture_examples.televiz.pipeline.config import AppConfig
 
 #: The app's own answer, before the tests' stand-in replaces it.
@@ -81,3 +82,16 @@ def test_the_board_is_told_by_the_cloudxr_runtime():
     from isaaccapture.cloudxr.runtime import _is_tegra_t234
 
     assert ON_THIS_MACHINE() is _is_tegra_t234()
+
+
+def test_a_tracked_camera_list_is_told_its_own_key(monkeypatch, tmp_path, caplog):
+    from _app import EXAMPLE_DIR
+
+    monkeypatch.setattr(televiz, "_on_jetson_orin", lambda: True)
+    monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
+    monkeypatch.setattr(
+        plan, "tracker_installed", lambda: True
+    )  # so the list is tracked
+    listed = EXAMPLE_DIR / "cameras" / "configs" / "synthetic_room.yaml"
+    assert televiz.main([str(listed), "--check"]) == 2
+    assert "display.placements.room.compositor must be builtin" in caplog.text

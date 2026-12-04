@@ -57,19 +57,22 @@ def _on_jetson_orin() -> bool:
     return _is_tegra_t234()
 
 
-def _check_composition(config: AppConfig, path) -> None:
+def _check_composition(
+    config: AppConfig, path, setting: str = "render.composition"
+) -> None:
     """Refuse a headset run that the CloudXR runtime on a Jetson Orin cannot
-    show, before that runtime is started."""
+    show, before that runtime is started. ``setting`` is the key the file
+    sets the compositor with."""
     composition = config.render.composition
     if config.display.mode != "xr" or composition == "builtin":
         return
     if not _on_jetson_orin():
         return
     raise ConfigError(
-        f"{path}: render.composition must be builtin on a Jetson Orin in the "
+        f"{path}: {setting} must be builtin on a Jetson Orin in the "
         f"headset mode. With {composition}, the CloudXR runtime there can exit "
         "when the headset connects, or show the plane black. Set "
-        "render.composition: builtin, and select H.264 as Video Codec in the "
+        f"{setting}: builtin, and select H.264 as Video Codec in the "
         "CloudXR web client before you connect"
     )
 
@@ -432,8 +435,14 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         plan = plan_run(args.config, display_mode=args.mode)
-        if plan.tracked is not None:
+        if plan.tracked is not None and plan.listed is None:
             _check_composition(plan.tracked, args.config)
+        elif plan.tracked is not None:
+            # A camera list sets it in the camera's placement.
+            name = plan.tracked.source.camera.get("name")
+            _check_composition(
+                plan.tracked, args.config, f"display.placements.{name}.compositor"
+            )
     except ConfigError as exc:
         log.error("%s", exc)
         return 2
