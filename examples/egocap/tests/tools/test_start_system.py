@@ -644,6 +644,16 @@ def test_watch_returns_a_required_child_that_exits(tmp_path: Path):
     assert ss.watch(stack) is backend
 
 
+def test_the_deploy_always_replaces_the_release_and_reboots_only_on_request(recorded_main):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert all("--replace" in d for d in recorded_main.deploys if "deploy" in d)
+    assert not any(d[-1] == "reboot" for d in recorded_main.deploys)
+    recorded_main.deploys.clear()
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--reboot-orin"]) == 0
+    commands = [d[3] for d in recorded_main.deploys if len(d) > 3]
+    assert commands.index("reboot") < commands.index("deploy")
+
+
 def test_the_required_follower_exit_stops_the_stack(tmp_path: Path):
     follower = _exited("timesync-follower", False, tmp_path)
     assert ss.watch(SimpleNamespace(children=[_running("backend", tmp_path), follower])) is follower
