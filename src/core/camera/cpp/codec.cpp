@@ -40,6 +40,13 @@ static_assert(static_cast<std::uint32_t>(DistortionModel::FISHEYE) == CameraDist
 static_assert(static_cast<std::uint32_t>(Shutter::UNKNOWN) == CameraShutter_Unknown);
 static_assert(static_cast<std::uint32_t>(Shutter::GLOBAL) == CameraShutter_Global);
 static_assert(static_cast<std::uint32_t>(Shutter::ROLLING) == CameraShutter_Rolling);
+static_assert(static_cast<std::uint32_t>(ColorRange::UNKNOWN) == CameraColorRange_Unknown);
+static_assert(static_cast<std::uint32_t>(ColorRange::LIMITED) == CameraColorRange_Limited);
+static_assert(static_cast<std::uint32_t>(ColorRange::FULL) == CameraColorRange_Full);
+static_assert(static_cast<std::uint32_t>(ColorMatrix::UNKNOWN) == CameraColorMatrix_Unknown);
+static_assert(static_cast<std::uint32_t>(ColorMatrix::BT601) == CameraColorMatrix_Bt601);
+static_assert(static_cast<std::uint32_t>(ColorMatrix::BT709) == CameraColorMatrix_Bt709);
+static_assert(static_cast<std::uint32_t>(ColorMatrix::BT2020) == CameraColorMatrix_Bt2020);
 static_assert(static_cast<std::uint32_t>(CaptureMoment::UNKNOWN) == CameraCaptureMoment_Unknown);
 static_assert(static_cast<std::uint32_t>(CaptureMoment::EXPOSURE_START) == CameraCaptureMoment_ExposureStart);
 static_assert(static_cast<std::uint32_t>(CaptureMoment::EXPOSURE_MIDDLE) == CameraCaptureMoment_ExposureMiddle);
@@ -119,7 +126,8 @@ flatbuffers::Offset<CameraGroup> build_group(Builder& builder, const GroupDescri
             static_cast<CameraShutter>(stream.shutter), static_cast<CameraCaptureMoment>(stream.capture_moment),
             stream.memory == MemoryKind::DMABUF ? static_cast<CameraDmabufLayout>(stream.dmabuf_layout) :
                                                   CameraDmabufLayout_Unknown,
-            block_heights));
+            block_heights, static_cast<CameraColorRange>(stream.color_range),
+            static_cast<CameraColorMatrix>(stream.color_matrix)));
     }
     flatbuffers::Offset<CameraImu> imu;
     if (group.imu)
@@ -292,6 +300,15 @@ GroupEntry read_group(const CameraGroup& group)
         if (stream->capture_moment() <= CameraCaptureMoment_MAX)
         {
             description.capture_moment = static_cast<CaptureMoment>(stream->capture_moment());
+        }
+        // The same for a range or a matrix.
+        if (stream->color_range() <= CameraColorRange_MAX)
+        {
+            description.color_range = static_cast<ColorRange>(stream->color_range());
+        }
+        if (stream->color_matrix() <= CameraColorMatrix_MAX)
+        {
+            description.color_matrix = static_cast<ColorMatrix>(stream->color_matrix());
         }
         entry.group.streams.push_back(std::move(description));
     }

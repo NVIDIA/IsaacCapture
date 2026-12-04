@@ -88,6 +88,36 @@ const char* name_of(CaptureMoment moment)
     return "unknown";
 }
 
+const char* name_of(ColorRange range)
+{
+    switch (range)
+    {
+    case ColorRange::LIMITED:
+        return "limited";
+    case ColorRange::FULL:
+        return "full";
+    case ColorRange::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(ColorMatrix matrix)
+{
+    switch (matrix)
+    {
+    case ColorMatrix::BT601:
+        return "bt601";
+    case ColorMatrix::BT709:
+        return "bt709";
+    case ColorMatrix::BT2020:
+        return "bt2020";
+    case ColorMatrix::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
 // The samples of an inertial sensor as a NumPy array of records, which owns its copy of them.
 py::array records_of(const std::vector<ImuSample>& samples)
 {
@@ -508,6 +538,7 @@ PYBIND11_MODULE(_camera, m)
 
     static py::exception<CameraReaderError> reader_error(m, "CameraReaderError", PyExc_RuntimeError);
     static py::exception<CameraDisconnected> disconnected(m, "CameraDisconnected", reader_error.ptr());
+    static py::exception<CameraGroupNotPublished> not_published(m, "CameraGroupNotPublished", reader_error.ptr());
     static py::exception<CameraWindowExhausted> exhausted(m, "CameraWindowExhausted", PyExc_RuntimeError);
     py::register_exception_translator(
         [](std::exception_ptr pointer)
@@ -530,6 +561,10 @@ PYBIND11_MODULE(_camera, m)
             catch (const CameraDisconnected& error)
             {
                 PyErr_SetString(disconnected.ptr(), error.what());
+            }
+            catch (const CameraGroupNotPublished& error)
+            {
+                PyErr_SetString(not_published.ptr(), error.what());
             }
             catch (const CameraReaderError& error)
             {
@@ -615,6 +650,14 @@ PYBIND11_MODULE(_camera, m)
             "capture_moment", [](const StreamDescription& s) { return name_of(s.capture_moment); },
             "The moment of the exposure that a frame set's capture_ns marks: 'exposure_start', "
             "'exposure_middle', 'exposure_end', 'readout_end', or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_range", [](const StreamDescription& s) { return name_of(s.color_range); },
+            "Which values of a luma and chroma image such as 'nv12' are black and white: 'limited' (16 to 235 "
+            "for luma), 'full' (0 to 255), or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_matrix", [](const StreamDescription& s) { return name_of(s.color_matrix); },
+            "The matrix that takes a luma and chroma image's values to RGB: 'bt601', 'bt709', 'bt2020', or "
+            "'unknown' when the camera does not say")
         .def_property_readonly(
             "memory",
             [](const StreamDescription& s) {
@@ -785,8 +828,10 @@ PYBIND11_MODULE(_camera, m)
             "of two lets a loop keep the array of one frame while it asks for the next. `order` is 'newest' (each "
             "call gets the latest) or 'in_order' (every frame set). The reader looks through this user's camera "
             "plugins for the one that publishes the group; `instance` or `endpoint` names one plugin instead, by "
-            "its instance name or its socket path. Raises CameraReaderError, which says why, when no plugin publishes "
-            "the group or two do, the plugin that was named does not answer, or the plugin refuses the reader.")
+            "its instance name or its socket path. Raises CameraGroupNotPublished when no plugin that answers "
+            "publishes the group, or the plugin that was named is not running or does not publish it; opening again "
+            "is how to wait for it. Raises CameraReaderError, which says why, when two plugins publish the group, the "
+            "plugin that was named does not answer, or the plugin refuses the reader.")
         .def_static(
             "list",
             [](const std::string& endpoint, const std::string& instance)
