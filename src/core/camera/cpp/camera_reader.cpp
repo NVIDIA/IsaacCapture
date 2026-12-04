@@ -4,6 +4,7 @@
 #include "inc/camera/camera_reader.hpp"
 
 #include "inc/camera/cuda_pool.hpp"
+#include "inc/camera/dmabuf_pool.hpp"
 #include "inc/camera/endpoint_path.hpp"
 #include "inc/camera/host_pool.hpp"
 #include "inc/camera/imu_ring.hpp"
@@ -313,6 +314,7 @@ struct PoolView
 {
     std::optional<HostPoolView> host;
     std::optional<CudaPoolView> cuda;
+    std::optional<DmabufPoolView> dmabuf;
 };
 
 // A reader's mapping of the ring of its camera's inertial sensor. A frame set keeps it, so
@@ -481,6 +483,12 @@ CudaAddress ImageView::cuda_plane(std::uint32_t index) const
     {
         throw std::logic_error("the image is in host memory: plane() gives the bytes of a plane");
     }
+    if (stream->memory == MemoryKind::DMABUF && stream->dmabuf_layout == DmabufLayout::BLOCKS)
+    {
+        throw std::logic_error(
+            "the image is in a dmabuf in blocks, which CUDA has no address for: its "
+            "buffer (dmabuf) goes to the board's encoder or image hardware");
+    }
     return cuda_planes[index];
 }
 
@@ -537,6 +545,16 @@ ImageView FrameSet::image(std::size_t stream) const
         for (std::uint32_t plane = 0; plane < description.plane_count; ++plane)
         {
             view.cuda_planes[plane] = slot + description.planes[plane].offset_bytes;
+        }
+        return view;
+    }
+    if (pool.dmabuf)
+    {
+        ImageView view{ &description, info, {}, {}, pool.dmabuf->device_index(), pool.dmabuf->descriptor(info.slot) };
+        for (std::uint32_t plane = 0;
+             description.dmabuf_layout == DmabufLayout::ROWS && plane < description.plane_count; ++plane)
+        {
+            view.cuda_planes[plane] = pool.dmabuf->cuda_plane(info.slot, plane);
         }
         return view;
     }
@@ -605,10 +623,15 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
     // A plugin that speaks this build's version sends the ring of the camera's inertial
     // sensor after the pools; an older one knows of no such sensor.
     const bool with_imu = entry.group.imu.has_value() && answer.response.protocol_version >= IMU_PROTOCOL_VERSION;
-    if (answer.descriptors.size() != entry.group.streams.size() + (with_imu ? 1 : 0))
+    std::size_t expected = with_imu ? 1 : 0;
+    for (const StreamDescription& stream : entry.group.streams)
+    {
+        expected += stream.descriptor_count();
+    }
+    if (answer.descriptors.size() != expected)
     {
         throw CameraReaderError("the camera plugin did not send group '" + group +
-                                "' with one pool per stream, and the ring of its inertial sensor if it has one");
+                                "' with the memory of each stream, and the ring of its inertial sensor if it has one");
     }
     if (!with_imu)
     {
@@ -618,25 +641,32 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
     state->options = { options.window, resolved_order(options) };
     try
     {
-        for (std::size_t i = 0; i < state->group.streams.size(); ++i)
+        // The descriptors come in stream order, as many as each stream's memory has.
+        auto next = answer.descriptors.begin();
+        for (const StreamDescription& stream : state->group.streams)
         {
-            const StreamDescription& stream = state->group.streams[i];
             detail::PoolView pool;
             if (stream.memory == MemoryKind::CUDA)
             {
-                pool.cuda.emplace(
-                    std::move(answer.descriptors[i]), stream.cuda_device, stream.slot_count, stream.slot_bytes);
+                pool.cuda.emplace(std::move(*next), stream.cuda_device, stream.slot_count, stream.slot_bytes);
+            }
+            else if (stream.memory == MemoryKind::DMABUF)
+            {
+                pool.dmabuf.emplace(std::vector<UniqueFd>(std::make_move_iterator(next),
+                                                          std::make_move_iterator(next + stream.slot_count)),
+                                    stream);
             }
             else
             {
-                pool.host.emplace(std::move(answer.descriptors[i]), stream.slot_count, stream.slot_bytes);
+                pool.host.emplace(std::move(*next), stream.slot_count, stream.slot_bytes);
             }
+            next += stream.descriptor_count();
             state->pools.push_back(std::move(pool));
         }
         if (state->group.imu)
         {
-            state->imu = std::make_shared<const detail::ImuSamples>(detail::ImuSamples{
-                ImuRingView(std::move(answer.descriptors[state->group.streams.size()]), state->group.imu->capacity) });
+            state->imu = std::make_shared<const detail::ImuSamples>(
+                detail::ImuSamples{ ImuRingView(std::move(*next), state->group.imu->capacity) });
         }
     }
     catch (const std::exception& error)

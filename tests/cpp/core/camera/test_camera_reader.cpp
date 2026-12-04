@@ -894,7 +894,7 @@ TEST_CASE("a reader checks that the answer is what it asked for", "[unit][camera
 
     // Fewer pools than streams, and a pool smaller than its description says.
     REQUIRE_THROWS_WITH(open_against(answer_with(describing(stereo_group()), std::span<const int>(pools).first(1))),
-                        ContainsSubstring("one pool per stream"));
+                        ContainsSubstring("the memory of each stream"));
     HostPool small(SLOTS / 2, SLOT_BYTES, "test_small");
     const std::array<int, 2> mismatched = { left.descriptor(), small.descriptor() };
     REQUIRE_THROWS_WITH(

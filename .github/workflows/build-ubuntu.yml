@@ -775,8 +775,9 @@ jobs:
     #
     # x64 only. That memory is a discrete GPU's, shared between processes
     # as a descriptor the driver exports. The arm64 GPU runner is a Jetson,
-    # whose GPU memory the camera interface does not carry yet; its steps
-    # come with that.
+    # whose hardware buffers the library carries only when it is built with
+    # the board's headers, which the arm64 build job does not have: built
+    # there, the dmabuf cases skip, and they are run on a board by hand.
 
     - name: Download camera test binaries
       if: ${{ matrix.arch == 'x64' }}
