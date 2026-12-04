@@ -85,12 +85,32 @@ std::string check_stream(const StreamSetup& stream)
 }
 
 // cuVSLAM's odometry for @p setup, with the landmark export that the trust rules count; GetLastLandmarks() throws
-// without it. The export copies tracks out and leaves the poses unchanged.
-std::unique_ptr<cuvslam::Odometry> make_odometry(const ResolvedPoseSetup& setup)
+// without it. In SLAM mode Slam::Track() takes Odometry::GetState(), which also needs the observation export.
+// Exports copy tracks out and leave the poses unchanged.
+std::unique_ptr<cuvslam::Odometry> make_odometry(const ResolvedPoseSetup& setup, CuvslamMode mode)
 {
     cuvslam::Odometry::Config config = cuvslam::Odometry::GetDefaultConfig();
+    config.enable_observations_export = mode == CuvslamMode::Slam;
     config.enable_landmarks_export = true;
     return std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup), config);
+}
+
+// SLAM fed by @p odometry, or none in odometry mode. It closes loops on its own thread and keeps its map in memory.
+std::unique_ptr<cuvslam::Slam> make_slam(const ResolvedPoseSetup& setup, CuvslamMode mode, const cuvslam::Odometry& odometry)
+{
+    if (mode != CuvslamMode::Slam)
+    {
+        return nullptr;
+    }
+    cuvslam::Slam::Config config = cuvslam::Slam::GetDefaultConfig();
+    // In 17.0.1, GetPose(), and Track() on a keyframe, wait while SLAM's thread closes a loop and optimizes its pose
+    // graph, which takes longer the larger the graph. Merging spares the newest 20 keyframes and repeats until the
+    // graph fits, so a limit near 20 can leave it nothing to merge, and it never returns.
+    config.max_map_size = 40;
+    // At most one loop closure a second, the value cuVSLAM documents for real-time mapping: each stalls tracking as
+    // above and moves the published pose in one step.
+    config.throttling_time_ms = 1000;
+    return std::make_unique<cuvslam::Slam>(make_cuvslam_rig(setup), odometry.GetPrimaryCameras(), config);
 }
 
 } // namespace
@@ -129,7 +149,7 @@ EngineCapabilities CuvslamPoseEngine::capabilities() const
 
 EngineIdentity CuvslamPoseEngine::identity() const
 {
-    return EngineIdentity{ "pose_engine_cuvslam", "2", "cuVSLAM",
+    return EngineIdentity{ "pose_engine_cuvslam", "3", "cuVSLAM",
                            std::string(cuvslam::GetVersion(nullptr, nullptr, nullptr)) };
 }
 
@@ -187,9 +207,11 @@ void CuvslamPoseEngine::initialize(const ResolvedPoseSetup& setup)
     parse_cuvslam_settings(setup.engine_settings, settings);
     // Built here so that a CUDA or rig error fails initialize(), and outside the lock because CUDA start-up is slow
     // and health() must not block. The caller serializes lifecycle calls, so the state cannot change meanwhile.
-    auto odometry = make_odometry(setup);
+    auto odometry = make_odometry(setup, settings.mode);
+    auto slam = make_slam(setup, settings.mode, *odometry);
     std::lock_guard lock(mutex_);
     odometry_ = std::move(odometry);
+    slam_ = std::move(slam);
     settings_ = settings;
     setup_ = setup;
     state_ = State::Initialized;
@@ -355,7 +377,8 @@ void CuvslamPoseEngine::stop()
     {
         worker_.join();
     }
-    // The worker has exited: nothing reads `abandoned`, and the odometry's own threads end here.
+    // The worker has exited: nothing reads `abandoned`, and SLAM's thread, then the odometry's own threads, end here.
+    slam_.reset();
     odometry_.reset();
     std::deque<EngineImageGroup> abandoned;
     {
@@ -395,26 +418,39 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
     // Without a pose the export can still hold an earlier group's landmarks; the trust rules do not read the count
     // then.
     const std::size_t landmarks = estimate.world_from_rig ? odometry_->GetLastLandmarks().size() : 0;
+    std::optional<Transform> slam_pose;
+    if (slam_ && estimate.world_from_rig)
+    {
+        // SLAM chains the odometry's per-frame steps, so it takes every group the odometry tracked, in order.
+        cuvslam::Odometry::State state;
+        odometry_->GetState(state);
+        slam_->Track(state);
+        slam_has_keyframe_ = slam_has_keyframe_ || state.keyframe;
+        slam_pose = from_cuvslam(slam_->GetPose());
+    }
     switch (trust_.next(estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose,
-                        group.fusion_time_ns, landmarks))
+                        group.fusion_time_ns, landmarks, slam_pose ? &*slam_pose : nullptr))
     {
     case CuvslamTrustStep::Restart:
-        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world. A rebuild that throws
-        // leaves none, and the fatal error then discards every later group.
+        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world, and SLAM, which keys
+        // its frames by the odometry's frame numbers, starts over with it, destroyed first as cuVSLAM's example does.
+        // A rebuild that throws ends the run: the fatal error discards every later group.
+        slam_.reset();
         odometry_.reset();
+        slam_has_keyframe_ = false;
         try
         {
-            odometry_ = make_odometry(setup_);
+            odometry_ = make_odometry(setup_, settings_.mode);
+            slam_ = make_slam(setup_, settings_.mode, *odometry_);
         }
         catch (const std::exception& e)
         {
-            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
-                      ": " + e.what();
+            failure = "cuVSLAM could not restart after image group " + std::to_string(group.group_id) + ": " + e.what();
             return std::nullopt;
         }
         catch (...)
         {
-            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
+            failure = "cuVSLAM could not restart after image group " + std::to_string(group.group_id) +
                       " with an unknown exception";
             return std::nullopt;
         }
@@ -448,13 +484,20 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
                   "or an over-exposed image";
         return std::nullopt;
     case CuvslamTrustStep::Anchor:
-        T_cuvslamworld_slamworld_ = pose;
+        if (slam_ && !slam_has_keyframe_)
+        {
+            failure = "cuVSLAM SLAM had no keyframe by image group " + std::to_string(group.group_id);
+            return std::nullopt;
+        }
+        T_cuvslamworld_slamworld_ = slam_pose.value_or(pose);
         break;
     case CuvslamTrustStep::Track:
         break;
     }
-    return EnginePose{ group.group_id, group.anchor, cuvslam_detail::relative(T_cuvslamworld_slamworld_, pose),
-                       TrackingState::Tracking };
+    // Restarts come only before the Anchor group, the correction check's first call, so the check is never reset.
+    return EnginePose{ group.group_id, group.anchor,
+                       cuvslam_detail::relative(T_cuvslamworld_slamworld_, slam_pose.value_or(pose)),
+                       TrackingState::Tracking, slam_pose ? corrections_.next(pose, *slam_pose) : std::nullopt };
 }
 
 void CuvslamPoseEngine::run_worker()

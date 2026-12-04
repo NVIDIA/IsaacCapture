@@ -6,6 +6,7 @@
 
 #include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <flatbuffers/flatbuffers.h>
 #include <log_bridge/logger.hpp>
 #include <pose_engine_api/pose_engine.hpp>
@@ -168,6 +169,7 @@ struct PlaneRun
     Clock::duration longest_running_update{};
     std::size_t running_update_count = 0;
     std::optional<bool> readable_at_fatal; // Whether wait_fd() was readable when health() first reported a fatal error.
+    std::size_t corrected_estimates = 0; // Estimates whose map_correction is set.
 };
 
 class RecordingChannel final : public core::ISchemaPushChannel
@@ -223,7 +225,8 @@ private:
     std::vector<PublishedPose>& published_;
 };
 
-// The adapter, timing initialize() and stop(), counting stop() calls and checking wait_fd() at the first fatal error.
+// The adapter, timing initialize() and stop(), counting stop() calls and corrected estimates, and checking wait_fd() at
+// the first fatal error.
 class TimedEngine final : public IPoseEngine
 {
 public:
@@ -271,7 +274,9 @@ public:
     }
     bool try_get_next_pose(EnginePose& out) override
     {
-        return engine_->try_get_next_pose(out);
+        const bool got = engine_->try_get_next_pose(out);
+        run_.corrected_estimates += got && out.map_correction ? 1 : 0;
+        return got;
     }
     EngineHealth health() const override
     {
@@ -302,12 +307,14 @@ private:
 
 // Drives the run as the plugin's main() does: update(), then poll() on both descriptors for wait_timeout(), except
 // that a finish request goes straight to the next update(). Each frame is queued once the previous one's estimate is
-// published, so no frame waits behind another. The finish is requested once the last frame is taken.
-ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
+// published, so no frame waits behind another. The finish is requested once the last frame is taken, so the run drains
+// with its estimate pending.
+ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames, const std::string& engine_settings)
 {
     run.camera->push(plane_description());
     ProviderConfig config;
     config.output_collection = kPoseCollection;
+    config.engine_settings = engine_settings;
     PoseProvider provider(config, std::make_unique<TimedEngine>(run), std::make_unique<FakeCameraInput>(run.camera),
                           [&run](const core::PluginSessionRequirements&, std::vector<std::shared_ptr<core::ITracker>>)
                           { return std::make_unique<RecordingSession>(run.published); });
@@ -350,7 +357,7 @@ ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
 
 constexpr const char* kLoggerName = "isaaccapture.tests.pose_provider.CuvslamRun";
 
-void log_timings(const PlaneRun& run, const char* name)
+void log_timings(const PlaneRun& run, const std::string& name)
 {
     const auto tracking =
         std::find_if(run.published.begin(), run.published.end(), [](const PublishedPose& pose) { return pose.valid; });
@@ -381,10 +388,13 @@ void log_timings(const PlaneRun& run, const char* name)
 
 TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo camera", "[gpu][pose_provider]")
 {
+    const std::string settings = GENERATE(std::string(), std::string("mode=slam"));
+    INFO("engine settings '" << settings << "'");
+    const std::string name = "tracking run, engine settings '" + settings + "'";
     constexpr uint64_t kFrames = 60;
     PlaneRun run;
-    const ProviderStatus status = drive(run, plane_frames(kFrames, kFrames + 1));
-    log_timings(run, "tracking run");
+    const ProviderStatus status = drive(run, plane_frames(kFrames, kFrames + 1), settings);
+    log_timings(run, name);
 
     INFO(status.failure_reason);
     CHECK_FALSE(status.failed);
@@ -393,6 +403,11 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     CHECK(run.stops == 1);
     CHECK(run.camera->input_destroyed());
     CHECK(run.camera->frames_released() == kFrames);
+    // Odometry never sets map_correction. Whether SLAM corrects these frames is cuVSLAM's behavior, not checked here.
+    if (settings.empty())
+    {
+        CHECK(run.corrected_estimates == 0);
+    }
 
     // One estimate per frame, in order, at its frame's times. The first kInitializingGroups are Initializing, SlamWorld
     // is Body at the first Tracking pose, and every later one is Tracking.
@@ -421,8 +436,8 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
         worst_rotation = std::max(worst_rotation, 2.0 * std::acos(std::min(1.0, std::abs(pose->orientation[3]))));
     }
     isaaccapture::Logger::get(kLoggerName)
-        ->info("tracking run: largest error {:.4f} m, {:.4f} rad over {} Tracking poses", worst_position,
-               worst_rotation, run.published.end() - first);
+        ->info("{}: largest error {:.4f} m, {:.4f} rad over {} Tracking poses", name, worst_position, worst_rotation,
+               run.published.end() - first);
     CHECK(worst_position < kPositionToleranceM);
     CHECK(worst_rotation < kRotationToleranceRad);
 }
@@ -430,10 +445,12 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
 TEST_CASE("Lost tracking under the cuVSLAM adapter fails the run with Engine and releases everything",
           "[gpu][pose_provider]")
 {
+    const std::string settings = GENERATE(std::string(), std::string("mode=slam"));
+    INFO("engine settings '" << settings << "'");
     constexpr uint64_t kTextured = 20; // More than the adapter's 15-group start-up.
     PlaneRun run;
-    const ProviderStatus status = drive(run, plane_frames(kTextured + 10, kTextured + 1));
-    log_timings(run, "lost-tracking run");
+    const ProviderStatus status = drive(run, plane_frames(kTextured + 10, kTextured + 1), settings);
+    log_timings(run, "lost-tracking run, engine settings '" + settings + "'");
 
     REQUIRE(status.failed);
     CHECK(status.failed_component == ProviderComponent::Engine);

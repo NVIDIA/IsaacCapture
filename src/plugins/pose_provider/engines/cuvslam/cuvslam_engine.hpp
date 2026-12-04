@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// In-process adapter for cuVSLAM stereo visual odometry on packed host Gray8 images. One worker thread calls
-// Odometry::Track() per accepted group in admission order; CuvslamTrust decides what each result reports.
+// In-process adapter for cuVSLAM stereo visual odometry, optionally with SLAM, on packed host Gray8 images. One worker
+// thread calls Odometry::Track() per accepted group in admission order, and in SLAM mode passes each tracked group to
+// Slam; CuvslamTrust decides what each result reports.
 #pragma once
 
 #include <cuvslam/cuvslam2.h>
@@ -71,8 +72,11 @@ private:
 
     // Worker thread only, after start().
     std::unique_ptr<cuvslam::Odometry> odometry_;
+    std::unique_ptr<cuvslam::Slam> slam_; // SLAM mode only; after odometry_, so that it is destroyed first.
+    bool slam_has_keyframe_ = false; // Whether the current Slam has taken a keyframe.
     CuvslamTrust trust_;
-    Transform T_cuvslamworld_slamworld_; // Body at the first Tracking pose, in cuVSLAM's world.
+    CuvslamMapCorrections corrections_;
+    Transform T_cuvslamworld_slamworld_; // Body at the first Tracking pose, in cuVSLAM's world (SLAM's in SLAM mode).
 
     mutable std::mutex mutex_;
     std::condition_variable input_ready_;
