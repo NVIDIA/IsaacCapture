@@ -7,6 +7,7 @@
 
 #include <cuvslam/cuvslam2.h>
 #include <pose_engine_api/pose_engine.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_settings.hpp>
 #include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <condition_variable>
@@ -21,19 +22,6 @@
 
 namespace pose_provider
 {
-
-/**
- * @brief Settings parsed from ResolvedPoseSetup::engine_settings: `key=value` entries separated by `;` or
- * newlines. An empty payload keeps every default.
- */
-struct CuvslamSettings
-{
-    std::size_t image_capacity = 2; //!< Accepted image groups not yet finished, including the one in flight.
-    std::size_t pose_capacity = 16; //!< Queued estimates.
-};
-
-/** @brief Parses @p text into @p out; returns the reason on failure. */
-std::string parse_cuvslam_settings(const std::string& text, CuvslamSettings& out);
 
 class CuvslamPoseEngine final : public IPoseEngine
 {

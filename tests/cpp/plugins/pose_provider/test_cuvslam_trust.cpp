@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The cuVSLAM adapter's trust rules on hand-written covariances and landmark counts, and its anchoring on hand-written
-// poses. Needs no GPU.
+// The cuVSLAM adapter's settings on hand-written text, its trust rules on hand-written covariances and landmark
+// counts, and its anchoring on hand-written poses. Needs no GPU.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_settings.hpp>
 #include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <array>
@@ -14,6 +15,8 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace pose_provider;
@@ -107,6 +110,39 @@ Transform moved(double meters, double degrees)
 }
 
 } // namespace
+
+TEST_CASE("The cuVSLAM adapter's settings are key=value entries separated by semicolons or newlines",
+          "[unit][pose_provider]")
+{
+    CuvslamSettings settings{ .image_capacity = 7, .pose_capacity = 9 };
+    CHECK(parse_cuvslam_settings("", settings).empty());
+    CHECK(settings.image_capacity == 2);
+    CHECK(settings.pose_capacity == 16);
+
+    CHECK(parse_cuvslam_settings(" image_capacity = 8 ;\n\npose_capacity=32\n", settings).empty());
+    CHECK(settings.image_capacity == 8);
+    CHECK(settings.pose_capacity == 32);
+}
+
+TEST_CASE("The cuVSLAM adapter rejects settings it cannot use and keeps the previous ones", "[unit][pose_provider]")
+{
+    const std::vector<std::pair<std::string, std::string>> rejected{
+        { "image_capacity=0", "cuVSLAM settings: 'image_capacity' needs a positive integer" },
+        { "pose_capacity=-1", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+        { "pose_capacity=2x", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+        { "queue_depth=3", "cuVSLAM settings: unknown key 'queue_depth'" },
+        { "image_capacity", "cuVSLAM settings: expected key=value, got 'image_capacity'" },
+        { "image_capacity=4;pose_capacity=0", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+    };
+    for (const auto& [text, reason] : rejected)
+    {
+        INFO(text);
+        CuvslamSettings settings{ .image_capacity = 7, .pose_capacity = 9 };
+        CHECK(parse_cuvslam_settings(text, settings) == reason);
+        CHECK(settings.image_capacity == 7);
+        CHECK(settings.pose_capacity == 9);
+    }
+}
 
 TEST_CASE("The cuVSLAM adapter starts Tracking at the 15th consecutive trusted group", "[unit][pose_provider]")
 {

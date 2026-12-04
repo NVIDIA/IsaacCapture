@@ -15,7 +15,7 @@ set(CUVSLAM_CUDA_LIBRARY_DIR "" CACHE PATH
     "Directory of the CUDA runtime, cuBLAS, cuSOLVER and cuSPARSE libraries that libcuvslam.so needs; empty uses the \
 CUDA toolkit's")
 
-# The trust rules need no SDK, so every build defines them and pose_provider_tests checks them.
+# The settings and trust rules need no SDK, so every build defines them and pose_provider_tests checks them.
 add_subdirectory(trust)
 
 if(POSE_ENGINE_CUVSLAM)

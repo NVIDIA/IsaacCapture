@@ -10,13 +10,11 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <set>
 #include <stdexcept>
-#include <string_view>
 #include <system_error>
 #include <unistd.h>
 #include <utility>
@@ -25,17 +23,6 @@ namespace pose_provider
 {
 namespace
 {
-
-std::string trim(std::string_view text)
-{
-    const auto first = text.find_first_not_of(" \t\r");
-    if (first == std::string_view::npos)
-    {
-        return {};
-    }
-    const auto last = text.find_last_not_of(" \t\r");
-    return std::string(text.substr(first, last - first + 1));
-}
 
 // @p ns in milliseconds, to one decimal.
 std::string milliseconds(int64_t ns)
@@ -107,49 +94,6 @@ std::unique_ptr<cuvslam::Odometry> make_odometry(const ResolvedPoseSetup& setup)
 }
 
 } // namespace
-
-std::string parse_cuvslam_settings(const std::string& text, CuvslamSettings& out)
-{
-    CuvslamSettings parsed;
-    std::size_t start = 0;
-    while (start < text.size())
-    {
-        const std::size_t end = std::min(text.find_first_of(";\n", start), text.size());
-        const std::string entry = trim(std::string_view(text).substr(start, end - start));
-        start = end + 1;
-        if (entry.empty())
-        {
-            continue;
-        }
-        const std::size_t equals = entry.find('=');
-        if (equals == std::string::npos)
-        {
-            return "cuVSLAM settings: expected key=value, got '" + entry + "'";
-        }
-        const std::string key = trim(std::string_view(entry).substr(0, equals));
-        const std::string value = trim(std::string_view(entry).substr(equals + 1));
-        std::size_t number = 0;
-        const auto [end_of_number, error] = std::from_chars(value.data(), value.data() + value.size(), number);
-        if (value.empty() || error != std::errc() || end_of_number != value.data() + value.size() || number == 0)
-        {
-            return "cuVSLAM settings: '" + key + "' needs a positive integer";
-        }
-        if (key == "image_capacity")
-        {
-            parsed.image_capacity = number;
-        }
-        else if (key == "pose_capacity")
-        {
-            parsed.pose_capacity = number;
-        }
-        else
-        {
-            return "cuVSLAM settings: unknown key '" + key + "'";
-        }
-    }
-    out = parsed;
-    return {};
-}
 
 std::unique_ptr<IPoseEngine> make_pose_engine()
 {

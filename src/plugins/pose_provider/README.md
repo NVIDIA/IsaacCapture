@@ -26,7 +26,7 @@ reference.
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, the lens check, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
-| `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only trust rules of the cuVSLAM adapter and its SlamWorld anchoring, on plain values; needs no cuVSLAM SDK, so every build has it |
+| `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only settings, trust rules and SlamWorld anchoring of the cuVSLAM adapter, on plain values; needs no cuVSLAM SDK, so every build has it |
 | `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
 | `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names and the `CameraReader` camera input. Its manifest is [`plugin.yaml`](plugin.yaml) |
 
@@ -64,15 +64,15 @@ To use an engine adapter instead of the stub, also pass
 adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
 scripted camera input and the `CameraReader` input against the camera input contract, the
 latter against a `Publisher` and an `Endpoint` in the test process, the undistortion on
-synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses, covariances
-and landmark counts, and runs `PoseProvider` on a scripted camera input with the stub and with
-a scripted engine, with an output that records what it would publish and a run log it reads
-back; the `pose_engine_*` tests check adapter registration. `pose_provider_tests` also runs
-`pose_provider_plugin` to check its command-line options, so building it builds the plugin
-too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
-`build/src/plugins/pose_provider/`, so `build/src/plugins` works as a `PluginManager` search
-path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
-stops at configuration.
+synthetic lenses and the cuVSLAM adapter's settings and trust rules on hand-written text,
+poses, covariances and landmark counts, and runs `PoseProvider` on a scripted camera input
+with the stub and with a scripted engine, with an output that records what it would publish
+and a run log it reads back; the `pose_engine_*` tests check adapter registration.
+`pose_provider_tests` also runs `pose_provider_plugin` to check its command-line options, so
+building it builds the plugin too. The build places `pose_provider_plugin` beside a copy of
+`plugin.yaml` in `build/src/plugins/pose_provider/`, so `build/src/plugins` works as a
+`PluginManager` search path. No target here has install rules, and a pip build with
+`BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
 
 The `gpu` cases of `pose_provider_tests`, which read a camera in CUDA memory, are skipped in
 a build without the CUDA Toolkit or where no CUDA device is visible, as in CI; run them with
