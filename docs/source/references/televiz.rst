@@ -447,6 +447,7 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
      composition: openxr        # openxr: the runtime composites the plane
                                 # builtin: the visualization module draws it,
                                 # for a runtime that shows a native quad black
+                                # (the CloudXR runtime on a Jetson Orin)
 
    viewpoint:
      recenter_on_first_pose: true
@@ -565,6 +566,10 @@ Troubleshooting
   level at start and at each recenter.
 - **The plane is black in the headset** — a runtime that shows a native quad layer black needs
   ``render.composition: builtin``.
+- **On a Jetson Orin, the plane is black, or the CloudXR runtime exits a few seconds after the
+  headset connects** — set ``render.composition: builtin``, and select **H.264** as
+  **Video Codec** in the CloudXR web client before you connect. The runtime on an Orin needs
+  both; see :ref:`Jetson Orin, XR <orin-openxr-composition>`.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
 - **The picture hitches every few seconds** — the config sets ``pose.sync: true``, which closes
