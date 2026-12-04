@@ -106,8 +106,8 @@ One station login has one destination and one key, used for every take recorded 
 and what is finished stays where it went:
 
 - A take that was uploaded whole is not sent again. It lies where the settings pointed when it was uploaded.
-  The page does not say so when the destination changes: the record of what was uploaded says what left this
-  station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
+  The Upload tab says so under "what goes where"; it does not list which takes lie at an earlier destination:
+  the record of what was uploaded says what left this station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
   record (`.egocap/uploads/<session>.json` under the recording output) and start it again: a batch with no
   record is one whose takes all wait.
 - A take that was part-way is sent to the new place whole, from its first file. What it had sent is recorded for
@@ -123,9 +123,10 @@ and what is finished stays where it went:
 Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes the
 checks below, in order (the folder for time-aligned copies is checked only where one is set), and sends only
 test files: a file of about 6 MB in parts to the folder for kept takes, and one of 1 KB to each folder, in a new
-`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test
-that ran through. An upload-only key cannot, so with such a key every test leaves about 6 MB behind, and so does
-a test that failed after it had written.
+`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test,
+whether it ran through or failed after it had written. An upload-only key cannot, so with such a key every test
+leaves behind what it wrote, about 6 MB for one that ran through; so does a test that ended because the storage
+stopped answering.
 
 - **Reaching the storage:** the settings are where they belong; the address answers; the connection is secure;
   this computer's clock agrees with the storage's; the storage accepts the key.
@@ -334,7 +335,7 @@ the address, the bucket, the region, and the folders for kept takes and for flag
 | `aligned_folder` | The folder for time-aligned copies. Empty: none are uploaded | Empty |
 | `addressing_style` | `path` (the bucket in the path) or `virtual` (the bucket in the host name) | `path` |
 | `ca_pem` | The text of a certificate authority file, for a storage whose certificate this computer's own list does not vouch for | This computer's list |
-| `proxy` | `none`, `system` (this computer's), or a proxy's address | `none` |
+| `proxy` | `none`, `system` (this computer's, with its list of hosts reached without a proxy, such as `NO_PROXY`), or a proxy's address | `none` |
 | `connect_timeout_s`, `read_timeout_s` | How long to wait to connect, and for an answer, in seconds | 10, 120 |
 | `part_size_mb`, `parts_at_once` | The size of each part of a large file in megabytes, and how many are sent at once | 16, 4 |
 | `speed_limit_mb_s` | The most megabytes a second to send; 0 is no limit | 0 |
@@ -776,7 +777,8 @@ and from a keychain held in memory by the tests.
 - **How fast uploading pauses for a take.** It asks a few times a second and lets parts in flight finish; on a
   slow link one part can take longer than that.
 - **Lowering the uploader's priority** works on Linux only and was tested with the call replaced.
-- **The proxy setting "this computer's"** maps the system's proxy settings; only the mapping was tested.
+- **The proxy setting "this computer's"** maps the system's proxy settings and its list of hosts reached without
+  a proxy; only the mapping was tested.
 - **A browser's password manager.** The key's boxes are text boxes drawn as dots, in no form a browser could
   submit, so that no browser takes them for a login (see [The key's boxes](#the-keys-boxes)). In the installed
   Chrome run headless, the boxes were drawn as dots, the browser's password manager logged no password form and
