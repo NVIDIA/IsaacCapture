@@ -250,7 +250,9 @@ TEST_CASE("a SIPL camera in blocks is handed out as buffers for the board's hard
 {
     TemporaryDirectory directory;
     const std::string endpoint = directory.socket_path();
-    PluginProcess plugin = sipl_plugin({ "--endpoint=" + endpoint, "--camera=" + ONE_SENSOR + ",layout=blocks" });
+    // The pair's second sensor alone: the plugin opens that one and no other, under its own index.
+    PluginProcess plugin =
+        sipl_plugin({ "--endpoint=" + endpoint, "--camera=head:" + RIG + ",device=" + RIGHT + ",layout=blocks" });
     if (!serves_a_camera(endpoint))
     {
         SKIP(NO_CAMERA);
@@ -357,21 +359,30 @@ TEST_CASE("SIPL cameras that are stopped and started again go on in the buffers 
 
     std::set<ino_t> before;
     std::set<ino_t> after;
+    // A frame set of the first run stays with the test over the second: its reader's view of
+    // the buffers, which CUDA has, is there while SIPL is given the same buffers again.
+    std::optional<FrameSet> kept;
     for (std::set<ino_t>* buffers : { &before, &after })
     {
         host.start();
         std::optional<CameraReader> reader = open_once_it_delivers(endpoint, { .window = 2 });
         for (int i = 0; i < 60; ++i)
         {
-            const std::optional<FrameSet> frames = reader->next(5s);
+            std::optional<FrameSet> frames = reader->next(5s);
             REQUIRE(frames.has_value());
             REQUIRE(frames->image_count() == 2);
             buffers->insert(buffer_of(frames->image(0).dmabuf));
             buffers->insert(buffer_of(frames->image(1).dmabuf));
+            if (i == 59 && !kept)
+            {
+                kept = std::move(frames);
+            }
         }
         reader.reset();
         host.stop();
     }
+    REQUIRE(kept.has_value());
+    REQUIRE(kept->image(0).cuda_plane(0) != 0);
     REQUIRE(before.size() > 2);
     for (const ino_t buffer : after)
     {

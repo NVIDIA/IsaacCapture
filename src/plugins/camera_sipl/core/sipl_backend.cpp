@@ -537,7 +537,7 @@ public:
         return m_lost;
     }
 
-    // The images SIPL said it dropped since this was last asked: it had no buffer for them.
+    // The frames SIPL dropped since this was last asked.
     std::uint64_t take_dropped()
     {
         return m_dropped_by_sipl.exchange(0);
@@ -558,6 +558,7 @@ private:
         std::function<void(const Image&)> deliver;
         // By slot: the image SIPL handed over and has not got back; null while SIPL has the buffer.
         std::vector<INvSIPLClient::INvSIPLBuffer*> with_camera;
+        std::chrono::steady_clock::time_point exposure_logged; // its thread only
         std::thread thread;
     };
 
@@ -607,14 +608,14 @@ private:
                 throw std::invalid_argument("the configuration '" + m_configuration + "' has no sensor " +
                                             std::to_string(pipeline->info.id) + "; it has " + listed(all));
             }
-            if (!found->link || *found->link > 7 || found->transport >= m_masks.size())
+            if (!found->link || *found->link > 3 || found->transport >= m_masks.size())
             {
                 throw std::invalid_argument("sensor " + std::to_string(found->id) + " of '" + m_configuration +
                                             "' is not on a deserializer's link, which is how this plugin "
                                             "tells SIPL which sensors to open");
             }
             pipeline->info = *found;
-            // A deserializer's mask has a hexadecimal digit for each of its links.
+            // A deserializer's mask has a hexadecimal digit for each of its four links.
             m_masks[found->transport] |= 1u << (4 * *found->link);
 
             const std::string path = tuning_directory + "/" + found->module + ".nito";
@@ -624,10 +625,13 @@ private:
                 throw std::invalid_argument("the tuning file '" + path + "' of camera module '" + found->module +
                                             "' cannot be read; the image processor has no tuning without it");
             }
-            pipeline->tuning.resize(static_cast<std::size_t>(file.tellg()));
+            const std::streamoff size = file.tellg();
+            pipeline->tuning.resize(size > 0 ? static_cast<std::size_t>(size) : 0);
             file.seekg(0);
-            file.read(reinterpret_cast<char*>(pipeline->tuning.data()),
-                      static_cast<std::streamsize>(pipeline->tuning.size()));
+            if (size <= 0 || !file.read(reinterpret_cast<char*>(pipeline->tuning.data()), size))
+            {
+                throw std::invalid_argument("the tuning file '" + path + "' cannot be read in full");
+            }
         }
     }
 
@@ -649,6 +653,18 @@ private:
             m_system = std::make_unique<nvsipl::sensorconfig::SensorSystemConfig>();
             must(m_query->GetSensorSystemConfig(m_configuration, *m_system), "finding the configuration");
             must(m_query->ApplyMask(*m_system, m_masks), "choosing the sensors");
+            // The masks are worked out from the sensors' indices as the whole configuration has
+            // them; the sensors that are left have to be those, under the same indices.
+            const std::vector<SensorInfo> left = sensors_of(*m_system);
+            for (const std::unique_ptr<Pipeline>& pipeline : m_pipelines)
+            {
+                if (std::ranges::none_of(left, [&](const SensorInfo& info) { return info.id == pipeline->info.id; }))
+                {
+                    throw std::invalid_argument("SIPL's link masks leave the sensors " + listed(left) + " of '" +
+                                                m_configuration + "', and sensor " + std::to_string(pipeline->info.id) +
+                                                " is not among them");
+                }
+            }
             m_camera = INvSIPLCamera::GetInstance();
             if (!m_camera)
             {
@@ -664,6 +680,7 @@ private:
                 // Processing an image in slices is on unless turned off, and then needs a
                 // slice count that is not set here.
                 wanted.disableSubframe = true;
+                wanted.bufferCfg.maxIsp0BufferCount = core::camera::MAX_SLOTS_PER_STREAM;
                 pipeline->queues = {};
                 must(m_camera->SetPipelineCfg(pipeline->info.id, wanted, pipeline->queues),
                      "configuring sensor " + std::to_string(pipeline->info.id));
@@ -679,6 +696,7 @@ private:
                 throw CameraNotThere("SIPL could not bring the cameras up (status " +
                                      std::to_string(static_cast<int>(status)) + "): " + NOT_THERE);
             }
+            m_initialised = true;
         }
         catch (...)
         {
@@ -757,6 +775,42 @@ private:
         error = NvSciBufAttrListSetAttrs(asked, pairs, std::size(pairs));
         status = error == NvSciError_Success ? m_camera->GetImageAttributes(id, ISP_OUTPUT, asked) :
                                                nvsipl::NVSIPL_STATUS_ERROR;
+        if (error == NvSciError_Success && status != NVSIPL_STATUS_OK)
+        {
+            // Asked before the cameras are touched, so it is the board that has no such image,
+            // and looking again does not change that.
+            NvSciBufAttrListFree(asked);
+            throw std::invalid_argument(
+                "the image processor gives sensor " + std::to_string(id) + " no image in " +
+                (m_layout == DmabufLayout::BLOCKS ? "blocks" : "rows") + " (status " +
+                std::to_string(static_cast<int>(status)) + ")" +
+                (m_layout == DmabufLayout::BLOCKS ? "" : "; on a board that has none in rows, set 'layout' to blocks"));
+        }
+        if (status == NVSIPL_STATUS_OK)
+        {
+            // The image's size is the image processor's to say, and its colour is what the
+            // streams are described with.
+            NvSciBufAttrKeyValuePair said[] = {
+                { NvSciBufImageAttrKey_SurfWidthBase, nullptr, 0 },
+                { NvSciBufImageAttrKey_SurfHeightBase, nullptr, 0 },
+                { NvSciBufImageAttrKey_SurfColorStd, nullptr, 0 },
+            };
+            if (NvSciBufAttrListGetAttrs(asked, said, std::size(said)) == NvSciError_Success)
+            {
+                if (said[0].value != nullptr && said[1].value != nullptr)
+                {
+                    pipeline.info.width = *static_cast<const std::uint32_t*>(said[0].value);
+                    pipeline.info.height = *static_cast<const std::uint32_t*>(said[1].value);
+                }
+                if (said[2].value != nullptr &&
+                    *static_cast<const NvSciBufAttrValColorStd*>(said[2].value) != NvSciColorStd_REC709_ER)
+                {
+                    NvSciBufAttrListFree(asked);
+                    throw CameraNotThere("the image processor makes sensor " + std::to_string(id) +
+                                         "'s image in another colour standard than BT.709 in full range");
+                }
+            }
+        }
         if (status == NVSIPL_STATUS_OK && buffers.attributes == nullptr)
         {
             // The board's view of the buffer is described before the buffer is allocated,
@@ -784,12 +838,6 @@ private:
             }
         }
         NvSciBufAttrListFree(asked);
-        if (status != NVSIPL_STATUS_OK)
-        {
-            throw CameraNotThere("the image processor gives sensor " + std::to_string(id) + " no image in " +
-                                 (m_layout == DmabufLayout::BLOCKS ? "blocks" : "rows") + " (status " +
-                                 std::to_string(static_cast<int>(status)) + ")");
-        }
         must(error, "describing sensor " + std::to_string(id) + "'s image");
         if (buffers.images.empty())
         {
@@ -883,6 +931,7 @@ private:
             Pipeline* const raw = pipeline.get();
             raw->thread = std::thread([this, raw] { capture(*raw); });
         }
+        m_started = true; // also when it fails part of the way: SIPL is then stopped
         const SIPLStatus status = m_camera->Start();
         if (status != NVSIPL_STATUS_OK)
         {
@@ -923,8 +972,14 @@ private:
         }
         if (m_camera)
         {
-            m_camera->Stop();
-            m_camera->Deinit();
+            if (std::exchange(m_started, false))
+            {
+                m_camera->Stop();
+            }
+            if (std::exchange(m_initialised, false))
+            {
+                m_camera->Deinit();
+            }
             m_camera.reset();
         }
         m_system.reset();
@@ -961,12 +1016,18 @@ private:
             std::uint64_t handed_over = 0;
             while (!m_stopping)
             {
+                // Before an image is taken: a failure that is told here ends the loop, and an
+                // image in hand would then not go back to SIPL.
+                read_notifications(pipeline);
                 INvSIPLClient::INvSIPLBuffer* buffer = nullptr;
                 const SIPLStatus status = pipeline.queues.isp0CompletionQueue->Get(buffer, IMAGE_WAIT_US);
-                read_notifications(pipeline);
                 if (status == nvsipl::NVSIPL_STATUS_EOF)
                 {
-                    break; // the queue ends when SIPL is stopped
+                    if (m_stopping)
+                    {
+                        break; // the queue ends when SIPL is stopped
+                    }
+                    throw std::runtime_error("SIPL ended its queue of images");
                 }
                 if (status != NVSIPL_STATUS_OK && status != nvsipl::NVSIPL_STATUS_TIMED_OUT)
                 {
@@ -984,9 +1045,19 @@ private:
                     }
                     continue;
                 }
-                delivered = std::chrono::steady_clock::now();
-                patience = silence;
-                pipeline.deliver(complete(pipeline, buffer, ++handed_over));
+                // What counts is an image: SIPL also hands over a buffer for a frame it dropped.
+                if (const std::optional<Image> image = complete(pipeline, buffer, ++handed_over))
+                {
+                    delivered = std::chrono::steady_clock::now();
+                    patience = silence;
+                    pipeline.deliver(*image);
+                }
+                else if (std::chrono::steady_clock::now() - delivered > patience)
+                {
+                    throw std::runtime_error(
+                        "it delivered only dropped frames for " +
+                        std::to_string(std::chrono::duration_cast<std::chrono::seconds>(patience).count()) + " seconds");
+                }
             }
         }
         catch (const std::exception& error)
@@ -996,8 +1067,9 @@ private:
         }
     }
 
-    // A link that drops, and a sensor or the image processor that fails, are told here and
-    // nowhere else: without it the cameras only go quiet.
+    // What SIPL reports of a pipeline: a failure of the capture, the image processor, the
+    // sensor or its link loses the cameras at once. What it does not report shows as a sensor
+    // that goes quiet, which the wait for an image catches.
     void read_notifications(Pipeline& pipeline)
     {
         using Notifier = nvsipl::NvSIPLPipelineNotifier;
@@ -1025,8 +1097,10 @@ private:
     }
 
     // Waits for the image processor to finish an image it handed over, and reads what SIPL
-    // says of the image. The image is the camera's from here, until it is given back.
-    Image complete(Pipeline& pipeline, INvSIPLClient::INvSIPLBuffer* buffer, std::uint64_t handed_over)
+    // says of the image. The image is the camera's from here, until it is given back. Nothing
+    // for a frame SIPL dropped: its buffer goes straight back, and the gap in the sensor's
+    // frame numbers says so to readers.
+    std::optional<Image> complete(Pipeline& pipeline, INvSIPLClient::INvSIPLBuffer* buffer, std::uint64_t handed_over)
     {
         auto* const image = dynamic_cast<INvSIPLClient::INvSIPLNvMBuffer*>(buffer);
         NvSciSyncFence fence = NvSciSyncFenceInitializer;
@@ -1042,6 +1116,12 @@ private:
         if (fenced == NVSIPL_STATUS_OK && waited == NvSciError_Success)
         {
             const NvSciBufObj object = image->GetNvSciBufImage();
+            if (object == nullptr || image->GetImageData().wasFrameDropped)
+            {
+                buffer->Release();
+                ++m_dropped_by_sipl;
+                return std::nullopt;
+            }
             while (slot < buffers.size() && buffers[slot].object != object)
             {
                 ++slot;
@@ -1059,6 +1139,17 @@ private:
             pipeline.with_camera[slot] = buffer;
         }
         const INvSIPLClient::ImageMetaData& said = image->GetImageData();
+        // What the auto-exposure settled on does not show in the frame rate, and an image that
+        // is too dark or too bright is its doing: said now and then, to whoever debugs.
+        if (m_logger->should_log(spdlog::level::debug) &&
+            std::chrono::steady_clock::now() - pipeline.exposure_logged > LOG_INTERVAL &&
+            said.sensorExpInfo.expTimeValid && said.sensorExpInfo.gainValid)
+        {
+            pipeline.exposure_logged = std::chrono::steady_clock::now();
+            m_logger->debug("sensor {}: exposure {:.3f} ms, gain {:.2f}", pipeline.info.id,
+                            static_cast<double>(said.sensorExpInfo.exposureTime[0]) * 1e3,
+                            static_cast<double>(said.sensorExpInfo.sensorGain[0]));
+        }
         Image result;
         result.slot = slot;
         // The sensor's own count of its frames where its image carries one; otherwise the
@@ -1082,7 +1173,9 @@ private:
     std::unique_ptr<INvSIPLCameraQuery> m_query;
     std::unique_ptr<nvsipl::sensorconfig::SensorSystemConfig> m_system;
     std::unique_ptr<INvSIPLCamera> m_camera;
-    bool m_capturing = false; // between SIPL's start and its stop
+    bool m_initialised = false; // Init() passed, and Deinit() is due
+    bool m_started = false; // Start() was called, and Stop() is due
+    bool m_capturing = false; // the sensors' threads run
 
     std::mutex m_images_mutex; // guards with_camera of every pipeline, and with it handing images back
 
@@ -1326,7 +1419,10 @@ private:
         }
         if (const std::uint64_t dropped = m_rig->take_dropped(); dropped != 0)
         {
-            m_logger->warn("SIPL dropped {} image(s) for lack of a free buffer: readers hold too many", dropped);
+            m_logger->warn(
+                "SIPL dropped {} frame(s); when readers hold too many frame sets it has no buffer to "
+                "capture into",
+                dropped);
         }
     }
 

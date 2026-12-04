@@ -109,6 +109,9 @@ board.
   `blocks` it can only be encoded, or converted by the board's image hardware: it has a
   `dmabuf` and no address. Blocks are the encoder's own layout, so a camera that is only
   streamed or recorded is configured for blocks, and one that anything else reads for rows.
+  Whether the image processor gives rows is the board's: an AGX Thor with JetPack 7.2 does.
+  On a board that gives none the plugin says so and does not run, and the cameras are
+  configured for blocks.
 - **A pair.** The two images of a frame set are the ones whose frames began together: SIPL
   stamps each image with the sensor's start of frame, and two images less than half a frame
   apart are of one moment. An image whose partner does not come is dropped, and its buffer
@@ -156,12 +159,19 @@ cameras and opens them again when they are back; their readers stay connected an
 restart. The cameras come back into the buffers they left with, which readers still read. A
 buffer that a reader holds at that moment is left out until the cameras are next opened.
 
-A platform file that cannot be read, a configuration or a sensor it does not have, and a
-camera module without a tuning file are faults of the configuration as written: the plugin
-says which, and does not run.
+A platform file that cannot be read, a configuration or a sensor it does not have, a camera
+module without a tuning file, and a layout the board's image processor does not give are
+faults of the configuration as written: the plugin says which, and does not run.
+
+A frame that SIPL drops, because readers hold so many frame sets that it has no buffer to
+capture into, is counted and logged at most every ten seconds, and shows as a gap in the
+sensor's frame numbers.
 
 SIPL says why it failed only in its own messages, which the plugin puts into its log at
-debug level (`ISAACCAPTURE_LOG_LEVEL=debug`).
+debug level (`ISAACCAPTURE_LOG_LEVEL=debug`). At that level the plugin also says, every ten
+seconds, the exposure time and the gain each sensor reports: an image that is too dark or
+too bright is the auto-exposure's doing and the tuning file's, and does not show in the
+frame rate.
 
 Stop the plugin with `SIGINT` or `SIGTERM`, which is what the plugin manager sends.
 
