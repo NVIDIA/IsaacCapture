@@ -312,9 +312,18 @@ def test_the_proxy_is_the_stations_choice_and_never_used_for_a_plain_address(
         "getproxies",
         lambda: {"https": "http://proxy.example.com:3128", "ftp": "http://other.example.com"},
     )
+    # What this computer says of hosts reached without its proxy is given too, so the test is the same anywhere.
+    without_proxy: list[str] = []
+    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: host in without_proxy)
     secure = replace(_settings(stand_in), endpoint="https://storage.example.com")
     assert uc._proxies(secure) == {}
     assert uc._proxies(replace(secure, proxy="system")) == {"https": "http://proxy.example.com:3128"}
+    # A storage this computer reaches without its proxy is reached directly; a proxy the station names is not
+    # this computer's setting, and is used whatever that list says.
+    without_proxy.append("storage.example.com")
+    assert uc._proxies(replace(secure, proxy="system")) == {}
+    assert uc._proxies(replace(secure, proxy="http://proxy.example.com:8080")) != {}
+    without_proxy.clear()
     chosen = "http://proxy.example.com:8080"
     assert uc._proxies(replace(secure, proxy=chosen)) == {"http": chosen, "https": chosen}
     with socket.socket() as taken:

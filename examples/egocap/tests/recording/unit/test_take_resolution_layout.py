@@ -528,6 +528,38 @@ def test_a_session_nobody_holds_is_free_and_one_a_recorder_holds_is_not(tmp_path
     SessionLock(session).release()  # the probe kept nothing
 
 
+def _put_under_the_lock_name(session, kind: str) -> None:
+    """Put something that is no file of the session's own where its lock file would be."""
+    place = session / ".recording" / "session.lock"
+    if kind == "link":
+        elsewhere = session.parent / "elsewhere.lock"
+        elsewhere.write_bytes(b"another session's beat")
+        place.symlink_to(elsewhere)
+    elif kind == "folder":
+        place.mkdir()
+    else:
+        os.mkfifo(place)
+
+
+@pytest.mark.parametrize("kind", ["link", "folder", "pipe"])
+def test_a_look_at_a_lock_that_is_no_file_of_the_sessions_own_does_not_wait_and_reads_nothing(tmp_path, kind):
+    session = _session(tmp_path)
+    _put_under_the_lock_name(session, kind)
+    # A pipe with no writer would hold a plain open for ever, and a link would be read where it leads.
+    assert episode_layout.session_beat(session) is None
+    assert episode_layout.session_lock_is_free(session)
+
+
+def test_a_look_at_a_lock_file_that_cannot_be_reached_says_why(tmp_path):
+    session = _session(tmp_path)
+    (session / ".recording").rmdir()
+    (session / ".recording").write_text("not a folder")
+    with pytest.raises(NotADirectoryError):
+        episode_layout.session_beat(session)
+    with pytest.raises(NotADirectoryError):
+        episode_layout.session_lock_is_free(session)
+
+
 # --- the beat: a session that is open says so wherever its directory can be seen ---------------
 
 
@@ -615,13 +647,13 @@ def test_what_a_recorder_left_in_the_lock_file_is_read_without_following_a_link_
     # What a recorder that wrote no beat left: the same in every such session, so no value at all.
     lock_file.write_bytes(b"")
     assert episode_layout.session_lock_value(session) is None
-    # A link in the lock file's place is not followed, wherever it leads; a look at the beat reads through it.
+    # A link in the lock file's place is not followed, wherever it leads, and neither is it by a look at the beat.
     elsewhere = tmp_path / "elsewhere.lock"
     elsewhere.write_bytes(left)
     lock_file.unlink()
     lock_file.symlink_to(elsewhere)
     assert episode_layout.session_lock_value(session) is None
-    assert episode_layout.session_beat(session)[0] == left
+    assert episode_layout.session_beat(session) is None
     # Neither a folder nor a pipe under the name is a recorder's word, and a pipe nobody writes to is not
     # waited on: the look runs in a thread so that a wait would fail this test and not hang it.
     for stand_in in (os.mkdir, os.mkfifo):

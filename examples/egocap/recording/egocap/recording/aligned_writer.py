@@ -203,6 +203,7 @@ def _session_camera_lag(raw_session: Path, episode_dir: Path) -> CameraLag | Non
     try:
         lag = camera_lag_of_take(record, CalibrationTake(episode_dir).tracking_latency_s())
     except CalibrationError as exc:
+        # The base class on purpose: reading the take's latency raises TakeError, the lag rule CameraLagError.
         # The library's sentence names no directory, so it is the refusal as it stands.
         raise AlignedWriteError(str(exc)) from None
     return lag if lag.stated else None
