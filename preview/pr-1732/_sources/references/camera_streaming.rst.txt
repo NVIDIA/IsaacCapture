@@ -1,14 +1,97 @@
 .. SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 .. SPDX-License-Identifier: Apache-2.0
 
-:orphan:
-
-.. meta::
-   :http-equiv=refresh: 0; url=televiz.html
-
 Camera Streaming
 ================
 
-This page has moved into the :doc:`Televiz guide </references/televiz>`, which now describes the
-cameras and the streaming as well. The ``camera_viz`` example it described is part of
-the Televiz example, which runs its configs unchanged.
+The :doc:`Televiz example </references/televiz>` can show cameras that are captured on another
+machine: a sender on the robot streams each camera as RTP H.264, and Televiz on the workstation
+shows the streams as an untracked camera list. This page is about that split mode.
+
+Setup, the cameras, the view, configuration and troubleshooting are in the
+:doc:`Televiz guide </references/televiz>`, which also holds what this page described when the
+example was ``camera_viz``.
+
+.. contents:: On this page
+   :local:
+   :depth: 2
+
+.. _split-mode:
+
+Split mode — robot → workstation over RTP
+-----------------------------------------
+
+Split mode runs the capture side on the robot (the ``camera_streamer`` module) and ships RTP H.264 to
+the viewer on the workstation (``source: rtp``).
+
+.. warning::
+
+   Split mode is **not recommended in most cases**. It exists for one situation: the cameras are
+   on the robot, but Isaac Capture runs on a workstation, so the frames must be streamed to where
+   Isaac Capture is running. That costs a full extra encode/decode hop — NVENC on the robot, UDP,
+   NVDEC on the workstation — so whenever a camera can attach directly to the machine running
+   Isaac Capture, run direct mode instead. Wired networks only: there is no retransmit or FEC — one lost packet corrupts one
+   frame until the next IDR (default every 5 s).
+
+In split mode every camera entry must pin ``width``, ``height``, and ``fps`` in the YAML — the
+receiver sizes its decoder from the config, not from the wire.
+
+The workstation needs the RTP dependencies, which ``setup`` does not install by default — re-run
+it with ``--with-rtp`` if you provisioned for direct mode first. The robot side is handled by
+``deploy``, which implies the flag.
+
+Set ``source: rtp`` in the config, export the robot/streaming credentials once per shell, then
+deploy the sender and run the viewer:
+
+.. code-block:: bash
+
+   export REMOTE_HOST=10.0.0.5 REMOTE_USER=nvidia
+   read -s REMOTE_PASSWORD && export REMOTE_PASSWORD  # only if not using SSH keys (bash)
+   export STREAMING_HOST=10.0.0.42                  # workstation IP
+
+   ./cameras.sh deploy configs/v4l2.yaml         # full deploy + systemd unit on the robot
+   ./cameras.sh run    configs/v4l2.yaml         # viewer on the workstation
+
+Use SSH keys, or install ``sshpass`` locally and export ``REMOTE_PASSWORD`` as above. The
+remote commands also accept ``--host`` and ``--user`` in place of ``REMOTE_HOST`` and
+``REMOTE_USER``. ``--password`` overrides ``REMOTE_PASSWORD``, but reading the password
+interactively keeps it out of shell history and the command line.
+
+``deploy`` performs these steps:
+
+1. Sync the example to ``~/televiz_cameras`` on the robot with ``rsync``.
+2. Run ``scripts/_install_deps.sh --sender-only --jetson`` through ``ssh -t``. Add
+   ``--with-argus`` to ``deploy`` to build the Argus source on the robot. Missing system packages
+   or JetPack CUDA wiring prompt for approval on the robot.
+3. Render ``~/.config/systemd/user/camera-streamer.service``. ``--streaming-host IP`` (or
+   ``STREAMING_HOST``) injects ``--host IP`` into its ``ExecStart`` without changing the YAML.
+4. Enable lingering once with ``sudo loginctl enable-linger``, then enable the user service and
+   restart it, so a redeploy replaces a streamer that is already running.
+
+``--no-service`` stops after source sync and dependency installation. In that case,
+``--streaming-host`` does not configure a running sender; pass ``--host`` when starting
+``python -m isaaccapture_examples.televiz_cameras.camera_streamer`` manually. The sender retries
+across unplug, SDK errors, and network blips. Operate the installed unit with:
+
+.. code-block:: bash
+
+   ./cameras.sh service-status
+   ./cameras.sh service-logs
+   ./cameras.sh service-restart
+
+Loopback
+^^^^^^^^
+
+Loopback is a testing / debugging aid, not a deployment mode: ``./cameras.sh loopback
+configs/v4l2.yaml`` runs the sender and viewer together on ``127.0.0.1`` — the quickest way to
+smoke-test the RTP path on one machine. It also works camera-free with a mono ``type: video``
+entry: ``./cameras.sh loopback configs/replay.yaml`` runs as shipped.
+
+Two things to know when running it:
+
+- Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
+  (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
+  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
+  to the color node (see :ref:`camera-streaming-live-camera`).
+- ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
+  default). Set ``display.mode: window`` in the YAML for a desktop window.
