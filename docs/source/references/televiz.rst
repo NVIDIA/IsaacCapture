@@ -95,7 +95,7 @@ One command runs every config. Which view a config gets follows from its camera:
      -
 
 A list of several cameras is always untracked. :ref:`televiz-camera-lists` gives the exact rule,
-and ``pose: {type: none}`` shows any config untracked.
+and ``pose: {type: none}`` shows any camera list untracked.
 
 .. list-table::
    :header-rows: 1
@@ -140,6 +140,7 @@ Requirements
     `7.2.1 <https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html>`__.
     The tracked view needs JetPack 6 there: cuVSLAM has no SDK for an Orin with JetPack 7.
   - **Thor:** `JetPack 7.x <https://developer.nvidia.com/embedded/jetpack>`__
+- About 3 GB of free disk where setup builds Isaac Capture from this checkout.
 - **CUDA development components:** the runtime, NVRTC and the headers of your toolkit, which
   the image kernels are compiled with. On a Jetson see :ref:`camera-streaming-jetson-cuda`.
 - Where setup builds Isaac Capture from this checkout, the tools for a source build: git, a C++
@@ -178,7 +179,9 @@ Run every command from the repository root.
    It installs ``isaaccapture[cloudxr]``, the example with its camera package, and CuPy for
    your CUDA Toolkit, and it names the system packages it needs before it installs any.
    ``isaaccapture`` is a release of this checkout's series from the package index; while there
-   is none, setup asks before it builds Isaac Capture from the checkout instead.
+   is none, setup asks before it builds Isaac Capture from the checkout instead: answer yes,
+   or pass ``--build-from-source``, which a run without a terminal (over SSH, in a script)
+   needs. The build takes a few minutes.
    :ref:`Setup on the cameras page <televiz-cameras-setup>` says where it takes
    ``isaaccapture`` from and lists its flags, among them ``--with-zed`` for a ZED,
    ``--with-rtp`` for cameras streamed from a robot, and ``--wheel`` or
@@ -209,20 +212,26 @@ The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with
 
 .. code-block:: bash
 
-   examples/televiz/cameras/cameras.sh setup --jetson
+   examples/televiz/cameras/cameras.sh setup --jetson --build-from-source
    source examples/televiz/cameras/.venv/bin/activate
    python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
 
-- The second command takes cuVSLAM's files for the board. The 17.0.1 release has one SDK for
-  an Orin, for CUDA 12 on Ubuntu 22.04, and one for a Thor, for CUDA 13 on Ubuntu 24.04. The
-  command reads which board it is on from ``/proc/device-tree/model`` (``--target orin`` or
-  ``--target thor`` names it where that file does not) and builds cuVSLAM's Python package on
-  the board, in about a minute on an Orin. For another combination, such as an Orin with
-  JetPack 7, the release has no SDK, and the command says so.
-  :ref:`Camera lists <televiz-camera-lists>` are shown untracked there.
-- **In the headset**, the CloudXR runtime on an Orin needs ``render.composition: builtin`` and
-  H.264; see :ref:`televiz-troubleshooting`. The example does not start a tracked headset run
-  on an Orin without that setting, and says so.
+- ``--build-from-source`` builds Isaac Capture on the board, in about four minutes on a Thor
+  and eight on an Orin, while no release of this series is on the package index. Leave it out
+  once there is one.
+- The second command takes cuVSLAM's files for the board, which it reads from
+  ``/proc/device-tree/model`` (``--target orin`` or ``--target thor`` names it where that file
+  does not). The 17.0.1 release has an SDK for an Orin, for CUDA 12 on Ubuntu 22.04, and an SDK
+  and a wheel for a Thor, for CUDA 13 on Ubuntu 24.04. On a Thor with Python 3.12 the command
+  installs the wheel; otherwise it builds cuVSLAM's Python package on the board, in about a
+  minute on an Orin. For another combination, such as an Orin with JetPack 7, the release has
+  no SDK, and the command says so. :ref:`Camera lists <televiz-camera-lists>` are shown
+  untracked there.
+- **On an Orin, set the built-in compositor before a headset run.** The CloudXR runtime there
+  needs ``render.composition: builtin`` (in a camera list, ``compositor: builtin`` on every
+  camera) and H.264; see :ref:`televiz-troubleshooting`. No shipped config sets it, and the
+  example refuses a headset run without it, and ``--check`` of such a config too. Add
+  ``--mode none`` to check a shipped config as it is.
 
 On a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with JetPack 7.2.1, whose CUDA
 13.2 runs the files cuVSLAM built for CUDA 13.0, these were run: the setup, ``--check``, and the
@@ -332,7 +341,8 @@ run the example's one-time setup:
         - Skip OAK-D support (``depthai``).
       * - ``--with-rtp``
         - Also install the split-mode dependencies: the GStreamer system packages, PyGObject, and the
-          native NVENC/NVDEC codec build. Required for ``loopback`` and for any config with
+          native NVENC/NVDEC codec build. On a Jetson that build is skipped with a warning
+          and the sender uses the GStreamer encoder. Required for ``loopback`` and for any config with
           ``source: rtp``; implied by ``--sender-only``. Direct mode does not need it.
       * - ``--with-argus``
         - Build the optional Jetson Argus native source (``type: argus``). Requires libargus, CUDA,
@@ -544,7 +554,8 @@ Start without a display. This needs no headset and opens no window:
    python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml \
        --mode none --max-runtime 10 --stats 5
 
-**You should see** both stages come up and then their rates, both about 60 Hz:
+**You should see** both stages come up and then their rates, both about 60 Hz. Each line
+starts with a time and its logger, left out here, and other ``INFO`` lines come between:
 
 .. code-block:: text
    :class: code-100col
@@ -556,7 +567,8 @@ Start without a display. This needs no headset and opens no window:
    camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
    pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
 
-Then run it in the headset, which is the default mode:
+Then run it in the headset, which is the default mode. On a Jetson Orin, first add
+``composition: builtin`` under ``render`` in the config (:ref:`televiz-jetson`):
 
 .. code-block:: bash
 
@@ -598,7 +610,8 @@ pass ``--accept-eula``). Open the printed client URL in your headset browser, ac
 certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
 **H.264** in the client's **Video Codec** setting before connecting; the Quest 3 profile's
 default is AV1. If the client then says Running and shows no image, try **H.265** and
-reconnect.
+reconnect. On an Orin every camera also needs ``compositor: builtin`` under its
+``display.placements`` entry (:ref:`televiz-jetson`).
 
 **You should see** the terminal report the source coming up, followed by a live status panel
 headed with the display mode, source, and camera count::
@@ -758,7 +771,8 @@ Attach the camera to the machine that runs the example and name its config:
 
 In the headset mode the camera and the tracker start once the headset has connected. To check a
 camera before putting the headset on, run its config once without a display, as in the
-:ref:`first run <televiz-first-run>`: ``--mode none --max-runtime 10 --stats 5``.
+:ref:`first run <televiz-first-run>`: ``--mode none --max-runtime 30 --stats 5``. A camera that
+delivers nothing is reported after 15 seconds, so a shorter run ends without saying why.
 
 **You should see** an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
@@ -1338,7 +1352,8 @@ Thor.
 Otherwise it downloads the release's C++ SDK archive for your system (x86_64, a Jetson Orin or a
 Jetson Thor) and checks its SHA-256, clones `cuVSLAM`_ at
 tag ``v17.0.1`` and checks the commit, then builds cuVSLAM's Python package against the SDK and
-installs it. The build takes about 15 seconds and fetches its build tools, nanobind and
+installs it. The build takes about 15 seconds on a workstation and a minute on a Jetson Orin,
+and fetches its build tools, nanobind and
 scikit-build-core, at pinned versions from your package index. ``--build`` does this where there
 is a wheel too.
 
@@ -1974,7 +1989,9 @@ Tests
 .. dropdown:: Tests: details
 
    :code-dir:`tests/python/examples/televiz <tests/python/examples/televiz>` runs without a GPU, a
-   camera, or a headset. After a source build:
+   camera, or a headset. After a source build by hand
+   (:doc:`/development/build_from_source/index`), which leaves the ``build`` directory that
+   setup's own build does not:
 
    .. code-block:: bash
 
