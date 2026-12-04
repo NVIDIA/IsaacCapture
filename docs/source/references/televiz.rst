@@ -133,8 +133,13 @@ Requirements
 ------------
 
 - Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
-  :doc:`system requirements </references/requirements>`. Or a Jetson: an Orin with JetPack 6,
-  or a Thor with JetPack 7; see :ref:`televiz-jetson`.
+  :doc:`system requirements </references/requirements>`.
+- Or a Jetson; see :ref:`televiz-jetson`:
+
+  - **Orin:** `JetPack 6.2.x <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__ or
+    `7.2.1 <https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html>`__.
+    The tracked view needs JetPack 6 there: cuVSLAM has no SDK for an Orin with JetPack 7.
+  - **Thor:** `JetPack 7.x <https://developer.nvidia.com/embedded/jetpack>`__
 - **CUDA development components:** the runtime, NVRTC and the headers of your toolkit, which
   the image kernels are compiled with. On a Jetson see :ref:`camera-streaming-jetson-cuda`.
 - Where setup builds Isaac Capture from this checkout, the tools for a source build: git, a C++
@@ -265,239 +270,6 @@ build, install its parts yourself in place of step 1, then go on with step 2:
 
          uv pip uninstall cupy-cuda12x
          uv pip install --reinstall-package cupy-cuda13x cupy-cuda13x
-
-Command overview
-----------------
-
-One command runs the example. ``CONFIG`` is a YAML path, such as
-``examples/televiz/configs/synthetic.yaml``:
-
-.. code-block:: bash
-
-   python -m isaaccapture_examples.televiz CONFIG [OPTIONS]
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
-
-   * - Option
-     - Effect
-   * - ``--mode xr|window|none``
-     - Replace ``display.mode`` from the config; see :ref:`televiz-display-modes`.
-   * - ``--check``
-     - Resolve the config and print it and the pipeline, without starting anything. Needs no
-       camera and no headset. It checks the config; that cuVSLAM and the camera's SDK are
-       installed shows in the first run.
-   * - ``--stats S``
-     - Print each stage's rate and latency every ``S`` seconds; see
-       :ref:`televiz-statistics`.
-   * - ``--max-runtime S``
-     - Stop the run after ``S`` seconds.
-   * - ``--verbose``
-     - Turn on debug logging.
-   * - ``--xr-wait S``
-     - In the headset mode, give up after ``S`` seconds without a headset. The default waits until
-       one connects; ``0`` fails at once.
-   * - ``--accept-eula``
-     - Accept the CloudXR EULA non-interactively (first launch only).
-   * - ``--no-launch-cloudxr-runtime``
-     - Use the OpenXR runtime already configured in the process instead of attaching to or
-       starting the CloudXR runtime.
-
-``--help`` lists the CloudXR launcher's other options, such as ``--cloudxr-device-profile`` and
-``--no-host-client``. ``Ctrl+C`` stops the run.
-
-The camera script
-^^^^^^^^^^^^^^^^^
-
-After setup, run the following commands from ``examples/televiz/cameras``. ``CONFIG`` is a YAML
-path, such as ``configs/replay.yaml``:
-
-.. dropdown:: The camera script: details
-
-   .. list-table::
-      :header-rows: 1
-      :widths: 45 55
-
-      * - Command
-        - Purpose
-      * - ``./cameras.sh run CONFIG [FLAGS]``
-        - Run ``televiz`` from the example's environment; flags after ``CONFIG`` are forwarded to
-          ``python -m isaaccapture_examples.televiz``.
-      * - ``./cameras.sh loopback CONFIG``
-        - Run a local sender and receiver to test RTP. Requires ``setup --with-rtp``.
-      * - ``./cameras.sh deploy CONFIG [DEPLOY_FLAGS]``
-        - Install the sender on a remote Jetson and start its systemd user service.
-      * - ``./cameras.sh service-status``
-        - Inspect the remote camera-streamer service.
-      * - ``./cameras.sh service-logs``
-        - Follow the remote camera-streamer logs.
-      * - ``./cameras.sh service-restart``
-        - Restart the remote camera-streamer service.
-
-   ``deploy`` and ``service-*`` use the SSH credentials described in :ref:`split-mode`.
-   The ``service-*`` commands manage the robot's RTP sender; CloudXR has separate
-   :ref:`service commands <camera-cloudxr-runtime>`.
-
-   Run ``.venv/bin/python -m isaaccapture_examples.televiz --help`` for the flags of ``televiz``
-   and of the CloudXR launcher. A list shown without tracking is run by the camera package's
-   viewer, which takes the display and CloudXR flags named on this page;
-   :ref:`televiz-camera-lists` says what the others do there.
-
-.. _televiz-first-run:
-
-First run — a drawn room, no camera required
---------------------------------------------
-
-:code-file:`configs/synthetic.yaml <examples/televiz/configs/synthetic.yaml>` names no hardware:
-the camera package draws the camera, a pair of eyes that turns slowly in a furnished room (``scene:
-room`` under :ref:`camera-streaming-sources`), and the tracker follows it. The run checks the
-install, the tracker, and the display.
-
-Start without a display. This needs no headset and opens no window:
-
-.. code-block:: bash
-
-   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml \
-       --mode none --max-runtime 10 --stats 5
-
-**You should see** both stages come up and then their rates, both about 60 Hz:
-
-.. code-block:: text
-   :class: code-100col
-
-   starting pipeline: camera:synthetic -> pose:cuvslam
-   camera:synthetic: 1280x720 rectified by the camera, 1280x720 out, fx=800.0 baseline=0.0630 m
-   pose:cuvslam tracks a 2x downsampled pair: 1280x720 -> 640x360
-   --- pipeline stats @ monotonic 1205058.7s ---
-   camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
-   pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
-
-Then run it in the headset, which is the default mode:
-
-.. code-block:: bash
-
-   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
-
-The example attaches to the running CloudXR runtime, or starts one if none is serving (accept the
-EULA on first launch, or pass ``--accept-eula``), and waits for the headset. Connect the headset
-as in :ref:`connect-xr-headset`.
-
-**You should see** an image plane 2 m in front of you. After two seconds it starts to swing left
-and right, nodding a little, as the drawn camera turns. The log warns that the camera is assumed
-level at start; the drawn camera has no IMU, and it is level.
-
-.. _recorded-camera-streaming:
-
-First run without tracking — a recording
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-The recorded-camera source (``type: video``) replays a video file through exactly the same
-source → layer → compositor path a live camera uses. It is the supported way to stream recorded
-camera data, it needs no extra setup, and it is the quickest end-to-end check. A test clip ships
-with the repo, and :code-file:`configs/replay.yaml <examples/televiz/cameras/configs/replay.yaml>`
-already points at it. Fetch the clip with Git LFS if your checkout contains only its pointer:
-
-.. code-block:: bash
-
-   git lfs pull --include="examples/televiz/cameras/test_data/recording.mp4"
-
-Replay decodes with OpenCV, which setup installs. From the repository root:
-
-.. code-block:: bash
-
-   cd examples/televiz/cameras
-   ./cameras.sh run configs/replay.yaml                 # XR headset (default)
-   ./cameras.sh run configs/replay.yaml --mode window   # desktop window instead
-
-In XR mode the viewer first brings up the CloudXR runtime (accept the EULA on first launch, or
-pass ``--accept-eula``). Open the printed client URL in your headset browser, accept the host's
-certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
-**H.264** in the client's **Video Codec** setting before connecting.
-
-**You should see** the terminal report the source coming up, followed by a live status panel
-headed with the display mode, source, and camera count::
-
-   [video] opening...
-   [video] connected
-   [video] streaming
-   televiz_cameras  xr · local · 1 camera
-
-and the clip looping on a plane in the headset once it connects — or in a desktop window
-(``window · local · 1 camera``) with the ``--mode window`` override, which starts no runtime.
-
-First-session checklist
-^^^^^^^^^^^^^^^^^^^^^^^
-
-In the headset, with the drawn room (``configs/synthetic.yaml``, the tracked view):
-
-- **The plane follows the camera:** it swings left and right as the drawn camera turns.
-- **Head movement:** turn your head; the plane stays where it is.
-- **Leaning:** lean or step sideways; the plane follows you, with no parallax. The
-  stabilization is rotation only.
-- **Recenter:** press space in the terminal, or click the right controller's stick; the plane
-  comes back in front of you.
-- **Controllers:** push the left stick to resize the plane; :ref:`televiz-controls` lists the
-  rest.
-
-.. _camera-streaming-first-session:
-
-With the recording (``cameras/configs/replay.yaml``, the untracked view):
-
-- **Playback:** one plane is visible and the clip loops.
-- **Head movement:** small turns and leaning change your viewpoint; the plane stays anchored.
-- **Lazy recentering:** look more than 45° away for about a second; the plane moves smoothly
-  back in front of you.
-- **Image quality:** no freezing, flicker, torn regions, or unexpected colors while still or
-  moving. This mono clip should show the same source image in both eyes.
-- **Controllers, if available:** right-stick click recenters; ``A`` changes lock mode;
-  ``Y`` restores the config.
-
-With either:
-
-- **Restart:** press ``Ctrl+C``, rerun, and reconnect if needed.
-
-In window mode, check playback, image quality, and restart. If a check fails, see
-:ref:`televiz-troubleshooting`.
-
-
-Replaying your own recording
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Point ``path`` at any file OpenCV's FFmpeg backend reads — mp4 / mkv / webm carrying H.264,
-HEVC, AV1, and so on. The file is probed once at startup for its size and frame rate (a missing
-or absurd rate falls back to 30 fps); a missing or unreadable file is a configuration error and
-fails immediately instead of retrying like a camera would. A complete config:
-
-.. dropdown:: Replaying your own recording: details
-
-   .. code-block:: yaml
-
-      source: local
-
-      cameras:
-        - name: replay
-          enabled: true
-          type: video
-          path: ../test_data/recording.mp4   # required; relative to this YAML's directory
-          loop: true                         # false = hold the last frame at end of file
-          fps: 0                             # 0 = the file's native rate
-          stereo: false                      # true = split a side-by-side recording into eyes
-          # width/height default to the file's native size (per eye when stereo)
-
-      display:
-        mode: xr                             # or: window
-        placements:
-          replay: { lock_mode: lazy, distance: 1.5 }
-
-   With ``source: rtp``, ``width``, ``height``, and ``fps`` become required — the sender paces its
-   encode loop at ``fps`` and the receiver sizes its decoder from the config — and ``stereo`` is
-   rejected, since the sender needs per-eye streams. A mono recording is otherwise a fine capture
-   side for :ref:`split mode <split-mode>` and for ``loopback``, which exercises the whole
-   encode → UDP → decode path with no camera attached.
-
-More about setup
-----------------
 
 .. _televiz-cameras-setup:
 
@@ -659,6 +431,295 @@ OAK-D USB permissions
       sudo udevadm control --reload-rules && sudo udevadm trigger
 
    Then unplug and reconnect the camera.
+
+Command overview
+----------------
+
+One command runs the example. ``CONFIG`` is a YAML path, such as
+``examples/televiz/configs/synthetic.yaml``:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz CONFIG [OPTIONS]
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Option
+     - Effect
+   * - ``--mode xr|window|none``
+     - Replace ``display.mode`` from the config; see :ref:`televiz-display-modes`.
+   * - ``--check``
+     - Resolve the config and print it and the pipeline, without starting anything. Needs no
+       camera and no headset. It checks the config; that cuVSLAM and the camera's SDK are
+       installed shows in the first run.
+   * - ``--stats S``
+     - Print each stage's rate and latency every ``S`` seconds; see
+       :ref:`televiz-statistics`.
+   * - ``--max-runtime S``
+     - Stop the run after ``S`` seconds.
+   * - ``--verbose``
+     - Turn on debug logging.
+   * - ``--xr-wait S``
+     - In the headset mode, give up after ``S`` seconds without a headset. The default waits until
+       one connects; ``0`` fails at once.
+   * - ``--accept-eula``
+     - Accept the CloudXR EULA non-interactively (first launch only).
+   * - ``--no-launch-cloudxr-runtime``
+     - Use the OpenXR runtime already configured in the process instead of attaching to or
+       starting the CloudXR runtime.
+
+``--help`` lists the CloudXR launcher's other options, such as ``--cloudxr-device-profile`` and
+``--no-host-client``. ``Ctrl+C`` stops the run.
+
+The camera script
+^^^^^^^^^^^^^^^^^
+
+After setup, run the following commands from ``examples/televiz/cameras``. ``CONFIG`` is a YAML
+path, such as ``configs/replay.yaml``:
+
+.. dropdown:: The camera script: details
+
+   .. list-table::
+      :header-rows: 1
+      :widths: 45 55
+
+      * - Command
+        - Purpose
+      * - ``./cameras.sh run CONFIG [FLAGS]``
+        - Run ``televiz`` from the example's environment; flags after ``CONFIG`` are forwarded to
+          ``python -m isaaccapture_examples.televiz``.
+      * - ``./cameras.sh loopback CONFIG``
+        - Run a local sender and receiver to test RTP. Requires ``setup --with-rtp``.
+      * - ``./cameras.sh deploy CONFIG [DEPLOY_FLAGS]``
+        - Install the sender on a remote Jetson and start its systemd user service.
+      * - ``./cameras.sh service-status``
+        - Inspect the remote camera-streamer service.
+      * - ``./cameras.sh service-logs``
+        - Follow the remote camera-streamer logs.
+      * - ``./cameras.sh service-restart``
+        - Restart the remote camera-streamer service.
+
+   ``deploy`` and ``service-*`` use the SSH credentials described in :ref:`split-mode`.
+   The ``service-*`` commands manage the robot's RTP sender; CloudXR has separate
+   :ref:`service commands <camera-cloudxr-runtime>`.
+
+   Run ``.venv/bin/python -m isaaccapture_examples.televiz --help`` for the flags of ``televiz``
+   and of the CloudXR launcher. A list shown without tracking is run by the camera package's
+   viewer, which takes the display and CloudXR flags named on this page;
+   :ref:`televiz-camera-lists` says what the others do there.
+
+.. _camera-streaming-web-client:
+
+Web client for camera visualization
+-----------------------------------
+
+The default `Isaac Teleop Web Client`_ shows an in-XR control panel with connection information
+and controls that are useful during development. To hide this panel for camera viewing, open
+**Advanced settings → In-XR comfort** before connecting and set **Control panel when entering XR
+(saved per teleop application)** to **Hide control panel**.
+
+This preference is saved for the selected teleop application and takes effect when entering XR.
+If already connected, leave and re-enter XR to apply it. Use the small **Show** control to reopen
+the panel and **Hide** to dismiss it while the camera stream continues.
+
+Follow the :ref:`headset connection steps <connect-quest-pico>` for the server address,
+certificate acceptance, and connection.
+
+.. _televiz-first-run:
+
+First run — a drawn room, no camera required
+--------------------------------------------
+
+:code-file:`configs/synthetic.yaml <examples/televiz/configs/synthetic.yaml>` names no hardware:
+the camera package draws the camera, a pair of eyes that turns slowly in a furnished room (``scene:
+room`` under :ref:`camera-streaming-sources`), and the tracker follows it. The run checks the
+install, the tracker, and the display.
+
+Start without a display. This needs no headset and opens no window:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml \
+       --mode none --max-runtime 10 --stats 5
+
+**You should see** both stages come up and then their rates, both about 60 Hz:
+
+.. code-block:: text
+   :class: code-100col
+
+   starting pipeline: camera:synthetic -> pose:cuvslam
+   camera:synthetic: 1280x720 rectified by the camera, 1280x720 out, fx=800.0 baseline=0.0630 m
+   pose:cuvslam tracks a 2x downsampled pair: 1280x720 -> 640x360
+   --- pipeline stats @ monotonic 1205058.7s ---
+   camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
+   pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
+
+Then run it in the headset, which is the default mode:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
+
+The example attaches to the running CloudXR runtime, or starts one if none is serving (accept the
+EULA on first launch, or pass ``--accept-eula``), and waits for the headset. Connect the headset
+as in :ref:`connect-xr-headset`.
+
+**You should see** an image plane 2 m in front of you. After two seconds it starts to swing left
+and right, nodding a little, as the drawn camera turns. The log warns that the camera is assumed
+level at start; the drawn camera has no IMU, and it is level.
+
+.. _recorded-camera-streaming:
+
+First run without tracking — a recording
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The recorded-camera source (``type: video``) replays a video file through exactly the same
+source → layer → compositor path a live camera uses. It is the supported way to stream recorded
+camera data, it needs no extra setup, and it is the quickest end-to-end check. A test clip ships
+with the repo, and :code-file:`configs/replay.yaml <examples/televiz/cameras/configs/replay.yaml>`
+already points at it. Fetch the clip with Git LFS if your checkout contains only its pointer:
+
+.. code-block:: bash
+
+   git lfs pull --include="examples/televiz/cameras/test_data/recording.mp4"
+
+Replay decodes with OpenCV, which setup installs. From the repository root:
+
+.. code-block:: bash
+
+   cd examples/televiz/cameras
+   ./cameras.sh run configs/replay.yaml                 # XR headset (default)
+   ./cameras.sh run configs/replay.yaml --mode window   # desktop window instead
+
+In XR mode the viewer first brings up the CloudXR runtime (accept the EULA on first launch, or
+pass ``--accept-eula``). Open the printed client URL in your headset browser, accept the host's
+certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
+**H.264** in the client's **Video Codec** setting before connecting; the Quest 3 profile's
+default is AV1. If the client then says Running and shows no image, try **H.265** and
+reconnect.
+
+**You should see** the terminal report the source coming up, followed by a live status panel
+headed with the display mode, source, and camera count::
+
+   [video] opening...
+   [video] connected
+   [video] streaming
+   televiz_cameras  xr · local · 1 camera
+
+and the clip looping on a plane in the headset once it connects — or in a desktop window
+(``window · local · 1 camera``) with the ``--mode window`` override, which starts no runtime.
+
+First-session checklist
+^^^^^^^^^^^^^^^^^^^^^^^
+
+In the headset, with the drawn room (``configs/synthetic.yaml``, the tracked view):
+
+- **The plane follows the camera:** it swings left and right as the drawn camera turns.
+- **Head movement:** turn your head; the plane stays where it is.
+- **Leaning:** lean or step sideways; the plane follows you, with no parallax. The
+  stabilization is rotation only.
+- **Recenter:** press space in the terminal, or click the right controller's stick; the plane
+  comes back in front of you.
+- **Controllers:** push the left stick to resize the plane; :ref:`televiz-controls` lists the
+  rest.
+
+.. _camera-streaming-first-session:
+
+With the recording (``cameras/configs/replay.yaml``, the untracked view):
+
+- **Playback:** one plane is visible and the clip loops.
+- **Head movement:** small turns and leaning change your viewpoint; the plane stays anchored.
+- **Lazy recentering:** look more than 45° away for about a second; the plane moves smoothly
+  back in front of you.
+- **Image quality:** no freezing, flicker, torn regions, or unexpected colors while still or
+  moving. This mono clip should show the same source image in both eyes.
+- **Controllers, if available:** right-stick click recenters; ``A`` changes lock mode;
+  ``Y`` restores the config.
+
+With either:
+
+- **Stability:** stay connected for two minutes; the picture keeps updating and the client
+  stays at Running.
+- **Restart:** press ``Ctrl+C``, rerun, and reconnect if needed.
+
+In window mode, check playback, image quality, and restart. If a check fails, see
+:ref:`televiz-troubleshooting`.
+
+
+Replaying your own recording
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Point ``path`` at any file OpenCV's FFmpeg backend reads — mp4 / mkv / webm carrying H.264,
+HEVC, AV1, and so on. The file is probed once at startup for its size and frame rate (a missing
+or absurd rate falls back to 30 fps); a missing or unreadable file is a configuration error and
+fails immediately instead of retrying like a camera would. A complete config:
+
+.. dropdown:: Replaying your own recording: details
+
+   .. code-block:: yaml
+
+      source: local
+
+      cameras:
+        - name: replay
+          enabled: true
+          type: video
+          path: ../test_data/recording.mp4   # required; relative to this YAML's directory
+          loop: true                         # false = hold the last frame at end of file
+          fps: 0                             # 0 = the file's native rate
+          stereo: false                      # true = split a side-by-side recording into eyes
+          # width/height default to the file's native size (per eye when stereo)
+
+      display:
+        mode: xr                             # or: window
+        placements:
+          replay: { lock_mode: lazy, distance: 1.5 }
+
+   With ``source: rtp``, ``width``, ``height``, and ``fps`` become required — the sender paces its
+   encode loop at ``fps`` and the receiver sizes its decoder from the config — and ``stereo`` is
+   rejected, since the sender needs per-eye streams. A mono recording is otherwise a fine capture
+   side for :ref:`split mode <split-mode>` and for ``loopback``, which exercises the whole
+   encode → UDP → decode path with no camera attached.
+
+.. _camera-streaming-sources:
+
+Supported sources
+-----------------
+
+The source kind is selected by the ``type`` field of each entry in the YAML ``cameras`` list:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - ``type:``
+     - Notes
+   * - ``v4l2``
+     - USB / UVC cameras — anything ``v4l2-ctl --list-formats-ext`` reports.
+   * - ``oakd``
+     - OAK-D RGB / LEFT / RIGHT; mono or ``stereo: true``. Stereo ships GRAY8 over USB to halve
+       bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color. The two eyes of
+       a capture are matched by device timestamp and published together.
+   * - ``zed``
+     - ZED 2 / Mini / X One; mono or ``stereo: true`` (per-eye SDK retrieve, zero-copy on the GPU).
+   * - ``argus``
+     - Jetson libargus cameras through CUDA EGLStream, including GMSL sensors exposed by
+       ``nvargus-daemon``. Build setup with ``--with-argus`` first.
+   * - ``video``
+     - Recorded camera data — video-file replay (anything OpenCV's FFmpeg backend reads). Loops
+       by default; ``stereo: true`` splits side-by-side recordings into eyes (viewer only). See
+       :ref:`recorded-camera-streaming`.
+   * - ``synthetic``
+     - Debugging tool — GPU-generated test pattern, no camera or file required. ``stereo: true`` adds
+       a ``disparity_px`` offset between the eyes; with it, ``scene: room`` shows a furnished room
+       to a slowly turning pair of eyes instead, with real depth. The room is an MJCF scene file
+       that ships with the example, drawn by the MuJoCo renderer in ``isaaccapture``. ``scene``
+       also takes the path of a scene file of your own: the camera rests at its site named
+       ``camera``, looking along the site's -z axis with +y up. Needs Linux and the NVIDIA
+       driver's EGL (``libEGL.so.1``). Local only, like the stereo pattern: ``camera_streamer``
+       does not send it.
 
 .. _televiz-cameras:
 
@@ -832,46 +893,6 @@ takes ``--mode xr`` or ``window``. ``--max-runtime``, or the list's ``pipeline.m
 stops it as Ctrl-C would, counted from the start of the run, the wait for the headset included.
 A tracked run counts from the start of its pipeline, once the headset has connected.
 
-.. _camera-streaming-sources:
-
-Every camera type
-^^^^^^^^^^^^^^^^^
-
-The source kind is selected by the ``type`` field of each entry in the YAML ``cameras`` list:
-
-.. dropdown:: Every camera type: details
-
-   .. list-table::
-      :header-rows: 1
-      :widths: 16 84
-
-      * - ``type:``
-        - Notes
-      * - ``v4l2``
-        - USB / UVC cameras — anything ``v4l2-ctl --list-formats-ext`` reports.
-      * - ``oakd``
-        - OAK-D RGB / LEFT / RIGHT; mono or ``stereo: true``. Stereo ships GRAY8 over USB to halve
-          bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color. The two eyes of
-          a capture are matched by device timestamp and published together.
-      * - ``zed``
-        - ZED 2 / Mini / X One; mono or ``stereo: true`` (per-eye SDK retrieve, zero-copy on the GPU).
-      * - ``argus``
-        - Jetson libargus cameras through CUDA EGLStream, including GMSL sensors exposed by
-          ``nvargus-daemon``. Build setup with ``--with-argus`` first.
-      * - ``video``
-        - Recorded camera data — video-file replay (anything OpenCV's FFmpeg backend reads). Loops
-          by default; ``stereo: true`` splits side-by-side recordings into eyes (viewer only). See
-          :ref:`recorded-camera-streaming`.
-      * - ``synthetic``
-        - Debugging tool — GPU-generated test pattern, no camera or file required. ``stereo: true`` adds
-          a ``disparity_px`` offset between the eyes; with it, ``scene: room`` shows a furnished room
-          to a slowly turning pair of eyes instead, with real depth. The room is an MJCF scene file
-          that ships with the example, drawn by the MuJoCo renderer in ``isaaccapture``. ``scene``
-          also takes the path of a scene file of your own: the camera rests at its site named
-          ``camera``, looking along the site's -z axis with +y up. Needs Linux and the NVIDIA
-          driver's EGL (``libEGL.so.1``). Local only, like the stereo pattern: ``camera_streamer``
-          does not send it.
-
 .. _camera-streaming-live-camera:
 
 Cameras for the untracked view
@@ -1043,114 +1064,6 @@ is placed from your head alone, in the same four lock modes, as a camera list's 
 tracker keeps running, and a frame is still shown once it has its pose. Switched back on, the
 view recenters, so the picture is in front of you again.
 
-.. _televiz-untracked-view:
-
-Several cameras, and curved surfaces
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-A ``cameras`` list that is not tracked is shown one surface per camera, aspect-fit, each placed
-in front of you. This is the view of several cameras at once, of single-view cameras, of
-panoramas, and of cameras streamed from a robot.
-
-
-Display surfaces
-^^^^^^^^^^^^^^^^
-
-By default each camera renders on a flat plane, which suits normal-FOV feeds. Wide-FOV and
-panoramic sources look better on a curved surface: set ``shape`` per camera under
-``display.placements.<name>``:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
-
-   * - Shape
-     - Behavior
-   * - ``quad`` (default)
-     - Flat plane. All lock modes apply.
-   * - ``cylinder``
-     - Curved arc facing the operator, so the image stays at a constant viewing distance edge
-       to edge. ``cylinder_radius_m`` (default 2.0) sets that distance, ``cylinder_angle_deg``
-       (default 90) the arc width. All lock modes apply (``head`` = gaze-tracking curved
-       visor).
-   * - ``equirect``
-     - Full 360°×180° sphere around the operator, for equirectangular panorama / VR-video
-       sources. The middle of the texture points along ``equirect_yaw_deg`` (0 = the
-       direction the headset last recentered on, positive to the left), which is how a camera
-       mounted facing another way gets aimed. Lock modes don't apply — the sphere is centred
-       on the operator and follows them everywhere.
-
-Curved shapes exist only in XR mode — the viewer exits with an error in window mode. Stereo
-sources render per-eye textures on the same surface, and ``stereo_baseline_mm`` adds a per-eye
-pose shift (no effect on the equirect sphere at its default infinite radius).
-
-Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
-CloudXR stream them efficiently (see
-:ref:`OpenXR composition layers <openxr-composition-layers>`). For flat planes only,
-``compositor: builtin`` opts a camera back into the visualization module's built-in compositor.
-On Jetson Orin (CloudXR experimental runtime), set ``compositor: builtin`` so the plane is not
-left black; see Troubleshooting below. On the module's own API the same switch is
-``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`). The
-earlier value ``televiz`` is still accepted.
-
-Aiming an equirect
-~~~~~~~~~~~~~~~~~~
-
-The middle of the texture maps to the sphere pose's **−z** direction and the middle row to
-its horizon. With no rotation, that is the reference space's forward direction — where the
-headset faced when it last recentered. Aim a camera mounted facing another way with:
-
-.. dropdown:: Aiming an equirect: details
-
-   .. code-block:: yaml
-
-      display:
-        placements:
-          sky:
-            shape: equirect
-            equirect_yaw_deg: -90.0  # heading the middle of the feed points at
-
-   Positive yaw turns left. The right stick pans live, its click centers the panorama on your
-   view, and ``Y`` restores the YAML value. The status panel shows the heading in its ``shape``
-   column (for example, ``equirect +35°``). The sphere follows the operator; ``lock_mode``,
-   ``distance``, and ``size`` do not position it.
-
-Stereo plane distance
-^^^^^^^^^^^^^^^^^^^^^
-
-A stereo layer draws each eye's image on its own plane. ``stereo_plane_distance_cm`` sets
-the gap between them:
-
-.. dropdown:: Stereo plane distance: details
-
-   .. code-block:: yaml
-
-      display:
-        placements:
-          zed:
-            distance: 1.0                  # how far away the planes are, in meters
-            stereo_plane_distance_cm: 5.0  # how far apart they are, in centimeters
-
-   At zero both eyes share one plane, so the scene is packed into the space between you and
-   ``distance``. Widening the gap pushes the scene back and lets it spread out. The value is
-   passed to the layer's ``stereo_baseline_mm`` after multiplying by 10; the stick adjusts it in
-   0.1 cm steps. This is separate from the camera's physical lens baseline, which is fixed in
-   hardware and determines the scene's depth scale.
-
-   The HUD suggests a value using the plane distance and the headset's measured IPD, shown
-   alongside the current value (for example, ``5.0/5.2``). The suggestion is advisory; the stick
-   sets the value. Its ceiling is bounded by the measured IPD as well as the configured limit
-   to avoid **divergent parallax**: at a gap equal to your IPD the eyes' rays are parallel;
-   beyond it they would have to splay outward. ``B`` sets the gap to zero in mono mode and
-   restores it when switching back to stereo.
-
-   The gap has no effect on the equirect sphere at its default infinite radius, so the right
-   stick pans that shape instead. The visualization module also offers
-   ``stereo_convergence_deg``, a rotation-based equivalent for curved layers that works at any
-   radius. Live gap adjustment requires ``Layer.set_stereo_baseline_mm``; when using an older wheel
-   without that method, the binding disables itself with a notice while ``A``, ``B``, ``X``, and
-   ``Y`` remain available.
-
 .. _televiz-controls:
 .. _camera-streaming-controls:
 
@@ -1284,6 +1197,42 @@ A quad's ``distance`` and a cylinder's ``cylinder_radius_m`` stay YAML-only. App
 so moving either surface farther away while enlarging it by the same factor preserves its
 apparent size. The real distance to the surface still affects stereo depth.
 
+Stereo plane distance
+^^^^^^^^^^^^^^^^^^^^^
+
+A stereo layer draws each eye's image on its own plane. ``stereo_plane_distance_cm`` sets
+the gap between them:
+
+.. dropdown:: Stereo plane distance: details
+
+   .. code-block:: yaml
+
+      display:
+        placements:
+          zed:
+            distance: 1.0                  # how far away the planes are, in meters
+            stereo_plane_distance_cm: 5.0  # how far apart they are, in centimeters
+
+   At zero both eyes share one plane, so the scene is packed into the space between you and
+   ``distance``. Widening the gap pushes the scene back and lets it spread out. The value is
+   passed to the layer's ``stereo_baseline_mm`` after multiplying by 10; the stick adjusts it in
+   0.1 cm steps. This is separate from the camera's physical lens baseline, which is fixed in
+   hardware and determines the scene's depth scale.
+
+   The HUD suggests a value using the plane distance and the headset's measured IPD, shown
+   alongside the current value (for example, ``5.0/5.2``). The suggestion is advisory; the stick
+   sets the value. Its ceiling is bounded by the measured IPD as well as the configured limit
+   to avoid **divergent parallax**: at a gap equal to your IPD the eyes' rays are parallel;
+   beyond it they would have to splay outward. ``B`` sets the gap to zero in mono mode and
+   restores it when switching back to stereo.
+
+   The gap has no effect on the equirect sphere at its default infinite radius, so the right
+   stick pans that shape instead. The visualization module also offers
+   ``stereo_convergence_deg``, a rotation-based equivalent for curved layers that works at any
+   radius. Live gap adjustment requires ``Layer.set_stereo_baseline_mm``; when using an older wheel
+   without that method, the binding disables itself with a notice while ``A``, ``B``, ``X``, and
+   ``Y`` remain available.
+
 .. _televiz-recenter:
 
 Recenter
@@ -1306,32 +1255,73 @@ the example afterwards. With ``viewpoint.auto_relatch: true`` the example does s
 that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
 looks the same, and the recenter then moves a picture that its lock mode holds in place.
 
-.. _televiz-status-panel:
+.. _televiz-untracked-view:
 
-Status panel
-^^^^^^^^^^^^
+Display surfaces
+----------------
 
-In a terminal, a list shown without tracking redraws a snapshot in place:
+A ``cameras`` list that is not tracked is shown one surface per camera, aspect-fit, each
+placed in front of you: several cameras at once, single-view cameras, panoramas, and
+cameras streamed from a robot.
 
-.. code-block:: text
-   :class: code-100col
+By default each camera renders on a flat plane, which suits normal-FOV feeds. Wide-FOV and
+panoramic sources look better on a curved surface: set ``shape`` per camera under
+``display.placements.<name>``:
 
-   televiz_cameras  xr · local · 1 camera
-   ────────────────────────────────────────────────────────────────────
-     render 58.0 fps (target 72)   missed 0   gpu 2.1 ms
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
 
-     camera      shape          lock    eyes   size m  height m  planes cm   submit/s
-     zed         cylinder       lazy    stereo 1.00    +0.00     5.0/5.2     64.0
+   * - Shape
+     - Behavior
+   * - ``quad`` (default)
+     - Flat plane. All lock modes apply.
+   * - ``cylinder``
+     - Curved arc facing the operator, so the image stays at a constant viewing distance edge
+       to edge. ``cylinder_radius_m`` (default 2.0) sets that distance, ``cylinder_angle_deg``
+       (default 90) the arc width. All lock modes apply (``head`` = gaze-tracking curved
+       visor).
+   * - ``equirect``
+     - Full 360°×180° sphere around the operator, for equirectangular panorama / VR-video
+       sources. The middle of the texture points along ``equirect_yaw_deg`` (0 = the
+       direction the headset last recentered on, positive to the left), which is how a camera
+       mounted facing another way gets aimed. Lock modes don't apply — the sphere is centred
+       on the operator and follows them everywhere.
 
-     headset IPD 63 mm
+Curved shapes exist only in XR mode — the viewer exits with an error in window mode. Stereo
+sources render per-eye textures on the same surface, and ``stereo_baseline_mm`` adds a per-eye
+pose shift (no effect on the equirect sphere at its default infinite radius).
 
-     stereo planes: 5.0 cm  ·  suggested: 5.2 cm · IPD: 63 mm
+Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
+CloudXR stream them efficiently (see
+:ref:`OpenXR composition layers <openxr-composition-layers>`). For flat planes only,
+``compositor: builtin`` opts a camera back into the visualization module's built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set ``compositor: builtin`` so the plane is not
+left black; see Troubleshooting below. On the module's own API the same switch is
+``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`). The
+earlier value ``televiz`` is still accepted.
 
-``planes cm`` shows the current and suggested stereo gaps. ``-`` means a field does not
-apply; equirect has no gap, and window mode has no XR controls. While the panel is live,
-control messages and source lifecycle lines pass through it so they do not disrupt the
-layout. When stderr is not a terminal (for example, piped output or a deployed systemd unit),
-the viewer prints one line every five seconds with the same numbers.
+Aiming an equirect
+^^^^^^^^^^^^^^^^^^
+
+The middle of the texture maps to the sphere pose's **−z** direction and the middle row to
+its horizon. With no rotation, that is the reference space's forward direction — where the
+headset faced when it last recentered. Aim a camera mounted facing another way with:
+
+.. dropdown:: Aiming an equirect: details
+
+   .. code-block:: yaml
+
+      display:
+        placements:
+          sky:
+            shape: equirect
+            equirect_yaw_deg: -90.0  # heading the middle of the feed points at
+
+   Positive yaw turns left. The right stick pans live, its click centers the panorama on your
+   view, and ``Y`` restores the YAML value. The status panel shows the heading in its ``shape``
+   column (for example, ``equirect +35°``). The sphere follows the operator; ``lock_mode``,
+   ``distance``, and ``size`` do not position it.
 
 .. _televiz-cuvslam:
 
@@ -1376,25 +1366,6 @@ Tracker modes
   size, and more than a second at cuVSLAM's own limit of 300 keyframes.
 - ``vo`` is visual odometry alone. The tracked orientation drifts, one to two degrees a minute
   with the drawn room, and a recenter puts the picture back in front of you.
-
-.. _camera-streaming-web-client:
-
-Web client for camera visualization
------------------------------------
-
-The default `Isaac Teleop Web Client`_ shows an in-XR control panel with connection information
-and controls that are useful during development. To hide this panel for camera viewing, open
-**Advanced settings → In-XR comfort** before connecting and set **Control panel when entering XR
-(saved per teleop application)** to **Hide control panel**.
-
-.. dropdown:: Web client for camera visualization: details
-
-   This preference is saved for the selected teleop application and takes effect when entering XR.
-   If already connected, leave and re-enter XR to apply it. Use the small **Show** control to reopen
-   the panel and **Hide** to dismiss it while the camera stream continues.
-
-   Follow the :ref:`headset connection steps <connect-quest-pico>` for the server address,
-   certificate acceptance, and connection.
 
 .. _camera-cloudxr-runtime:
 
@@ -1458,87 +1429,16 @@ serving. Useful flags:
    separate-frame packing and do not support the packed-frame path required by
    client-reconstructed streaming.
 
-.. _split-mode:
+.. _televiz-camera-streaming:
 
-Split mode — robot → workstation over RTP
------------------------------------------
+Camera streaming
+----------------
 
-Split mode runs the capture side on the robot (the ``camera_streamer`` module) and ships RTP H.264 to
-the viewer on the workstation (``source: rtp``).
+The cameras can be captured on a robot and shown on a workstation: a sender on the robot
+streams each camera as RTP H.264, and this example shows the streams as an untracked camera
+list. :doc:`/references/camera_streaming` describes that split mode, the sender, and how to
+deploy and try it.
 
-.. warning::
-
-   Split mode is **not recommended in most cases**. It exists for one situation: the cameras are
-   on the robot, but Isaac Capture runs on a workstation, so the frames must be streamed to where
-   Isaac Capture is running. That costs a full extra encode/decode hop — NVENC on the robot, UDP,
-   NVDEC on the workstation — so whenever a camera can attach directly to the machine running
-   Isaac Capture, run direct mode instead. Wired networks only: there is no retransmit or FEC — one lost packet corrupts one
-   frame until the next IDR (default every 5 s).
-
-In split mode every camera entry must pin ``width``, ``height``, and ``fps`` in the YAML — the
-receiver sizes its decoder from the config, not from the wire.
-
-The workstation needs the RTP dependencies, which ``setup`` does not install by default — re-run
-it with ``--with-rtp`` if you provisioned for direct mode first. The robot side is handled by
-``deploy``, which implies the flag.
-
-Set ``source: rtp`` in the config, export the robot/streaming credentials once per shell, then
-deploy the sender and run the viewer:
-
-.. code-block:: bash
-
-   export REMOTE_HOST=10.0.0.5 REMOTE_USER=nvidia
-   read -s REMOTE_PASSWORD && export REMOTE_PASSWORD  # only if not using SSH keys (bash)
-   export STREAMING_HOST=10.0.0.42                  # workstation IP
-
-   ./cameras.sh deploy configs/v4l2.yaml         # full deploy + systemd unit on the robot
-   ./cameras.sh run    configs/v4l2.yaml         # viewer on the workstation
-
-Use SSH keys, or install ``sshpass`` locally and export ``REMOTE_PASSWORD`` as above. The
-remote commands also accept ``--host`` and ``--user`` in place of ``REMOTE_HOST`` and
-``REMOTE_USER``. ``--password`` overrides ``REMOTE_PASSWORD``, but reading the password
-interactively keeps it out of shell history and the command line.
-
-``deploy`` performs these steps:
-
-1. Sync the example to ``~/televiz_cameras`` on the robot with ``rsync``.
-2. Run ``scripts/_install_deps.sh --sender-only --jetson`` through ``ssh -t``. Add
-   ``--with-argus`` to ``deploy`` to build the Argus source on the robot. Missing system packages
-   or JetPack CUDA wiring prompt for approval on the robot.
-3. Render ``~/.config/systemd/user/camera-streamer.service``. ``--streaming-host IP`` (or
-   ``STREAMING_HOST``) injects ``--host IP`` into its ``ExecStart`` without changing the YAML.
-4. Enable lingering once with ``sudo loginctl enable-linger``, then enable the user service and
-   restart it, so a redeploy replaces a streamer that is already running.
-
-``--no-service`` stops after source sync and dependency installation. In that case,
-``--streaming-host`` does not configure a running sender; pass ``--host`` when starting
-``python -m isaaccapture_examples.televiz_cameras.camera_streamer`` manually. The sender retries
-across unplug, SDK errors, and network blips. Operate the installed unit with:
-
-.. code-block:: bash
-
-   ./cameras.sh service-status
-   ./cameras.sh service-logs
-   ./cameras.sh service-restart
-
-Loopback
-^^^^^^^^
-
-Loopback is a testing / debugging aid, not a deployment mode: ``./cameras.sh loopback
-configs/v4l2.yaml`` runs the sender and viewer together on ``127.0.0.1`` — the quickest way to
-smoke-test the RTP path on one machine. It also works camera-free with a mono ``type: video``
-entry: ``./cameras.sh loopback configs/replay.yaml`` runs as shipped.
-
-.. dropdown:: Loopback: details
-
-   Two things to know when running it:
-
-   - Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
-     (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
-     ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
-     to the color node (see :ref:`camera-streaming-live-camera`).
-   - ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
-     default). Set ``display.mode: window`` in the YAML for a desktop window.
 
 .. _televiz-configuration:
 
@@ -1723,6 +1623,33 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:
    See the :code-dir:`configs/ <examples/televiz/cameras/configs>` directory for a complete, commented
    YAML per source kind.
 
+.. _televiz-status-panel:
+
+Status panel
+------------
+
+In a terminal, a list shown without tracking redraws a snapshot in place:
+
+.. code-block:: text
+   :class: code-100col
+
+   televiz_cameras  xr · local · 1 camera
+   ────────────────────────────────────────────────────────────────────
+     render 58.0 fps (target 72)   missed 0   gpu 2.1 ms
+
+     camera      shape          lock    eyes   size m  height m  planes cm   submit/s
+     zed         cylinder       lazy    stereo 1.00    +0.00     5.0/5.2     64.0
+
+     headset IPD 63 mm
+
+     stereo planes: 5.0 cm  ·  suggested: 5.2 cm · IPD: 63 mm
+
+``planes cm`` shows the current and suggested stereo gaps. ``-`` means a field does not
+apply; equirect has no gap, and window mode has no XR controls. While the panel is live,
+control messages and source lifecycle lines pass through it so they do not disrupt the
+layout. When stderr is not a terminal (for example, piped output or a deployed systemd unit),
+the viewer prints one line every five seconds with the same numbers.
+
 .. _televiz-statistics:
 
 Statistics
@@ -1860,8 +1787,9 @@ Cameras, streaming and setup
   ``No module named 'isaaccapture_examples'`` means the example is not installed in that
   environment; rerun ``./cameras.sh setup`` (with the same ``--venv``, if you used one).
 - **No video on Orin.** When the CloudXR runtime runs on Jetson Orin, set
-  **Video Codec** to **H.264** in the CloudXR web client. See
-  :ref:`connect-xr-headset`.
+  **Video Codec** to **H.264** in the CloudXR web client; the Quest 3 profile's default is
+  AV1, and reselecting the profile sets it again. If the client says Running and still
+  shows no image, try **H.265** and reconnect. See :ref:`connect-xr-headset`.
 - **Black camera plane on Orin** — with the CloudXR experimental runtime on Orin, the default
   OpenXR compositor shows the camera plane but leaves its contents black. Under the camera's
   ``display.placements`` entry, set ``compositor: builtin`` (quads only). The same feed displays
