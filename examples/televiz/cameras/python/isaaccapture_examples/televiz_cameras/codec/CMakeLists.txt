@@ -37,7 +37,7 @@ endif()
 find_package(CUDAToolkit REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
 
-# pybind11 is pip-installed into the venv by ``cameras.sh setup``.
+# pybind11 is pip-installed into the venv by ``televiz.sh setup``.
 execute_process(
   COMMAND ${Python3_EXECUTABLE} -c "import pybind11; print(pybind11.get_cmake_dir())"
   OUTPUT_VARIABLE pybind11_DIR

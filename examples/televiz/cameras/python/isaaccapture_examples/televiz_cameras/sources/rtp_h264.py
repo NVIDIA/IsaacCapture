@@ -52,7 +52,7 @@ class RtpH264Source(FrameSource):
             import cupy as cp
         except ImportError as e:
             raise RuntimeError(
-                "RtpH264Source requires CuPy. Run `cameras.sh setup --with-rtp` "
+                "RtpH264Source requires CuPy. Run `televiz.sh setup --with-rtp` "
                 "to install the package matching your CUDA toolkit."
             ) from e
 

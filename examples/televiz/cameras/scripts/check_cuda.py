@@ -180,7 +180,7 @@ def main(argv=None) -> int:
         if not args.detect:
             print(
                 "Install matching CUDA runtime, NVRTC, headers, and CuPy. On Jetson, use "
-                "your JetPack's CUDA packages and rerun cameras.sh setup --jetson. "
+                "your JetPack's CUDA packages and rerun televiz.sh setup --jetson. "
                 "nvidia-smi reports driver support, not the installed toolkit.",
                 file=sys.stderr,
             )

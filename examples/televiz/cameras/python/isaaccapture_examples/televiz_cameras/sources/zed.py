@@ -233,7 +233,7 @@ class _ZedCamera:
         except ImportError as e:
             raise RuntimeError(
                 "ZedSource requires CuPy + pyzed. "
-                "Run `cameras.sh setup --with-zed` with the ZED SDK installed "
+                "Run `televiz.sh setup --with-zed` with the ZED SDK installed "
                 "to install pyzed and CuPy matching your CUDA toolkit."
             ) from e
 

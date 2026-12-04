@@ -41,7 +41,7 @@ record demonstrations; see `Next steps`_ for those.
 .. note::
 
    **Coming from** ``camera_viz``? This example replaces it. The script
-   ``examples/camera_viz/camera_viz.sh`` is now ``examples/televiz/cameras/cameras.sh``, the
+   ``examples/camera_viz/camera_viz.sh`` is now ``examples/televiz/televiz.sh``, the
    module ``isaaccapture_examples.camera_viz`` is now ``isaaccapture_examples.televiz``, and
    ``deploy`` copies the sender to ``~/televiz_cameras`` on the robot, no longer ``~/camera_viz``.
    Your configs are read as before.
@@ -136,7 +136,7 @@ Run every command from the repository root.
 
    .. code-block:: bash
 
-      examples/televiz/cameras/cameras.sh setup
+      examples/televiz/televiz.sh setup
       source examples/televiz/cameras/.venv/bin/activate
 
    While no release of this checkout's series is on the package index, setup asks before it
@@ -166,7 +166,7 @@ added (:ref:`camera-streaming-jetson-cuda`):
 
 .. code-block:: bash
 
-   examples/televiz/cameras/cameras.sh setup --jetson --build-from-source
+   examples/televiz/televiz.sh setup --jetson --build-from-source
    source examples/televiz/cameras/.venv/bin/activate
    python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
 
@@ -235,7 +235,7 @@ To reuse a Python 3.12 environment, pass it to setup, which installs there and l
 
 .. code-block:: bash
 
-   examples/televiz/cameras/cameras.sh setup --venv /absolute/path/to/venv
+   examples/televiz/televiz.sh setup --venv /absolute/path/to/venv
 
 .. dropdown:: Without the setup script
 
@@ -321,8 +321,8 @@ One command runs the example. ``CONFIG`` is a YAML path, such as
    * - ``--verbose``
      - Debug logging.
 
-``--help`` lists the rest, and ``Ctrl+C`` stops the run. The camera package's script, run from
-``examples/televiz/cameras``, wraps the same command and manages the robot's sender:
+``--help`` lists the rest, and ``Ctrl+C`` stops the run. The example's script,
+``examples/televiz/televiz.sh``, sets the example up and manages the robot's sender:
 
 .. list-table::
    :header-rows: 1
@@ -330,13 +330,13 @@ One command runs the example. ``CONFIG`` is a YAML path, such as
 
    * - Command
      - Purpose
-   * - ``./cameras.sh run CONFIG [OPTIONS]``
-     - Run ``televiz`` from the example's environment.
-   * - ``./cameras.sh loopback CONFIG``
+   * - ``televiz.sh setup [FLAGS]``
+     - Build the example's environment; see :ref:`televiz-setup`.
+   * - ``televiz.sh loopback CONFIG``
      - Run a local sender and receiver to test RTP. Requires ``setup --with-rtp``.
-   * - ``./cameras.sh deploy CONFIG [DEPLOY_FLAGS]``
+   * - ``televiz.sh deploy CONFIG [DEPLOY_FLAGS]``
      - Install the sender on a remote Jetson and start its service; see :ref:`split-mode`.
-   * - ``./cameras.sh service-status`` / ``service-logs`` / ``service-restart``
+   * - ``televiz.sh service-status`` / ``service-logs`` / ``service-restart``
      - Inspect, follow or restart the remote sender.
 
 .. _camera-streaming-web-client:
@@ -409,9 +409,8 @@ Git LFS if your checkout holds only its pointer, then run:
 .. code-block:: bash
 
    git lfs pull --include="examples/televiz/cameras/test_data/recording.mp4"
-   cd examples/televiz/cameras
-   ./cameras.sh run configs/replay.yaml                 # XR headset (default)
-   ./cameras.sh run configs/replay.yaml --mode window   # desktop window instead
+   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml                 # XR headset (default)
+   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml --mode window   # desktop window instead
 
 In XR mode, open the printed client URL in the headset's browser, accept the host's
 certificate, and click **Connect** (:ref:`connect-xr-headset`). On a Jetson Orin see
@@ -614,7 +613,7 @@ camera offers first:
 
    v4l2-ctl --list-devices
    v4l2-ctl --device=/dev/videoN --list-formats-ext   # repeat for each node of the camera
-   ./cameras.sh run configs/v4l2.yaml     # or oakd.yaml / zed.yaml / argus_shw5g.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/v4l2.yaml     # or oakd.yaml / zed.yaml / argus_shw5g.yaml
 
 **You should see** the startup lines with the camera's tag (``[v4l2]``, ``[oakd]``, ``[zed]``,
 ``[argus]``) and the live feed, one plane per entry of the list. A node without the configured
@@ -632,7 +631,7 @@ YAML:
 
 .. code-block:: bash
 
-   examples/televiz/cameras/cameras.sh setup --with-argus --jetson
+   examples/televiz/televiz.sh setup --with-argus --jetson
    /usr/sbin/nvargus_nvraw --lps
 
 :code-file:`configs/argus_shw5g.yaml <examples/televiz/cameras/configs/argus_shw5g.yaml>` is
@@ -1228,7 +1227,7 @@ Troubleshooting
 - **``type: argus`` is unavailable, or capture stalls** — rerun setup on the Jetson with
   ``--with-argus``, confirm the ``sensor_id`` values with ``/usr/sbin/nvargus_nvraw --lps``,
   and see the note on ``nvargus-daemon`` under :ref:`camera-streaming-live-camera`.
-- **Split mode renders nothing** — check that the sender is up (``./cameras.sh
+- **Split mode renders nothing** — check that the sender is up (``televiz.sh
   service-status``), that ``$STREAMING_HOST`` was the workstation's IP at deploy time, and
   that the UDP ports (default 5000+) aren't firewalled.
 - **Not sure which side is slow or stuck?** — run the tracked view with ``--stats 5``
@@ -1252,8 +1251,8 @@ result: ``camera -> tracker -> view``. An untracked list is run by the camera pa
    │   ├── sources/           — the camera stage and its rectification
    │   ├── stages/            — the tracker stage and the corrections to its pose
    │   └── render/            — the plane, its placement and controls, recenter, the window
+   ├── televiz.sh             — setup / loopback / deploy / service-*
    └── cameras/               — the camera package
-       ├── cameras.sh         — CLI: setup / run / loopback / deploy / service-*
        ├── configs/           — one YAML per source kind
        └── python/isaaccapture_examples/televiz_cameras/
            ├── viewer.py          — the viewer of an untracked list

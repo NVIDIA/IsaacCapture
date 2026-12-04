@@ -2,19 +2,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# cameras.sh — one entry point for local development AND robot
+# televiz.sh — one entry point for local development AND robot
 # deployment of the televiz example's cameras.
 #
 # Local:
-#   ./cameras.sh setup [--sender-only]      install deps + build native modules
-#   ./cameras.sh loopback CONFIG            run streamer + televiz on 127.0.0.1
-#   ./cameras.sh run CONFIG [--mode M]      run televiz (honors source:)
+#   ./televiz.sh setup [--sender-only]      install deps + build native modules
+#   ./televiz.sh loopback CONFIG            run streamer + televiz on 127.0.0.1
+#   ./televiz.sh run CONFIG [--mode M]      run televiz (honors source:)
 #
 # Remote (Jetson robot):
-#   ./cameras.sh deploy --host H --user U [--password P] CONFIG
-#   ./cameras.sh service-status   --host H --user U [--password P]
-#   ./cameras.sh service-logs     --host H --user U [--password P]
-#   ./cameras.sh service-restart  --host H --user U [--password P]
+#   ./televiz.sh deploy --host H --user U [--password P] CONFIG
+#   ./televiz.sh service-status   --host H --user U [--password P]
+#   ./televiz.sh service-logs     --host H --user U [--password P]
+#   ./televiz.sh service-restart  --host H --user U [--password P]
 #
 # SSH auth: --password uses sshpass (must be installed). Without it,
 # falls back to plain ssh — you need keys set up.
@@ -22,7 +22,10 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPTS_DIR="$HERE/scripts"
+# The camera package: its environment, its configs and the setup script are
+# there, and it is the folder ``deploy`` copies to the robot.
+CAMERAS_DIR="$HERE/cameras"
+SCRIPTS_DIR="$CAMERAS_DIR/scripts"
 SERVICE_NAME="camera-streamer"
 SERVICE_TEMPLATE="$SCRIPTS_DIR/${SERVICE_NAME}.service.in"
 
@@ -116,7 +119,7 @@ rsync_to_remote() {
         --exclude='*.pyc' \
         --exclude='.pytest_cache/' \
         -e "$rsync_ssh" \
-        "$HERE/" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/"
+        "$CAMERAS_DIR/" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/"
 }
 
 # ──────────────────────────────────────────────────────────────────────
@@ -124,9 +127,9 @@ rsync_to_remote() {
 # ──────────────────────────────────────────────────────────────────────
 
 cmd_setup() {
-    # Intercept --venv so $HERE/.venv becomes a symlink to the caller's
-    # path. The rest of cameras.sh (cmd_run / cmd_loopback) hardcodes
-    # $HERE/.venv; routing it through a symlink lets ``setup --venv PATH``
+    # Intercept --venv so $CAMERAS_DIR/.venv becomes a symlink to the caller's
+    # path. The rest of televiz.sh (cmd_run / cmd_loopback) hardcodes
+    # $CAMERAS_DIR/.venv; routing it through a symlink lets ``setup --venv PATH``
     # work without touching every command.
     local custom_venv=""
     local rest=()
@@ -139,12 +142,12 @@ cmd_setup() {
 
     if [[ -n "$custom_venv" ]]; then
         custom_venv=$(realpath -m "$custom_venv")
-        if [[ -e "$HERE/.venv" && ! -L "$HERE/.venv" ]]; then
-            log_error "$HERE/.venv exists as a real directory; rm it (or move it) before using --venv."
+        if [[ -e "$CAMERAS_DIR/.venv" && ! -L "$CAMERAS_DIR/.venv" ]]; then
+            log_error "$CAMERAS_DIR/.venv exists as a real directory; rm it (or move it) before using --venv."
             exit 1
         fi
-        ln -sfn "$custom_venv" "$HERE/.venv"
-        log_info "linked $HERE/.venv → $custom_venv"
+        ln -sfn "$custom_venv" "$CAMERAS_DIR/.venv"
+        log_info "linked $CAMERAS_DIR/.venv → $custom_venv"
     fi
 
     log_step "Local setup"
@@ -158,15 +161,15 @@ cmd_setup() {
 # Validate CONFIG arg + local venv; on success sets LOCAL_VENV.
 _require_local_config() {
     local cmd_name="$1" config="$2"
-    [[ -n "$config" ]] || { log_error "usage: cameras.sh $cmd_name CONFIG"; exit 1; }
+    [[ -n "$config" ]] || { log_error "usage: televiz.sh $cmd_name CONFIG"; exit 1; }
     [[ -f "$config" ]] || { log_error "config not found: $config"; exit 1; }
-    LOCAL_VENV="$HERE/.venv"
+    LOCAL_VENV="$CAMERAS_DIR/.venv"
     [[ -x "$LOCAL_VENV/bin/python" ]] || {
-        log_error "no venv at $LOCAL_VENV — run ./cameras.sh setup first"
+        log_error "no venv at $LOCAL_VENV — run ./televiz.sh setup first"
         exit 1
     }
     "$LOCAL_VENV/bin/python" -c 'import isaaccapture_examples.televiz_cameras' >/dev/null 2>&1 || {
-        log_error "televiz_cameras is not installed in $LOCAL_VENV — rerun ./cameras.sh setup"
+        log_error "televiz_cameras is not installed in $LOCAL_VENV — rerun ./televiz.sh setup"
         exit 1
     }
 }
@@ -174,7 +177,7 @@ _require_local_config() {
 # The viewer is the televiz example, which a sender-only setup leaves out.
 _require_viewer() {
     "$LOCAL_VENV/bin/python" -c 'import isaaccapture_examples.televiz' >/dev/null 2>&1 || {
-        log_error "televiz is not installed in $LOCAL_VENV — rerun ./cameras.sh setup without --sender-only"
+        log_error "televiz is not installed in $LOCAL_VENV — rerun ./televiz.sh setup without --sender-only"
         exit 1
     }
 }
@@ -186,7 +189,7 @@ _require_rtp_deps() {
     "$LOCAL_VENV/bin/python" -c "import gi" >/dev/null 2>&1 && return 0
     log_error "the RTP path needs dependencies this venv doesn't have"
     log_info "Re-run setup with --with-rtp:"
-    log_info "  ./cameras.sh setup --with-rtp"
+    log_info "  ./televiz.sh setup --with-rtp"
     exit 1
 }
 
@@ -202,7 +205,7 @@ src, dst = sys.argv[1], sys.argv[2]
 with open(src) as f:
     cfg = yaml.safe_load(f)
 if not isinstance(cfg, dict):
-    print(f"cameras.sh: {src} must be a YAML mapping (got {type(cfg).__name__})", file=sys.stderr)
+    print(f"televiz.sh: {src} must be a YAML mapping (got {type(cfg).__name__})", file=sys.stderr)
     sys.exit(2)
 cfg["source"] = "rtp"
 with open(dst, "w") as f:
@@ -290,12 +293,19 @@ cmd_deploy() {
 
     parse_remote_args "$@"
     [[ "${#REMOTE_REST[@]}" -eq 1 ]] || {
-        log_error "usage: cameras.sh deploy --host H --user U [--password P] [--no-service] [--with-argus] CONFIG"
+        log_error "usage: televiz.sh deploy --host H --user U [--password P] [--no-service] [--with-argus] CONFIG"
         exit 1
     }
     local config="${REMOTE_REST[0]}"
-    [[ -f "$HERE/$config" ]] || {
-        log_error "config not found: $HERE/$config"
+    # CONFIG is a file inside the camera package, which is what the robot
+    # gets: a path from where you are, or one inside that folder.
+    if [[ -f "$config" ]]; then
+        local abs
+        abs="$(realpath "$config")"
+        [[ "$abs" == "$CAMERAS_DIR"/* ]] && config="${abs#"$CAMERAS_DIR"/}"
+    fi
+    [[ -f "$CAMERAS_DIR/$config" ]] || {
+        log_error "config not found: $CAMERAS_DIR/$config"
         exit 1
     }
     [[ -f "$SERVICE_TEMPLATE" ]] || {
@@ -381,8 +391,8 @@ REMOTE
     ssh_run "systemctl --user enable ${SERVICE_NAME}.service && systemctl --user restart ${SERVICE_NAME}.service"
     log_ok "deployed."
 
-    log_info "Tail logs with:   ./cameras.sh service-logs --host $REMOTE_HOST --user $REMOTE_USER"
-    log_info "Check status:     ./cameras.sh service-status --host $REMOTE_HOST --user $REMOTE_USER"
+    log_info "Tail logs with:   ./televiz.sh service-logs --host $REMOTE_HOST --user $REMOTE_USER"
+    log_info "Check status:     ./televiz.sh service-status --host $REMOTE_HOST --user $REMOTE_USER"
 }
 
 # ──────────────────────────────────────────────────────────────────────
@@ -414,7 +424,7 @@ cmd_service_restart() {
 
 show_help() {
     cat <<'EOF'
-cameras.sh — local development + Jetson deployment for the televiz example's cameras
+televiz.sh — local development + Jetson deployment for the televiz example's cameras
 
 LOCAL
     setup [--venv PATH] [--sender-only] [--jetson]
@@ -494,17 +504,17 @@ ENVIRONMENT (remote commands)
     STREAMING_HOST        Default for --streaming-host on ``deploy``.
 
 EXAMPLES
-    ./cameras.sh setup
-    ./cameras.sh loopback configs/v4l2.yaml
-    ./cameras.sh deploy --host 10.29.90.127 --user nvidia configs/v4l2.yaml
-    ./cameras.sh run configs/v4l2.yaml
-    ./cameras.sh run configs/replay.yaml --mode window   # no headset needed
+    ./televiz.sh setup
+    ./televiz.sh loopback configs/v4l2.yaml
+    ./televiz.sh deploy --host 10.29.90.127 --user nvidia configs/v4l2.yaml
+    ./televiz.sh run configs/v4l2.yaml
+    ./televiz.sh run configs/replay.yaml --mode window   # no headset needed
 
     # Env-var style (avoids passwords in shell history / argv):
     export REMOTE_HOST=10.29.90.127 REMOTE_USER=nvidia
     read -s REMOTE_PASSWORD && export REMOTE_PASSWORD
-    ./cameras.sh deploy configs/v4l2.yaml
-    ./cameras.sh service-logs
+    ./televiz.sh deploy configs/v4l2.yaml
+    ./televiz.sh service-logs
 
 SSH AUTH
     Without a password set, uses your SSH keys. With one, uses sshpass

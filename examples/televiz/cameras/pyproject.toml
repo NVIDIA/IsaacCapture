@@ -4,7 +4,7 @@
 # Standalone pyproject for televiz_cameras so `uv run` resolves the package's
 # deps without polluting the IsaacTeleop wheel's runtime requirements.
 # isaaccapture (which bundles the viz module) is installed from PyPI by default by
-# ``cameras.sh setup``; pass ``setup --wheel <path>`` to use a locally
+# ``televiz.sh setup``; pass ``setup --wheel <path>`` to use a locally
 # built wheel instead.
 
 [build-system]
@@ -28,7 +28,7 @@ dependencies = [
     "scipy>=1.15",
 ]
 
-# Vendor-SDK deps are optional. ``./cameras.sh setup`` installs all
+# Vendor-SDK deps are optional. ``./televiz.sh setup`` installs all
 # extras by default; pass ``--no-<extra>`` to skip.
 [project.optional-dependencies]
 # OpenCV 5.0 wheels on aarch64 omit V4L2; keep camera installs on 4.x.
@@ -38,7 +38,7 @@ v4l2 = ["opencv-python>=4.5,<5"]
 video = ["opencv-python>=4.5,<5"]
 oakd = ["depthai>=3.0"]
 # pyzed isn't on PyPI — the ZED SDK's bundled ``get_python_api.py``
-# produces a Python-version-specific wheel. ``cameras.sh setup --with-zed``
+# produces a Python-version-specific wheel. ``televiz.sh setup --with-zed``
 # runs that and installs the result.
 rtp = [
     # GStreamer is consumed via system python3-gi + python3-gst-1.0 (the
@@ -53,7 +53,7 @@ rtp = [
 viewer = ["isaaccapture[cloudxr]", "pillow>=10.0"]
 
 # Native NVENC/NVDEC codec lives in ./python/isaaccapture_examples/televiz_cameras/codec/.
-# Build with its build.sh; ``./cameras.sh setup`` does this automatically.
+# Build with its build.sh; ``./televiz.sh setup`` does this automatically.
 # Requires CUDA toolkit + NVIDIA driver (libnvidia-encode + libnvcuvid).
 
 # `only-include` + `sources`, not `packages`, and no __init__.py above

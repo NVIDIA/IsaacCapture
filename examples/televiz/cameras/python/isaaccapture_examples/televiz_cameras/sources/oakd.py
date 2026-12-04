@@ -343,7 +343,7 @@ class _OakdDevice:
         except ImportError as e:
             raise RuntimeError(
                 "The OAK-D source requires CuPy + depthai. Install televiz_cameras "
-                "with its `oakd` extra, or run `cameras.sh setup`, which "
+                "with its `oakd` extra, or run `televiz.sh setup`, which "
                 "also installs the CuPy matching your CUDA toolkit."
             ) from e
 

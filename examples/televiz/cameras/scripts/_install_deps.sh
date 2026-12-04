@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Provisions the televiz_cameras venv + native codec. Invoked by
-# ``cameras.sh setup`` (local) and ``cameras.sh deploy`` (over SSH).
+# ``televiz.sh setup`` (local) and ``televiz.sh deploy`` (over SSH).
 #
 # Modes:
 #   --full         viewer + sender (workstation). Obtains isaaccapture from the
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-# Output helpers. Same palette as cameras.sh so ``setup`` reads as one tool
+# Output helpers. Same palette as televiz.sh so ``setup`` reads as one tool
 # whether it runs locally or over ssh during ``deploy``. Color is dropped when
 # stdout isn't a terminal, so piped logs and systemd journals stay clean.
 if [[ -t 1 ]]; then
@@ -26,7 +26,7 @@ else
     _C_STEP=""; _C_DIM=""; _C_WARN=""; _C_ERR=""; _C_RESET=""
 fi
 # step: one line per unit of work. note: indented detail under a step.
-# Errors say "error:", not the script's filename — callers run cameras.sh,
+# Errors say "error:", not the script's filename — callers run televiz.sh,
 # and _install_deps.sh is an implementation detail to them.
 step() { echo "${_C_STEP}▸ $*${_C_RESET}"; }
 note() { echo "${_C_DIM}  $*${_C_RESET}"; }
@@ -730,10 +730,9 @@ step "verifying CUDA kernel execution"
 step "setup complete"
 if [[ "$MODE" == full ]]; then
     # Absolute paths: setup may be invoked from anywhere (repo root, the sample
-    # dir, or over ssh), and a bare ``./cameras.sh`` only resolves in the
-    # sample dir. Don't hand out a command that depends on the reader's cwd.
-    note "cd $TELEVIZ_CAMERAS_DIR"
-    note "./cameras.sh run configs/synthetic.yaml --mode window"
+    # dir, or over ssh). Don't hand out a command that depends on the reader's cwd.
+    note "source $VENV_DIR/bin/activate"
+    note "python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
     note "a tracked picture also needs cuVSLAM: step 2 of 'Setup' in the Televiz guide"
 else
     note "sender ready — start it with:"
