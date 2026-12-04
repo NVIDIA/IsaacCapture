@@ -680,7 +680,7 @@ def test_on_an_orin_check_refuses_an_untracked_list_as_the_run_would(
     path = write(tmp_path, {"cameras": [MONO]})
     with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
         assert televiz.main([path, "--check"]) == 2
-    assert "placements.cam.compositor must be builtin on a Jetson Orin" in caplog.text
+    assert "placements.cam.compositor must be builtin on Jetson Orin" in caplog.text
     # The window is composited here, and the built-in compositor is allowed.
     assert televiz.main([path, "--check", "--mode", "window"]) == 0
     placements = {"cam": {"compositor": "builtin"}}

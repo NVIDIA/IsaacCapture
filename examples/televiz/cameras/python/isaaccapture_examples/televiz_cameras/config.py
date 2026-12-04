@@ -330,22 +330,25 @@ def build_rtp_entries(cfg: dict, is_xr: bool) -> List[SourceEntry]:
 def check_shapes_are_displayable(
     cfg: dict, effective_mode: str, *, is_orin: bool = False
 ) -> None:
-    """Shaped layers are composited by the OpenXR runtime, so they need XR
-    mode, and on a Jetson Orin the CloudXR runtime cannot show what it
-    composites itself. Checked here, before the runtime is launched, rather
-    than as a failure part-way through building the session."""
+    """Reject unsupported surfaces/compositors before starting the runtime."""
     placements_cfg = cfg.get("display", {}).get("placements", {})
     for cam in _enabled_cameras(cfg):
-        shape, compositor = _shape_for(cam["name"], placements_cfg)[:2]
-        if is_orin and effective_mode == "xr" and compositor != "builtin":
+        pspec = placements_cfg.get(cam["name"]) or {}
+        if (
+            is_orin
+            and effective_mode == "xr"
+            and str(pspec.get("compositor", "openxr")).lower()
+            not in ("builtin", "televiz")
+        ):
             raise SystemExit(
                 f"televiz_cameras: display.placements.{cam['name']}.compositor "
-                "must be builtin on a Jetson Orin in XR mode. With openxr, the "
-                "CloudXR runtime there can exit when the headset connects, or "
-                "show the plane black. Set compositor: builtin and shape: quad "
-                "for every enabled camera, and select H.264 as Video Codec in "
-                "the CloudXR web client before you connect."
+                "must be builtin on Jetson Orin in XR mode. OpenXR composition "
+                "can crash the CloudXR runtime or leave camera planes black. "
+                "Set compositor: builtin and shape: quad for every enabled camera. "
+                "See https://nvidia.github.io/IsaacCapture/main/development/"
+                "visualization.html#orin-openxr-composition"
             )
+        shape = _shape_for(cam["name"], placements_cfg)[0]
         if shape != "quad" and effective_mode != "xr":
             raise SystemExit(
                 f"televiz_cameras: placements.{cam['name']}.shape: {shape} is "

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "test_executable.hpp"
+
 #include <camera/camera_reader.hpp>
 #include <camera/cuda_pool.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -60,7 +62,7 @@ class PluginProcess
 public:
     PluginProcess(const std::string& executable, const std::vector<std::string>& arguments)
     {
-        std::vector<std::string> owned = { executable };
+        std::vector<std::string> owned = { test_executable(executable) };
         owned.insert(owned.end(), arguments.begin(), arguments.end());
         std::vector<char*> argv;
         for (std::string& argument : owned)
@@ -77,12 +79,25 @@ public:
         }
     }
 
+    // A plugin that still runs when its test ends is asked to stop before it is killed: an
+    // SDK whose camera is taken away without a word can keep the camera, or take its own
+    // service down with it.
     ~PluginProcess()
     {
         if (m_pid > 0)
         {
-            ::kill(m_pid, SIGKILL);
-            ::waitpid(m_pid, nullptr, 0);
+            ::kill(m_pid, SIGTERM);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (::waitpid(m_pid, nullptr, WNOHANG) == 0)
+            {
+                if (std::chrono::steady_clock::now() > deadline)
+                {
+                    ::kill(m_pid, SIGKILL);
+                    ::waitpid(m_pid, nullptr, 0);
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
         }
     }
 
@@ -157,18 +172,26 @@ inline std::optional<std::vector<core::camera::GroupListing>> listed_when_servin
     return std::nullopt;
 }
 
-// The bytes of an image's slot, copied to this process's own memory.
+// The bytes of an image, copied to this process's own memory: the whole slot of one in host
+// memory, and of one on a GPU every plane from its first row to the end of its last, one
+// after another.
 inline std::vector<std::byte> pixels_of(const core::camera::ImageView& image)
 {
-    std::vector<std::byte> pixels(image.stream->slot_bytes);
-    if (image.stream->on_gpu())
+    const core::camera::StreamDescription& stream = *image.stream;
+    if (!stream.on_gpu())
     {
-        // A CUDA pool's slot is one range, which starts at its first plane.
-        core::camera::copy_from_cuda(image.stream->cuda_device, pixels, image.cuda_plane(0));
+        return { image.data.begin(), image.data.end() };
     }
-    else
+    std::vector<std::byte> pixels;
+    for (std::uint32_t plane = 0; plane < stream.plane_count; ++plane)
     {
-        std::copy(image.data.begin(), image.data.end(), pixels.begin());
+        // A plane has an address of its own: not every kind of GPU memory has a slot as one range.
+        const core::camera::PlaneSize size =
+            core::camera::plane_size_of(stream.pixel_format, stream.width, stream.height, plane);
+        std::vector<std::byte> rows(stream.planes[plane].stride_bytes * (size.rows - 1) + size.row_bytes);
+        core::camera::copy_from_cuda(
+            core::camera::cuda_device_uuid(image.cuda_device_index), rows, image.cuda_plane(plane));
+        pixels.insert(pixels.end(), rows.begin(), rows.end());
     }
     return pixels;
 }
@@ -184,8 +207,10 @@ inline bool is_a_picture(const std::vector<std::byte>& pixels)
  * same frame number of the SDK, what arrives is a picture, the streams are not copies of one
  * another, and a frame set that is held stays as it is while the camera writes its pool
  * round. The reader has a window of two.
+ * @param one_frame_number false for a camera whose SDK numbers the captures of each sensor
+ * by itself, so that the images of a frame set need not carry one number.
  */
-inline void require_frames_of_a_camera(core::camera::CameraReader& reader)
+inline void require_frames_of_a_camera(core::camera::CameraReader& reader, bool one_frame_number = true)
 {
     using namespace std::chrono_literals;
     const std::size_t streams = reader.group().streams.size();
@@ -206,7 +231,7 @@ inline void require_frames_of_a_camera(core::camera::CameraReader& reader)
         REQUIRE((!device_frame || first.device_frame_id > *device_frame));
         device_frame = first.device_frame_id;
         REQUIRE(first.device_time_ns > 0);
-        for (std::size_t stream = 1; stream < streams; ++stream)
+        for (std::size_t stream = 1; one_frame_number && stream < streams; ++stream)
         {
             REQUIRE(frames->image(stream).info.device_frame_id == first.device_frame_id);
         }
