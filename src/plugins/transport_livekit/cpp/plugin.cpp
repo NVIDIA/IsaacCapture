@@ -1,0 +1,512 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#include <livekit/encoded_video_source.h>
+#include <livekit/livekit.h>
+#include <livekit/stats.h>
+#include <livekit/video_stream.h>
+#include <log_bridge/logger.hpp>
+#include <media_transport/transport.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+#include <vector>
+namespace
+{
+namespace mt = isaaccapture::media_transport;
+std::mutex sdk_mutex;
+unsigned sdk_users = 0;
+struct SdkLease
+{
+    SdkLease()
+    {
+        std::lock_guard lock(sdk_mutex);
+        if (!sdk_users)
+            livekit::initialize(livekit::LogLevel::Warn);
+        ++sdk_users;
+    }
+    ~SdkLease()
+    {
+        std::lock_guard lock(sdk_mutex);
+        if (!--sdk_users)
+            livekit::shutdown();
+    }
+};
+void validate(const mt::Connection& c)
+{
+    if (c.url.rfind("wss://", 0) != 0 || c.token.empty())
+        throw std::invalid_argument("LiveKit requires a verified wss:// URL and token");
+}
+class Selection : public livekit::RoomDelegate
+{
+public:
+    std::string publisher, name;
+    void request(livekit::RemoteParticipant* participant,
+                 const std::shared_ptr<livekit::RemoteTrackPublication>& publication)
+    {
+        if (participant && publication && participant->identity() == publisher && publication->name() == name)
+            publication->setSubscribed(true);
+    }
+    void onTrackPublished(livekit::Room&, const livekit::TrackPublishedEvent& event) override
+    {
+        if (event.publication)
+            request(event.participant, event.publication);
+        else if (event.participant)
+        {
+            // SDK 1.13.1 may omit the publication in this event; the participant owns it.
+            for (const auto& entry : event.participant->trackPublications())
+                request(event.participant, entry.second);
+        }
+    }
+    void onDisconnected(livekit::Room&, const livekit::DisconnectedEvent&) override
+    {
+        std::lock_guard guard(mutex);
+        ended = true;
+    }
+    void onTrackSubscribed(livekit::Room&, const livekit::TrackSubscribedEvent& event) override
+    {
+        if (!event.participant || !event.track || event.participant->identity() != publisher ||
+            event.track->name() != name)
+            return;
+        std::lock_guard guard(mutex);
+        if (!track)
+            track = event.track;
+    }
+    void onTrackUnsubscribed(livekit::Room&, const livekit::TrackUnsubscribedEvent& event) override
+    {
+        std::lock_guard guard(mutex);
+        if (track && event.track && track->sid() == event.track->sid())
+            ended = true;
+    }
+    std::shared_ptr<livekit::Track> selected()
+    {
+        std::lock_guard guard(mutex);
+        return track;
+    }
+    bool finished()
+    {
+        std::lock_guard guard(mutex);
+        return ended;
+    }
+
+private:
+    std::mutex mutex;
+    std::shared_ptr<livekit::Track> track;
+    bool ended = false;
+};
+// One room per connection: reconnecting the same identity for another track evicts it.
+class VideoRoom final : private livekit::RoomDelegate
+{
+public:
+    explicit VideoRoom(const mt::Connection& c)
+    {
+        validate(c);
+        room.setDelegate(this);
+        livekit::RoomOptions options;
+        options.auto_subscribe = false;
+        options.dynacast = false;
+        if (!room.connect(c.url, c.token, options))
+            throw std::runtime_error("LiveKit video connection failed");
+    }
+    ~VideoRoom()
+    {
+        try
+        {
+            room.disconnect();
+        }
+        catch (const std::exception& e)
+        {
+            isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("Video shutdown: {}", e.what());
+        }
+        room.setDelegate(nullptr);
+    }
+    std::shared_ptr<Selection> select(const std::string& publisher, const std::string& name)
+    {
+        auto result = std::make_shared<Selection>();
+        result->publisher = publisher;
+        result->name = name;
+        {
+            std::lock_guard lock(mutex);
+            if (ended)
+                throw std::runtime_error("LiveKit video room has ended");
+            selections.push_back(result);
+        }
+        for (const auto& weak : room.remoteParticipants())
+            if (auto participant = weak.lock())
+                for (const auto& entry : participant->trackPublications())
+                    result->request(participant.get(), entry.second);
+        return result;
+    }
+    livekit::Room room;
+
+private:
+    std::vector<std::shared_ptr<Selection>> snapshot()
+    {
+        std::lock_guard lock(mutex);
+        std::vector<std::shared_ptr<Selection>> result;
+        for (auto it = selections.begin(); it != selections.end();)
+            if (auto selected = it->lock())
+            {
+                result.push_back(std::move(selected));
+                ++it;
+            }
+            else
+                it = selections.erase(it);
+        return result;
+    }
+    void onTrackPublished(livekit::Room& r, const livekit::TrackPublishedEvent& e) override
+    {
+        for (auto& s : snapshot())
+            s->onTrackPublished(r, e);
+    }
+    void onTrackSubscribed(livekit::Room& r, const livekit::TrackSubscribedEvent& e) override
+    {
+        for (auto& s : snapshot())
+            s->onTrackSubscribed(r, e);
+    }
+    void onTrackUnsubscribed(livekit::Room& r, const livekit::TrackUnsubscribedEvent& e) override
+    {
+        for (auto& s : snapshot())
+            s->onTrackUnsubscribed(r, e);
+    }
+    void onDisconnected(livekit::Room& r, const livekit::DisconnectedEvent& e) override
+    {
+        {
+            std::lock_guard lock(mutex);
+            ended = true;
+        }
+        for (auto& s : snapshot())
+            s->onDisconnected(r, e);
+    }
+    std::mutex mutex;
+    std::vector<std::weak_ptr<Selection>> selections;
+    bool ended = false;
+};
+class Reader
+{
+public:
+    explicit Reader(const std::shared_ptr<livekit::Track>& track)
+    {
+        livekit::VideoStream::Options options;
+        options.capacity = 1;
+        options.format = livekit::VideoBufferType::RGBA;
+        stream = livekit::VideoStream::fromTrack(track, options);
+        worker = std::thread(
+            [this]
+            {
+                try
+                {
+                    livekit::VideoFrameEvent event;
+                    while (stream->read(event))
+                    {
+                        std::lock_guard guard(mutex);
+                        ++received;
+                        if (latest)
+                            ++overwritten;
+                        latest = std::move(event);
+                    }
+                }
+                catch (const std::exception& e)
+                {
+                    std::lock_guard guard(mutex);
+                    error = e.what();
+                }
+                std::lock_guard guard(mutex);
+                ended = true;
+            });
+    }
+    ~Reader()
+    {
+        stream->close();
+        if (worker.joinable())
+            worker.join();
+    }
+    std::optional<livekit::VideoFrameEvent> take()
+    {
+        std::lock_guard guard(mutex);
+        if (!error.empty())
+            throw std::runtime_error(error);
+        auto result = std::move(latest);
+        latest.reset();
+        return result;
+    }
+    bool finished()
+    {
+        std::lock_guard guard(mutex);
+        return ended;
+    }
+    std::pair<std::uint64_t, std::uint64_t> counts()
+    {
+        std::lock_guard guard(mutex);
+        return { received, overwritten };
+    }
+
+private:
+    std::shared_ptr<livekit::VideoStream> stream;
+    std::thread worker;
+    std::mutex mutex;
+    std::optional<livekit::VideoFrameEvent> latest;
+    std::string error;
+    bool ended = false;
+    std::uint64_t received = 0, overwritten = 0;
+};
+
+class Publisher final : public mt::Publisher
+{
+public:
+    Publisher(std::shared_ptr<VideoRoom> room_connection, const mt::VideoConfig& v)
+        : config(v), connection(std::move(room_connection))
+    {
+        if (v.track.empty() || !v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps || v.fps > 120 ||
+            !v.bitrate)
+            throw std::invalid_argument("Invalid H.264 video configuration");
+        source = std::make_shared<livekit::EncodedVideoSource>(livekit::VideoCodec::H264, v.width, v.height);
+        track = livekit::LocalVideoTrack::createLocalVideoTrack(v.track, source);
+        livekit::TrackPublishOptions publish;
+        publish.source = livekit::TrackSource::SOURCE_CAMERA;
+        publish.video_codec = livekit::VideoCodec::H264;
+        publish.video_encoder = livekit::VideoEncoderBackend::PreEncoded;
+        publish.simulcast = false;
+        publish.video_encoding = livekit::VideoEncodingOptions{ v.bitrate, static_cast<double>(v.fps) };
+        publish.frame_metadata_features = livekit::FrameMetadataFeatures{ true, true, true };
+        auto participant = connection->room.localParticipant().lock();
+        if (!participant)
+            throw std::runtime_error("No local participant");
+        participant->publishTrack(track, publish);
+    }
+    ~Publisher() override
+    {
+        try
+        {
+            if (auto p = connection->room.localParticipant().lock())
+                p->unpublishTrack(track->sid());
+            track.reset();
+            source.reset();
+        }
+        catch (const std::exception& e)
+        {
+            isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("Publisher shutdown: {}", e.what());
+        }
+    }
+    mt::Feedback feedback() override
+    {
+        auto f = source->takeFeedback();
+        mt::Feedback result;
+        result.keyframe_requested = f.keyframe_requested;
+        if (f.rate_control)
+            result.target_bitrate_bps = f.rate_control->target_bitrate_bps;
+        return result;
+    }
+    bool publish(mt::EncodedFrame frame) override
+    {
+        if (frame.data.empty() || !frame.timestamp_us)
+            throw std::invalid_argument("Empty access unit or invalid sender timestamp");
+        livekit::EncodedVideoSource::Frame out;
+        out.width = config.width;
+        out.height = config.height;
+        out.is_keyframe = frame.keyframe;
+        out.timestamp_us = frame.timestamp_us;
+        out.data = std::move(frame.data);
+        livekit::VideoFrameMetadata metadata;
+        metadata.frame_id = frame.frame_id;
+        metadata.user_timestamp_us = frame.timestamp_us;
+        out.metadata = metadata;
+        return source->captureFrame(out);
+    }
+
+private:
+    mt::VideoConfig config;
+    std::shared_ptr<VideoRoom> connection;
+    std::shared_ptr<livekit::EncodedVideoSource> source;
+    std::shared_ptr<livekit::LocalVideoTrack> track;
+};
+class Subscriber final : public mt::Subscriber
+{
+public:
+    Subscriber(std::shared_ptr<VideoRoom> connection, const std::string& publisher, const std::string& track)
+        : connection(std::move(connection))
+    {
+        if (publisher.empty() || track.empty())
+            throw std::invalid_argument("Select a publisher and track");
+        selection = this->connection->select(publisher, track);
+    }
+    std::optional<mt::DecodedFrame> take() override
+    {
+        if (!reader)
+            if (auto track = selection->selected())
+                reader = std::make_unique<Reader>(track);
+        if (!reader)
+            return {};
+        auto event = reader->take();
+        if (!event)
+            return {};
+        if (event->frame.type() != livekit::VideoBufferType::RGBA)
+            throw std::runtime_error("Unexpected LiveKit pixel format");
+        auto pixels = std::make_shared<livekit::VideoFrame>(std::move(event->frame));
+        mt::DecodedFrame out;
+        out.width = pixels->width();
+        out.height = pixels->height();
+        out.byte_size = pixels->dataSize();
+        out.pixels = std::shared_ptr<const std::uint8_t>(pixels, pixels->data());
+        if (event->metadata)
+        {
+            out.frame_id = event->metadata->frame_id;
+            out.sender_timestamp_us = event->metadata->user_timestamp_us;
+        }
+        return out;
+    }
+    bool finished() override
+    {
+        return selection->finished() || (reader && reader->finished());
+    }
+    mt::ReceiveStats stats() override
+    {
+        mt::ReceiveStats result;
+        if (reader)
+        {
+            auto counts = reader->counts();
+            result.received = counts.first;
+            result.overwritten = counts.second;
+            if (!stats_requested)
+            {
+                pending = selection->selected()->getStats();
+                stats_requested = true;
+            }
+        }
+        if (pending && pending->wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            for (const auto& entry : pending->get())
+                if (const auto* inbound = std::get_if<livekit::RtcInboundRtpStats>(&entry.stats))
+                    decoder = inbound->inbound.decoder_implementation;
+            pending.reset();
+        }
+        result.decoder = decoder;
+        return result;
+    }
+
+private:
+    std::shared_ptr<VideoRoom> connection;
+    std::shared_ptr<Selection> selection;
+    std::unique_ptr<Reader> reader;
+    bool stats_requested = false;
+    std::string decoder;
+    std::optional<std::future<std::vector<livekit::RtcStats>>> pending;
+};
+class Messages final : public mt::MessageSession, private livekit::RoomDelegate
+{
+public:
+    Messages(const mt::Connection& c, const mt::MessageConfig& config) : inbox(config), config(config)
+    {
+        validate(c);
+        room.setDelegate(this);
+        livekit::RoomOptions options;
+        options.auto_subscribe = false;
+        if (!room.connect(c.url, c.token, options))
+            throw std::runtime_error("LiveKit message connection failed");
+    }
+    ~Messages() override
+    {
+        try
+        {
+            room.disconnect();
+        }
+        catch (const std::exception& e)
+        {
+            isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("Message shutdown: {}", e.what());
+        }
+        room.setDelegate(nullptr);
+    }
+    void send(const std::vector<std::uint8_t>& payload, mt::Delivery delivery) override
+    {
+        mt::validate_payload(payload, delivery);
+        if (room.connectionState() != livekit::ConnectionState::Connected)
+            throw std::runtime_error("LiveKit message room is not connected");
+        auto participant = room.localParticipant().lock();
+        if (!participant)
+            throw std::runtime_error("No local message participant");
+        participant->publishData(payload, delivery == mt::Delivery::Reliable, { config.peer }, config.topic);
+    }
+    std::optional<mt::Message> take() override
+    {
+        return inbox.take();
+    }
+    mt::MessageStats stats() override
+    {
+        return inbox.stats();
+    }
+    bool finished() override
+    {
+        return ended.load();
+    }
+
+private:
+    void onUserPacketReceived(livekit::Room&, const livekit::UserDataPacketEvent& event) override
+    {
+        // The callback only copies bounded packets; application code never runs on the SDK thread.
+        if (!event.participant)
+            return;
+        inbox.push(event.participant->identity(), event.topic, event.data,
+                   event.kind == livekit::DataPacketKind::Reliable ? mt::Delivery::Reliable : mt::Delivery::Lossy);
+    }
+    void onDisconnected(livekit::Room&, const livekit::DisconnectedEvent&) override
+    {
+        ended = true;
+    }
+    void onRoomEos(livekit::Room&, const livekit::RoomEosEvent&) override
+    {
+        ended = true;
+    }
+    mt::MessageInbox inbox;
+    mt::MessageConfig config;
+    std::atomic<bool> ended{ false };
+    livekit::Room room;
+};
+class Transport final : public mt::Transport
+{
+public:
+    std::unique_ptr<mt::MessageSession> messages(const mt::Connection& c, const mt::MessageConfig& config) override
+    {
+        return std::make_unique<Messages>(c, config);
+    }
+    std::unique_ptr<mt::Publisher> publisher(const mt::Connection& c, const mt::VideoConfig& v) override
+    {
+        return std::make_unique<Publisher>(video_room(c), v);
+    }
+    std::unique_ptr<mt::Subscriber> subscriber(const mt::Connection& c, const std::string& p, const std::string& t) override
+    {
+        return std::make_unique<Subscriber>(video_room(c), p, t);
+    }
+
+private:
+    std::shared_ptr<VideoRoom> video_room(const mt::Connection& c)
+    {
+        std::lock_guard lock(mutex);
+        const auto key = std::make_pair(c.url, c.token);
+        for (auto it = rooms.begin(); it != rooms.end();)
+            if (it->second.expired())
+                it = rooms.erase(it);
+            else
+                ++it;
+        auto& entry = rooms[key];
+        if (auto existing = entry.lock())
+            return existing;
+        auto created = std::make_shared<VideoRoom>(c);
+        entry = created;
+        return created;
+    }
+    SdkLease sdk;
+    std::mutex mutex;
+    std::map<std::pair<std::string, std::string>, std::weak_ptr<VideoRoom>> rooms;
+};
+}
+extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport_plugin_v2()
+{
+    static const isaaccapture::media_transport::PluginApi api{ 2, []() -> mt::Transport* { return new Transport; },
+                                                               [](mt::Transport* p) { delete p; } };
+    return &api;
+}
