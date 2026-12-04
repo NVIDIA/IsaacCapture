@@ -616,12 +616,28 @@ PYBIND11_MODULE(_camera, m)
             "The moment of the exposure that a frame set's capture_ns marks: 'exposure_start', "
             "'exposure_middle', 'exposure_end', 'readout_end', or 'unknown' when the camera does not say")
         .def_property_readonly(
-            "memory", [](const StreamDescription& s) { return s.memory == MemoryKind::CUDA ? "cuda" : "host"; },
-            "The kind of memory the images are in: 'host', or 'cuda' for memory of one CUDA device. An "
-            "application asks on_gpu, which holds for every kind of GPU memory")
+            "memory",
+            [](const StreamDescription& s) {
+                return s.memory == MemoryKind::CUDA ? "cuda" : s.memory == MemoryKind::DMABUF ? "dmabuf" : "host";
+            },
+            "The kind of memory the images are in: 'host', 'cuda' for memory of one CUDA device, or 'dmabuf' "
+            "for hardware buffers, which a Jetson has. An application asks on_gpu, which holds for every kind of GPU memory")
+        .def_property_readonly(
+            "dmabuf_layout",
+            [](const StreamDescription& s) -> std::optional<std::string>
+            {
+                if (s.memory != MemoryKind::DMABUF)
+                {
+                    return std::nullopt;
+                }
+                return s.dmabuf_layout == DmabufLayout::BLOCKS ? "blocks" : "rows";
+            },
+            "How 'dmabuf' memory stores an image: 'rows', which cuda_plane(i) gives, or 'blocks', which only "
+            "the board's encoder and image hardware read; None for other memory")
         .def_property_readonly("on_gpu", &StreamDescription::on_gpu,
                                "Whether the images are on a GPU: cuda_array() and cuda_plane(i) then give them, "
-                               "and array(), plane(i) and data do not")
+                               "and array(), plane(i) and data do not. An image in 'dmabuf' memory laid out in "
+                               "'blocks' has no address at all, and cuda_plane(i) raises for it")
         .def_property_readonly(
             "cuda_device",
             [](const StreamDescription& s) -> std::optional<std::string>

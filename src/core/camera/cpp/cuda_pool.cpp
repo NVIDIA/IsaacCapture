@@ -12,6 +12,9 @@
 #    include <cuda.h>
 #    include <dlfcn.h>
 #endif
+#ifdef CAMERA_HAS_DMABUF
+#    include <cudaEGL.h>
+#endif
 
 namespace core::camera
 {
@@ -65,6 +68,13 @@ std::uint64_t stride_of(std::uint64_t slot_bytes)
         X(cuMemcpyHtoD)                                                                                                \
         X(cuMemcpyDtoH)
 
+// What gives CUDA the planes of an EGL image. Looked up apart from the rest: a driver without
+// them still serves CUDA memory.
+#    define CAMERA_CUDA_EGL_FUNCTIONS(X)                                                                               \
+        X(cuGraphicsEGLRegisterImage)                                                                                  \
+        X(cuGraphicsResourceGetMappedEglFrame)                                                                         \
+        X(cuGraphicsUnregisterResource)
+
 #    define CAMERA_CUDA_TEXT_OF(name) #    name
 #    define CAMERA_CUDA_SYMBOL(name) CAMERA_CUDA_TEXT_OF(name)
 
@@ -72,9 +82,13 @@ struct Driver
 {
 #    define X(name) decltype(&::name) name = nullptr;
     CAMERA_CUDA_FUNCTIONS(X)
+#    ifdef CAMERA_HAS_DMABUF
+    CAMERA_CUDA_EGL_FUNCTIONS(X)
+#    endif
 #    undef X
 
     std::string unavailable; // why CUDA cannot be used; empty when it can
+    std::string egl_unavailable; // why CUDA cannot be given an EGL image, when CUDA can be used
     int device_count = 0;
 };
 
@@ -97,6 +111,16 @@ Driver load_driver()
         }
     CAMERA_CUDA_FUNCTIONS(X)
 #    undef X
+#    ifdef CAMERA_HAS_DMABUF
+#        define X(name)                                                                                                \
+            driver.name = reinterpret_cast<decltype(driver.name)>(::dlsym(library, CAMERA_CUDA_SYMBOL(name)));         \
+            if (driver.name == nullptr && driver.egl_unavailable.empty())                                              \
+            {                                                                                                          \
+                driver.egl_unavailable = "libcuda.so.1 has no " + std::string(CAMERA_CUDA_SYMBOL(name));               \
+            }
+    CAMERA_CUDA_EGL_FUNCTIONS(X)
+#        undef X
+#    endif
     if (!driver.unavailable.empty())
     {
         return driver;
@@ -559,6 +583,132 @@ std::uint32_t CudaPoolView::device_index() const
 CudaAddress CudaPoolView::slot(std::uint32_t) const
 {
     not_built();
+}
+
+#endif
+
+#ifdef CAMERA_HAS_DMABUF
+
+namespace
+{
+
+// The device of a Jetson, which has one.
+Device first_device()
+{
+    Device device{ 0, 0 };
+    must(usable_driver().cuDeviceGet(&device.handle, 0), "opening a device");
+    return device;
+}
+
+} // namespace
+
+struct CudaEglImage::Impl
+{
+    Impl() : device(first_device()), context(device.handle)
+    {
+    }
+
+    ~Impl()
+    {
+        // The context may be gone with the process's CUDA state at exit; nothing to do then.
+        CUcontext previous = nullptr;
+        if (resource != nullptr && driver().cuCtxPushCurrent(context.get()) == CUDA_SUCCESS)
+        {
+            driver().cuGraphicsUnregisterResource(resource);
+            driver().cuCtxPopCurrent(&previous);
+        }
+    }
+
+    Device device;
+    PrimaryContext context;
+    CUgraphicsResource resource = nullptr;
+    CUeglFrame frame = {};
+};
+
+CudaEglImage::CudaEglImage(void* egl_image, bool writable)
+{
+    const Driver& cuda = usable_driver();
+    if (!cuda.egl_unavailable.empty())
+    {
+        throw std::runtime_error("CUDA cannot be given an EGL image: " + cuda.egl_unavailable);
+    }
+    m_impl = std::make_unique<Impl>();
+    const CurrentContext current(m_impl->context.get());
+    must(cuda.cuGraphicsEGLRegisterImage(
+             &m_impl->resource, static_cast<EGLImageKHR>(egl_image),
+             writable ? CU_GRAPHICS_REGISTER_FLAGS_NONE : CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY),
+         "registering an EGL image");
+    must(cuda.cuGraphicsResourceGetMappedEglFrame(&m_impl->frame, m_impl->resource, 0, 0),
+         "asking where an EGL image is");
+    if (m_impl->frame.frameType != CU_EGL_FRAME_TYPE_PITCH)
+    {
+        throw std::runtime_error("CUDA has no addresses for the EGL image: it is not stored in rows");
+    }
+}
+
+CudaEglImage::~CudaEglImage() = default;
+CudaEglImage::CudaEglImage(CudaEglImage&& other) noexcept = default;
+CudaEglImage& CudaEglImage::operator=(CudaEglImage&& other) noexcept = default;
+
+std::uint32_t CudaEglImage::plane_count() const
+{
+    return m_impl->frame.planeCount;
+}
+
+std::uint32_t CudaEglImage::stride_bytes() const
+{
+    return m_impl->frame.pitch;
+}
+
+std::uint32_t CudaEglImage::device_index() const
+{
+    return m_impl->device.index;
+}
+
+CudaAddress CudaEglImage::plane(std::uint32_t index) const
+{
+    if (index >= m_impl->frame.planeCount || index >= MAX_PLANES)
+    {
+        throw std::out_of_range("plane " + std::to_string(index) + " of an EGL image with " +
+                                std::to_string(m_impl->frame.planeCount) + " planes");
+    }
+    return reinterpret_cast<CudaAddress>(m_impl->frame.frame.pPitch[index]);
+}
+
+#else
+
+struct CudaEglImage::Impl
+{
+};
+
+CudaEglImage::CudaEglImage(void*, bool)
+{
+    throw std::runtime_error(
+        "CUDA cannot be given an EGL image: this build of the camera library is not one for a Jetson");
+}
+
+CudaEglImage::~CudaEglImage() = default;
+CudaEglImage::CudaEglImage(CudaEglImage&& other) noexcept = default;
+CudaEglImage& CudaEglImage::operator=(CudaEglImage&& other) noexcept = default;
+
+std::uint32_t CudaEglImage::plane_count() const
+{
+    return 0;
+}
+
+std::uint32_t CudaEglImage::stride_bytes() const
+{
+    return 0;
+}
+
+std::uint32_t CudaEglImage::device_index() const
+{
+    return 0;
+}
+
+CudaAddress CudaEglImage::plane(std::uint32_t) const
+{
+    return 0;
 }
 
 #endif

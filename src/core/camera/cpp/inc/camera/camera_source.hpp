@@ -42,8 +42,9 @@ struct WritableImage
  * A camera gets the slot for an image in one of two ways, and uses one of them throughout:
  * - acquire(): the library hands out a free slot and the camera writes the image into it.
  * - claim(): an SDK that is given its buffers up front says which one it filled. The camera
- *   hands the slots' memory to the SDK before capturing (slot_count(), slot_memory()), asks
- *   to be told when a slot is free again (on_slot_free()), and names slots with claim().
+ *   asks to be told which slots are free (on_slot_free()), hands the memory of each one it
+ *   is told of to the SDK (slot_memory(), slot_cuda_memory(), slot_dmabuf()), and names the
+ *   slot the SDK filled with claim().
  */
 class FrameOutput
 {
@@ -57,16 +58,19 @@ public:
      * @return Nothing when every slot is in use: drop the frame, and abandon() what was already
      * acquired for it.
      * @throws std::logic_error after on_slot_free(): that camera names its slots with claim().
+     * Also for a stream in dmabuf memory, whose buffers are filled by the SDK they are handed to.
      */
     virtual std::optional<WritableImage> acquire(std::size_t stream) = 0;
 
-    // The slots of one stream's pool, and the memory of one of them: host memory, or where the
-    // slot starts on the stream's device. The memory stays where it is for as long as the
-    // output exists, so an SDK can be given it once. Each throws std::logic_error for a stream
-    // in the other kind of memory.
+    // The slots of one stream's pool, and the memory of one of them: host memory, where the
+    // slot starts on the stream's device for CUDA memory, or the slot's buffer as a DMA-BUF
+    // for dmabuf memory, which a Jetson's libraries take (NvBufSurfaceFromFd). The memory
+    // stays where it is, and the descriptor open, for as long as the output exists, so an SDK
+    // can be given it once. Each throws std::logic_error for a stream in another kind of memory.
     virtual std::uint32_t slot_count(std::size_t stream) const = 0;
     virtual std::span<std::byte> slot_memory(std::size_t stream, std::uint32_t slot) = 0;
     virtual CudaAddress slot_cuda_memory(std::size_t stream, std::uint32_t slot) = 0;
+    virtual int slot_dmabuf(std::size_t stream, std::uint32_t slot) = 0;
 
     /**
      * @brief Say that the SDK filled this slot.
@@ -76,15 +80,23 @@ public:
     virtual void claim(std::size_t stream, std::uint32_t slot) = 0;
 
     /**
-     * @brief Be told when a published slot is held by no reader and is no longer the newest
-     * frame set's, so that its buffer can go back to the SDK. Called with no lock of the
-     * library held, on the thread that let go of the slot last: the library's own when a
-     * reader gave a frame set back or went away, the camera's from inside publish() when a
-     * newer frame set took its place. Set it before the first claim().
+     * @brief Be told which slots are free, so that their buffers are with the SDK: once for
+     * each slot that is free now, before this returns, and from then on whenever a published
+     * slot is held by no reader and is no longer the newest frame set's. A camera that comes
+     * back finds some slots still with readers; it is told of those as they are given back.
+     * Called with no lock of the library held, on the thread that let go of the slot last:
+     * the library's own when a reader gave a frame set back or went away, the camera's from
+     * inside publish() when a newer frame set took its place. Set it when the camera starts,
+     * before the first claim() and while the SDK has no buffer. It is still called after
+     * stop(), for what readers give back while the plugin stops: a camera whose SDK has
+     * stopped does nothing with the slot. A camera that is started again sets it again and
+     * is told of every free slot afresh, the ones it had claimed and not published among
+     * them: it forgets what it was told before.
      */
     virtual void on_slot_free(SlotFreeCallback callback) = 0;
 
-    // Gives back a slot from acquire() or claim() that will not be published.
+    // Gives back a slot from acquire() or claim() that will not be published. The callback is
+    // not called for it: a camera that claimed the slot has its buffer in hand.
     virtual void abandon(std::size_t stream, std::uint32_t slot) = 0;
 
     /**
@@ -128,7 +140,8 @@ public:
     /**
      * @brief What the camera publishes: the group, its streams and the size of a slot. A
      * stream's slot_count may be left 0 to take the plugin's pool size. A stream in CUDA
-     * memory names its device (cuda_device_uuid() in cuda_pool.hpp). A stream says what the
+     * memory names its device (cuda_device_uuid() in cuda_pool.hpp); one in dmabuf memory is
+     * laid out by the board's allocator (describe_dmabuf_stream() in dmabuf_pool.hpp). A stream says what the
      * camera knows of its lens and of where the sensor is, and the group says whether the
      * camera has an inertial sensor, whose samples then go to add_imu().
      */

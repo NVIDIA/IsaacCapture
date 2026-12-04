@@ -41,7 +41,7 @@ TEST_CASE("VizSession::Config defaults are sensible", "[unit][viz_session]")
     CHECK(cfg.mode == DisplayMode::kOffscreen);
     CHECK(cfg.window_width == 1024);
     CHECK(cfg.window_height == 1024);
-    CHECK(cfg.app_name == "televiz");
+    CHECK(cfg.app_name == "isaaccapture.viz");
     CHECK(cfg.external_context == nullptr);
     CHECK(cfg.required_extensions.empty());
     CHECK(cfg.xr_near_z == 0.05f);

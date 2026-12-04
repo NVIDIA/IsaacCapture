@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "inc/camera/message_socket.hpp"
 #include "inc/camera/types.hpp"
 
 #include <algorithm>
@@ -34,6 +35,9 @@ bool planes_fit(const StreamDescription& stream)
     }
     return true;
 }
+
+// A block of a dmabuf is lower than two to this power.
+constexpr std::uint32_t MAX_BLOCK_HEIGHT_LOG2 = 16;
 
 // Whether a pose is one: numbers, and a quaternion of length one.
 bool is_a_pose(const Pose& pose)
@@ -139,6 +143,24 @@ std::string problem_with(const GroupDescription& group)
         {
             return name + " has a plane whose rows are shorter than its width needs or do not lie inside the slot";
         }
+        if (stream.memory == MemoryKind::DMABUF)
+        {
+            // A reader takes a plane to end where the next one starts.
+            for (std::uint32_t plane = 1; plane < stream.plane_count; ++plane)
+            {
+                if (stream.planes[plane].offset_bytes <= stream.planes[plane - 1].offset_bytes)
+                {
+                    return name + " is in dmabuf memory and its planes do not follow one another";
+                }
+            }
+            const bool block_heights = std::all_of(stream.block_height_log2.begin(), stream.block_height_log2.end(),
+                                                   [](std::uint32_t log2) { return log2 < MAX_BLOCK_HEIGHT_LOG2; });
+            if (stream.dmabuf_layout != DmabufLayout::ROWS &&
+                (stream.dmabuf_layout != DmabufLayout::BLOCKS || !block_heights))
+            {
+                return name + " is in dmabuf memory and does not say how its buffers store the image";
+            }
+        }
         if (stream.intrinsics)
         {
             if (const std::string problem = problem_with(*stream.intrinsics); !problem.empty())
@@ -166,6 +188,18 @@ std::string problem_with(const GroupDescription& group)
         {
             return group_name + " needs a pose of numbers for its inertial sensor, with a quaternion of length one";
         }
+    }
+    // A reader is sent the descriptors of a group's memory in one message.
+    std::size_t descriptors = group.imu ? 1 : 0;
+    for (const StreamDescription& stream : group.streams)
+    {
+        descriptors += stream.descriptor_count();
+    }
+    if (descriptors > MAX_DESCRIPTORS_PER_MESSAGE)
+    {
+        return group_name + " has " + std::to_string(descriptors) +
+               " descriptors for its memory, and a reader is sent no more than " +
+               std::to_string(MAX_DESCRIPTORS_PER_MESSAGE) + ": give its streams fewer slots";
     }
     return {};
 }

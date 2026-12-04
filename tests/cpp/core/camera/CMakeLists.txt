@@ -17,6 +17,7 @@ add_executable(camera_tests
     test_endpoint_path.cpp
     test_host_pool.cpp
     test_imu_ring.cpp
+    test_dmabuf_pool.cpp
     test_message_socket.cpp
     test_publisher.cpp
 )

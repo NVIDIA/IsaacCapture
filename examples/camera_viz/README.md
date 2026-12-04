@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # camera_viz
 
-Camera streaming and visualization with Televiz (`isaaccapture.viz`). View live
+Camera streaming and visualization with `isaaccapture.viz`. View live
 cameras, recorded video, or synthetic feeds in an XR headset or desktop window.
 Run with locally attached cameras, or stream RTP H.264 from a robot to a workstation.
 
