@@ -224,6 +224,10 @@ bool parseStream(const YAML::Node& node, size_t index, StreamConfig* stream, std
     return true;
 }
 
+// TCP is lossless and every session starts with an IDR, so a periodic IDR only bounds recovery after a receiver
+// decode fault, and each IDR costs one late frame.
+constexpr uint32_t kDefaultIdrPeriodSeconds = 10;
+
 } // namespace
 
 void printUsage(const char* argv0)
@@ -512,6 +516,11 @@ bool validateConfig(const AppConfig& config, std::string* error)
         return fail(error, "fps: 0 cannot be mixed with explicit FPS values; specify every stream rate");
     }
     return true;
+}
+
+uint32_t effectiveGopFrames(const OutputConfig& output, uint32_t fps)
+{
+    return output.gop ? output.gop : fps * kDefaultIdrPeriodSeconds;
 }
 
 const char* streamTypeName(StreamType type)

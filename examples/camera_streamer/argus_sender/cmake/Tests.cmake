@@ -32,6 +32,9 @@ add_executable(argus_sender_test_config
 )
 argus_sender_add_cpp_test(argus_sender_test_config config)
 target_link_libraries(argus_sender_test_config PRIVATE yaml-cpp::yaml-cpp)
+target_compile_definitions(argus_sender_test_config PRIVATE
+    ARGUS_SENDER_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/configs"
+)
 
 add_executable(argus_sender_test_geometry_scheduler
     tests/test_geometry_scheduler.cpp

@@ -231,7 +231,7 @@ bool runCaptureSender(const AppConfig& config,
         Stream& stream = streams[i];
         encoderSettings.bitrateMbps = config.streams[i].output.bitrateMbps;
         stream.encoder.reset(new DirectHevcEncoder(assembler.encodedSink(i, 0), encoderSettings));
-        const uint32_t gop = config.streams[i].output.gop ? config.streams[i].output.gop : stream.source.fps;
+        const uint32_t gop = effectiveGopFrames(config.streams[i].output, stream.source.fps);
         if (!stream.encoder->initialize(stream.source.width, stream.source.height, stream.source.fps, gop))
             ok = false;
     }
