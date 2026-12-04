@@ -72,8 +72,9 @@ Run every command from the repository root.
 
       source .venv/bin/activate
 
-2. **The examples.** The camera is opened by the code of ``camera_viz``, so install both. The
-   ``oakd`` extra adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
+2. **The examples.** The camera is opened by the code of ``camera_viz``, so install both, and
+   ``camera_viz`` first: ``televiz`` requires it, and it is on no package index. The ``oakd``
+   extra adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
    (:ref:`why <build-from-source-editable-examples>`):
 
    .. code-block:: bash

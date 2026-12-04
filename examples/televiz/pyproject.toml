@@ -17,6 +17,10 @@ requires-python = ">=3.11,<3.14"
 # (README).
 dependencies = [
     "isaaccapture[cloudxr]",
+    # The cameras, the placements and the panel in the headset come from the
+    # camera_viz example (cameras/__init__.py). It is on no package index:
+    # install it first, as the guide's "Setup" does.
+    "isaaccapture-examples-camera-viz",
     "numpy>=1.23",
     # Calibration loading and the rectification maps.
     "opencv-python>=4.5,<5",
@@ -39,3 +43,4 @@ sources = ["python"]
 # Editable, so edits under src/python/ need no rebuild. Dropped from the
 # installed copy, which has no repo above it.
 isaaccapture = { path = "../..", editable = true }
+isaaccapture-examples-camera-viz = { path = "../camera_viz", editable = true }

@@ -17,12 +17,8 @@ import numpy as np
 import pytest
 from _app import EXAMPLE_DIR, GUIDE, ZED_SOURCE
 
-from isaaccapture_examples.camera_viz.pipeline import (
-    ImuSamples,
-    PictureCalibration,
-    StereoCalibration,
-)
 from isaaccapture_examples.televiz import app as televiz
+from isaaccapture_examples.televiz import cameras
 from isaaccapture_examples.televiz.pipeline.config import (
     AppConfig,
     ConfigError,
@@ -33,6 +29,11 @@ from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoF
 from isaaccapture_examples.televiz.render.quad_stage import _texture_model
 from isaaccapture_examples.televiz.sources import _rectify
 from isaaccapture_examples.televiz.sources import stereo_camera as sc
+
+# What the camera package's cameras hand out.
+ImuSamples = cameras.frames().ImuSamples
+PictureCalibration = cameras.frames().PictureCalibration
+StereoCalibration = cameras.frames().StereoCalibration
 
 CONFIG = EXAMPLE_DIR / "configs" / "zed.yaml"
 CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "example_stereo_calib.yaml"
@@ -218,7 +219,8 @@ def test_a_scene_file_is_found_next_to_the_config(tmp_path):
 
 def test_without_camera_viz_the_config_names_the_install_step(tmp_path, monkeypatch):
     # None in sys.modules makes the import fail, as if it were not installed.
-    monkeypatch.setitem(sys.modules, "isaaccapture_examples.camera_viz", None)
+    monkeypatch.setitem(sys.modules, cameras.PACKAGE, None)
+    monkeypatch.setitem(sys.modules, f"{cameras.PACKAGE}.sources", None)
     with pytest.raises(
         ConfigError,
         match=r"camera_viz example, which is not in this environment.*"

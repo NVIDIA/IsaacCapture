@@ -36,6 +36,7 @@ from typing import Optional
 
 import numpy as np
 
+from .. import cameras
 from ..pipeline.config import CAMERA_VIZ_INSTALL, ConfigError, SourceConfig
 from ..pipeline.mailbox import Mailbox
 from ..pipeline.messages import CameraModel, StereoFrame
@@ -87,7 +88,7 @@ def _camera_viz():
     """camera_viz's camera sources, the module its viewer and its sender
     share."""
     try:
-        from isaaccapture_examples.camera_viz import sources
+        sources = cameras.sources()
     except ImportError as exc:
         raise ConfigError(
             "the camera is opened by the camera_viz example, which is not in "
