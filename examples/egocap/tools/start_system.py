@@ -27,28 +27,25 @@ CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture c
 unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
-A profile holds one mono stream for each station camera, up to one per camera role. They share one sender on
-the Orin, one receiver and one bridge here; each has its own receiver output, LiveKit track and correction.
-Which stream fills which camera role is the station's saved assignment, the one the page's Station tab shows and
-changes (``egocap_web.camera_assignment``): it is read at each start, and none is guessed. A stream without a
-role is bridged as received under a track of its own, so the page can show it and have it identified; a
-profile's only stream is the head camera unless the assignment says otherwise. ``--stream-role STREAM=ROLE``
-seeds an assignment that has none yet, and a start is refused when it contradicts the saved one. The seed is
-saved once every check of the start has passed, so a refused start leaves the saved roles as they were. A lens
-file follows its camera when the roles change, and the page's backend is what moves it
-(``egocap_web.calibration_moves``): the launcher moves no file and writes a camera's name into none, refuses a
-seed that would need a move, and refuses to start while such a move stands unfinished, with the backend's
-sentence of what ends it. A lens file that names another camera than its stream stops the start; one that names
-no camera is applied, with a warning, and stays as it is whatever is seeded.
+Which camera role the stream fills is the station's saved assignment, the one the page's Station tab shows and
+changes (``egocap_web.camera_assignment``): it is read at each start. The profile's stream is the head camera
+unless the assignment says otherwise. ``--stream-role STREAM=ROLE`` seeds an assignment that has none yet, and
+a start is refused when it contradicts the saved one. The seed is saved once every check of the start has
+passed, so a refused start leaves the saved roles as they were. A lens file follows its camera when the roles
+change, and the page's backend is what moves it (``egocap_web.calibration_moves``): the launcher moves no file
+and writes a camera's name into none, refuses a seed that would need a move, and refuses to start while such a
+move stands unfinished, with the backend's sentence of what ends it. A lens file that names another camera than
+its stream stops the start; one that names no camera is applied, with a warning, and stays as it is whatever is
+seeded.
 
 A bridged stream whose camera role the station's rectification plan switches on is corrected by the bridge: the
-launcher plans it for the picture the bridge receives, from that role's own calibration, writes the remap table
-into its run directory and starts the bridge with the table. A plan with an oversample has the table make a
-picture that many times the chosen size a side, and the bridge shrink it by the same number afterwards, so the
-published picture is the chosen size either way. A plan that cannot be built for any camera stops the start;
-``--no-rectify`` starts with none. The streams state it writes into the run directory tells the backend what
-each bridged camera is published as. The plan file and the streams state are the library's to name, read and
-write (``egocap.calibration.rectification_files``); the backend asks the same module.
+launcher plans it for the picture the bridge receives, writes the remap table into its run directory and starts
+the bridge with the table. A plan with an oversample has the table make a picture that many times the chosen
+size a side, and the bridge shrink it by the same number afterwards, so the published picture is the chosen
+size either way. A plan that cannot be built stops the start; ``--no-rectify`` starts with none. The
+streams state it writes into the run directory tells the backend what each bridged camera is published as. The
+plan file and the streams state are the library's to name, read and write
+(``egocap.calibration.rectification_files``); the backend asks the same module.
 
 The sender, its deploy tool, the mock sender, the bridge and the timesync tool are in this repository; a LiveKit
 server is not. The launcher is told where the programs are that it cannot find by itself: the LiveKit server
@@ -187,28 +184,17 @@ FRONTEND_INDEX = EGOCAP_ROOT / "frontend" / "dist" / "index.html"
 # The camera role a profile's only stream fills unless the saved assignment says otherwise: the camera on the
 # headset.
 HEAD_ROLE = "ego"
-# How many streams one start bridges at most: each fills a station camera role of its own. The sender, the
-# receiver and the bridge each take more streams than that.
-MAX_STREAMS = len(ROLE_INTRINSICS)
 # What the bridge's own flags take, by how the bridge reads them (bridge/main.cpp). Its bitrate maximum becomes
 # bits a second in 32 bits: at least a thousand of them, so that the product is not rounded to none, and whole
 # megabits below the 4294.967295 that 32 bits end at. Its keyframe period is read into a signed 32-bit number.
 BRIDGE_BITRATE_MBPS_MIN = "0.001"
 BRIDGE_BITRATE_MBPS_MAX = "4294"
 BRIDGE_IDR_PERIOD_MAX = 2**31 - 1
-# The LiveKit track a profile's only stream is published as, whatever role it is given.
-HEAD_TRACK = "sensing-head"
-# The track of each stream of a profile that holds several, by the camera role the stream fills.
-ROLE_TRACKS = {HEAD_ROLE: HEAD_TRACK, "wrist_left": "sensing-wrist-left", "wrist_right": "sensing-wrist-right"}
-# The track of a stream no camera role is assigned to, among several, by its place in the profile counted from one.
-UNASSIGNED_TRACK = "sensing-camera-{place}"
 # Where an operator gives the cameras their roles, closing each sentence about a stream that has none. The tab
 # lists the cameras and identifies them with a station in use and, with none, in its Camera setup.
 _ASSIGN_ON_THE_PAGE = "the page's Settings, Station tab"
 # How the page's backend is started alone, in this example's directory, as the root README gives it.
 _BACKEND_ALONE = "uv run uvicorn egocap_web.app:app --app-dir backend"
-# What a value of a sender profile holds while it stands for one the station has yet to fill in.
-PLACEHOLDER_MARK = "PLACEHOLDER"
 # The streams state's name in the run directory. The backend is given the whole path in the environment and reads
 # the file once, since the bridge takes its arguments only at start.
 STREAMS_STATE_FILE = "streams_state.json"
@@ -271,51 +257,36 @@ def publisher_token(key: str, secret: str, room: str, identity: str, hours: int 
     return f"{header}.{body}.{signature}"
 
 
-def descriptor_yaml(
-    url: str, room: str, publisher: str, basis: str, fps: int, cameras: Sequence[tuple[str, str, tuple[int, int]]]
+def streams_yaml(
+    url: str, room: str, publisher: str, track: str, width: int, height: int, fps: int, basis: str, name: str
 ) -> str:
-    """The CaptureServer ``--livekit-streams`` file for the cameras the bridge publishes into one room.
-
-    ``cameras`` gives each camera's name, its track and the size it is published at; ``fps`` is the one rate
-    the bridge runs every stream at.
-    """
-    # Dumped from a mapping because the stream names come from a user-edited profile.
+    """The CaptureServer ``--livekit-streams`` file for one camera published by the bridge."""
+    # Dumped from a mapping because the stream name comes from a user-edited profile.
     descriptor = {
         "livekit": {
             "url": url,
             "room": room,
             "publisher": publisher,
             "timestamp_basis": basis,
-            "streams": [
-                {"name": name, "track": track, "width": size[0], "height": size[1], "fps": fps}
-                for name, track, size in cameras
-            ],
+            "streams": [{"name": name, "track": track, "width": width, "height": height, "fps": fps}],
         }
     }
     return yaml.safe_dump(descriptor, sort_keys=False)
 
 
-def streams_yaml(
-    url: str, room: str, publisher: str, track: str, width: int, height: int, fps: int, basis: str, name: str
-) -> str:
-    """The CaptureServer ``--livekit-streams`` file for one camera published by the bridge."""
-    return descriptor_yaml(url, room, publisher, basis, fps, [(name, track, (width, height))])
-
-
-def receiver_config_yaml(
+def receiver_yaml(
     host: str,
     port: int,
     socket_path: str,
-    streams: Sequence[tuple[str, tuple[int, int]]],
+    width: int,
+    height: int,
+    name: str,
     full_range: bool = False,
     color_matrix: str = "bt601",
 ) -> str:
-    """The camera receiver's config: connect to the sender and expose each mono stream over CUDA IPC.
+    """The camera receiver's config: connect to the sender and expose one mono stream over CUDA IPC.
 
-    ``streams`` gives each stream's name and picture size in the sender profile's order: the receiver knows a
-    stream by its place in the sender's list, and names its CUDA IPC output after the stream. ``full_range``
-    and ``color_matrix`` describe the source's NV12 colour, the same for every stream since one sender with
-    one capture backend sends them all; the bridge signals them in each stream and refuses one without them.
+    ``full_range`` and ``color_matrix`` describe the source's NV12 colour; the bridge signals them in its stream.
     """
     config = {
         "version": 1,
@@ -329,44 +300,25 @@ def receiver_config_yaml(
         "ipc": {"socket_path": socket_path, "owner_name": "egocap_start_system", "queue_size": 1024},
         "streams": [
             {
-                "index": index,
+                "index": 0,
                 "name": name,
                 "type": "mono",
-                "width": size[0],
-                "height": size[1],
+                "width": width,
+                "height": height,
                 "output_format": "nv12",
                 "ring_depth": 6,
                 "full_range": full_range,
                 "color_matrix": color_matrix,
                 "ipc": {"mono": name},
             }
-            for index, (name, size) in enumerate(streams)
         ],
     }
     return yaml.safe_dump(config, sort_keys=False)
 
 
-def receiver_yaml(
-    host: str,
-    port: int,
-    socket_path: str,
-    width: int,
-    height: int,
-    name: str,
-    full_range: bool = False,
-    color_matrix: str = "bt601",
-) -> str:
-    """The camera receiver's config: connect to the sender and expose one mono stream over CUDA IPC."""
-    return receiver_config_yaml(host, port, socket_path, [(name, (width, height))], full_range, color_matrix)
-
-
-#: The bitrate the sender gives a stream whose profile states none (``bitrateMbps`` in the sender's Config.h).
-SENDER_DEFAULT_BITRATE_MBPS = 50
-
-
 @dataclass(frozen=True)
 class SenderSettings:
-    """The effective sender values the rest of the stack must agree with, for one stream of the profile."""
+    """The effective sender values the rest of the stack must agree with."""
 
     port: int
     fps: int
@@ -377,8 +329,6 @@ class SenderSettings:
     # The profile's output size; None leaves the sensor mode's native size, which --width and --height describe.
     width: int | None = None
     height: int | None = None
-    # The stream's place in the profile's list, which is how the sender's wire format and the receiver know it.
-    index: int = 0
 
 
 def _section(parent: dict, key: str, path: Path) -> dict:
@@ -391,187 +341,79 @@ def _section(parent: dict, key: str, path: Path) -> dict:
     return value
 
 
-def placeholders(value: Any, where: str = "") -> list[str]:
-    """Where a loaded sender profile still holds a placeholder: the keys, in the file's order, whose value
-    carries ``PLACEHOLDER_MARK``. An example profile marks so every value that belongs to one station."""
-    if isinstance(value, dict):
-        # A key is named the way the guides name it: section.key.
-        return [
-            found
-            for key, inner in value.items()
-            for found in placeholders(inner, f"{where}.{key}" if where else str(key))
-        ]
-    if isinstance(value, list):
-        # An item is named by its place, as the launcher's other messages name a stream.
-        return [found for index, inner in enumerate(value) for found in placeholders(inner, f"{where}[{index}]")]
-    # Only text can carry the mark: a number or a switch is a value somebody chose.
-    return [where] if isinstance(value, str) and PLACEHOLDER_MARK in value else []
-
-
 def load_sender_config(
     path: Path,
     fps: int | None = None,
     bitrate_mbps: int | None = None,
     sender_port: int | None = None,
 ) -> dict:
-    """Read a sender profile and apply the command-line overrides to the loaded mapping.
+    """Read the checked-in sender profile and apply the command-line overrides to the loaded mapping.
 
     The bridge, the receiver and the CaptureServer descriptor are all built from the result, so one value
-    cannot differ between the sender and its consumers. A profile holds from one to ``MAX_STREAMS`` mono
-    streams; an override of the rate or the bitrate is every stream's.
+    cannot differ between the sender and its consumers.
     """
     try:
         config = yaml.safe_load(path.read_text())
     except (OSError, yaml.YAMLError) as error:
         raise StartupError(f"cannot read the sender config {path}: {error}; pass --sender-config") from error
-    # Asked of the file as it is written: an override on the command line does not make an example a station's.
-    unfilled = placeholders(config)
-    if unfilled:
-        raise StartupError(
-            f"{path.name} still holds placeholders ({', '.join(unfilled)}); replace each with this station's "
-            "value, which the comment beside it says where to find"
-        )
-    streams = config.get("streams") if isinstance(config, dict) else None
-    # The sender refuses a profile without streams too, but only once it is deployed and started.
-    if not isinstance(streams, list) or not streams:
-        raise StartupError(f"{path.name} must hold a list of streams, from 1 to {MAX_STREAMS} mono streams")
-    # Each bridged stream is corrected as one camera role, and a station has no more roles than these.
-    if len(streams) > MAX_STREAMS:
-        raise StartupError(
-            f"{path.name} has {len(streams)} streams, and the launcher bridges at most {MAX_STREAMS}, one for "
-            f"each station camera role ({', '.join(ROLE_INTRINSICS)}); leave only the station's cameras in it"
-        )
-    for index, stream in enumerate(streams):
-        if not isinstance(stream, dict):
-            raise StartupError(f"{path}: streams[{index}] must be a mapping")
-        # The receiver streams the launcher writes are mono, so another type would deploy a sender it cannot
-        # receive. Which stream is said only where there is more than one to mean.
-        if stream.get("type") != "mono":
-            which = f" for streams[{index}]" if len(streams) > 1 else ""
-            raise StartupError(
-                f"{path}: the launcher supports only a mono stream, got type {stream.get('type')!r}{which}"
-            )
+    if not isinstance(config, dict) or not isinstance(config.get("streams"), list) or len(config["streams"]) != 1:
+        raise StartupError(f"{path}: the launcher supports exactly one stream in the sender config")
+    stream = config["streams"][0]
+    if not isinstance(stream, dict):
+        raise StartupError(f"{path}: streams[0] must be a mapping")
+    # The receiver stream the launcher writes is mono, so another type would deploy a sender it cannot receive.
+    if stream.get("type") != "mono":
+        raise StartupError(f"{path}: the launcher supports only a mono stream, got type {stream.get('type')!r}")
     network = _section(config, "network", path)
-    for stream in streams:
-        output = _section(stream, "output", path)
-        # An override replaces the profile's value; the profile stays the source of everything else.
-        if fps is not None:
-            output["fps"] = fps
-        if bitrate_mbps is not None:
-            output["bitrate_mbps"] = bitrate_mbps
+    output = _section(stream, "output", path)
+    # An override replaces the profile's value; the profile stays the source of everything else.
+    if fps is not None:
+        output["fps"] = fps
+    if bitrate_mbps is not None:
+        output["bitrate_mbps"] = bitrate_mbps
     if sender_port is not None:
         network["port"] = sender_port
     return config
 
 
-def sender_settings(config: dict, index: int = 0) -> SenderSettings:
-    """The values other components need from one stream of a loaded sender config, the first unless ``index``
-    names another, refusing one that cannot give a latency."""
+def sender_settings(config: dict) -> SenderSettings:
+    """The values other components need from a loaded sender config, refusing one that cannot give a latency."""
     network = config.get("network", {})
-    stream = config["streams"][index]
+    stream = config["streams"][0]
     output = stream.get("output", {})
     # The deploy builds the SIPL backend only for a SIPL profile, and the bridge's range flag follows the backend,
     # so neither may be guessed from an `auto` or missing value.
     if config.get("capture_backend") not in ("sipl", "argus"):
         raise StartupError("the sender config must set capture_backend to sipl or argus")
     if not stream.get("id"):
-        raise StartupError(f"the sender config must set streams[{index}].id")
-    # The id names the stream everywhere after the sender, which itself takes only a single value for it.
-    if isinstance(stream["id"], (list, dict)):
-        raise StartupError(f"the sender config's streams[{index}].id must be a name, not a list or a mapping")
+        raise StartupError("the sender config must set streams[0].id")
     # The bridge and the descriptor need a number, and a native-rate profile (fps 0) has none until runtime.
     if not output.get("fps"):
         raise StartupError(
-            f"the sender config must set streams[{index}].output.fps; the bridge and descriptor need a rate"
-        )
-    # The sender refuses a mono stream without exactly one camera, but only once it is deployed and started.
-    cameras = stream.get("cameras")
-    one_camera = isinstance(cameras, list) and len(cameras) == 1 and isinstance(cameras[0], dict)
-    if not one_camera or "device" not in cameras[0]:
-        raise StartupError(
-            f"the sender config must give streams[{index}] exactly one camera: cameras is a list of one entry "
-            "that names its device, since a mono stream has one camera"
+            "the sender config must set streams[0].output.fps; the bridge and descriptor need a rate"
         )
     return SenderSettings(
-        port=_whole_number(network.get("port", 5000), "network.port", "from 1 to 65535", 1, 65535),
-        fps=_whole_number(output["fps"], f"streams[{index}].output.fps", "of frames a second", 1),
-        # A stream that states no bitrate runs at the sender's own default, not at nothing: counted as 0 it
-        # would leave the sum the launcher prints, which a station budgets its link with, that much too low.
-        bitrate_mbps=_whole_number(
-            output.get("bitrate_mbps", SENDER_DEFAULT_BITRATE_MBPS),
-            f"streams[{index}].output.bitrate_mbps",
-            "of megabits a second",
-            0,
-        ),
+        port=int(network.get("port", 5000)),
+        fps=int(output["fps"]),
+        bitrate_mbps=int(output.get("bitrate_mbps", 0)),
         stream_id=str(stream["id"]),
         # SIPL produces full-range pictures; the bridge must say so or the encoded stream signals limited range.
         full_range=config["capture_backend"] == "sipl",
         sipl=config["capture_backend"] == "sipl",
-        width=_output_dimension(output, "width", index),
-        height=_output_dimension(output, "height", index),
-        index=index,
+        width=_output_dimension(output, "width"),
+        height=_output_dimension(output, "height"),
     )
 
 
-def _whole_number(value: Any, key: str, said: str, least: int, most: int | None = None) -> int:
-    """A whole number a sender profile states under ``key``, within its bounds; a startup error in a sentence
-    for anything else. The sender reads these values as unsigned whole numbers and refuses a fraction or a word,
-    but only once it is deployed and started."""
-    # Digits written as text are a number to the sender's reader too; a switch and a fraction are not.
-    if isinstance(value, str) and value.isascii() and value.isdigit():
-        value = int(value)
-    whole = isinstance(value, int) and not isinstance(value, bool)
-    if not whole or value < least or (most is not None and value > most):
-        # Said with the sender's own rule, so that the refusal of a profile that used to start reads as what
-        # it is: the sender would have refused the same value after the deploy.
-        raise StartupError(
-            f"the sender config's {key} must be a whole number {said}, got {value!r} "
-            "(the sender reads a whole number here and refuses a fraction or a word)"
-        )
-    return value
-
-
-def _output_dimension(output: dict, key: str, index: int) -> int | None:
-    """A stream's output width or height as the profile states it, None when it states none; a startup error
-    for a value that is no picture dimension."""
+def _output_dimension(output: dict, key: str) -> int | None:
     value = output.get(key)
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise StartupError(
-            f"the sender config's streams[{index}].output.{key} must be a positive integer, got {value!r}"
+            f"the sender config's streams[0].output.{key} must be a positive integer, got {value!r}"
         )
     return value
-
-
-def sender_streams(config: dict) -> list[SenderSettings]:
-    """Every stream's settings of a loaded sender config, in the profile's order, which is the order the sender
-    numbers its streams in. A startup error for streams the chain cannot carry side by side."""
-    streams = [sender_settings(config, index) for index in range(len(config["streams"]))]
-    names = [stream.stream_id for stream in streams]
-    # The receiver's outputs, the bridge's streams and the cameras of the streams state are all named by the id.
-    for name in names:
-        if names.count(name) > 1:
-            raise StartupError(f"the sender config names two streams {name!r}; give each stream an id of its own")
-    # One camera feeds one stream: the sender refuses a device named twice, after the deploy. A profile copied
-    # stream by stream keeps the first one's device unless it is changed.
-    devices: dict[str, str] = {}
-    for stream, described in zip(streams, config["streams"], strict=True):
-        device = str(described["cameras"][0]["device"]).strip()
-        if device in devices:
-            raise StartupError(
-                f"the sender config gives streams {devices[device]!r} and {stream.stream_id!r} the same camera "
-                f"(cameras[0].device {device}); give each stream the device of its own camera"
-            )
-        devices[device] = stream.stream_id
-    # The bridge's --fps is one value for all its streams: its encoders and its read deadlines follow it.
-    if len({stream.fps for stream in streams}) > 1:
-        rates = ", ".join(f"{stream.stream_id!r} {stream.fps}" for stream in streams)
-        raise StartupError(
-            f"the sender config's streams run at different rates ({rates} fps) and the camera bridge takes one "
-            "rate for all of them; set the same output.fps on every stream, or pass --fps"
-        )
-    return streams
 
 
 def frame_size(
@@ -586,9 +428,7 @@ def frame_size(
         if flag is not None and flag <= 0:
             raise StartupError(f"{name} must be positive, got {flag}")
     if (settings.width is None) != (settings.height is None):
-        raise StartupError(
-            f"the sender config must set both streams[{settings.index}].output.width and height, or neither"
-        )
+        raise StartupError("the sender config must set both streams[0].output.width and height, or neither")
     if settings.width is not None:
         for name, flag, value in (("--width", width, settings.width), ("--height", height, settings.height)):
             if flag is not None and flag != value:
@@ -601,41 +441,16 @@ def frame_size(
     return size
 
 
-def stream_sizes(
-    streams: Sequence[SenderSettings], width: int | None, height: int | None, scale_div: int = BRIDGE_DOWNSCALE
-) -> list[tuple[int, int]]:
-    """The picture size each stream of the profile delivers, by ``frame_size``, in the profile's order.
-
-    The sensor size the launcher assumes for a profile's only stream is one camera's. Among several streams
-    none is assumed: each states its size, or --width and --height together give the size of all that do not.
-    """
-    for settings in streams:
-        # One flag alone would leave the other dimension to the head camera's default.
-        unsized = settings.width is None and settings.height is None
-        if len(streams) > 1 and unsized and (width is None or height is None):
-            raise StartupError(
-                f"the sender config must set streams[{settings.index}].output.width and height: with more than "
-                "one stream each states the size of its own picture; or pass --width and --height when every "
-                "camera sends the same size"
-            )
-    return [frame_size(settings, width, height, scale_div) for settings in streams]
-
-
-def mock_sender_streams_command(
-    python: str, script: Path, streams: Sequence[SenderSettings], sizes: Sequence[tuple[int, int]]
-) -> list[str]:
-    """The local mock sender that stands in for the Orin: an HEVC stream shaped like each real one, in the
-    profile's order, which is the order the receiver config lists them in."""
-    command = [python, str(script), "--port", str(streams[0].port)]
-    # One --stream for each, in order: the mock numbers its streams as it is given them, as the sender does.
-    for settings, (width, height) in zip(streams, sizes, strict=True):
-        command += ["--stream", f"{settings.stream_id}:{width}x{height}@{settings.fps}"]
-    return command
-
-
 def mock_sender_command(python: str, script: Path, settings: SenderSettings, width: int, height: int) -> list[str]:
     """The local mock sender that stands in for the Orin: one HEVC stream shaped like the real one."""
-    return mock_sender_streams_command(python, script, [settings], [(width, height)])
+    return [
+        python,
+        str(script),
+        "--port",
+        str(settings.port),
+        "--stream",
+        f"{settings.stream_id}:{width}x{height}@{settings.fps}",
+    ]
 
 
 def bridge_timing_arguments(
@@ -785,22 +600,6 @@ def _listed(names: Sequence[str]) -> str:
     return _joined([repr(name) for name in names])
 
 
-def stream_tracks(streams: Sequence[str], roles: Mapping[str, str]) -> dict[str, str]:
-    """The LiveKit track each stream of the profile is published as, by stream name.
-
-    A profile's only stream keeps the head track whatever its role. Among several streams each takes its
-    role's track, and a stream without a role a track named for its place in the profile: no role is taken from
-    a stream's name or its place, since a wrist picture corrected with the head's lens still looks like one.
-    """
-    # The track a one-stream start has always published, which its streams file and its recordings name.
-    if len(streams) == 1:
-        return {streams[0]: HEAD_TRACK}
-    return {
-        stream: ROLE_TRACKS[roles[stream]] if stream in roles else UNASSIGNED_TRACK.format(place=place)
-        for place, stream in enumerate(streams, start=1)
-    }
-
-
 def _said_roles(roles: Mapping[str, str]) -> str:
     """Stream-to-role pairs as a sentence lists them: 'head' as ego, 'left' as wrist_left."""
     return ", ".join(f"{stream!r} as {role}" for stream, role in roles.items()) or "no stream"
@@ -942,40 +741,16 @@ def save_seed(settings_file: Path, seed: RoleSeed, calibration: Path) -> None:
 
 
 def report_streams(streams: Sequence[BridgedStream]) -> None:
-    """Print each stream's camera role, picture size and track for a profile that holds several, to be held
-    against the cabling: streams given each other's roles are corrected with each other's lenses."""
-    # A profile's only stream has nothing to be mistaken for, so only one that has no role is spoken of.
-    for stream in streams if len(streams) > 1 else ():
-        width, height = stream.source_size_wh
-        # A label is the station's own word for the port, said only where it stated one, and quoted: typed text
-        # could otherwise read as the rest of the line.
-        labelled = f" (port label {stream.label!r})" if stream.label else ""
-        role = stream.role or "no camera role"
-        print(f"stream {stream.name!r}{labelled}: {role}, {width}x{height}, track {stream.track}")
+    """Say of a bridged stream the saved assignment gives no camera role that it is published as received, and
+    where the role is given."""
     without = [stream.name for stream in streams if stream.role is None]
     if without:
-        # Bridged all the same: the page needs the pictures to have the cameras identified.
+        # Bridged all the same: the page needs the picture to have the camera identified.
         print(
             f"{_listed(without)} {'has' if len(without) == 1 else 'have'} no camera role and "
             f"{'is' if len(without) == 1 else 'are'} published as received: identify the cameras on "
             f"{_ASSIGN_ON_THE_PAGE}, then start the stack again to apply the roles"
         )
-
-
-def report_sender(path: Path, streams: Sequence[SenderSettings], release: str) -> None:
-    """Print the rate and the bitrate the sender runs with, and for several streams what they add up to: they
-    share the one link between the Orin and this PC."""
-    first = streams[0]
-    # A profile's only stream is the whole of what the link carries.
-    if len(streams) == 1:
-        print(f"sender config {path}: {first.fps} fps, {first.bitrate_mbps} Mbit/s, release {release}")
-        return
-    each = ", ".join(f"{stream.stream_id!r} {stream.bitrate_mbps}" for stream in streams)
-    total = sum(stream.bitrate_mbps for stream in streams)
-    print(
-        f"sender config {path}: {len(streams)} streams at {first.fps} fps, {total} Mbit/s in all ({each}), "
-        f"release {release}"
-    )
 
 
 def enabled_rectifications(directory: Path) -> dict[str, Mapping[str, Any]]:
@@ -1059,30 +834,6 @@ def plan_stream_rectification(
     return StreamRectification(table, plan.size_wh, plan.geometry.oversample, record, warnings)
 
 
-def refuse_one_lens_for_two_cameras(streams: Sequence[BridgedStream], directory: Path) -> None:
-    """Refuse to correct two bridged streams from calibration files that are the same byte for byte: a lens
-    file copied under a second role's name describes one of the two cameras and bends the other's picture.
-
-    Asked before any stream is planned, of the files' bytes alone: a copy saved again with other bytes is not
-    seen here. A file that cannot be read is left to the
-    planning of its own stream, which says so in its own sentence.
-    """
-    seen: dict[str, BridgedStream] = {}
-    for stream in streams:
-        try:
-            digest = hashlib.sha256((directory / ROLE_INTRINSICS[stream.role]).read_bytes()).hexdigest()
-        except OSError:
-            continue
-        other = seen.setdefault(digest, stream)
-        if other is not stream:
-            raise StartupError(
-                f"cannot rectify streams {other.name!r} and {stream.name!r} (roles {other.role} and "
-                f"{stream.role}): {ROLE_INTRINSICS[other.role]} and {ROLE_INTRINSICS[stream.role]} are the same "
-                "file, and one lens is not two cameras'; calibrate each camera's own lens from the page, or "
-                f"{_NO_RECTIFY_HINT}"
-            )
-
-
 def plan_rectifications(
     streams: Sequence[BridgedStream], directory: Path, run_dir: Path
 ) -> dict[str, StreamRectification]:
@@ -1092,18 +843,12 @@ def plan_rectifications(
     is a startup error.
     """
     enabled = enabled_rectifications(directory)
-    refuse_one_lens_for_two_cameras([stream for stream in streams if stream.role in enabled], directory)
     planned: dict[str, StreamRectification] = {}
-    # Beside a corrected camera an uncorrected one is easy to miss on the page, so its line is a warning.
-    mixed = any(stream.role in enabled for stream in streams)
     for stream in streams:
         entry = enabled.get(stream.role)
         # A stream without a role, or whose role has no entry switched on, is published as it arrives.
         if entry is None:
-            print(
-                f"{'WARNING: ' if mixed else ''}stream {stream.name!r}: published as received; "
-                "no rectification is switched on for it"
-            )
+            print(f"stream {stream.name!r}: published as received; no rectification is switched on for it")
             continue
         rectification = planned[stream.name] = plan_stream_rectification(stream, entry, directory, run_dir)
         source, output = stream.source_size_wh, rectification.output_size_wh
@@ -2027,38 +1772,33 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release", default="egocap-start", help="release name for the Orin deploy")
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
-        "--sender-config",
-        type=Path,
-        default=DEFAULT_SENDER_CONFIG,
-        help=f"sender profile uploaded to the Orin: from one to {MAX_STREAMS} mono streams, one for each camera",
+        "--sender-config", type=Path, default=DEFAULT_SENDER_CONFIG, help="sender profile uploaded to the Orin"
     )
     parser.add_argument("--station-config", type=Path, default=DEFAULT_STATION_CONFIG)
     parser.add_argument(
         "--width",
         type=int,
-        help="sensor width when the profile sets no output size (default 2560 for a profile's only stream; among "
-        "several, of every stream that sets none); the receiver expects it and the descriptor declares it divided "
-        "by the bridge shrink, or the rectified width",
+        help="sensor width when the profile sets no output size (default 2560); the receiver expects it and the "
+        "descriptor declares it divided by the bridge shrink, or the rectified width",
     )
     parser.add_argument(
         "--height",
         type=int,
-        help="sensor height when the profile sets no output size (default 1984 for a profile's only stream; "
-        "among several, of every stream that sets none); the receiver expects it and the descriptor declares it "
-        "divided by the bridge shrink, or the rectified height",
+        help="sensor height when the profile sets no output size (default 1984); the receiver expects it and the "
+        "descriptor declares it divided by the bridge shrink, or the rectified height",
     )
     parser.add_argument(
         "--stream-role",
         action="append",
         default=[],
         metavar="STREAM=ROLE",
-        help=f"the station camera role a bridged stream fills ({', '.join(ROLE_INTRINSICS)}), for a station whose "
-        "cameras have no saved roles yet: it is saved where the page's Station tab shows and changes the roles "
+        help=f"the station camera role the bridged stream fills ({', '.join(ROLE_INTRINSICS)}), for a station "
+        "whose cameras have no saved roles yet: it is saved where the page's Station tab shows and changes the "
+        "roles "
         "(with the station in use, or with none in its Camera setup), by a start that is not refused, and "
         "every later start reads it there; a start is refused when it contradicts the saved roles, or when "
         "saving it would move a camera's lens file, which only the page does; repeatable "
-        f"(default: the saved roles; a profile's only stream is {HEAD_ROLE}; with more than one stream none is "
-        "guessed, and a stream without a role is published as received until the page assigns it)",
+        f"(default: the saved roles; with none saved for it the sender profile's stream is {HEAD_ROLE})",
     )
     parser.add_argument(
         "--no-rectify",
@@ -2066,12 +1806,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="publish the video as received even where the station's rectification plan corrects it, as "
         "calibrating a camera's lens needs",
     )
-    parser.add_argument("--fps", type=int, help="override output.fps of every stream of the profile")
-    parser.add_argument(
-        "--bitrate-mbps",
-        type=int,
-        help="override the HEVC bitrate of every stream of the profile; the streams share the link to this PC",
-    )
+    parser.add_argument("--fps", type=int, help="override the profile's output.fps")
+    parser.add_argument("--bitrate-mbps", type=int, help="override the profile's HEVC bitrate")
     parser.add_argument(
         "--bridge-nvenc-preset",
         type=int,
@@ -2165,7 +1901,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Bring the stack up in dependency order, print how to use it, then wait until interrupted."""
     args = parse_args(argv)
     orin_host = args.orin.rsplit("@", 1)[-1] if args.orin else None
-    room, publisher = "egocap-room", "egocap-bridge"
+    room, publisher, track = "egocap-room", "egocap-bridge", "sensing-head"
     livekit_url = f"ws://127.0.0.1:{LIVEKIT_PORT}"
     workdir = Path(tempfile.mkdtemp(prefix="egocap-start-"))
     ipc_socket = str(workdir / "camera_receiver.sock")
@@ -2208,22 +1944,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         basis = MOCK_TIMESTAMP_BASIS if args.mock else TIMESTAMP_BASIS
         # One loaded profile is the source for the sender, the receiver, the bridge and the descriptor.
         sender_config = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
-        senders = sender_streams(sender_config)
-        # What the streams share: the sender's port and backend, and the one rate the bridge runs them all at.
-        sender = senders[0]
-        sizes = stream_sizes(senders, args.width, args.height, args.bridge_scale_div)
+        sender = sender_settings(sender_config)
+        width, height = frame_size(sender, args.width, args.height, args.bridge_scale_div)
         # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
         if args.orin:
             try:
                 ipaddress.IPv4Address(orin_host)
             except ValueError as error:
                 raise StartupError(f"--orin needs an IPv4 address for the Orin, got {orin_host!r}") from error
-        # The profile's streams are the ones the chain bridges; without the chain nothing is bridged or
-        # rectified. A name the bridge cannot take is refused here, not by the bridge once everything else is up.
-        names = [one.stream_id for one in senders]
+        # The profile's stream is the one the chain bridges; without the chain nothing is bridged or rectified.
+        # A name the bridge cannot take is refused here, not by the bridge once everything else is up.
         if chain:
-            for name in names:
-                bridge_stream_name(name)
+            bridge_stream_name(sender.stream_id)
+        names = [sender.stream_id]
         # The saved assignment lies under the backend's recordings directory, found here as the backend finds it
         # and named to it below, so both read one file whatever directory each runs in.
         settings_file = assignment_file(args.station_config, EGOCAP_ROOT)
@@ -2233,21 +1966,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Before the roles are read or a correction is planned, and whatever is bridged: the backend this
         # start would bring up is told this directory too.
         refuse_half_done_move(station_calibration, settings_file, args.station_config)
-        # Only bridged streams take a role from the saved assignment; without the chain the values are checked
+        # Only a bridged stream takes a role from the saved assignment; without the chain the values are checked
         # as they always were and nothing is read or saved.
         roles, labels, seed = (
             assigned_roles(args.stream_role, names, settings_file, station_calibration)
             if chain
             else (stream_roles(args.stream_role, names), {}, None)
         )
-        tracks = stream_tracks(names, roles)
-        # The mock sender has no camera behind a stream, so no device is reported for it.
-        devices = [None if args.mock else str(one["cameras"][0]["device"]) for one in sender_config["streams"]]
-        streams = [
-            BridgedStream(name, tracks[name], size, roles.get(name), labels.get(name), device)
-            for name, size, device in zip(names, sizes, devices, strict=True)
-        ]
-        bridged = streams if chain else []
+        # The mock sender has no camera behind the stream, so no device is reported for it.
+        device = None if args.mock else str(sender_config["streams"][0]["cameras"][0]["device"])
+        stream = BridgedStream(
+            sender.stream_id,
+            track,
+            (width, height),
+            roles.get(sender.stream_id),
+            labels.get(sender.stream_id),
+            device,
+        )
+        bridged = [stream] if chain else []
         report_pose_sources(station_calibration)
         # One folder for both: CaptureServer lists and loads the operators' glove calibration files, and the
         # backend saves a new calibration there and copies the files into sessions.
@@ -2263,6 +1999,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("rectification is off (--no-rectify): the video is published as received")
         elif bridged:
             rectifications = plan_rectifications(bridged, station_calibration, workdir)
+        published = published_size(stream, rectifications.get(stream.name), args.bridge_scale_div)
         write_streams_state(
             workdir / STREAMS_STATE_FILE,
             published_cameras(bridged, rectifications, args.bridge_scale_div),
@@ -2271,33 +2008,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             devices={one.name: one.device for one in bridged if one.device is not None},
         )
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
-        # Each camera is declared at the size the bridge publishes it at, which is the size recorded.
-        declared = [
-            (one.name, one.track, published_size(one, rectifications.get(one.name), args.bridge_scale_div))
-            for one in streams
-        ]
         (workdir / "streams.yaml").write_text(
-            descriptor_yaml(livekit_url, room, publisher, basis, sender.fps, declared)
+            streams_yaml(
+                livekit_url,
+                room,
+                publisher,
+                track,
+                published[0],
+                published[1],
+                sender.fps,
+                basis,
+                sender.stream_id,
+            )
         )
         (workdir / "receiver.yaml").write_text(
-            receiver_config_yaml(
+            receiver_yaml(
                 orin_host or "127.0.0.1",
                 sender.port,
                 ipc_socket,
-                [(one.name, one.source_size_wh) for one in streams],
-                # SIPL pictures are full-range BT.709; the mock sender's are limited-range BT.601. Every
-                # stream of the profile comes from the one sender, so the same holds for each.
+                width,
+                height,
+                sender.stream_id,
+                # SIPL pictures are full-range BT.709; the mock sender's are limited-range BT.601.
                 full_range=sender.full_range and not args.mock,
                 color_matrix="bt709" if sender.sipl and not args.mock else "bt601",
             )
         )
         if args.mock:
-            # The mock sends every stream of the profile, at the one rate they share.
-            said = "stream" if len(names) == 1 else "streams"
-            listed = ", ".join(repr(name) for name in names)
-            print(f"mock sender: {sender.fps} fps {said} {listed}, timestamps are frame-ready time")
+            print(f"mock sender: {sender.fps} fps stream {sender.stream_id!r}, timestamps are frame-ready time")
         else:
-            report_sender(args.sender_config, senders, args.release)
+            print(
+                f"sender config {args.sender_config}: {sender.fps} fps, {sender.bitrate_mbps} Mbit/s, "
+                f"release {args.release}"
+            )
             if args.orin:
                 stop_at = time.strftime("%H:%M:%S", time.localtime(time.time() + args.seconds))
                 print(f"the Orin sender stops after {args.seconds} s (about {stop_at}), which stops this stack")
@@ -2378,7 +2121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mock_sender = None
         if chain and args.mock:
             mock_sender = stack.start(
-                "mock-sender", mock_sender_streams_command(python, args.mock_sender, senders, sizes)
+                "mock-sender", mock_sender_command(python, args.mock_sender, sender, width, height)
             )
         # 2. LiveKit carries the video from the bridge to the browser and the recorder.
         if args.livekit_server:
@@ -2386,7 +2129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stack.wait_until(
                 server, lambda: port_open("127.0.0.1", LIVEKIT_PORT), f"listening on {LIVEKIT_PORT}", 30
             )
-        # 3. CaptureServer announces the streams and serves tracking.
+        # 3. CaptureServer announces the stream and serves tracking.
         capture = stack.start(
             "capture-server",
             [
@@ -2440,7 +2183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stack.wait_until(
             backend, lambda: port_open("127.0.0.1", args.backend_port), f"listening on {args.backend_port}", 60
         )
-        # 5. The receiver decodes the sender's streams; the bridge republishes each into the LiveKit room.
+        # 5. The receiver decodes the sender's stream; the bridge republishes it into the LiveKit room.
         if chain:
             if mock_sender is not None:
                 # Building the mock's test streams with ffmpeg can take a while on the first run.
@@ -2481,9 +2224,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ),
                 ],
             )
-        # The sender and the bridge are not waited on, so one that has exited by now is said here, in place of
-        # an announcement that the page is up.
-        raise_if_a_child_exited(stack)
         url = f"http://127.0.0.1:{args.backend_port}/"
         token = control_token(backend.log)
         print(f"\nEgo Capture is up at {url}\nrecording control token: {token}\nlogs: {workdir}")
