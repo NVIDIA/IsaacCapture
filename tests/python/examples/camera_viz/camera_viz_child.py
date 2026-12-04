@@ -148,13 +148,18 @@ class Session:
 
 
 class Source:
+    """A source with a non-daemon producer thread that runs until stop()
+    returns, as the synthetic sources' producers do."""
+
     def __init__(self, name):
         self.spec = types.SimpleNamespace(name=name, width=64, height=64)
+        self._stopped = threading.Event()
 
     def start(self):
         event(f"{self.spec.name}.start")
         if self.spec.name == start_fail:
             raise RuntimeError(f"{self.spec.name} start failed (synthetic)")
+        threading.Thread(target=self._stopped.wait, daemon=False).start()
 
     def latest(self):
         return None
@@ -164,6 +169,7 @@ class Source:
         if self.spec.name in stuck:
             threading.Event().wait()  # a native stop that never returns
         time.sleep(stop_delay_s)
+        self._stopped.set()
         event(f"{self.spec.name}.stopped")
 
 
