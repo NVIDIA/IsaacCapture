@@ -1,10 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
+# An OAK-D on USB 3 and a headset. The tracker runs on the mono stereo pair
+# and the picture is the colour camera's, so the view is mono.
+#
 #   python -m isaaccapture_examples.televiz configs/oakd.yaml
 #
 # Needs a model whose colour camera is frame-synced with the stereo pair:
 # the OAK-D models ending in 97. Calibration and IMU come from the device.
+
+display:
+  mode: xr
 
 source:
   # The camera, as the camera_viz example describes one: see its
@@ -30,6 +36,13 @@ pose:
 
 corrections:
   gravity_align_s: 2.0   # hold the camera still for this long at start
+
+render:
+  distance_m: 2.0
+  stereo: false          # one colour camera
+
+viewpoint:
+  anchor_eye: midpoint   # a mono picture sits between the eyes
 
 pipeline:
   stats_interval_s: 5.0

@@ -30,8 +30,9 @@ import threading
 import time
 
 import pytest
-from _app import PACKAGE_DIR
+from _app import PACKAGE_DIR, ZED_SOURCE, no_runtime
 
+from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import lifecycle
 from isaaccapture_examples.televiz.pipeline.lifecycle import ShutdownWatchdog
 from isaaccapture_examples.televiz.pipeline.pipeline import Pipeline
@@ -51,12 +52,14 @@ class Worker(Stage):
         Worker.made.append(self)
         self._teardown_s = teardown_s
         self._events = events if events is not None else []
+        self.stepping = threading.Event()  # step() has run: the pipeline is up
         self.stuck = threading.Event()
         self.is_stuck = threading.Event()  # step() is inside the wait
         self.release = threading.Event()
         self.torn_down = False
 
     def step(self) -> bool:
+        self.stepping.set()
         if self.stuck.is_set():
             self.is_stuck.set()
             self.release.wait()  # deaf to stop until released
@@ -491,3 +494,316 @@ def test_watchdog_ends_a_process_whose_shutdown_hangs():
     assert time.monotonic() - began < 10
     assert done.returncode != 0
     assert "Timeout" in done.stderr and "threading.py" in done.stderr  # the stacks
+
+
+# -- the app -------------------------------------------------------------------
+
+
+class Recorder:
+    """Stands in for the display session, the watchdog and, where a test
+    asks, the runtime; one shared log."""
+
+    def __init__(self) -> None:
+        self.log = []
+        self.while_destroying = lambda: None  # what happens mid-destroy
+
+    def session(self):
+        record = self
+
+        class Session:
+            def destroy(self):
+                record.log.append("session destroy begins")
+                record.while_destroying()
+                record.log.append("session destroyed")
+
+        return Session()
+
+    def runtime(self):
+        """A CloudXR runtime context that starts nothing and logs its end."""
+        log = self.log
+
+        class Runtime:
+            owns_runtime = False
+            wss_log_path = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                log.append("runtime closed")
+
+        return Runtime()
+
+    def watchdog(self, timeout_s):
+        log = self.log
+        log.append(("watchdog", timeout_s))
+
+        class Watchdog:
+            armed = False
+
+            def arm(self):
+                # Once, like the one it stands in for.
+                if not self.armed:
+                    log.append("armed")
+                self.armed = True
+
+            def cancel(self):
+                log.append("cancelled")
+
+        return Watchdog()
+
+
+@pytest.fixture()
+def app(monkeypatch, tmp_path, send_later):
+    """televiz.main with stand-ins for the display session and the stages:
+    ``app.run(stages, *args)`` -> exit code; ``app.log`` is what happened,
+    in order."""
+    record = Recorder()
+    config = tmp_path / "app.yaml"
+    config.write_text("display: {mode: xr}\n" + ZED_SOURCE)
+    monkeypatch.setattr(
+        televiz, "_make_session", lambda config, wait_s: record.session()
+    )
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: no_runtime())
+    monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
+    monkeypatch.setattr(televiz, "ShutdownWatchdog", record.watchdog)
+
+    def run(stages, *args):
+        for stage in stages:
+            stage._events = record.log
+        monkeypatch.setattr(
+            televiz,
+            "build_pipeline",
+            lambda config, session: Pipeline(stages, stop_timeout_s=0.5),
+        )
+        try:
+            return televiz.main([str(config), *args])
+        except KeyboardInterrupt:
+            # Fail this test; do not let it end the whole test run.
+            raise AssertionError("a signal escaped the app's shutdown") from None
+        finally:
+            # Whatever went wrong, leave no worker thread behind (a test
+            # with a stuck stage releases and stops it itself).
+            for stage in stages:
+                if stage.running and not stage.stuck.is_set():
+                    stage.stop(2.0)
+
+    record.run = run
+    record.config = config
+    return record
+
+
+class Exited(BaseException):
+    """The app called os._exit."""
+
+
+def hard_exit(app, monkeypatch) -> None:
+    """os._exit raises Exited instead of ending the test run."""
+
+    def exit_now(code):
+        app.log.append("exit")
+        raise Exited(code)
+
+    monkeypatch.setattr(televiz.os, "_exit", exit_now)
+    monkeypatch.setattr(televiz.logging, "shutdown", lambda: None)
+
+
+def assert_stopped_in_order(app, stages) -> None:
+    log = app.log
+    # The hard deadline covers the stages' stop budget and the session.
+    assert log[0] == ("watchdog", 0.5 + televiz.SESSION_DESTROY_ALLOWANCE_S)
+    assert log[1] == "armed" and log.count("armed") == 1  # before anything is stopped
+    assert all(stage.torn_down for stage in stages)
+    stopped = max(log.index(("down", stage.name)) for stage in stages)
+    assert log.index("session destroy begins") > stopped  # only after every stage
+    assert log[-2:] == ["session destroyed", "cancelled"]
+
+
+@pytest.mark.parametrize(
+    "signums",
+    [
+        (signal.SIGTERM,),
+        (signal.SIGINT,),
+        # An operator's Ctrl-C at the moment a launcher sends SIGTERM: the
+        # second one used to escape the shutdown and leave every stage
+        # running.
+        (signal.SIGINT, signal.SIGTERM),
+        (signal.SIGTERM, signal.SIGINT),
+    ],
+    ids=["SIGTERM", "Ctrl-C", "Ctrl-C+SIGTERM-together", "SIGTERM+Ctrl-C-together"],
+)
+def test_the_app_stops_in_order_on_a_signal(app, send_later, signums):
+    stages = [Worker("camera"), Worker("view")]
+    send_later(stages[0].stepping, *signums)
+    began = time.monotonic()
+    assert app.run(stages, "--max-runtime", str(GIVE_UP_S)) == 0
+    assert time.monotonic() - began < 2.0
+    assert_stopped_in_order(app, stages)
+    # The process has its own handlers back.
+    assert signal.getsignal(signal.SIGTERM) is send_later.guard
+    assert signal.getsignal(signal.SIGINT) is send_later.guard
+
+
+def test_signals_during_the_shutdown_change_nothing(app, send_later):
+    """An impatient second and third Ctrl-C, and the launcher's SIGTERM,
+    while the stages are still cleaning up."""
+
+    class Signalled(Worker):
+        def teardown(self) -> None:
+            for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGINT):
+                os.kill(os.getpid(), signum)
+            super().teardown()  # the cleanup goes on for teardown_s
+
+    stages = [Worker("camera", teardown_s=0.2), Signalled("view", teardown_s=0.2)]
+    send_later(stages[0].stepping, signal.SIGINT)
+    began = time.monotonic()
+    assert app.run(stages, "--max-runtime", str(GIVE_UP_S)) == 0
+    assert time.monotonic() - began < 2.0
+    assert_stopped_in_order(app, stages)
+
+
+def test_a_signal_while_the_session_is_destroyed_changes_nothing(app):
+    stages = [Worker("camera"), Worker("view")]
+
+    def signalled_mid_destroy():
+        os.kill(os.getpid(), signal.SIGTERM)
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(0.05)
+
+    app.while_destroying = signalled_mid_destroy
+    assert app.run(stages, "--max-runtime", "0.1") == 0
+    assert_stopped_in_order(app, stages)
+
+
+def test_ctrl_c_during_setup_stops_the_app_and_is_not_an_error(app):
+    stages = [
+        Worker("camera"),
+        StopsDuringSetup("view", ask=lambda: os.kill(os.getpid(), signal.SIGINT)),
+    ]
+    assert app.run(stages, "--max-runtime", str(GIVE_UP_S)) == 0
+    assert_stopped_in_order(app, stages)
+
+
+def test_a_stage_whose_setup_fails_ends_the_app_with_an_error(app):
+    stages = [Worker("camera"), FailsSetup("view")]
+    assert app.run(stages, "--max-runtime", str(GIVE_UP_S)) == 1
+    assert all(stage.torn_down for stage in stages)
+    assert app.log[-2:] == ["session destroyed", "cancelled"]
+
+
+def test_a_failing_session_destroy_still_hands_everything_back(app, send_later):
+    """The app is not left with a hard deadline running, or with its
+    handlers, when its own cleanup raises."""
+
+    def fails():
+        raise RuntimeError("destroy failed")
+
+    app.while_destroying = fails
+    with pytest.raises(RuntimeError, match="destroy failed"):
+        app.run([Worker("camera")], "--max-runtime", "0.1")
+    assert app.log[-1] == "cancelled"
+    assert signal.getsignal(signal.SIGTERM) is send_later.guard
+    assert signal.getsignal(signal.SIGINT) is send_later.guard
+
+
+def test_the_app_leaves_the_session_alone_when_a_stage_is_stuck(
+    app, send_later, monkeypatch
+):
+    """Destroying the display session under a stage that is still inside it
+    is a use-after-free: the app exits instead, without cleaning up."""
+
+    hard_exit(app, monkeypatch)
+    stages = [Worker("camera"), Worker("view")]
+    stages[1].stuck.set()
+    # As a launcher sends it, once the stage is inside the wait that
+    # ignores stop.
+    send_later(stages[1].is_stuck, signal.SIGTERM)
+    try:
+        with pytest.raises(Exited) as exited:
+            app.run(stages, "--max-runtime", str(GIVE_UP_S))
+        assert exited.value.args == (1,)
+        assert "armed" in app.log
+        assert "session destroy begins" not in app.log
+    finally:
+        stages[1].release.set()
+        assert stages[1].stop(2.0)
+
+
+def test_a_run_that_fails_with_a_stage_stuck_exits_the_same_way(app, monkeypatch):
+    """The error cannot propagate past the stuck stage's thread: the
+    interpreter would wait for it."""
+    hard_exit(app, monkeypatch)
+    stages = [Worker("camera"), Worker("view")]
+
+    def closed_once_stuck(self):
+        assert stages[1].is_stuck.wait(GIVE_UP_S)
+        closed_output(self)
+
+    monkeypatch.setattr(Pipeline, "stats_report", closed_once_stuck)
+    stages[1].stuck.set()
+    try:
+        with pytest.raises(Exited) as exited:
+            app.run(stages, "--stats", "0.01", "--max-runtime", str(GIVE_UP_S))
+        assert exited.value.args == (1,)
+        assert "session destroy begins" not in app.log
+    finally:
+        stages[1].release.set()
+        assert stages[1].stop(2.0)
+
+
+def test_a_run_that_fails_with_every_stage_stopped_reports_its_error(app, monkeypatch):
+    monkeypatch.setattr(Pipeline, "stats_report", closed_output)
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    stages = [Worker("camera"), Worker("view")]
+    with pytest.raises(BrokenPipeError, match="the output is closed"):
+        app.run(stages, "--stats", "0.01", "--max-runtime", str(GIVE_UP_S))
+    # The runtime the session lives in is closed last, after the session
+    # was destroyed as on a stop.
+    last = app.log.pop()
+    assert last == "runtime closed"
+    assert_stopped_in_order(app, stages)
+
+
+def test_a_start_that_fails_destroys_the_session_before_its_runtime_is_closed(
+    app, monkeypatch
+):
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    stages = [Worker("camera"), CannotStart("view")]
+    with pytest.raises(RuntimeError, match="cannot start"):
+        app.run(stages, "--max-runtime", str(GIVE_UP_S))
+    assert stages[0].torn_down
+    # A start that failed shut nothing down, so the deadline is armed here.
+    assert app.log.index("armed") < app.log.index("session destroy begins")
+    assert app.log[-3:] == ["session destroyed", "cancelled", "runtime closed"]
+
+
+def test_a_pipeline_that_cannot_be_built_destroys_the_session_under_a_deadline(
+    app, monkeypatch
+):
+    def cannot_build(config, session):
+        raise RuntimeError("cannot build")
+
+    monkeypatch.setattr(televiz, "build_pipeline", cannot_build)
+    with pytest.raises(RuntimeError, match="cannot build"):
+        televiz.main([str(app.config)])
+    assert app.log == [
+        ("watchdog", televiz.SESSION_DESTROY_ALLOWANCE_S),
+        "armed",
+        "session destroy begins",
+        "session destroyed",
+        "cancelled",
+    ]
+
+
+def test_off_the_main_thread_the_app_touches_no_signal_handler(app, send_later):
+    result = []
+    runner = threading.Thread(
+        target=lambda: result.append(
+            app.run([Worker("camera")], "--max-runtime", "0.1")
+        ),
+        daemon=True,  # a run that never returns must not keep pytest alive
+    )
+    runner.start()
+    runner.join(5.0)
+    assert result == [0]
+    assert signal.getsignal(signal.SIGTERM) is send_later.guard

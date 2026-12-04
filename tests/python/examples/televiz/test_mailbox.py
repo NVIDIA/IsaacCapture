@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import pytest
 
+from isaaccapture_examples.televiz import app as televiz
+from _app import SETUP_IDS, SETUPS, stand_in_session
+from isaaccapture_examples.televiz.pipeline.config import AppConfig
 from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
 
 
@@ -61,3 +64,21 @@ def test_reading_the_history_consumes_nothing():
 def test_a_history_holds_at_least_the_newest(size):
     with pytest.raises(ValueError, match="history_size"):
         Mailbox("x", history_size=size)
+
+
+@pytest.mark.parametrize("setup", SETUPS, ids=SETUP_IDS)
+def test_only_the_pose_feed_keeps_a_history(setup, monkeypatch):
+    """Images stay single-slot: several kept frames would pin the buffers
+    their producer reuses."""
+    made = {}
+
+    class Recorded(Mailbox):
+        def __init__(self, name="", **options) -> None:
+            made[name] = options
+            super().__init__(name, **options)
+
+    monkeypatch.setattr(televiz, "Mailbox", Recorded)
+    televiz.build_pipeline(AppConfig.load(setup.path), session=stand_in_session())
+    pose_options = made.pop("pose_samples")
+    assert pose_options == {"history_size": 16}
+    assert made and all(options == {} for options in made.values())

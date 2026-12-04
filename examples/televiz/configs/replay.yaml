@@ -4,6 +4,13 @@
 # Replay of a side-by-side stereo recording: no camera needed.
 #
 #   python -m isaaccapture_examples.televiz configs/replay.yaml
+#   python -m isaaccapture_examples.televiz configs/replay.yaml --mode none
+#
+# The second form runs the camera and the tracker without a headset and
+# prints their rates.
+
+display:
+  mode: xr
 
 source:
   # The camera, as the camera_viz example describes one: its Camera
@@ -29,6 +36,10 @@ pose:
 
 corrections:
   gravity_align_s: 0.0   # a recording carries no IMU
+
+render:
+  distance_m: 2.0
+  stereo: true
 
 pipeline:
   stats_interval_s: 5.0

@@ -5,6 +5,14 @@
 # in a furnished room, and the tracker follows it.
 #
 #   python -m isaaccapture_examples.televiz configs/synthetic.yaml
+#
+# An image plane appears 2 m in front of you. After two seconds it starts
+# to swing left and right, nodding a little, as the drawn camera turns.
+# Turn your head and it stays where it is. It checks the install, the
+# tracker and the display without hardware.
+
+display:
+  mode: xr
 
 source:
   camera:
@@ -22,6 +30,10 @@ pose:
 
 corrections:
   gravity_align_s: 0.0   # the drawn camera has no IMU
+
+render:
+  distance_m: 2.0
+  stereo: true
 
 pipeline:
   stats_interval_s: 5.0
