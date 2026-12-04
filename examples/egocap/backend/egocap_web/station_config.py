@@ -189,6 +189,21 @@ def _resolve_latency(station_id: str, entry: dict) -> dict[str, float]:
     return latency
 
 
+def tracking_without_latency(station: ResolvedStation | None, *, gloves: bool) -> tuple[str, ...]:
+    """The tracking sources a station that aligns its takes records and sets no latency for.
+
+    A take is time-aligned only when every source that took part has a qualified time, and a tracking source
+    has one only when ``alignment.tracking_latency_s`` names it. So while this is not empty every data take of
+    the station is left without an aligned copy. Empty for a station that names no index camera: it aligns
+    nothing and needs no latency. ``gloves`` is whether the station records gloves; one that does not is not
+    asked for their latency.
+    """
+    if station is None or station.alignment_index is None:
+        return ()
+    recorded = _TRACKING_SOURCES if gloves else _TRACKING_SOURCES[:1]
+    return tuple(name for name in recorded if name not in station.latency)
+
+
 def _resolve_alignment_index(station_id: str, entry: dict) -> str | None:
     """The index camera for automatic alignment: ``alignment.index_source``, which has no default.
 
