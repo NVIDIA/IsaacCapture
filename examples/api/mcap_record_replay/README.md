@@ -7,10 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 Record DeviceIO tracking to an MCAP file and replay it into a viser 3D view.
 Live viewers are included for watching without recording. In a venv set up
-as in [Running an example](../README.md#running-an-example):
+as in [Running an example](../../README.md#running-an-example):
 
 ```bash
-uv pip install -e ./examples/mcap_record_replay --no-sources
+uv pip install -e ./examples/api/mcap_record_replay --no-sources
 python -m isaaccapture_examples.mcap_record_replay.record_hand      # 5 s
 python -m isaaccapture_examples.mcap_record_replay.replay_hand      # newest take
 ```
@@ -51,7 +51,7 @@ Install the consumer and the existing demo publisher into your configured
 development environment:
 
 ```bash
-uv pip install -e ./examples/mcap_record_replay
+uv pip install -e ./examples/api/mcap_record_replay
 uv pip install -e ./examples/soma_body_publisher
 ```
 
@@ -116,7 +116,7 @@ replay retain their existing 60 Hz pacing and duration-based loop.
 Install the existing hand demo publisher alongside the MCAP example:
 
 ```bash
-uv pip install -e ./examples/mcap_record_replay
+uv pip install -e ./examples/api/mcap_record_replay
 uv pip install -e ./examples/soma_hand_publisher
 ```
 

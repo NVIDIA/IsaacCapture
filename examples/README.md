@@ -5,10 +5,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # Isaac Capture examples
 
-Each subdirectory is a self-contained example. Read one, run it, or copy it into
+Each example is a self-contained directory. Read one, run it, or copy it into
 your own project — the last of those is the reason for the layout below.
 televiz is the exception: it opens its cameras through camera_viz, which its
 README has you install beside it.
+
+## Folders
+
+| Folder | Holds |
+| --- | --- |
+| `examples/` | Examples you run to see something: a viewer or a whole pipeline. |
+| `examples/devices/` | Examples that serve one device plugin. |
+| `examples/integrations/` | Examples that connect Isaac Capture to another system, such as ROS 2, MuJoCo or LiveKit. |
+| `examples/api/` | Samples that show how to call one API. Their output is printed text. |
+
+Below, `<name>` is the example's directory name and `<path>` is its path under
+`examples/`: `<name>` for a top-level example, `<group>/<name>` for one in a
+folder. The group is part of the path only. The module and the distribution
+are named after `<name>` alone.
 
 ## Running an example
 
@@ -21,7 +35,7 @@ rebuild to replace the installed wheel. `uv pip install` finds a repo-root
 terminal you run an example from.
 
 ```bash
-uv pip install -e ./examples/<name> --no-sources
+uv pip install -e ./examples/<path> --no-sources
 python -m isaaccapture_examples.<name>
 ```
 
@@ -45,7 +59,7 @@ Promoting one of several peers to the default only makes it look privileged.
 ## Layout
 
 ```
-examples/<name>/
+examples/<path>/
 ├── README.md            — what it does, and the command to run it
 ├── pyproject.toml       — the distribution, named isaaccapture-examples-<name>
 └── python/
@@ -56,7 +70,7 @@ examples/<name>/
             └── ...
 ```
 
-`pyproject.toml` sits at the example root, so `uv pip install ./examples/<name>`
+`pyproject.toml` sits at the example root, so `uv pip install ./examples/<path>`
 works for every example without knowing anything about its internals.
 
 `python/` is the namespace root. **`isaaccapture_examples/` has no
@@ -122,4 +136,5 @@ the smallest complete one.
   it from the installed copy by matching up to the next `[`, so a block after it
   loses its comments.
 - If the example ships in the install tree, add
-  `install_python_example(DESTINATION examples/<name>)` to its `CMakeLists.txt`.
+  `install_python_example(DESTINATION examples/<path>)` to its `CMakeLists.txt`,
+  so the install tree has the same folders as the source tree.

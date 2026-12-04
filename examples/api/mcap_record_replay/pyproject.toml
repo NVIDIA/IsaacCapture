@@ -40,4 +40,4 @@ cholespy = ["nanobind>=2,<3"]
 # Editable, so edits under src/python/ need no rebuild. Dropped from the
 # installed copy, which has no repo above it.
 # TODO(#880): the example install paths are not covered in CI.
-isaaccapture = { path = "../..", editable = true }
+isaaccapture = { path = "../../..", editable = true }
