@@ -627,7 +627,7 @@ record demonstrations; see <a class="reference internal" href="#next-steps">Next
 </table>
 </div>
 <p>A list of several cameras is always untracked. <a class="reference internal" href="#televiz-camera-lists"><span class="std std-ref">Camera lists, and cameras that are not tracked</span></a> gives the exact rule,
-and <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code> shows any config untracked.</p>
+and <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code> shows any camera list untracked.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 24.0%" />
@@ -690,6 +690,7 @@ The tracked view needs JetPack 6 there: cuVSLAM has no SDK for an Orin with JetP
 <li><p><strong>Thor:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack" rel="noopener noreferrer" target="_blank">JetPack 7.x</a></p></li>
 </ul>
 </li>
+<li><p>About 3 GB of free disk where setup builds Isaac Capture from this checkout.</p></li>
 <li><p><strong>CUDA development components:</strong> the runtime, NVRTC and the headers of your toolkit, which
 the image kernels are compiled with. On a Jetson see <a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>.</p></li>
 <li><p>Where setup builds Isaac Capture from this checkout, the tools for a source build: git, a C++
@@ -723,7 +724,9 @@ Activate that environment in every terminal you run from:</p>
 <p>It installs <code class="docutils literal notranslate"><span class="pre">isaaccapture[cloudxr]</span></code>, the example with its camera package, and CuPy for
 your CUDA Toolkit, and it names the system packages it needs before it installs any.
 <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> is a release of this checkout’s series from the package index; while there
-is none, setup asks before it builds Isaac Capture from the checkout instead.
+is none, setup asks before it builds Isaac Capture from the checkout instead: answer yes,
+or pass <code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code>, which a run without a terminal (over SSH, in a script)
+needs. The build takes a few minutes.
 <a class="reference internal" href="#televiz-cameras-setup"><span class="std std-ref">Setup on the cameras page</span></a> says where it takes
 <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from and lists its flags, among them <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> for a ZED,
 <code class="docutils literal notranslate"><span class="pre">--with-rtp</span></code> for cameras streamed from a robot, and <code class="docutils literal notranslate"><span class="pre">--wheel</span></code> or
@@ -746,22 +749,28 @@ no camera and no headset.</p></li>
 <p>The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with JetPack 7. Add
 <code class="docutils literal notranslate"><span class="pre">--jetson</span></code> to the setup command, which then checks the board’s CUDA libraries
 (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/cameras/cameras.sh<span class="w"> </span>setup<span class="w"> </span>--jetson
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/cameras/cameras.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--build-from-source
 <span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz.fetch_cuvslam<span class="w"> </span>--accept-license
 </pre></div>
 </div>
 <ul class="simple">
-<li><p>The second command takes cuVSLAM’s files for the board. The 17.0.1 release has one SDK for
-an Orin, for CUDA 12 on Ubuntu 22.04, and one for a Thor, for CUDA 13 on Ubuntu 24.04. The
-command reads which board it is on from <code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> (<code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or
-<code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">thor</span></code> names it where that file does not) and builds cuVSLAM’s Python package on
-the board, in about a minute on an Orin. For another combination, such as an Orin with
-JetPack 7, the release has no SDK, and the command says so.
-<a class="reference internal" href="#televiz-camera-lists"><span class="std std-ref">Camera lists</span></a> are shown untracked there.</p></li>
-<li><p><strong>In the headset</strong>, the CloudXR runtime on an Orin needs <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> and
-H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. The example does not start a tracked headset run
-on an Orin without that setting, and says so.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code> builds Isaac Capture on the board, in about four minutes on a Thor
+and eight on an Orin, while no release of this series is on the package index. Leave it out
+once there is one.</p></li>
+<li><p>The second command takes cuVSLAM’s files for the board, which it reads from
+<code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> (<code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">thor</span></code> names it where that file
+does not). The 17.0.1 release has an SDK for an Orin, for CUDA 12 on Ubuntu 22.04, and an SDK
+and a wheel for a Thor, for CUDA 13 on Ubuntu 24.04. On a Thor with Python 3.12 the command
+installs the wheel; otherwise it builds cuVSLAM’s Python package on the board, in about a
+minute on an Orin. For another combination, such as an Orin with JetPack 7, the release has
+no SDK, and the command says so. <a class="reference internal" href="#televiz-camera-lists"><span class="std std-ref">Camera lists</span></a> are shown
+untracked there.</p></li>
+<li><p><strong>On an Orin, set the built-in compositor before a headset run.</strong> The CloudXR runtime there
+needs <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> (in a camera list, <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> on every
+camera) and H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. No shipped config sets it, and the
+example refuses a headset run without it, and <code class="docutils literal notranslate"><span class="pre">--check</span></code> of such a config too. Add
+<code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> to check a shipped config as it is.</p></li>
 </ul>
 <p>On a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with JetPack 7.2.1, whose CUDA
 13.2 runs the files cuVSLAM built for CUDA 13.0, these were run: the setup, <code class="docutils literal notranslate"><span class="pre">--check</span></code>, and the
@@ -867,7 +876,8 @@ flag.</p></td>
 </tr>
 <tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-rtp</span></code></p></td>
 <td><p class="sd-card-text">Also install the split-mode dependencies: the GStreamer system packages, PyGObject, and the
-native NVENC/NVDEC codec build. Required for <code class="docutils literal notranslate"><span class="pre">loopback</span></code> and for any config with
+native NVENC/NVDEC codec build. On a Jetson that build is skipped with a warning
+and the sender uses the GStreamer encoder. Required for <code class="docutils literal notranslate"><span class="pre">loopback</span></code> and for any config with
 <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">rtp</span></code>; implied by <code class="docutils literal notranslate"><span class="pre">--sender-only</span></code>. Direct mode does not need it.</p></td>
 </tr>
 <tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-argus</span></code></p></td>
@@ -1091,7 +1101,8 @@ install, the tracker, and the display.</p>
 <span class="w">    </span>--mode<span class="w"> </span>none<span class="w"> </span>--max-runtime<span class="w"> </span><span class="m">10</span><span class="w"> </span>--stats<span class="w"> </span><span class="m">5</span>
 </pre></div>
 </div>
-<p><strong>You should see</strong> both stages come up and then their rates, both about 60 Hz:</p>
+<p><strong>You should see</strong> both stages come up and then their rates, both about 60 Hz. Each line
+starts with a time and its logger, left out here, and other <code class="docutils literal notranslate"><span class="pre">INFO</span></code> lines come between:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>starting pipeline: camera:synthetic -&gt; pose:cuvslam
 camera:synthetic: 1280x720 rectified by the camera, 1280x720 out, fx=800.0 baseline=0.0630 m
 pose:cuvslam tracks a 2x downsampled pair: 1280x720 -&gt; 640x360
@@ -1100,7 +1111,8 @@ camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age   
 pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
 </pre></div>
 </div>
-<p>Then run it in the headset, which is the default mode:</p>
+<p>Then run it in the headset, which is the default mode. On a Jetson Orin, first add
+<code class="docutils literal notranslate"><span class="pre">composition:</span> <span class="pre">builtin</span></code> under <code class="docutils literal notranslate"><span class="pre">render</span></code> in the config (<a class="reference internal" href="#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/synthetic.yaml
 </pre></div>
 </div>
@@ -1131,7 +1143,8 @@ pass <code class="docutils literal notranslate"><span class="pre">--accept-eula<
 certificate, and click <strong>Connect</strong>, following <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>. On Jetson Orin, select
 <strong>H.264</strong> in the client’s <strong>Video Codec</strong> setting before connecting; the Quest 3 profile’s
 default is AV1. If the client then says Running and shows no image, try <strong>H.265</strong> and
-reconnect.</p>
+reconnect. On an Orin every camera also needs <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> under its
+<code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry (<a class="reference internal" href="#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>).</p>
 <p><strong>You should see</strong> the terminal report the source coming up, followed by a live status panel
 headed with the display mode, source, and camera count:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span>[video] opening...
@@ -1302,7 +1315,8 @@ runs on the mono pair; the picture is the colour camera’s, mono, at 45 fps.</p
 </div>
 <p>In the headset mode the camera and the tracker start once the headset has connected. To check a
 camera before putting the headset on, run its config once without a display, as in the
-<a class="reference internal" href="#televiz-first-run"><span class="std std-ref">first run</span></a>: <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span> <span class="pre">--max-runtime</span> <span class="pre">10</span> <span class="pre">--stats</span> <span class="pre">5</span></code>.</p>
+<a class="reference internal" href="#televiz-first-run"><span class="std std-ref">first run</span></a>: <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span> <span class="pre">--max-runtime</span> <span class="pre">30</span> <span class="pre">--stats</span> <span class="pre">5</span></code>. A camera that
+delivers nothing is reported after 15 seconds, so a shorter run ends without saying why.</p>
 <p><strong>You should see</strong> an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
 IMU, the log first asks you to hold the camera still for two seconds while it measures gravity,
@@ -1856,7 +1870,8 @@ Thor.</p>
 <p>Otherwise it downloads the release’s C++ SDK archive for your system (x86_64, a Jetson Orin or a
 Jetson Thor) and checks its SHA-256, clones <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM" rel="noopener noreferrer" target="_blank">cuVSLAM</a> at
 tag <code class="docutils literal notranslate"><span class="pre">v17.0.1</span></code> and checks the commit, then builds cuVSLAM’s Python package against the SDK and
-installs it. The build takes about 15 seconds and fetches its build tools, nanobind and
+installs it. The build takes about 15 seconds on a workstation and a minute on a Jetson Orin,
+and fetches its build tools, nanobind and
 scikit-build-core, at pinned versions from your package index. <code class="docutils literal notranslate"><span class="pre">--build</span></code> does this where there
 is a wheel too.</p>
 <p>What it downloads is kept in <code class="docutils literal notranslate"><span class="pre">~/cuvslam</span></code> (<code class="docutils literal notranslate"><span class="pre">--prefix</span></code> names another directory, outside this
@@ -2462,7 +2477,9 @@ extensions and forwards the handles through <code class="docutils literal notran
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">Tests: details</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/tests/python/examples/televiz" rel="noopener noreferrer" target="_blank">tests/python/examples/televiz</a> runs without a GPU, a
-camera, or a headset. After a source build:</p>
+camera, or a headset. After a source build by hand
+(<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>), which leaves the <code class="docutils literal notranslate"><span class="pre">build</span></code> directory that
+setup’s own build does not:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-L<span class="w"> </span>televiz<span class="w"> </span>--output-on-failure
 </pre></div>
 </div>
