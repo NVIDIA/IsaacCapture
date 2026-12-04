@@ -49,7 +49,20 @@ def _status(snapshot=None):
     )
 
 
-_EMPTY_PIPELINE = {"ingress": {"offered": 0}}
+_EMPTY_PIPELINE = {
+    "ingress": {"offered": 0, "rejected": 0, "by_source": {}, "rows": {}, "failed_items": 0},
+    "tracking_skips": {
+        "unit": "tracking_frames",
+        "run_fields": ["first_sequence", "last_sequence", "left_reason", "right_reason", "ticks"],
+        "reasons": {"1": "wrist_invalid", "2": "non_finite_pose", "3": "malformed_hand_fields"},
+        "ticks": 0,
+        "runs": [],
+        "itemised_runs_dropped": 0,
+        "ticks_without_sequence": 0,
+        "by_side_and_reason": {"left": {}, "right": {}},
+    },
+    "status": "complete",
+}
 
 
 def test_no_facts_before_a_capture_session_has_started():

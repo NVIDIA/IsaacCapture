@@ -6,8 +6,6 @@
 
 import logging
 
-import pytest
-
 from egocap_web.recording_session import RecordingSessionCoordinator
 
 attach = RecordingSessionCoordinator._attach_capture_session
@@ -74,6 +72,15 @@ def test_facts_only_failure_has_no_fallback_and_does_not_raise():
     assert len(service.calls) == 1
 
 
-def test_other_exceptions_propagate():
-    with pytest.raises(RuntimeError):
-        attach(FakeService([RuntimeError("boom")]), "e1", {"a": 1}, None)
+def test_any_other_exception_is_logged_and_swallowed(caplog):
+    service = FakeService([RuntimeError("boom")])
+    with caplog.at_level(logging.ERROR):
+        attach(service, "e1", {"a": 1}, None)
+    assert len(service.calls) == 1
+    assert "could not be recorded" in caplog.text
+
+
+def test_a_non_serialization_failure_still_falls_back_to_the_pipeline_alone():
+    service = FakeService([RuntimeError("boom")])
+    attach(service, "e1", {"a": 1}, {"p": 1})
+    assert [c[1] for c in service.calls] == [{"a": 1, "pipeline": {"p": 1}}, {"pipeline": {"p": 1}}]
