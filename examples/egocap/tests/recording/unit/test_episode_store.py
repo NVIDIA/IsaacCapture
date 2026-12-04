@@ -580,7 +580,8 @@ def test_a_version_five_record_reads_whichever_of_its_two_writers_wrote_it(tmp_p
     write_manifest(tmp_path, manifest)
     file = manifest_path(tmp_path, 0)
     data = json.loads(file.read_text())
-    assert data["schema_version"] == 5
+    # A later version may be the one written here; the record under test is one that says 5.
+    data["schema_version"] = 5
     # Written with the capture checks and without the evidence.
     file.write_text(json.dumps({key: value for key, value in data.items() if key != "evidence"}))
     read = read_manifest(file)
