@@ -652,7 +652,9 @@ vendor or SDK called `<name>`:
 6. **Tests.** In `tests/cpp/plugins/camera_<name>`, wired under the same option, with a
    CTest label that starts with `camera_`. Tag what runs without the camera `unit` (the
    backend's options and what it describes) and what starts the plugin as a process
-   `integration`; the cases of `tests/cpp/plugins/camera_synthetic` show both.
+   `integration`; the cases of `tests/cpp/plugins/camera_synthetic` show both. A case that
+   needs the camera is tagged `device` instead, and skips where the camera is not there: a
+   run without hardware leaves that label out.
 7. **Documents.** A `README.md` with the backend's options and what the SDK needs, and an
    `AGENTS.md` that points to "Publishing cameras" in [`AGENTS.md`](AGENTS.md) here for the
    rules every camera plugin follows.

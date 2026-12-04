@@ -423,6 +423,16 @@ public:
             trace->SetHook(&log_what_sipl_says, false);
         }
         read_configuration(cameras.front().tuning_directory);
+        // The platform file says the rates, so this too is refused whether the cameras are there or not.
+        for (const Wanted& camera : cameras)
+        {
+            if (camera.sensors.size() == 2 && sensor(camera.sensors[0]).fps != sensor(camera.sensors[1]).fps)
+            {
+                throw std::invalid_argument("camera '" + camera.id +
+                                            "': the sensors of the pair do not capture at the "
+                                            "same rate in the platform file");
+            }
+        }
         bring_up();
     }
 
@@ -1223,12 +1233,6 @@ public:
         for (std::size_t i = 0; i < m_sensors.size(); ++i)
         {
             const SensorInfo& sensor = m_rig->sensor(m_sensors[i]);
-            if (i == 1 && sensor.fps != m_rig->sensor(m_sensors[0]).fps)
-            {
-                throw std::invalid_argument("camera '" + m_id +
-                                            "': the sensors of the pair do not capture at the "
-                                            "same rate in the platform file");
-            }
             StreamDescription stream;
             stream.id = m_id + "/" + (pair ? (i == 0 ? "left" : "right") : "0");
             stream.pixel_format = PixelFormat::NV12;

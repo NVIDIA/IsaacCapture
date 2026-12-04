@@ -36,7 +36,7 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
     const ImageView left = frames->image(0);           // head/left, nv12, on the GPU
     process_on_gpu(left.cuda_plane(0), left.cuda_plane(1), left.stream->planes[0].stride_bytes);
     encoder.queue(left.dmabuf);                        // and a buffer the encoder takes as it is
-}
+}   // the frame set goes back here: not before both have finished reading
 ```
 
 The images are the plugin's buffers, and they stay as they are for as long as `frames`
@@ -157,6 +157,12 @@ A stream has the plugin's `--slots` buffers, eight unless it is told otherwise. 
 two of them in hand to go on capturing, so six are for the newest frame set and what readers
 hold, and `--slots` is raised for readers that hold more. A reader that would leave SIPL
 short is refused when it opens the camera, with the reason.
+
+Cameras that come back after a loss have fewer buffers until they are next opened: the ones
+readers held at that moment stay out ([A camera that is not there](#a-camera-that-is-not-there)).
+Readers that fill the pool to its last buffer can then leave SIPL without one, which drops
+frames and, when it lasts a second, opens the cameras again. Where that matters, give
+`--slots` a reader's window more than the readers need.
 
 ## A camera that is not there
 
