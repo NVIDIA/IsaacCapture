@@ -1014,5 +1014,7 @@ def test_after_a_recenter_the_new_map_s_first_pose_is_seated_in_front_again(
         flags=PoseFlags.NONE,
     )
     np.testing.assert_allclose(centre(), seated, atol=1e-6)
-    show(stage, session, frames, poses, timestamp_ns=10, restarts=1)
+    # The new map's first pose says that a recenter asked for it.
+    asked = PoseFlags.TRACKING_OK | PoseFlags.RECENTERED
+    show(stage, session, frames, poses, timestamp_ns=10, restarts=1, flags=asked)
     np.testing.assert_allclose(centre(), seated, atol=1e-6)

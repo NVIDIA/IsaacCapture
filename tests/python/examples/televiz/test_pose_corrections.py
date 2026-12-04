@@ -252,6 +252,25 @@ def test_a_measured_up_direction_is_measured_again_in_a_new_map():
     assert not outs[32][1] & PoseFlags.DISCONTINUITY
 
 
+def test_a_refused_measurement_is_made_again_in_a_new_map():
+    """The camera moved while gravity was measured, so nothing was
+    certified. A recenter is the next chance to measure it."""
+    corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=1.0), WORLD_ALIGN)
+    moving = 3.0 * pitched_reading(0)  # not gravity: three times its size
+    outs = [
+        corrections.apply(frame(n, odometry=pose(), accel=moving)) for n in range(40)
+    ]
+    published = [out for out in outs if out is not None]
+    assert published and not published[-1][1] & PoseFlags.GRAVITY_ALIGNED
+    corrections.restart()
+    outs = [
+        corrections.apply(frame(n, odometry=pose(), accel=pitched_reading(0)))
+        for n in range(40, 80)
+    ]
+    published = [out for out in outs if out is not None]
+    assert published[0][1] & PoseFlags.GRAVITY_ALIGNED
+
+
 def held_frames(corrections, numbers, tilt_deg):
     """How many of the frames ``numbers`` are held before one is published,
     and what that one publishes."""

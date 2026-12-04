@@ -314,9 +314,11 @@ class ViewpointConfig:
     auto_relatch: bool = False
     # Recenter when the head stays farther than this from the anchor. 0 off.
     auto_recenter_threshold_m: float = 0.0
-    # gravity: a recenter changes heading and position only, so it can
-    # never tilt the world. It assumes the map's vertical is true, which
-    # corrections.gravity_align_s provides. 6dof: match the full head and
+    # gravity: a recenter changes heading and position only, so it does
+    # not tilt the picture against the map. It assumes the map's vertical
+    # is true, which corrections.gravity_align_s measures with an IMU.
+    # Without one, a new map is level with the camera as it is held at
+    # the recenter: hold it level then. 6dof: match the full head and
     # camera attitudes; any disagreement between them tilts the world.
     latch: str = "gravity"
     # The eye placed at the camera's optical centre: left|right|midpoint.
