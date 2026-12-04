@@ -12,3 +12,10 @@ import isaaccapture_examples.televiz as televiz
 PACKAGE_DIR = Path(televiz.__file__).resolve().parent
 #: The example's root: configs/ and test_data/ live here.
 EXAMPLE_DIR = Path(__file__).resolve().parents[4] / "examples" / "televiz"
+
+
+#: A ``source`` section for a config a test writes: a ZED, as camera_viz
+#: describes one.
+ZED_SOURCE = (
+    "source: {camera: {name: zed, type: zed, stereo: true, width: 1280, height: 720}}\n"
+)

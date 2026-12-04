@@ -17,6 +17,10 @@ requires-python = ">=3.11,<3.14"
 # (README).
 dependencies = [
     "isaaccapture[cloudxr]",
+    "numpy>=1.23",
+    # Calibration loading and the rectification maps.
+    "opencv-python>=4.5,<5",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
