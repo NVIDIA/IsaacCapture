@@ -5,7 +5,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <utility>
 
 namespace core::camera
 {
@@ -49,46 +51,68 @@ inline std::uint64_t counter_ns()
  * @brief Places a time on the board's counter on the host's monotonic clock, which a frame
  * set's timeline is on. The two clocks are read together, and only a reading that was not
  * interrupted counts: the narrowest of a few. Where none is narrow enough the last one that
- * was stands, since the two clocks drift apart by half a millisecond a second at the very
- * most. Not safe for two threads at once.
+ * was stands, for a second: the two clocks drift apart by half a millisecond a second at the
+ * very most, and a time that may be further out than that is not given. Not safe for two
+ * threads at once.
  */
 class CounterClock
 {
 public:
-    /**
-     * @param counter_ns A time on the board's counter, in nanoseconds.
-     * @return That time on the host's monotonic clock; nothing while the two clocks have
-     * never been placed against each other, as where the counter cannot be read.
-     */
-    std::optional<std::int64_t> time_of(std::uint64_t counter_ns)
-    {
-        std::int64_t narrowest = NARROW_READING_NS;
-        for (int attempt = 0; attempt < 4; ++attempt)
-        {
-            const std::int64_t before = now_ns();
-            const std::uint64_t counter = core::camera::counter_ns();
-            const std::int64_t after = now_ns();
-            if (counter != 0 && after - before < narrowest)
-            {
-                narrowest = after - before;
-                m_offset = before + (after - before) / 2 - static_cast<std::int64_t>(counter);
-            }
-        }
-        return m_offset ? std::optional(static_cast<std::int64_t>(counter_ns) + *m_offset) : std::nullopt;
-    }
-
-private:
     // A reading of the two clocks that took longer than this was interrupted between them,
     // and its middle is not where the counter was read.
     static constexpr std::int64_t NARROW_READING_NS = 50'000;
 
-    static std::int64_t now_ns()
+    // How long a reading stands for the ones after it that were interrupted.
+    static constexpr std::int64_t READING_STANDS_NS = 1'000'000'000;
+
+    CounterClock() = default;
+
+    // For a test, which gives the two clocks: the host's and the counter's, in nanoseconds.
+    CounterClock(std::function<std::int64_t()> host_now, std::function<std::uint64_t()> counter_now)
+        : m_host_now(std::move(host_now)), m_counter_now(std::move(counter_now))
+    {
+    }
+
+    /**
+     * @param counter_ns A time on the board's counter, in nanoseconds.
+     * @return That time on the host's monotonic clock; nothing while the two clocks have
+     * not been placed against each other in the last second, as where the counter cannot
+     * be read.
+     */
+    std::optional<std::int64_t> time_of(std::uint64_t counter_ns)
+    {
+        std::int64_t narrowest = NARROW_READING_NS;
+        std::int64_t now = 0;
+        for (int attempt = 0; attempt < 4; ++attempt)
+        {
+            const std::int64_t before = m_host_now();
+            const std::uint64_t counter = m_counter_now();
+            now = m_host_now();
+            if (counter != 0 && now - before < narrowest)
+            {
+                narrowest = now - before;
+                m_offset = before + (now - before) / 2 - static_cast<std::int64_t>(counter);
+                m_offset_at = now;
+            }
+        }
+        if (!m_offset || now - m_offset_at > READING_STANDS_NS)
+        {
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(counter_ns) + *m_offset;
+    }
+
+private:
+    static std::int64_t monotonic_ns()
     {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
             .count();
     }
 
+    std::function<std::int64_t()> m_host_now = monotonic_ns;
+    std::function<std::uint64_t()> m_counter_now = core::camera::counter_ns;
     std::optional<std::int64_t> m_offset; // the host's clock less the counter, at the last narrow reading
+    std::int64_t m_offset_at = 0; // when that reading was, on the host's clock
 };
 
 } // namespace core::camera

@@ -39,6 +39,11 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
 }
 ```
 
+The images are the plugin's buffers, and they stay as they are for as long as `frames`
+exists. An encoder that was handed `dmabuf`, or a CUDA stream with a read queued on it, may
+still be reading when the call returns: keep the frame set until it has finished
+([A camera on a GPU](../../core/camera/README.md#a-camera-on-a-gpu)).
+
 ## Building it
 
 The plugin is built with `-DBUILD_PLUGIN_CAMERA_SIPL=ON`, on a Jetson with the Jetson SIPL
