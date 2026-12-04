@@ -28,9 +28,11 @@ def test_the_docs_name_the_release_the_script_fetches(page):
 
 
 def test_every_sdk_archive_is_of_the_pinned_release_with_a_sha256():
-    prefix = f"cuvslam-cpp-{fetch_cuvslam.CUVSLAM_VERSION}-x86_64-cuda"
-    for file, sha256 in fetch_cuvslam.SDK_ARCHIVES.values():
-        assert file.startswith(prefix)
+    version = fetch_cuvslam.CUVSLAM_VERSION
+    for (target, cuda, ubuntu), (file, sha256) in fetch_cuvslam.SDK_ARCHIVES.items():
+        assert target in fetch_cuvslam.TARGET_MACHINE
+        assert file.startswith(f"cuvslam-cpp-{version}-{target}-cuda{cuda}.")
+        assert file.endswith(f"-ubuntu{ubuntu}.tar.gz")
         assert re.fullmatch(r"[0-9a-f]{64}", sha256)
     assert re.fullmatch(r"[0-9a-f]{40}", fetch_cuvslam.CUVSLAM_COMMIT)
 
@@ -42,9 +44,8 @@ def test_every_wheel_is_of_the_pinned_release_with_a_sha256():
         assert wheel.file.startswith(name) and wheel.file.endswith(".whl")
         assert f"cp3{wheel.python[1]}-abi3" in wheel.file
         assert wheel.last_python is None or wheel.last_python >= wheel.python
-        assert (
-            f"manylinux_{wheel.glibc[0]}_{wheel.glibc[1]}_{wheel.machine}" in wheel.file
-        )
+        machine = fetch_cuvslam.TARGET_MACHINE[wheel.target]
+        assert f"manylinux_{wheel.glibc[0]}_{wheel.glibc[1]}_{machine}" in wheel.file
         assert re.fullmatch(r"[0-9a-f]{64}", wheel.sha256)
 
 
