@@ -766,6 +766,26 @@ if [[ "$MODE" == full ]]; then
     note "then the guide's 'First run', which needs no display"
     note "the cameras without tracking, in a desktop window:"
     note "  python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
+    # A build of isaaccapture from the checkout, which setup falls back to
+    # while no release is on the package index, leaves the CloudXR runtime
+    # out. The import check above cannot see that: the Python modules are
+    # there. Say it here, not at the first headset run.
+    if ! "$PY" - <<'PY'
+import pathlib, sys
+import isaaccapture
+
+root = pathlib.Path(isaaccapture.__file__).parent
+sys.exit(not any((root / name / "native/libcloudxr.so").exists() for name in ("cloudxr", "cloudxr_exp")))
+PY
+    then
+        py_ver="$("$PY" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+        warn "this isaaccapture has no CloudXR runtime, so the headset view (--mode xr) cannot start."
+        echo "         The window and --mode none work. For the headset, build the wheel and rerun setup with it" >&2
+        echo "         (the Televiz guide's 'Troubleshooting' has the details), from the repository root:" >&2
+        echo "           cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=$py_ver" >&2
+        echo "           cmake --build build --parallel && cmake --install build" >&2
+        echo "           examples/televiz/televiz.sh setup --wheel install/wheels/isaaccapture-*-cp${py_ver/./}-*.whl" >&2
+    fi
 else
     note "sender ready — start it with:"
     note "$PY -m isaaccapture_examples.televiz_cameras.camera_streamer <config>"
