@@ -204,6 +204,8 @@ def test_a_station_that_is_not_set_up_says_so_and_holds_the_switch():
         and told["batches"][0]["word"] == "Waiting for a key"
     )
     assert told["what_goes_where_note"] == text.WHAT_GOES_WHERE_NOTE
+    # Said on the page and not only in the guide: correcting the destination sends nothing a second time.
+    assert "is not sent again when the destination is changed" in told["what_goes_where_note"]
 
 
 @pytest.mark.parametrize("code", [us.IN_SOURCE, us.IN_RECORDINGS, us.NOT_PRIVATE, us.UNREADABLE])
