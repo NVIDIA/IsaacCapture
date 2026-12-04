@@ -13,7 +13,7 @@
 #   --sender-only  sender path only. No isaaccapture, no vulkan deps.
 #
 # Flags: --venv, --wheel, --python, --no-v4l2, --no-oakd, --with-rtp,
-#        --with-argus, --argus-optional, --with-zed, --zed-sdk, --build-from-source.
+#        --with-argus, --with-zed, --zed-sdk, --build-from-source.
 
 set -euo pipefail
 
@@ -55,9 +55,6 @@ WITH_OAKD=true
 # --sender-only forces it on below (streaming is the sender's whole job).
 WITH_RTP=false
 WITH_ARGUS=false
-# ``deploy`` passes --argus-optional so a robot without the Argus toolchain
-# still gets its sender installed; ``setup --with-argus`` fails instead.
-ARGUS_OPTIONAL=false
 WITH_ZED=false
 ZED_SDK_DIR=/usr/local/zed
 # Skip the index probes and build isaaccapture from this checkout. Also the
@@ -80,7 +77,6 @@ while (( $# )); do
         --no-oakd)      WITH_OAKD=false; shift;;
         --with-rtp)     WITH_RTP=true; shift;;
         --with-argus)   WITH_ARGUS=true; shift;;
-        --argus-optional) ARGUS_OPTIONAL=true; shift;;
         --with-zed)     WITH_ZED=true; shift;;
         --zed-sdk)      ZED_SDK_DIR=$2; shift 2;;
         --build-from-source) BUILD_FROM_SOURCE=true; shift;;
@@ -92,16 +88,6 @@ done
 # Without this a bare ``--sender-only`` would install a sender that can't send.
 if [[ "$MODE" == sender ]]; then
     WITH_RTP=true
-fi
-
-# The Argus build needs the Jetson Multimedia API headers. Without them
-# nothing would be built, so stop before any install work (setup), or drop
-# argus with a warning (deploy's --argus-optional).
-ARGUS_HEADERS=/usr/src/jetson_multimedia_api/argus
-if $WITH_ARGUS && [[ ! -d "$ARGUS_HEADERS" ]]; then
-    $ARGUS_OPTIONAL || die "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — install nvidia-l4t-jetson-multimedia-api and re-run setup, or re-run without --with-argus"
-    warn "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — skipping the native Argus source; type: argus will be unavailable"
-    WITH_ARGUS=false
 fi
 
 # Select the toolkit CuPy will discover, without guessing from the driver.
@@ -139,6 +125,22 @@ EOF
         *) die "aborted — install the packages above and re-run";;
     esac
 }
+
+ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
+ARGUS_HEADERS="${ARGUS_HEADERS:-/usr/src/jetson_multimedia_api/argus}"
+
+check_argus_deps() {
+    $WITH_ARGUS || return 0
+    [[ -d "$ARGUS_HEADERS" ]] \
+        || die "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
+    [[ -d "$ARGUS_DIR" ]] \
+        || die "--with-argus: the Argus source is missing ($ARGUS_DIR)"
+    # build.sh runs the system cmake; the wheel build's isolated one is not on PATH.
+    if ! command -v cmake >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+        install_system_packages "Argus native source" cmake
+    fi
+}
+check_argus_deps
 
 check_system_deps() {
     if ! $WITH_RTP; then
@@ -673,23 +675,15 @@ if $WITH_V4L2; then
         || die "V4L2 capture is unavailable — see the diagnostics above"
 fi
 
-# Native Argus camera source. Jetson-only and opt-in. A failed build stops
-# setup, since the user asked for it; deploy's --argus-optional keeps it
-# non-fatal because some Jetson images may still lack matching libargus/CUDA headers.
-ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
-if $WITH_ARGUS && [[ -d "$ARGUS_DIR" && -d "$ARGUS_HEADERS" ]]; then
-    # build.sh runs the system cmake; the wheel build's isolated one is not on PATH.
-    if ! $ARGUS_OPTIONAL && ! command -v cmake >/dev/null 2>&1 \
-            && command -v apt-get >/dev/null 2>&1; then
-        install_system_packages "Argus native source" cmake
-    fi
+# Native Argus camera source. Jetson-only and opt-in. The build can still fail
+# on images without matching libargus/CUDA libraries; that is fatal, since
+# --with-argus asked for it.
+if $WITH_ARGUS; then
     echo "==> building native Argus source"
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
-    if ! "$ARGUS_DIR/build.sh"; then
-        $ARGUS_OPTIONAL || die "--with-argus: the native Argus source build failed (see above) — fix it and re-run setup, or re-run without --with-argus"
-        echo "_install_deps.sh: Argus source build failed - type: argus will be unavailable" >&2
-    fi
+    "$ARGUS_DIR/build.sh" \
+        || die "--with-argus: the native Argus source build failed (see above) — fix it and re-run, or re-run without --with-argus"
     deactivate
 fi
 

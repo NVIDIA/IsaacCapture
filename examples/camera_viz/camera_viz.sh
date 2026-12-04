@@ -271,7 +271,7 @@ cmd_deploy() {
     while (( $# )); do
         case $1 in
             --no-service)     no_service=true; shift;;
-            --with-argus)     argus_flag=" --with-argus --argus-optional"; shift;;
+            --with-argus)     argus_flag=" --with-argus"; shift;;
             --streaming-host) streaming_host=$2; shift 2;;
             *)                filtered+=("$1"); shift;;
         esac
@@ -439,7 +439,7 @@ LOCAL
                           --build-from-source picks that without asking,
                           --wheel PATH installs a wheel you already built.
                           --with-argus builds the optional Jetson Argus
-                          native source when Argus headers are present.
+                          native source; setup fails if it cannot.
 
     loopback CONFIG       Run camera_streamer + camera_viz on 127.0.0.1.
 
