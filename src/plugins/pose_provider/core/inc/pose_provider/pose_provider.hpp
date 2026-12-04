@@ -101,6 +101,7 @@ class PoseInputAdapter;
 class OutputSession;
 class PoseOutput;
 class RunLog;
+struct ProviderSetup;
 
 /**
  * @brief Runs one engine adapter through one run on one camera input.
@@ -169,9 +170,9 @@ private:
     using Clock = std::chrono::steady_clock;
 
     // Explicit inputs only. Throws std::invalid_argument with the reason the source cannot be used.
-    static ResolvedPoseSetup resolve_pose_setup(const SourceDescription& source,
-                                                const EngineCapabilities& capabilities,
-                                                const EngineIdentity& identity);
+    static ProviderSetup resolve_pose_setup(const SourceDescription& source,
+                                            const EngineCapabilities& capabilities,
+                                            const EngineIdentity& identity);
 
     void step(); // One state's step.
     void prepare(); // Preparing
@@ -195,7 +196,7 @@ private:
     CameraInputFactory camera_factory_;
     std::unique_ptr<ICameraInput> camera_; // Destroyed by finish_run().
     std::optional<SourceDescription> source_; // As delivered, so its lenses are not the applied ones.
-    std::optional<ResolvedPoseSetup> setup_;
+    std::unique_ptr<ProviderSetup> setup_; // The engine's setup, and how each of its streams is prepared.
     std::unique_ptr<PoseInputAdapter> input_; // Built after initialize().
     std::unique_ptr<IPoseEngine> engine_; // After any collaborator whose storage the engine may hold.
     std::unique_ptr<OutputSession> session_; // Closed last.
