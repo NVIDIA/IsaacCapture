@@ -2625,7 +2625,155 @@ def test_a_damaged_offsets_file_is_no_start_and_is_not_said_to_be_another_tools(
     damaged = {**offsets_record(near_truth(), n_samples=12), "corr_left_deg": "quarter turn"}
     (station / WRIST_OFFSETS).write_text(json.dumps(damaged))
     summary = _build(recorded, station).summary()
-    assert (summary["start"], summary["warnings"]) == ("nominal", [])
+    # Told before any click, and in its own words: the install puts new offsets in the damaged ones' place.
+    assert (summary["start"], summary["warnings"]) == (
+        "nominal",
+        [
+            "wrist_calibration_offsets.json: corr_left_deg is not numeric. The fit does not start from that "
+            "file's offsets, and installing replaces them; what else the file holds is kept."
+        ],
+    )
+
+
+def test_an_offsets_file_that_cannot_be_read_is_said_on_the_page_to_be_replaced_before_any_install(
+    recorded, station, monkeypatch
+):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    # A station with no file was never fitted: there is nothing to replace and nothing to say.
+    assert not (station / WRIST_OFFSETS).exists() and _build(recorded, station).summary()["warnings"] == []
+    for content, problem in (("{", "is not valid JSON"), ("[1, 2]", "does not hold a JSON object")):
+        (station / WRIST_OFFSETS).write_text(content)
+        summary = _build(recorded, station).summary()
+        assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
+        assert summary["warnings"] == [
+            f"wrist_calibration_offsets.json {problem}. The fit does not start from that file, and installing "
+            "replaces it."
+        ]
+    session = _build(recorded, station)
+    session.fit([*some_clicks("left", PINNING), *some_clicks("right", PINNING)])
+    assert session.install("alex", station)["installed"] is True
+    # As said: the station's file is this session's alone, and the one it replaced is in the archive.
+    assert set(json.loads((station / WRIST_OFFSETS).read_text())) == set(offsets_record(TRUTH, n_samples=1))
+    assert [path.read_text() for path in (station / HISTORY_DIR).glob(f"*/*_{WRIST_OFFSETS}")].count("[1, 2]") == 1
+
+
+#: What another tool keeps in the station's wrist-offset file: its own keys at the top level and, for each
+#: hand, two 4x4 matrices under names this tool does not know. Numbers JSON writes in more than one way.
+_OTHER_TOP = {"other_tool": {"version": "3.1", "made": [2026, 1, 9]}, "other_scale": 1e-09, "other_count": 2**60}
+
+
+def _other_hand(side: str) -> dict:
+    turn = [[0.1 * (row + column) if row != column else -0.0 for column in range(4)] for row in range(4)]
+    return {f"{side}_wrist_T_tracker": turn, f"{side}_tracker_T_palm": [[1.5e300, 0, 0, 1 / 3]] * 4}
+
+
+def _other_tools_file() -> dict:
+    return {**_OTHER_TOP, **{side: _other_hand(side) for side in SIDES}}
+
+
+def _as_written(value) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def test_a_file_that_holds_another_tools_keys_alone_is_no_offset_of_this_tool_yet_and_an_install_keeps_them(
+    recorded, station, monkeypatch
+):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    (station / WRIST_OFFSETS).write_text(json.dumps(_other_tools_file()))
+    session = _build(recorded, station)
+    summary = session.summary()
+    # Not a damaged file, and not one to replace: only nothing to start from.
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
+    assert summary["warnings"] == [
+        "wrist_calibration_offsets.json holds no offsets of this tool yet, so the fit starts from the nominal "
+        "mounting. Installing adds them and keeps what else the file holds."
+    ]
+    assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
+    session.fit([*some_clicks("left", PINNING), *some_clicks("right", PINNING)])
+    assert session.install("alex", station)["installed"] is True
+
+    written = json.loads((station / WRIST_OFFSETS).read_text())
+    # Every key of the other tool is there with the value it had, at the top level and inside each hand.
+    for key, value in _OTHER_TOP.items():
+        assert _as_written(written[key]) == _as_written(value)
+    for side in SIDES:
+        for key, value in _other_hand(side).items():
+            assert _as_written(written[side][key]) == _as_written(value)
+        # Beside this tool's own, which the next session reads.
+        assert {f"hand_{side}_pico_rotation", f"hand_{side}_pico_translation"} <= set(written[side])
+    assert written["pose_source"] == "openxr"
+    again = _build(recorded, station)
+    assert (again.summary()["start"], again.summary()["warnings"]) == ("installed", [])
+    # A second install, from offsets that were started from, carries the other tool's keys on as well.
+    again.fit([*some_clicks("left", PINNING), *some_clicks("right", PINNING)])
+    assert again.install("alex", station)["installed"] is True
+    twice = json.loads((station / WRIST_OFFSETS).read_text())
+    assert _as_written({key: twice[key] for key in _OTHER_TOP}) == _as_written(_OTHER_TOP)
+    assert all(
+        _as_written(twice[side][key]) == _as_written(value)
+        for side in SIDES
+        for key, value in _other_hand(side).items()
+    )
+
+
+def test_one_hand_of_this_tools_beside_another_tools_keys_is_no_start_for_either_hand(recorded, station):
+    ours = offsets_record(near_truth(), n_samples=12)
+    (station / WRIST_OFFSETS).write_text(json.dumps({**_other_tools_file(), "right": ours["right"]}))
+    summary = _build(recorded, station).summary()
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
+    assert summary["warnings"] == [
+        "wrist_calibration_offsets.json holds this tool's offset for the right hand only, so the fit starts from "
+        "the nominal mounting for both hands. Installing replaces that offset and keeps what else the file holds."
+    ]
+    # The hand the file holds is not installed from it unfitted.
+    assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        (
+            lambda entry: entry.update(hand_left_pico_rotation="a quarter turn"),
+            "hand_left_pico_rotation is not numeric",
+        ),
+        (
+            lambda entry: entry.pop("hand_left_pico_translation"),
+            "hand_left_pico_translation must hold 3 finite numbers",
+        ),
+        (
+            lambda entry: entry.update(hand_left_pico_rotation=[[2.0, 0, 0], [0, 1, 0], [0, 0, 1]]),
+            "hand_left_pico_rotation is not a rotation matrix",
+        ),
+    ],
+    ids=["text", "half-there", "no-rotation"],
+)
+def test_an_offset_of_this_tool_that_is_there_and_malformed_is_flagged_though_the_file_holds_other_keys(
+    recorded, station, monkeypatch, damage, said
+):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    ours = offsets_record(near_truth(), n_samples=12)
+    shared = {**_OTHER_TOP, **ours, **{side: {**_other_hand(side), **ours[side]} for side in SIDES}}
+    damage(shared["left"])
+    (station / WRIST_OFFSETS).write_text(json.dumps(shared))
+    session = _build(recorded, station)
+    summary = session.summary()
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
+    assert summary["warnings"] == [
+        f"wrist_calibration_offsets.json: {said}. The fit does not start from that file's offsets, and installing "
+        "replaces them; what else the file holds is kept."
+    ]
+    assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
+    session.fit([*some_clicks("left", PINNING), *some_clicks("right", PINNING)])
+    assert session.install("alex", station)["installed"] is True
+    written = json.loads((station / WRIST_OFFSETS).read_text())
+    # As said: this tool's offsets are new and sound, and the other tool's keys are as they were.
+    assert offsets_from_record(written)
+    assert all(
+        _as_written(written[side][key]) == _as_written(value)
+        for side in SIDES
+        for key, value in _other_hand(side).items()
+    )
+    assert _as_written({key: written[key] for key in _OTHER_TOP}) == _as_written(_OTHER_TOP)
 
 
 def test_installed_offsets_of_a_newer_layout_are_not_started_from_and_the_session_says_so_before_any_click(

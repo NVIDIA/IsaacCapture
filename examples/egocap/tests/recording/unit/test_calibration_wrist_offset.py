@@ -1426,3 +1426,43 @@ def test_a_skeleton_with_a_joint_the_recorder_zeroed_cannot_be_judged():
     hand[7] = 0.0
     assert fingers_run_outward(hand) is None
     assert fingers_run_outward(np.zeros((JOINT_COUNT, 4, 4))) is None
+
+
+def test_the_hands_a_shared_file_holds_this_tools_offsets_for_are_those_with_an_exported_key_or_no_object():
+    ours = offsets_record({side: nominal_start() for side in wrist_offset.SIDES}, n_samples=3)
+    other = {"left_wrist_T_tracker": [[1.0, 0, 0, 0]] * 4}
+    assert wrist_offset.hands_with_offsets(ours) == ["left", "right"]
+    # Another tool's keys alone, at the top level or inside a hand's entry, are no offset of this tool.
+    assert wrist_offset.hands_with_offsets({"made_by": "another tool"}) == []
+    assert wrist_offset.hands_with_offsets({"left": other, "right": {}}) == []
+    assert wrist_offset.hands_with_offsets({"left": other, "right": ours["right"]}) == ["right"]
+    # One exported key alone, or something that is no object, is this tool's and for its reader to refuse.
+    assert wrist_offset.hands_with_offsets({"left": {"hand_left_pico_translation": "x"}, "right": None}) == [
+        "left",
+        "right",
+    ]
+
+
+def test_a_record_takes_over_the_keys_of_the_installed_file_it_does_not_write_itself_and_none_it_does():
+    ours = offsets_record({side: nominal_start() for side in wrist_offset.SIDES}, n_samples=3)
+    installed = {
+        "made_by": {"tool": "another", "at": [1, 2.5e-07]},
+        "n_samples": 99,
+        "left": {"left_wrist_T_tracker": [[0.1, -0.0, 2**60, 1 / 3]] * 4, "hand_left_pico_translation": [9, 9, 9]},
+        # Something that is no object under a hand's name has no key to keep.
+        "right": [1, 2],
+    }
+    kept_as_it_was = json.dumps(installed, sort_keys=True)
+    merged = wrist_offset.with_other_keys(ours, installed)
+    assert json.dumps(merged["made_by"]) == json.dumps(installed["made_by"])
+    assert json.dumps(merged["left"]["left_wrist_T_tracker"]) == json.dumps(
+        installed["left"]["left_wrist_T_tracker"]
+    )
+    # What this tool writes is this tool's, whatever the file held under the same key.
+    assert merged["n_samples"] == 3 and merged["right"] == ours["right"]
+    assert {key: merged["left"][key] for key in ours["left"]} == ours["left"]
+    assert set(merged) == set(ours) | {"made_by"}
+    # Neither record is changed by it, and a file with nothing of another tool's gives the record back.
+    assert json.dumps(installed, sort_keys=True) == kept_as_it_was
+    assert wrist_offset.with_other_keys(ours, {}) == ours
+    assert wrist_offset.with_other_keys(ours, ours) == ours

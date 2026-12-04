@@ -64,11 +64,13 @@ from egocap.calibration.wrist_offset import (
     HandSample,
     OtherCorrection,
     WristOffset,
+    hands_with_offsets,
     nominal_start,
     offsets_from_record,
     offsets_record,
     optimize,
     turned,
+    with_other_keys,
 )
 
 from .calibration_common import (
@@ -189,6 +191,21 @@ _NO_OPERATOR = "Enter an operator name before installing"
 _NOTHING_FITTED = "Fit a hand first"
 #: Said in the session's warnings of installed offsets the fit does not begin from; ``problem`` is why.
 _UNTRUSTED_OFFSETS = "{problem}. The fit does not start from that file, and installing replaces it."
+#: Said of a file whose offsets of this tool are there and cannot be read: only they are replaced.
+_MALFORMED_OFFSETS = (
+    "{problem}. The fit does not start from that file's offsets, and installing replaces them; what else the "
+    "file holds is kept."
+)
+#: Said of a file that holds none of this tool's offsets: another tool's file, which an install adds to.
+_NO_OFFSETS_YET = (
+    f"{WRIST_OFFSETS} holds no offsets of this tool yet, so the fit starts from the nominal mounting. "
+    "Installing adds them and keeps what else the file holds."
+)
+#: Said of a file that holds this tool's offset for one hand only; ``side`` is that hand.
+_ONE_HAND_ONLY = (
+    f"{WRIST_OFFSETS} holds this tool's offset for the {{side}} hand only, so the fit starts from the nominal "
+    "mounting for both hands. Installing replaces that offset and keeps what else the file holds."
+)
 #: Said of installed offsets that state another correction between controller and wrist than this software's:
 #: a sound file this software would read as other wrists, so nothing of it is taken.
 _OTHER_CORRECTION = (
@@ -832,11 +849,15 @@ class GloveOffsetSession:
                 # The file states how many frames were labelled for the hands fitted: every frame with a click
                 # sent to a fit, one the fit left out included. A hand's `evidence.frames` counts those used.
                 labelled_frames = len({click[0] for click in progress.used})
-                record = offsets_record(
-                    progress.offsets,
-                    n_samples=labelled_frames,
-                    install_rule=INSTALL_RULE,
-                    fits={side: _fit_figures(progress.fits[side]) for side in SIDES},
+                record = with_other_keys(
+                    offsets_record(
+                        progress.offsets,
+                        n_samples=labelled_frames,
+                        install_rule=INSTALL_RULE,
+                        fits={side: _fit_figures(progress.fits[side]) for side in SIDES},
+                    ),
+                    # The file is shared: what another tool keeps in it goes into the file that replaces it.
+                    _installed_record(calibration_dir),
                 )
                 logged = True
                 try:
@@ -926,28 +947,51 @@ def _head_camera_calibration(
     return seen, T_headset_camera, extrinsics
 
 
+def _installed_record(directory: Path) -> dict[str, Any]:
+    """The station's wrist-offset file as it is now, for the keys an install carries over; nothing when there
+    is no file or it holds no JSON object, since such a file has no keys to keep."""
+    try:
+        return read_json_object(directory / WRIST_OFFSETS)
+    except CalibrationFileError:
+        return {}
+
+
 def _starting_offsets(directory: Path) -> tuple[str, dict[str, WristOffset], str | None]:
     """Where the fit begins: the station's installed offsets when they can be read and say they were made with
     this application's tracking, else the nominal mounting of a controller on a glove; with the sentence for
-    the operator when offsets that are there are not built on."""
+    the operator when a file that is there is not built on, which says what an install will do to it."""
     nominal = {side: nominal_start() for side in SIDES}
+    path = directory / WRIST_OFFSETS
     try:
-        record = read_json_object(directory / WRIST_OFFSETS)
+        record = read_json_object(path)
+    except CalibrationFileError as exc:
+        logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)
+        # A station that was never fitted has no file. One that is there and holds no JSON object has no key
+        # to keep, so the install replaces it whole: said before any click, not only in the log.
+        return START_NOMINAL, nominal, _UNTRUSTED_OFFSETS.format(problem=exc) if path.exists() else None
+    try:
         # Offsets of a newer layout than this software reads are a calibration the station has, which the
         # install here will replace: said before any click, not only in the log.
         newer = provenance.layout_problem(record, WRIST_OFFSETS)
         if newer is not None:
             logger.info("The wrist-offset fit starts from the nominal mounting: %s", newer)
             return START_NOMINAL, nominal, _UNTRUSTED_OFFSETS.format(problem=newer)
+        # A file another tool keeps its own keys in, with none of this tool's or with one hand's: nothing
+        # is wrong with it, and it is no start. A hand left unfitted is never installed from one hand's file.
+        held = hands_with_offsets(record)
+        if len(held) < len(SIDES):
+            logger.info("The wrist-offset fit starts from the nominal mounting: offsets of %d hands", len(held))
+            return START_NOMINAL, nominal, _ONE_HAND_ONLY.format(side=held[0]) if held else _NO_OFFSETS_YET
         offsets = offsets_from_record(record)
     except OtherCorrection as exc:
         # A calibration the station has and an install here will replace: said before any click.
         logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)
         return START_NOMINAL, nominal, _OTHER_CORRECTION
     except CalibrationFileError as exc:
-        # A station that was never fitted has no file, and a damaged file is no better a start than none.
+        # This tool's offsets are there and damaged: no better a start than none, and the operator is told
+        # that the install puts new ones in their place.
         logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)
-        return START_NOMINAL, nominal, None
+        return START_NOMINAL, nominal, _MALFORMED_OFFSETS.format(problem=exc)
     # Offsets fitted to another tracking source's controller poses carry the same keys and other poses: a fit
     # that began from them would begin wrong, and a hand left unfitted would be installed from them.
     untrusted = pose_source_problem(record, WRIST_OFFSETS)

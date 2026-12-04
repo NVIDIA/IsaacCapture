@@ -1984,9 +1984,20 @@ takes").
      so before any click: *wrist_calibration_offsets.json was made with another correction between the
      controller and the wrist than this software uses, so the fit starts from the nominal mounting and not from
      that file. Installing replaces it, and the file it replaces is kept in the archive.* A stated correction
-     within a hundredth of a degree of this software's is this software's: a written file rounds. Installed
-     offsets that cannot be read at all are not started from either: *The offsets installed on this station
-     could not be started from.* Otherwise *Starts from the offsets installed on this station.*
+     within a hundredth of a degree of this software's is this software's: a written file rounds. A file
+     that cannot be read at all (*wrist_calibration_offsets.json is not valid JSON. The fit does not start
+     from that file, and installing replaces it.*) is said in the band too, before any click: such a file has
+     no key to keep. Otherwise *Starts from the offsets installed on this station.*
+   - The file is shared with tools that keep other keys in it, at the top level and inside each hand's entry.
+     An install here writes this tool's keys and carries every other key over with the value it had. A file
+     that holds none of this tool's offsets (no `hand_<side>_pico_rotation` or `hand_<side>_pico_translation`
+     for either hand) is no damaged file: *wrist_calibration_offsets.json holds no offsets of this tool yet,
+     so the fit starts from the nominal mounting. Installing adds them and keeps what else the file holds.*
+     One that holds them for one hand says which, and starts both hands from the nominal mounting. An offset
+     of this tool that is there and malformed is flagged in the file's own words, followed by *The fit does
+     not start from that file's offsets, and installing replaces them; what else the file holds is kept.*
+     The setup checks and the calibration overview do not read these keys: they say the file is there, when
+     it was made and with which tracking, whether or not it holds this tool's offsets.
    - The nominal mounting is one fixed orientation, the same for both hands and for every take
      (`wrist_offset.NOMINAL_START_ROT_DEG`, `[0, 180, 0]`), with the wrist origin at the controller's. It is the
      untouched controller frame turned half a turn about the back-of-hand normal: the controller points back

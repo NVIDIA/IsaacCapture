@@ -761,3 +761,36 @@ def offsets_from_record(record: Mapping[str, Any], name: str = WRIST_OFFSETS) ->
             raise CalibrationFileError(f"{name}: hand_{side}_pico_rotation is not a rotation matrix")
         offsets[side] = offset_from_export(rotation, translation)
     return offsets
+
+
+def hands_with_offsets(record: Mapping[str, Any]) -> list[str]:
+    """The hands a saved file's record holds an offset of this tool for, whether or not it can be read.
+
+    The file is shared: another tool may keep its own keys in it, at the top level and inside a hand's entry.
+    A hand with no entry, or whose entry holds neither of the exported keys, has no offset of this tool yet,
+    so a record of the other tool alone names no hand here and is no damaged file. Something that is no
+    object under a hand's name counts as that hand's: ``offsets_from_record`` is what refuses it.
+    """
+    held = []
+    for side in SIDES:
+        entry = record.get(side)
+        exported = (f"hand_{side}_pico_rotation", f"hand_{side}_pico_translation")
+        if side in record and (not isinstance(entry, dict) or any(key in entry for key in exported)):
+            held.append(side)
+    return held
+
+
+def with_other_keys(record: Mapping[str, Any], installed: Mapping[str, Any]) -> dict[str, Any]:
+    """``record``, as ``offsets_record`` made it, with every key of the ``installed`` file's record that it
+    does not hold itself, at the top level and inside each hand's entry, each with the value it had.
+
+    The file is shared with tools that keep other keys in it, and an install here must not drop them. A key
+    this tool writes is this tool's: the record's value stands, whatever the installed file held under it.
+    """
+    merged = {**record, **{key: value for key, value in installed.items() if key not in record}}
+    for side in SIDES:
+        theirs = installed.get(side)
+        if isinstance(theirs, dict):
+            mine = record[side]
+            merged[side] = {**mine, **{key: value for key, value in theirs.items() if key not in mine}}
+    return merged
