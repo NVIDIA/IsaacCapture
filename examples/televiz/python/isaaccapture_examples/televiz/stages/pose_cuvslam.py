@@ -458,7 +458,8 @@ class CuvslamPoseStage(Stage):
         if recentered:
             log.info(
                 "pose:cuvslam: recenter, so tracking starts again with a new "
-                "map; keep the camera still for a moment"
+                "map; keep the camera still for a moment, and level if it "
+                "has no IMU"
             )
         else:
             log.info(
