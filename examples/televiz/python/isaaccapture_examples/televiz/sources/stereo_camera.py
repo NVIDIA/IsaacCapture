@@ -53,8 +53,9 @@ log = logging.getLogger("isaaccapture.televiz.sources.stereo_camera")
 START_ALLOWANCE_S = 15.0
 #: How long it may then go without delivering one.
 GAP_ALLOWANCE_S = 3.0
-#: How long a recording that does not loop may, before it is taken to have
-#: played out.
+#: How long a recording that does not loop may go without a frame before it
+#: is taken to have played out. A slow recording gets twice the longest wait
+#: between two of its frames, up to what a camera may go without one.
 RECORDING_END_S = 1.0
 #: How long to wait before asking the camera again when it had nothing new.
 POLL_S = 0.001
@@ -280,6 +281,9 @@ class StereoCameraStage(Stage):
         # A recording has played on since setup(): begin it again.
         self._rewind = False
         self._plays_once = False  # a recording that does not loop
+        # The longest wait between two frames, for a recording's end. None
+        # until there have been two.
+        self._longest_gap_s: Optional[float] = None
 
     def stats_extra(self):
         dropped = getattr(self._camera, "dropped_captures", 0)
@@ -336,7 +340,11 @@ class StereoCameraStage(Stage):
             self._stop_event.wait(POLL_S)
             return False
         host_recv_ns = time.monotonic_ns()
-        self._waiting_since = self._clock()
+        now = self._clock()
+        if self._delivered:
+            gap = now - self._waiting_since
+            self._longest_gap_s = max(self._longest_gap_s or 0.0, gap)
+        self._waiting_since = now
         self._delivered = True
         name = self._camera.spec.name
         if frame.image_right is None:
@@ -413,7 +421,7 @@ class StereoCameraStage(Stage):
         recording that does not loop has played out: that ends the run."""
         waited = self._clock() - self._waiting_since
         name = self._camera.spec.name
-        if self._delivered and self._plays_once and waited > RECORDING_END_S:
+        if self._delivered and self._plays_once and waited > self._end_wait_s():
             log.info("camera %r: the recording has played out, stopping", name)
             self._stop_event.set()
             return
@@ -427,6 +435,13 @@ class StereoCameraStage(Stage):
                 f"{START_ALLOWANCE_S:.0f} s of starting: is it connected? Its "
                 "own messages are above"
             )
+
+    def _end_wait_s(self) -> float:
+        """How long a recording that does not loop may go without a frame
+        before it has played out."""
+        if self._longest_gap_s is None:
+            return GAP_ALLOWANCE_S  # one frame so far says nothing of its rate
+        return min(GAP_ALLOWANCE_S, max(RECORDING_END_S, 2.0 * self._longest_gap_s))
 
     def _begin(self, frame) -> None:
         """With the first capture: the calibration, then the kernels and
