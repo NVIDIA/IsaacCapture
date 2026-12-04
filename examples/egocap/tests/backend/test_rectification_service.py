@@ -55,6 +55,7 @@ from egocap_web.rectification_service import (
     RectificationService,
     bridged_stream,
     camera_as_recorded,
+    camera_streams,
     declared_divisor,
     newest_uncorrected_takes,
     planned,
@@ -450,10 +451,11 @@ def test_an_entry_whose_geometry_is_not_well_formed_is_left_out_and_the_rest_sta
 # --- which camera fills a role ---------------------------------------------------------------------------------
 
 
-def test_the_launchers_report_decides_which_camera_a_role_is_corrected_as():
+def test_the_launchers_stream_for_a_role_stands_in_where_the_stations_camera_is_not_bridged():
     other = CameraStream("cam_b", "head", "ego", SOURCE, 2, FISHEYE_SIZE, None)
     state = streams(other)
-    # The launcher corrected the stream with the role's plan and lens file, whatever the station's roles say.
+    # The station's camera is not bridged, or the role has none: the stream the launcher took for the role
+    # stands in, with the role's plan and lens file the launcher corrected it with.
     assert bridged_stream(state, "ego", HEAD) is other and role_camera(state, "ego", HEAD) == ("cam_b", other)
     assert role_camera(state, "ego", None) == ("cam_b", other)
     # A stream reported without a role is the role's when it is of the camera the station assigns it.
@@ -461,9 +463,12 @@ def test_the_launchers_report_decides_which_camera_a_role_is_corrected_as():
     assert bridged_stream(streams(unnamed), "ego", HEAD) is unnamed
     assert bridged_stream(streams(unnamed), "wrist_left", WRIST) is None
     assert role_camera(streams(unnamed), "wrist_left", WRIST) == (WRIST, None)
-    # One the launcher took for another role is not this role's, though the station gives the role its camera.
+    # One the launcher started as another role is the camera's own stream all the same: the role's lens file
+    # follows the camera the station gives the role, and the next start plans it for that camera's picture.
     as_wrist = CameraStream(HEAD, "head", "wrist_left", SOURCE, 2, FISHEYE_SIZE, None)
-    assert role_camera(streams(as_wrist), "ego", HEAD) == (HEAD, None)
+    assert role_camera(streams(as_wrist), "ego", HEAD) == (HEAD, as_wrist)
+    # It does not also stand in for the role it was started as, where the station gives its camera elsewhere.
+    assert role_camera(streams(as_wrist), "wrist_left", WRIST, {HEAD}) == (WRIST, None)
     assert role_camera(streams(as_wrist), "wrist_left", WRIST) == (HEAD, as_wrist)
     # Two streams under one role, which only a file written by hand states: the same one at every read.
     twin = CameraStream("cam_a", "spare", "ego", SOURCE, 2, FISHEYE_SIZE, None)
@@ -488,7 +493,7 @@ def test_a_role_the_launcher_and_the_station_fill_differently_is_said_and_shown_
     assert listing["notes"] == [
         "The launcher takes camera 'cam_b' for the head camera and applies that role's correction to it, and the "
         "station's roles give the head camera to camera 'head_camera'. The rectification tool shows the "
-        "launcher's camera for the role."
+        "launcher's camera for the role. Start the capture stack again to apply the station's roles."
     ]
     assert listing["notes"] == [
         ROLE_DISAGREES_NOTE.format(bridged="'cam_b'", phrase=ROLE_PHRASES["ego"], assigned="camera 'head_camera'")
@@ -572,7 +577,14 @@ def test_with_nothing_installed_saved_or_applied_every_role_is_listed_and_nothin
         ("ego", "wrist_left", "wrist_right"), False
     )
     assert (listing["plan_file_usable"], listing["streams_reported"], listing["notes"]) == (True, True, [])
-    assert sorted(listing) == ["cameras", "notes", "plan_file_usable", "restart_needed", "streams_reported"]
+    assert sorted(listing) == [
+        "cameras",
+        "notes",
+        "plan_file_usable",
+        "restart_needed",
+        "streams",
+        "streams_reported",
+    ]
     stream = {"source_size_wh": list(SOURCE), "divisor": 2, "published_size_wh": list(FISHEYE_SIZE)}
     assert listing["cameras"] == [
         {
@@ -585,6 +597,7 @@ def test_with_nothing_installed_saved_or_applied_every_role_is_listed_and_nothin
             "plan": None,
             "applied": None,
             "stream": stream if camera == HEAD else None,
+            "started_as": "ego" if camera == HEAD else None,
             "plan_problem": None,
             "warnings": [],
             "restart_needed": False,
@@ -611,6 +624,37 @@ def test_without_the_launchers_report_nothing_is_said_to_wait_and_a_note_says_wh
     assert streams_reported(bridging_none) and streams_reported(streams(head_stream()))
     listing = standing(station, ROLES, bridging_none)
     assert (listing["streams_reported"], listing["restart_needed"], listing["notes"]) == (True, False, [])
+
+
+def test_each_bridged_camera_is_listed_as_corrected_or_as_received_whatever_role_it_has(station):
+    applied = launcher_applied(head_record(), SOURCE, HEAD_CHOICE)
+    # One corrected, one bridged as received, one bridged under no camera role at all.
+    received = CameraStream(WRIST, "left_wrist", "wrist_left", (640, 480), 2, (320, 240), None)
+    unassigned = CameraStream("spare_camera", "spare", None, (640, 480), 2, (320, 240), None)
+    state = streams(head_stream(applied), received, unassigned)
+    said = {HEAD: {"corrected": True}, WRIST: {"corrected": False}, "spare_camera": {"corrected": False}}
+    assert camera_streams(state) == said
+    # No station role names any of them, and the listing still says the same of each.
+    unfilled = [("ego", None), ("wrist_left", None), ("wrist_right", None)]
+    assert standing(station, unfilled, state)["streams"] == said
+    assert camera_streams(streams(head_stream())) == {HEAD: {"corrected": False}}
+
+
+def test_a_saved_correction_this_run_did_not_start_with_is_never_listed_as_corrected(station, tmp_path):
+    install(station, HEAD_FILE, head_record())
+    write_plan(station, {"ego": {"enabled": True, **HEAD_CHOICE}})
+    # Saved and switched on, and the run publishes the camera as received: it waits for the next start.
+    listing = standing(station, ROLES, streams(head_stream()))
+    assert listing["cameras"][0]["plan"]["enabled"] is True
+    assert listing["streams"] == {HEAD: {"corrected": False}}
+    # Without the launcher's report, and with one that could not be read, nothing is said of any camera.
+    assert standing(station, ROLES, StreamsState())["streams"] == {}
+    unknown = UnreadStreams(path=tmp_path / "streams_state.json", problem="streams_state.json is not valid JSON")
+    assert standing(station, ROLES, unknown)["streams"] == {}
+    # A report that names no camera bridges none: a camera CaptureServer opens itself is not in it.
+    assert standing(station, ROLES, StreamsState(path=tmp_path / "streams_state.json"))["streams"] == {}
+    held = UnreadStreams(cameras={HEAD: head_stream(launcher_applied(head_record(), SOURCE, HEAD_CHOICE))})
+    assert camera_streams(held) == {}
 
 
 def test_a_report_that_could_not_be_read_is_said_first_and_alone_and_nothing_is_promised(station, tmp_path):
@@ -1281,7 +1325,14 @@ async def test_the_listing_says_where_each_roles_preview_picture_would_come_from
     write_take(output / "session_a" / "episode_1", WRIST, smooth_image())
     listing = await service.listing()
     assert [row["preview_source"] for row in listing["cameras"]] == ["take", "live", None]
-    assert sorted(listing) == ["cameras", "notes", "plan_file_usable", "restart_needed", "streams_reported"]
+    assert sorted(listing) == [
+        "cameras",
+        "notes",
+        "plan_file_usable",
+        "restart_needed",
+        "streams",
+        "streams_reported",
+    ]
     assert sorted(listing["cameras"][0]) == [
         "applied",
         "camera",
@@ -1294,6 +1345,7 @@ async def test_the_listing_says_where_each_roles_preview_picture_would_come_from
         "problems",
         "restart_needed",
         "role",
+        "started_as",
         "stream",
         "warnings",
     ]

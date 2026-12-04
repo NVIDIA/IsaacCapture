@@ -17,7 +17,9 @@ sends is held to the station's speed limit.
 Nothing is sent until the connection test has passed with the settings and the key in force. A refusal that
 needs someone to act (a key the storage does not know, a folder that may not be written to) stops the uploader
 at once and holds it until that is done: a wrong key is tried once, never in a loop. A failure that trying
-again can cure is tried again a few times, and then uploading stops until someone presses Retry now.
+again can cure is tried again a few times, and then uploading stops. A stop whose cause passes by itself (no
+network, a storage that is busy or down for now) is lifted by the worker on a slow timer while Upload
+automatically is on; every other stop stays until someone presses Retry now.
 """
 
 from __future__ import annotations
@@ -39,11 +41,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from egocap.analytics.day_report import KEPT
 from egocap.recording.episode_layout import BEAT_WATCH_SECONDS, MANIFEST_DIR, ROUTE_ATTR
 
 from . import upload_client as client
 from . import upload_status as status
 from . import upload_text as text
+from .alignment_state import left_unaligned
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
 from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
@@ -52,6 +56,7 @@ from .upload_plan import (
     ALIGNED_GROUP_NAMES,
     MOCK,
     ODD,
+    PRACTICE,
     UNLISTED,
     BatchPlan,
     EndedBatches,
@@ -97,6 +102,16 @@ _CLOSE_SECONDS = 2.0
 #: How often a keychain that could not be reached is asked again to remove the item an earlier key left in it:
 #: seldom enough that a locked keychain does not ask the person at the screen over and over.
 _LEFT_KEY_SECONDS = 60.0
+
+#: How long after a stop whose cause passes by itself uploading is first tried again without anyone asking,
+#: and the longest such wait: each stop in a row doubles the wait up to it.
+_COME_BACK_SECONDS = 5 * 60.0
+_COME_BACK_CAP_SECONDS = 30 * 60.0
+#: The least share of that wait a station really waits. Each picks its own between this and the whole, so
+#: that stations that lost the same network do not all come back in the same second.
+_COME_BACK_SPREAD = 0.75
+#: Past this many stops in a row the wait is the longest one whatever the count.
+_COME_BACK_DOUBLINGS = 16
 
 # Why an upload stopped for a reason of this computer's own, beside the storage's kinds.
 DISK, RECORD, KEYCHAIN = "disk", "record", "keychain"
@@ -173,6 +188,13 @@ def _backoff(attempt: int) -> float:
     return min(60.0, 2.0**attempt) * random.uniform(0.5, 1.0)
 
 
+def _come_back_after(stops: int) -> float:
+    """How many seconds after stop number ``stops`` in a row uploading is tried again by itself: minutes,
+    longer after each stop up to the cap, and spread so that stations do not come back together."""
+    whole = min(_COME_BACK_CAP_SECONDS, _COME_BACK_SECONDS * 2.0 ** min(stops - 1, _COME_BACK_DOUBLINGS))
+    return whole * random.uniform(_COME_BACK_SPREAD, 1.0)
+
+
 def _lower_priority() -> None:
     """Schedule the calling thread below the rest of the backend, where the system can do that for one thread.
 
@@ -203,6 +225,25 @@ def _now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _left_unaligned(take: PlannedTake) -> bool:
+    """Whether a kept take is sent without a time-aligned copy because the aligner failed on it or refused
+    it, by the aligner's own files beside the take's group. Read-only; a folder that cannot be read says
+    nothing."""
+    try:
+        return take.outcome == KEPT and left_unaligned(take.directory)
+    except OSError:
+        return False
+
+
+def _without_copy(take: PlannedTake) -> bool:
+    """Whether a kept take has no time-aligned copy and no failure or refusal recorded for it: one that was
+    simply never aligned. Read-only; a folder that cannot be read says nothing."""
+    try:
+        return take.outcome == KEPT and aligned_copy(take) is None and not left_unaligned(take.directory)
+    except OSError:
+        return False
+
+
 class UploadService:
     """The station's uploader. Commands may be called from any thread and return at once; the worker thread
     does everything that reads a recording or talks to the storage."""
@@ -217,10 +258,18 @@ class UploadService:
         look_seconds: float = _LOOK_SECONDS,
         backoff: Callable[[int], float] = _backoff,
         megabyte: int = _MEGABYTE,
+        come_back: Callable[[int], float] = _come_back_after,
+        clock: Callable[[], float] = time.monotonic,
+        auto_align: Callable[[], bool] | None = None,
     ) -> None:
         """``output_root`` is the recording output. ``megabyte`` is what the settings' megabytes are counted
-        in, which a test makes small so that a small file is sent in parts."""
+        in, which a test makes small so that a small file is sent in parts. ``come_back`` is how long after a
+        stop uploading is tried again by itself, and ``clock`` the clock that wait is measured on.
+        ``auto_align`` reads whether the station time-aligns its takes by itself (None on a station that aligns
+        nothing); it is asked on the worker's thread and only so that the page can say why takes go without an
+        aligned copy."""
         self._root = output_root
+        self._auto_align = auto_align
         self._settings_store = settings
         self._state = StateStore(settings)
         self._keys = keys if keys is not None else KeyStore()
@@ -229,6 +278,10 @@ class UploadService:
         self._look_seconds = look_seconds
         self._backoff = backoff
         self._megabyte = megabyte
+        self._come_back_after = come_back
+        self._clock = clock
+        #: How many stops whose cause passes by itself came one after the other with nothing sent between.
+        self._stops_in_a_row = 0
         # Guards everything below that both the worker and a command touch.
         self._guard = threading.RLock()
         # Held across every change to where the key is kept together with its record, so that a key entered
@@ -358,7 +411,8 @@ class UploadService:
 
             self._state.change(apply)
         with self._guard:
-            self._settings, self._settings_problem, self._stopped = saved, None, None
+            self._settings, self._settings_problem = saved, None
+        self._lift_stop()
         self._drop_wish()
         self._invalidate()
 
@@ -433,8 +487,7 @@ class UploadService:
                 "item": item,
             }
             self._state.change(lambda state: state.update(key=record, key_gone=None, hold=None, **left))
-        with self._guard:
-            self._stopped = None
+        self._lift_stop()
         self._drop_wish()
         self._invalidate()
         return where
@@ -447,6 +500,12 @@ class UploadService:
             self._state.change(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
         self._drop_wish()
         self._invalidate()
+
+    def _lift_stop(self) -> None:
+        """Lift a stop because someone acted (Retry now, a key, settings, a test that passed). The next stop
+        is then the first of its row, so uploading is tried again after the shortest wait."""
+        with self._guard:
+            self._stopped, self._stops_in_a_row = None, 0
 
     def _ready(self) -> bool:
         """Whether the station could upload if asked to: set up, with a key, tested, and held by nothing."""
@@ -470,8 +529,9 @@ class UploadService:
             raise UploadRefused(NOT_READY)
         self._state.change(lambda state: state.update(paused=False))
         with self._guard:
-            self._requested, self._stopped = True, None
+            self._requested = True
             self._requested_until = time.monotonic() + self._settle_seconds
+            self._lift_stop()
         self._invalidate()
 
     def pause(self) -> None:
@@ -539,9 +599,9 @@ class UploadService:
 
     def take_states(self, session_id: str) -> dict[str, dict[str, Any]]:
         """Whether each take of a batch was uploaded, by take: ``uploaded`` with when, ``waiting``, ``never``,
-        or ``mock`` for a take recorded with mock capture, which is never uploaded and is not waiting either.
-        Each with the word the report shows. For the day's report, which says whether and never where. Reads
-        the batch's records: call it off the event loop."""
+        ``mock`` for a take recorded with mock capture or ``practice`` for one of a practice batch, neither
+        of which is ever uploaded or waiting. Each with the word the report shows. For the day's report,
+        which says whether and never where. Reads the batch's records: call it off the event loop."""
         states: dict[str, dict[str, Any]] = {}
         if not is_plain_name(session_id):
             # Not the name of a session directly under the output: nothing is read for it.
@@ -556,7 +616,7 @@ class UploadService:
             state = "uploaded" if sent else "waiting"
             states[take.episode_id] = {"state": state, "at": at, "word": upload_word(state, at)}
         for episode_id, reason in plan.skipped.items():
-            state = "mock" if reason == MOCK else "never"
+            state = reason if reason in (MOCK, PRACTICE) else "never"
             # A take held for a file that is not sent as it is has a word of its own: it is not simply "never".
             word = upload_word(ODD) if reason == ODD else upload_word(state)
             states[episode_id] = {"state": state, "at": None, "word": word}
@@ -588,13 +648,21 @@ class UploadService:
                 retry=dict(self._retry, in_s=max(0.0, self._retry["at"] - time.monotonic()))
                 if self._retry
                 else None,
-                stopped=self._stopped,
+                stopped=self._stopped_now(),
                 older_uploaded=self._older_uploaded,
                 mock_capture=self._mock_capture,
                 requested=self._requested,
                 settling=self._settling,
                 state_unreadable=self._state.unreadable,
             )
+
+    def _stopped_now(self) -> dict[str, Any] | None:
+        """Why sending stopped, with how many seconds are left until it is tried again by itself (None for a
+        stop that is not). The caller holds the guard."""
+        if self._stopped is None:
+            return None
+        due = self._stopped["again_due"]
+        return dict(self._stopped, again_in_s=None if due is None else max(0.0, due - self._clock()))
 
     def describe(self, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
         """The page's answer: one state with its sentences, the set-up, the test and the batches. It holds no
@@ -670,8 +738,27 @@ class UploadService:
         if test_wanted:
             self._test(epoch)
             self._look()
+        self._come_back()
         while self._may_send(epoch) and self._send(epoch):
             self._look()
+
+    def _come_back(self) -> None:
+        """Lift a stop whose cause passes by itself once its wait is over, so that this round sends again.
+
+        Only while Upload automatically is on: with the switch off nothing leaves the station unless someone
+        presses, and a press is for one run. Not while uploading is paused, not while a take is being
+        recorded (the round after the take does it), and not while the station is not ready (a failed test,
+        a hold). A stop for any other cause carries no wait and is never lifted here.
+        """
+        state, ready = self._state.read(), self._ready()
+        with self._guard:
+            due = self._stopped["again_due"] if self._stopped is not None else None
+            if due is None or self._clock() < due:
+                return
+            if not (state["auto"] and ready) or state["paused"] or self._recording:
+                return
+            self._stopped = None
+        logger.info("uploading is tried again by itself after a stop")
 
     def _may_send(self, epoch: int) -> bool:
         """Whether sending is allowed now: ready, not paused or stopped, and either switched on or asked for."""
@@ -812,6 +899,17 @@ class UploadService:
                 )
         return takes + copies
 
+    def _alignment_off(self) -> bool:
+        """Whether the station has automatic time alignment switched off. A station that aligns nothing, and
+        a setting that cannot be read, say no: nothing is then said about a switch."""
+        if self._auto_align is None:
+            return False
+        try:
+            return not self._auto_align()
+        except Exception as exc:  # noqa: BLE001 -- whatever the settings' file does
+            logger.error("Whether time alignment is switched on could not be read: %s", type(exc).__name__)
+            return False
+
     def _copy_is_held(self, take: PlannedTake, copy: Path) -> bool:
         """Whether a time-aligned copy holds a file that is not sent as it is: looked at once, then kept, and
         named in the log when it does."""
@@ -829,6 +927,7 @@ class UploadService:
             settings, open_session = self._settings, self._open_session
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
+        alignment_off = with_copies and self._alignment_off()
         today = datetime.date.today()
         numbers: dict[datetime.date, int] = {}
         batches: list[_Batch] = []
@@ -855,6 +954,10 @@ class UploadService:
                 if not self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
             ]
             row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
+            # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
+            row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
+            # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
+            row.unaligned_off = sum(_without_copy(take) for take in planned) if alignment_off else 0
             # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
             # that never had anything to send; but never one with takes that are held, which must stay said.
             old = day is not None and day < today - datetime.timedelta(days=1)
@@ -1158,8 +1261,7 @@ class UploadService:
 
         self._change_state(apply)
         if outcome.passed:
-            with self._guard:
-                self._stopped = None
+            self._lift_stop()
         else:
             # Whatever is sent once a later test passes is sent because someone asks then.
             self._drop_wish()
@@ -1224,6 +1326,9 @@ class UploadService:
                 # Asked again now, not taken from the look: a batch the recorder reopened since is not sent.
                 if self._ended.ended(current.plan.session_path, open_session)[0] is True:
                     self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)
+            with self._guard:
+                # A run that came through: the next stop is the first of its row again.
+                self._stops_in_a_row = 0
             return True
         except _Stopped:
             return False
@@ -1238,13 +1343,26 @@ class UploadService:
                 self._running, self._retry = None, None
 
     def _failed(self, kind: str, batch: _Batch | None, failure: client.StorageError | None) -> None:
-        """Note why sending ended: stopped until Retry now for what trying again may cure, held for the rest."""
+        """Note why sending ended: stopped for what trying again may cure, held for the rest.
+
+        A stop is tried again by itself, after a wait, only when the storage's client said that its cause
+        passes by itself. A recording that cannot be read, a ledger that cannot be written, files that keep
+        arriving damaged and every failure the client could not vouch for stay stopped until Retry now.
+        """
         logger.warning("uploading ended: %s", kind)
         session_id = batch.plan.session_id if batch is not None else None
         if kind in client.RETRYABLE or kind in (DISK, RECORD):
+            passes = failure is not None and failure.passes_by_itself
             with self._guard:
-                self._stopped = {"kind": kind, "batch": session_id, "tries": self._settings.attempts, "at": _now()}
-                self._requested = False
+                stopped = {"kind": kind, "batch": session_id, "tries": self._settings.attempts, "at": _now()}
+                stopped.update(again_due=None, again_at=None)
+                if passes:
+                    self._stops_in_a_row += 1
+                    wait = self._come_back_after(self._stops_in_a_row)
+                    # On the worker's clock for the wait itself, and as a time of day for the page.
+                    told = datetime.datetime.now().astimezone() + datetime.timedelta(seconds=wait)
+                    stopped.update(again_due=self._clock() + wait, again_at=told.isoformat(timespec="seconds"))
+                self._stopped, self._requested = stopped, False
             return
         # What the sentence for this kind needs: how far the clock is off, and which folder was refused.
         hold = {
@@ -1315,6 +1433,8 @@ class UploadService:
                 row.copies_uploaded += 1
             row.bytes_uploaded += self._size(tree)
             row.uploaded_at = _now()
+            # Something got through: the storage answers, so the next stop is the first of its row again.
+            self._stops_in_a_row = 0
 
     def _note(self, tree: _Tree, entry: dict[str, Any], save: bool = True) -> None:
         """Write a take's or copy's record; a ledger that cannot be written stops the upload."""

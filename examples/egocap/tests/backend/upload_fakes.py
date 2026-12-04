@@ -110,12 +110,14 @@ def add_take(
     exempt: bool = False,
     aligned: bool = False,
     mock: bool | None = None,
+    practice: bool = False,
 ) -> EpisodeManifest:
     """One take of ``outcome`` with its record and, when it has any, its data where the recorder puts it.
 
     ``outcome`` is kept, flagged, quarantined, rejected, discarded or pending. ``studio`` routes a finalized
     take into ``<studio>/<group>/episode_<index>``; ``aligned`` adds a time-aligned copy beside its group;
-    ``mock`` is what the take's record says about its capture (True for the mock, None for nothing).
+    ``mock`` is what the take's record says about its capture (True for the mock, None for nothing);
+    ``practice`` whether it says the take was recorded in a practice batch.
     """
     root, session_id = session.parent, session.name
     episode_id = f"{session_id}/episode_{index}"
@@ -136,6 +138,7 @@ def add_take(
         finalization=FINALIZATION_QUARANTINE if outcome == "quarantined" else FINALIZATION_KEEP,
         capture_checks_exempt=exempt,
         synthetic_capture=mock,
+        practice=practice,
     )
     directory: Path | None = None
     if outcome == "quarantined":

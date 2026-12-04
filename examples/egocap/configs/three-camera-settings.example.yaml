@@ -6,13 +6,14 @@
 # structure only. Every value that belongs to one station is written PLACEHOLDER_..., with a comment that says where
 # the station finds it, and the launcher refuses the file while one is left. Copy it, fill the copy in and start with
 #
-#   tools/start_system.py ... --sender-config YOUR_COPY --station-config YOUR_STATION_FILE \
-#     --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
+#   tools/start_system.py ... --sender-config YOUR_COPY --station-config YOUR_STATION_FILE
 #
 # The station file is one that asks CaptureServer for no camera of its own, such as a copy of
 # recording/egocap/stations/ego_stations.bridged.example.yaml, which names the streams by the ids used here.
 #
-# The launcher gives no stream a role by its name or its place here: --stream-role says which camera each one is.
+# The launcher gives no stream a role by its name or its place here. Which camera each one is, is the station's
+# saved assignment, made on the page's Settings, Station tab and read at every start: at a first start every stream
+# is published as received until the cameras are identified there ("Which camera is which" in CAMERA_SETTINGS.md).
 # CAMERA_SETTINGS.md describes every key and what three streams share. This file has not been run on hardware.
 
 version: 1

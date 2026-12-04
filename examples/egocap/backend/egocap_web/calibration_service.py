@@ -66,7 +66,7 @@ from egocap.calibration.files import (
 )
 from egocap.calibration.grading import field_of_view_line
 from egocap.calibration.guidance import HEAD_TRACKING_HINT, CaptureGuide, annotate
-from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState
+from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState, stamp_stream
 from egocap.calibration.take import SIDES, CalibrationTake
 from egocap.recording.constants import PENDING_SUFFIX
 from egocap.recording.episode_layout import write_json_atomic
@@ -77,6 +77,7 @@ from .calibration_common import (
     EPISODE_DIR,
     HEAD_ROLE,
     INSTALLED_UNLOGGED,
+    LIVE_PREVIEW_QUALITY,
     NOT_A_TAKE,
     ROLE_PHRASES,
     TAKE_NOT_FINISHED,
@@ -87,12 +88,14 @@ from .calibration_common import (
     finite,
     install_operator,
     jpeg_text,
+    live_preview,
     other_camera_problem,
     sendable,
     size_wh,
     with_sentences,
 )
 from .calibration_frames import DecodedFrame, NewestFrames
+from .calibration_moves import ROLE_WORDS, quoted
 from .capture_preview import TrackingSlot
 from .operator_settings import OperatorSettingsError, OperatorSettingsStore
 from .recording_adapter import (
@@ -101,7 +104,13 @@ from .recording_adapter import (
     convert_controller_aim_pose,
     convert_head_pose,
 )
-from .recording_command import RECORDER_REFUSALS, interrupted_take, normalize_operator, refusal_sentence
+from .recording_command import (
+    RECORDER_REFUSALS,
+    interrupted_take,
+    normalize_operator,
+    refusal_sentence,
+    restart_needed,
+)
 from .recording_session import CoordinatorBusyError
 from .rectification_service import (
     RECTIFIED_NOW,
@@ -158,6 +167,12 @@ TAKE_DAMAGED = "the take could not be opened: its recorded data is damaged"
 CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (
     "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on"
+)
+#: Said in place of both when a video encoder of the take outlived a kill: another discard may end it, and a
+#: restart of the backend does when that fails.
+TAKE_NEEDS_RESTART = (
+    "a video encoder of the interrupted take was still running when the take was stopped; discard the take "
+    "again on the recording page, and if that fails restart the backend"
 )
 #: Said in place of a readiness reason the recorder did not give.
 SOURCES_NOT_READY = "required sources are not ready"
@@ -319,7 +334,10 @@ class _Recording:
     #: Built from the first live picture, whose size it needs.
     guide: CaptureGuide | None = None
     guide_record: dict[str, Any] = field(default_factory=dict)
+    #: The newest live picture as the page is sent it, and how many this take has had: each carries the take's
+    #: id and its number as ``seq``, by which a page says which one it already holds.
     preview: dict[str, Any] | None = None
+    previews: int = 0
     #: The live picture last looked at, by where it came from and its place there, and whether a poll is
     #: looking at one now.
     seen: tuple[Any, ...] | None = None
@@ -350,6 +368,9 @@ class _Job:
     work_dir: Path
     #: The lens model solved; None for a solve of the position alone.
     model: str | None = None
+    #: The camera whose pictures were solved: the one in the role when the solve was asked for. An install is
+    #: refused once another camera, or none, fills the role.
+    camera: str | None = None
     #: What tells this solve from the one that replaces it: a page installs and reads the solve it names.
     id: str = field(default_factory=lambda: secrets.token_hex(8))
     #: How many usable frames apart the solve looks for the board; more than one only for a long take.
@@ -521,6 +542,14 @@ def described_outcome(described: Mapping[str, Any], tracking_rows: int | None = 
     record ``take_outcome.describe_result`` makes, which the recording context keeps of the last take."""
     reasons = tuple(reason for reason in described.get("reasons", ()) if isinstance(reason, str))
     return _Outcome(described.get("outcome", ""), described.get("location"), reasons, tracking_rows)
+
+
+def interrupted_take_waits(coordinator: Any) -> str | None:
+    """Why nothing can be started while an interrupted take holds the recorder, or None when none does: what
+    the operator does about it on the recording page, or that only a restart of the backend lets go of it."""
+    if not interrupted_take(coordinator.snapshot().service):
+        return None
+    return TAKE_NEEDS_RESTART if restart_needed(coordinator) else INTERRUPTED_TAKE_WAITS
 
 
 def outcome_of(result: Any) -> _Outcome:
@@ -1022,8 +1051,9 @@ class CalibrationService:
 
     def _refuse_unless_recorder_free(self) -> None:
         """Refuse while the recorder cannot take a new take, or still carries the last calibration task text."""
-        if interrupted_take(self._context.coordinator.snapshot().service):
-            raise CalibrationRefusal(409, INTERRUPTED_TAKE_WAITS)
+        waits = interrupted_take_waits(self._context.coordinator)
+        if waits is not None:
+            raise CalibrationRefusal(409, waits)
         blocked = self.take_in_progress()
         # A task text not yet put back would be taken for the operator's own and restored in its place.
         if blocked is not None or self._swap is not None:
@@ -1176,7 +1206,7 @@ class CalibrationService:
         if current == recording.episode_id:
             # Still the recorder's take. One that was interrupted waits there for the operator, not for this tool.
             if interrupted_take(service):
-                self._finish(recording, FAILED, problem=TAKE_INTERRUPTED)
+                self._finish(recording, FAILED, problem=self._interrupted())
             return
         outcome = self._recorded_outcome(recording, service)
         if outcome is None:
@@ -1216,9 +1246,16 @@ class CalibrationService:
             # The integrity check names a source with no rows, which says nothing to an operator; this says why.
             problem = f"{NO_TRACKING_RECORDED}; {DATA_KEPT}"
         # An interrupted take waits on the recording page, which says why beside the buttons that resolve it.
-        # Any other take's reasons are that page's own sentences, so the tool and the page never disagree.
-        reasons = () if outcome.word == take_outcome.INTERRUPTED else outcome.reasons
-        self._finish(recording, FAILED, problem=with_sentences(problem, reasons))
+        if outcome.word == take_outcome.INTERRUPTED:
+            self._finish(recording, FAILED, problem=self._interrupted())
+            return
+        # Any other take's reasons are the recording page's own sentences, so the tool and the page never disagree.
+        self._finish(recording, FAILED, problem=with_sentences(problem, outcome.reasons))
+
+    def _interrupted(self) -> str:
+        """What is said of the tool's own take once it was interrupted: where it is resolved, or that only a
+        restart of the backend lets go of it."""
+        return TAKE_NEEDS_RESTART if restart_needed(self._context.coordinator) else TAKE_INTERRUPTED
 
     @staticmethod
     def _without_tracking(recording: _Recording, outcome: _Outcome) -> bool:
@@ -1253,15 +1290,22 @@ class CalibrationService:
             await asyncio.sleep(self._watch_seconds)
             self.settle()
 
-    async def poll_recording(self) -> dict[str, Any]:
-        """Where the calibration recording stands, after looking at the newest live picture."""
+    async def poll_recording(self, have: str | None = None) -> dict[str, Any]:
+        """Where the calibration recording stands, after looking at the newest live picture. ``have`` is the
+        ``seq`` of the picture the page already holds: when that is still the newest, its JPEG is not sent
+        again."""
         recording = self._recording
         if recording is None:
             raise CalibrationRefusal(404, NO_RECORDING)
         self.settle()
         if recording.phase == RECORDING and not recording.ending:
             await self._look(recording)
-        return self._status(recording)
+        status = self._status(recording)
+        preview = status["preview"]
+        # Asked for several times a second: a picture that did not change since is named, not sent.
+        if preview is not None and have is not None and preview["seq"] == have:
+            status["preview"] = {key: value for key, value in preview.items() if key != "jpeg"}
+        return status
 
     async def stop_recording(self) -> dict[str, Any]:
         """Stop the calibration take and keep it."""
@@ -1435,7 +1479,8 @@ class CalibrationService:
         """Read the newest tracking and, when there is a new live picture, feed both to the take's guide;
         returns the guide's record and the picture with its overlay, or None without a new picture. The
         picture is a delivered JPEG or a frame the recorder was fed decoded, and ``arrived`` the tracking
-        samples since the last look. Decoding and detection, for a worker thread; one call at a time."""
+        samples since the last look. Decoding, detection, drawing and JPEG encoding, all for a worker thread
+        and never the event loop; one call at a time."""
         tracking = live_tracking(payload)
         recording.tracking = tracking
         # Counted per poll, so a take that never had a tracking row can be told apart when it is rejected.
@@ -1451,7 +1496,14 @@ class CalibrationService:
             return _no_guide("the live picture could not be decoded"), None
         record, shown = self._observe_board(recording, frame, tracking, now, arrived)
         width, height = size_wh(shown)
-        preview = {"jpeg": jpeg_text(shown), "width": width, "height": height}
+        recording.previews += 1
+        preview = {
+            "jpeg": jpeg_text(shown, LIVE_PREVIEW_QUALITY),
+            "width": width,
+            "height": height,
+            # The take's own id with the picture's number in it: no other take's picture has the same.
+            "seq": f"{recording.episode_id}:{recording.previews}",
+        }
         return {**finite(record), "available": True, "unavailable_reason": None}, preview
 
     @staticmethod
@@ -1495,7 +1547,10 @@ class CalibrationService:
                 recording.track_seconds = dense["head_track"][-1][0]
         pose = tracking.head if tracking.recorded else None
         status = recording.guide.observe(frame, pose, now, counts=counts, **dense)
-        return status.to_record(), annotate(frame, status)
+        # The guide looks at the picture as the camera sent it; what is drawn for the page is drawn on the
+        # picture at the size the page is sent, which costs a fraction of drawing on the whole of it.
+        shown, _scale = live_preview(frame)
+        return status.to_record(), annotate(shown, status)
 
     # --- the camera solve --------------------------------------------------------------------------------------
 
@@ -1532,6 +1587,7 @@ class CalibrationService:
                 take=self.take_name(episode),
                 work_dir=work_dir,
                 model=model,
+                camera=camera,
                 scan_step=scan_step,
             )
             # A task of its own, so the solve outlives the request that asked for it.
@@ -1681,22 +1737,9 @@ class CalibrationService:
         record, stamp = result.intrinsics, self._streams.stamp(camera)
         if record is None or stamp is None:
             return
-        (width, height), divisor = record["image_size_wh"], stamp["divisor"]
-        received = stamp["source_size_wh"]
-        # Only when the take's picture is this stream's published one: a take recorded under another divisor
-        # would be declared against a picture it was not made from.
-        if [width * divisor, height * divisor] == received:
-            record["stream"] = stamp
-            result.log.append(
-                f"Stream: solved on the {received[0]}x{received[1]} picture the camera bridge receives, "
-                f"divided by {divisor}; the calibration records that for rectification."
-            )
-        else:
-            result.log.append(
-                f"Stream: the take's {width}x{height} picture is not the {received[0]}x{received[1]} picture "
-                f"the camera bridge receives divided by {divisor}, so the calibration records no stream; "
-                "rectification will take it only for a picture of its own size."
-            )
+        # The library decides whether the take's picture is this stream's, as it does for the command line.
+        _written, said = stamp_stream(record, stamp)
+        result.log.append(said)
 
     def job_status(self) -> dict[str, Any]:
         """The camera solve the service holds, as the page reads it."""
@@ -1791,11 +1834,21 @@ class CalibrationService:
     async def _install_and_carry(self, job: _Job, parts: Sequence[str], operator: str) -> dict[str, Any]:
         """Write the parts, then end the batch that predates them; the install's reply, which is of the solve
         that was installed whatever solve the service holds by then. A file that went in before the install
-        failed is the station's all the same, so the batch is ended for it too and the refusal says so."""
+        failed is the station's all the same, so the batch is ended for it too and the refusal says so.
+
+        Nothing is written while a move of lens files is not ended, or once the role is filled by another
+        camera than the one solved: the file would go under the role's name as that camera's."""
         written: list[str] = []
         unlogged: list[str] = []
         try:
-            await asyncio.to_thread(self._install, job, parts, operator, self.calibration_dir(), written, unlogged)
+            # Held against a change of the camera roles for as long as the files are written: a role that
+            # changed hands in between would get this camera's calibration under its name.
+            async with self._stations.roles_held() as half_done:
+                refusal = half_done or await self._role_changed_hands(job)
+                if refusal is not None:
+                    raise CalibrationRefusal(409, bounded(refusal))
+                directory = self.calibration_dir()
+                await asyncio.to_thread(self._install, job, parts, operator, directory, written, unlogged)
         except (station_store.StationStoreError, OSError) as failure:
             if isinstance(failure, OSError):
                 logger.exception("A calibration could not be installed")
@@ -1850,6 +1903,22 @@ class CalibrationService:
         if solved_here is not None and file_holds(Path(directory) / HEAD_EXTRINSICS, solved_here):
             return None
         return _as_text(position)
+
+    async def _role_changed_hands(self, job: _Job) -> str | None:
+        """Why a solve is not installed for its role: another camera than the one solved fills the role now,
+        or none does. None while the role holds the solve's camera. The caller holds the roles
+        (``roles_held``), so the answer stands until the files are written."""
+        await self.refresh_roles()
+        now = self.camera_for(job.role)
+        if now == job.camera:
+            return None
+        role = ROLE_WORDS[job.role]
+        holder = "has no camera now" if now is None else f"is filled by {quoted(now)} now"
+        return (
+            f"this solve is of camera {quoted(str(job.camera))}, and the {role} role {holder}; nothing was "
+            f"installed. Solve a take of the camera now in the role, or give the role back to "
+            f"{quoted(str(job.camera))}"
+        )
 
     @staticmethod
     def _partly_installed(

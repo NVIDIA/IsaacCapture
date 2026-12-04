@@ -64,13 +64,42 @@ export function tallyRows(tally: Tally): TallyRow[] {
 export interface TakeUpload {
   /** `uploaded`, `waiting` (it will be, or will be again after a correction), `never` (a pending, rejected,
    * discarded or calibration take) or `mock` (recorded with mock capture, so never uploaded), or a word this page
-   * does not know. */
+   * does not know. `practice` is a take of a practice batch, which is never uploaded either. */
   state: string;
   /** When it was uploaded, as the backend stored it; null for a take that was not. */
   at: string | null;
   /** The column's text, as the backend worded it: "Uploaded 11:53", "Waiting", "Never", "Mock capture: never
    * uploaded". Null from a backend that sends none; the page then shows the state as it came. */
   word: string | null;
+}
+
+/** Whether a take has its time-aligned copy. Every sentence in it was composed by the backend. */
+export interface TakeAlignment {
+  /** `waiting`, `aligning`, `aligned`, `failed` (an attempt did not finish; it is tried again), `refused` (the
+   * aligner decided the take cannot be aligned; nothing tries it again by itself), `not_needed` (a take that is
+   * never aligned) or `switched_off` (left alone because the station has time alignment switched off), or a word
+   * this page does not know. */
+  state: string;
+  /** The column's word for the state; null from a backend that sends none, and the state is then shown as it came. */
+  word: string | null;
+  /** Why, in one sentence, for a take that failed, was refused or is not needed; null otherwise. */
+  reason: string | null;
+  /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
+  note: string | null;
+  /** Whether the take can be asked for: the backend offers it for one that failed, was refused, or was left
+   * alone while time alignment is switched off. */
+  again: boolean;
+}
+
+/** What the report says of the day's alignment as a whole. */
+export interface ReportAlignment {
+  /** How many of the day's takes failed to align or were refused. */
+  not_aligned: number;
+  /** The backend's sentence for that count; null when it is zero. */
+  note: string | null;
+  /** The backend's sentence while the station has time alignment switched off: that it is, and how many of the
+   * day's takes that left without a copy. Null while it is on, and from a backend with no such switch. */
+  off_note: string | null;
 }
 
 /** One take as the report lists it. Every sentence in it was composed by the backend. */
@@ -93,6 +122,9 @@ export interface ReportEpisode {
   operator: string;
   /** The recorder's own notes on the take, as fixed sentences. */
   issues: string[];
+  /** Whether the take was recorded in a practice batch. It keeps its outcome, is never uploaded, and is counted
+   * under `practice` and in no outcome's count. False from a backend that does not say. */
+  practice: boolean;
   /** What the capture checks decided, as recorded; null when nothing was decided. */
   qc_decision: string | null;
   /** The findings that decided what became of the take, one sentence each; for a pending take, why it waits. */
@@ -107,6 +139,9 @@ export interface ReportEpisode {
   location: string;
   /** Whether the take was uploaded; null from a backend that does not upload. */
   upload: TakeUpload | null;
+  /** Whether the take has its time-aligned copy; null for a take with no data to align, and from a station that
+   * does not time-align its takes. */
+  alignment: TakeAlignment | null;
 }
 
 /** One recording session's takes of the day. */
@@ -115,7 +150,10 @@ export interface ReportSession {
   station: string | null;
   /** When the session was opened, as local `YYYY-MM-DDTHH:MM:SS`; null when its name does not say. */
   started_at: string | null;
+  /** The session's takes that are data, by outcome. Practice takes are not among them. */
   by_disposition: Tally;
+  /** The session's practice takes, whatever became of them. */
+  practice: TallyEntry;
   episodes: ReportEpisode[];
   /** Take records the day does not count, one backend line each, naming the record's file: one that cannot be
    * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). A session
@@ -130,8 +168,12 @@ export interface DayReport {
   date: string;
   /** The station the report is limited to; null when it is not limited to one. */
   station: string | null;
-  totals: { episodes: number; seconds: number; by_disposition: Tally };
+  /** The day's takes that are data: how many, their recorded time, and each outcome's share. `practice` counts
+   * the takes of practice batches apart: they are in none of the other three. */
+  totals: { episodes: number; seconds: number; by_disposition: Tally; practice: TallyEntry };
   sessions: ReportSession[];
+  /** How many of the day's takes are left without a time-aligned copy; null from a station that aligns none. */
+  alignment: ReportAlignment | null;
 }
 
 /** `GET /api/day-report`, and with `saved` the reply to saving it. */
@@ -238,6 +280,20 @@ function parseUpload(value: unknown): TakeUpload | null {
   return { state: value.state, at: typeof value.at === "string" ? value.at : null, word: typeof value.word === "string" ? value.word : null };
 }
 
+/** Whether a take has its time-aligned copy, as sent; null when the backend does not say. */
+function parseAlignment(value: unknown): TakeAlignment | null {
+  if (!isRecord(value) || typeof value.state !== "string") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { state: value.state, word: text(value.word), reason: text(value.reason), note: text(value.note), again: value.again === true };
+}
+
+/** The day's count of takes without a time-aligned copy, as sent; null when the backend does not say. */
+function parseReportAlignment(value: unknown): ReportAlignment | null {
+  if (!isRecord(value) || typeof value.not_aligned !== "number") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { not_aligned: value.not_aligned, note: text(value.note), off_note: text(value.off_note) };
+}
+
 /** One take with the fields a backend of another version can leave out filled in, so the dialog reads them
  * without guarding. A take whose disposition is not a word is refused: it could not be shown as anything. */
 function parseEpisode(value: unknown): ReportEpisode {
@@ -250,14 +306,22 @@ function parseEpisode(value: unknown): ReportEpisode {
     reasons: sentences(value.reasons),
     warnings: sentences(value.warnings),
     media_removed: typeof value.media_removed === "boolean" ? value.media_removed : null,
+    practice: value.practice === true,
     upload: parseUpload(value.upload),
+    alignment: parseAlignment(value.alignment),
   };
+}
+
+/** A count of practice takes with their time; none for a backend that sends none. */
+function parsePractice(value: unknown): TallyEntry {
+  const sent = isRecord(value) ? value : {};
+  return { count: typeof sent.count === "number" ? sent.count : 0, seconds: typeof sent.seconds === "number" ? sent.seconds : 0 };
 }
 
 /** One session with its takes read by `parseEpisode`. */
 function parseSession(value: unknown): ReportSession {
   if (!isRecord(value) || !Array.isArray(value.episodes) || !isRecord(value.by_disposition)) throw new SettingsParseError("day report is malformed");
-  return { ...(value as unknown as ReportSession), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems), notes: sentences(value.notes) };
+  return { ...(value as unknown as ReportSession), practice: parsePractice(value.practice), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems), notes: sentences(value.notes) };
 }
 
 /** Checks the parts the dialog reads without guarding, and fills in what a backend of another version leaves out. */
@@ -268,7 +332,11 @@ export function parseReply(value: unknown): DayReportReply {
     throw new SettingsParseError("day report is malformed");
   }
   parseUptime(record.uptime);
-  return { ...(value as DayReportReply), report: { ...(report as unknown as DayReport), sessions: report.sessions.map(parseSession) } };
+  const totals = { ...(report.totals as unknown as DayReport["totals"]), practice: parsePractice(report.totals.practice) };
+  return {
+    ...(value as DayReportReply),
+    report: { ...(report as unknown as DayReport), totals, sessions: report.sessions.map(parseSession), alignment: parseReportAlignment(report.alignment) },
+  };
 }
 
 /** The headers of a change: the credential and the JSON type. */
@@ -314,5 +382,18 @@ export function correctStudio(controlToken: string, correction: StudioCorrection
     const body = (await response.json()) as Partial<StudioCorrectionReply>;
     if (typeof body.studio !== "string" || !Array.isArray(body.updated)) throw new SettingsParseError("studio correction reply is malformed");
     return body as StudioCorrectionReply;
+  });
+}
+
+/** Ask for a take that failed to align, or was refused, to be aligned again: its count of failed attempts starts
+ * over and it is queued behind the takes already waiting. Answers with the take's state as it then stands. The
+ * backend refuses, with a sentence, for a take in any other state. */
+export function alignAgain(controlToken: string, episodeId: string): Promise<TakeAlignment> {
+  return withTimeout(undefined, CHANGE_TIMEOUT_MS, async (signal) => {
+    const response = await fetch("/api/day-report/align", { method: "POST", signal, headers: jsonHeaders(controlToken), body: JSON.stringify({ episode_id: episodeId }) });
+    if (!response.ok) throw await failureOf(response);
+    const alignment = parseAlignment(((await response.json()) as { alignment?: unknown }).alignment);
+    if (alignment === null) throw new SettingsParseError("alignment reply is malformed");
+    return alignment;
   });
 }

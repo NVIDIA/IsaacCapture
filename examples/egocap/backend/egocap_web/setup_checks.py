@@ -13,7 +13,8 @@ Only a failed item holds a take. An item fails for what recording readiness itse
 no recent tracking sample or camera frame, a camera that cannot be recorded), for a full disk, and for a tracking
 device the station requires that is not delivering its data. What goes beyond that is a warning: the reported
 state of a device the station does not require, and calibration (the cameras' files and the gloves' alike)
-unless the deployment requires it.
+unless the deployment requires it. One thing about a camera's calibration always fails: a file solved for another
+camera than the one now in its role. One always warns and never fails: a file that names no camera.
 
 This module is pure: it judges a :class:`CaptureFacts` value and never reads the capture session itself.
 setup_service.py gathers the facts, keeps the checklist fresh and turns it into the recording gate.
@@ -29,6 +30,7 @@ from typing import Any
 from egocap.calibration.files import POSE_SOURCE_KEY, CalibrationFileError, pose_source_problem, read_json_object
 from egocap.calibration.provenance import layout_problem
 
+from .camera_assignment import lens_state
 from .livekit_sightings import NO_TRACK, NOT_CONNECTED, RECEIVING, SILENT
 from .stations import TRACKING_DEVICES
 
@@ -42,6 +44,9 @@ TRACKING, CAMERAS, SYSTEM = "tracking", "cameras", "system"
 MIN_FREE_BYTES = 10 * 1024**3
 #: The bytes in the unit disk space is stated in.
 _GIB = 1024**3
+
+#: The id of the item for the cameras' calibration files.
+CALIBRATION_ITEM = "calibration"
 
 #: Operator-facing role names, shared by the items below.
 ROLE_NAMES = {"ego": "Ego (head)", "wrist_left": "Left wrist", "wrist_right": "Right wrist"}
@@ -72,6 +77,10 @@ class CheckItem:
     #: The tracking device this item is about, by the name a station requires it under; None for any other
     #: item. Not sent: it lets a take that does not use the device leave the item out of what holds it.
     device: str | None = None
+    #: What the capture session calls a tracking device whose label is the station's name for it, so the row
+    #: can be matched with the session's own list of devices; None where the two are one name, and for any
+    #: other item. It is no part of a sentence made from the label and the detail.
+    reported_as: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The wire form."""
@@ -81,6 +90,7 @@ class CheckItem:
             "label": self.label,
             "status": self.status,
             "detail": self.detail,
+            "reported_as": self.reported_as,
         }
 
 
@@ -88,7 +98,8 @@ class CheckItem:
 #: delivers its data. One only: a glove that streams its skeleton although its calibration file was rejected.
 #: Every other reason the session gives a degraded device (no current data, a device error) says the opposite:
 #: a glove with no usable skeleton, a controller with a pose lost. A reason added to the session later is not
-#: here until somebody has read what it means for the data.
+#: here until somebody has read what it means for the data. The page's hand view states the same rule for a
+#: glove (``handDevices`` in ``frontend/src/deviceHealth.ts``): a reason added here is added there.
 DELIVERING_WHILE_DEGRADED = frozenset({"CALIBRATION_FAILED"})
 
 
@@ -193,6 +204,7 @@ def _tracking_items(facts: CaptureFacts, required: Collection[str]) -> list[Chec
     """One item per tracking device the session reports, one per requirement of the station that no reported
     device answers, and one for whether tracking data is arriving.
 
+    A device is named as the Station tab names it, with the capture session's own name sent beside it.
     A device that is not connected warns: recording readiness judges the tracking data, not the state each
     device reports, and a station may leave a controller or a glove unused. A device the station requires
     fails instead unless it is delivering its data when Record is pressed: connected, or degraded for a
@@ -208,10 +220,13 @@ def _tracking_items(facts: CaptureFacts, required: Collection[str]) -> list[Chec
             # Said with the reason it holds a take, since the same state only warns at another station.
             state = f"{state}; {REQUIRED_HERE}"
         status = PASS if device.connected else (FAIL if holds else WARN)
-        # A device the station requires is called what the Station tab calls it, so the box that was ticked
-        # and the row that fails name one thing. Every other device keeps the capture session's description.
-        label = TRACKING_DEVICES[device.kind] if needed and device.kind is not None else device.label
-        items.append(CheckItem(f"device:{index}", TRACKING, label, status, state, device.kind))
+        # A device a station can require has one name in every row, the Station tab's, whether or not this
+        # station requires it: the box that is ticked and the row name one thing, and a row does not change
+        # its name with the box. The capture session's description goes with it; a device no station can
+        # require has only that.
+        label = TRACKING_DEVICES.get(device.kind, device.label)
+        reported_as = device.label if device.label != label else None
+        items.append(CheckItem(f"device:{index}", TRACKING, label, status, state, device.kind, reported_as))
     reported = {device.kind for device in facts.devices}
     # Every requirement no reported device answers fails under its own name: the devices in the order they are
     # listed to the operator, then whatever else the station names. A glove whose software is not running has
@@ -321,20 +336,38 @@ def _unusable_files(calibration_dir: Path, names: list[str]) -> tuple[list[str],
 
 
 def _calibration_item(
-    facts: CaptureFacts, roles: Mapping[str, str | None] | None, calibration_dir: Path, required: bool
+    facts: CaptureFacts,
+    roles: Mapping[str, str | None] | None,
+    calibration_dir: Path,
+    required: bool,
+    setup_roles: Mapping[str, str | None] | None = None,
 ) -> CheckItem:
     """The calibration file each camera role in use needs; skipped for a mock session or with no station.
+
+    With no station in use the camera setup's roles (``setup_roles``) are the ones in effect. Where they
+    assign a camera their files are held to the one finding that always fails, and warned of the one that
+    always warns, and to nothing else: a missing file stays nobody's concern there.
 
     Calibration files are optional unless the deployment requires them: a missing one, one written in a
     newer layout than this software reads, and a head-camera position that states another tracking source,
     fails when ``required`` and otherwise warns, so a station that has not captured its calibration still
     records. A head-camera position that states no tracking source warns whatever ``required`` is: a station
-    must not stop recording because its file has no stamp.
+    must not stop recording because its file has no stamp. A file solved for another camera than the one now
+    in its role always fails: recorded with a take, it would describe a camera the take's video was not made
+    with. A file that names no camera always warns and never fails, whether or not files are required: a
+    station whose files were made before files named their camera still records, and is told where to confirm
+    them.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:
+        if setup_roles is not None and not facts.mock:
+            # The same reading and the same sentences as for a station in use.
+            state = lens_state(calibration_dir, setup_roles)
+            if state.notes:
+                status = FAIL if state.problems else WARN
+                return CheckItem(CALIBRATION_ITEM, SYSTEM, "Camera calibration", status, "; ".join(state.notes))
         why = "mock capture has nothing to calibrate" if facts.mock else "no station in use"
-        return CheckItem("calibration", SYSTEM, "Camera calibration", SKIP, why)
+        return CheckItem(CALIBRATION_ITEM, SYSTEM, "Camera calibration", SKIP, why)
     needed = [name for role, names in ROLE_CALIBRATION.items() if roles.get(role) is not None for name in names]
     if roles.get("wrist_left") is not None or roles.get("wrist_right") is not None:
         needed.append(WRIST_OFFSETS)
@@ -348,12 +381,17 @@ def _calibration_item(
         return CheckItem("calibration", SYSTEM, "Camera calibration", absent, detail)
     # A file that is there and cannot be used here is no more a calibration of this station than none.
     wrong, unstated = _unusable_files(calibration_dir, [name for name in needed if name not in missing])
+    # Another camera's calibration under a role's name is not a missing file: recorded with a take, it would
+    # describe a camera the take's video was not made with, so it fails whether or not files are required. A
+    # file that names no camera only warns. The sentences are the Station tab's, which is where a file is
+    # confirmed.
+    state = lens_state(calibration_dir, roles)
+    held = list(state.problems)
     holding = ([f"missing: {', '.join(missing)}"] if missing else []) + wrong
-    problems = holding + unstated
-    detail = "; ".join(problems) if problems else None
-    # What only lacks a stamp never does more than warn, beside a problem that holds or alone.
-    status = absent if holding else WARN if unstated else PASS
-    return CheckItem("calibration", SYSTEM, "Camera calibration", status, detail)
+    # What only lacks a stamp, of its tracking or of its camera, never does more than warn.
+    said = held + holding + unstated + state.warnings
+    status = FAIL if held else absent if holding else WARN if said else PASS
+    return CheckItem("calibration", SYSTEM, "Camera calibration", status, "; ".join(said) if said else None)
 
 
 #: The checklist item for the glove calibration of the operator in use.
@@ -418,6 +456,7 @@ def checklist(
     require_calibration: bool = False,
     required_devices: Collection[str] = (),
     gloves: GloveFact | None = None,
+    setup_roles: Mapping[str, str | None] | None = None,
 ) -> list[CheckItem]:
     """Every item of the station checklist, in display order.
 
@@ -427,10 +466,13 @@ def checklist(
     then fails, where it otherwise warns.
     ``gloves`` is how the glove calibration of the operator in use stands; None at a station without gloves,
     which then has no such item.
+    ``setup_roles`` is the camera setup's camera per role, read only while no station is in use: their
+    calibration files are then held to what always fails and warned of what always warns (see
+    ``_calibration_item``).
     Reads the calibration directory and the disk, so it is called from a worker thread.
     """
     system = [
-        _calibration_item(facts, roles, calibration_dir, require_calibration),
+        _calibration_item(facts, roles, calibration_dir, require_calibration, setup_roles),
         # The operator's own calibration, beside the station's: both are what a take is calibrated by.
         *([_glove_item(gloves, require_calibration)] if gloves is not None else []),
         _disk_item(output_root, free_bytes, min_free_bytes),

@@ -41,6 +41,7 @@ from capture_server.client import (
     _to_client_started,
 )
 from capture_server.server import ServerConfig
+from egocap_web import preview_routes
 from egocap_web.app import app
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import CaptureStatusConfig
@@ -558,6 +559,45 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
         server.stop()
 
 
+def test_a_reply_and_a_recording_fact_that_changed_are_sent_at_once_not_at_the_senders_next_poll(
+    unused_tcp_port, monkeypatch
+):
+    server = _ServerThread(unused_tcp_port)
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    # A poll so long that nothing sent within this test can have waited for it.
+    monkeypatch.setattr(preview_routes, "SENDER_INTERVAL_S", 60.0)
+    try:
+        with TestClient(app) as client:
+            context = client.app.state.recording_context
+            with (
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws1,
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws2,
+            ):
+                _recv_recording_snapshot(ws1)  # each viewer's first pass sends its bootstrap
+                _recv_recording_snapshot(ws2)
+                asked = time.monotonic()
+                ws1.send_text(
+                    json.dumps(
+                        {
+                            "type": "recording_command",
+                            "operator_token": "<tester>",
+                            "control_token": context.control_token,
+                            "request_id": "r1",
+                            "action": "set_task",
+                            "payload": {"batch_id": context.batch_id, "task": "Stack the cups."},
+                        }
+                    )
+                )
+                # The viewer that asked is woken for its reply, and the other for the fact that changed.
+                assert _recv_recording_reply(ws1, "r1")["outcome"] == "ok"
+                assert _recv_recording_snapshot(ws2)["snapshot"]["task_text"] == "Stack the cups."
+                assert time.monotonic() - asked < 20.0
+            # A viewer that left is woken too: its sender ends without waiting out the poll.
+            assert time.monotonic() - asked < 40.0
+    finally:
+        server.stop()
+
+
 def test_a_readiness_change_is_pushed_with_no_command_sent(unused_tcp_port, monkeypatch):
     """A readiness flip (a camera going stale or coming up) fires no callback and follows no command; a viewer
     that was already connected must still be told, or Record stays disabled until a reload."""
@@ -662,7 +702,10 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws2, "r3")
                 assert reply["outcome"] == "ok"
                 assert reply["snapshot"]["task_text"] == "Pour water into the cup."
-                assert reply["snapshot"]["saved_count"] == 1
+                # Answered with the take safe on disk; it is counted once its checks have ended.
+                context = client.app.state.recording_context
+                client.portal.call(context.coordinator.verdicts_published)
+                assert context.snapshot()["saved_count"] == 1
     finally:
         server.stop()
 

@@ -16,10 +16,22 @@
  * was covered on the live picture, and holds each measure against what the guide asks of it. A take's start,
  * and its end kept or discarded, are also given a sound unless the operator switched that off.
  *
+ * The live picture and the two buttons that end the take stay in view while the take records: they share a
+ * column that is pinned where the dialog scrolls, the picture is drawn no taller than the window leaves room
+ * for, and focus that the recorder moves never scrolls the dialog.
+ *
+ * The recording page's keys work here as well, for an operator whose hands are full: S, pressed twice in quick
+ * succession, starts the take, W stops and keeps it, A discards it. Each key calls the handler of the button it
+ * is shown beside.
+ *
+ * A take that was interrupted holds the recorder until it is recovered or discarded, and a start is refused
+ * meanwhile. The recording page's two buttons for that take are behind the tool's dialog, so the recorder shows
+ * the take with the same two buttons wherever it offers to start one (`WaitingTake`).
+ *
  * The dialog around it guards its close by what the recorder tells it: that a take is being recorded, and that
  * a start is on its way, which the backend finishes whether or not the page waits for it.
  */
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useContext, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   cancelCalibrationRecording,
   fetchCalibrationCheck,
@@ -31,18 +43,21 @@ import {
   stopCalibrationRecording,
 } from "./calibrationApi";
 import { cuesEnabled, playCue, setCuesEnabled } from "./calibrationCues";
-import type { BoardSpec, CalibrationGuide, CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
+import { subjectOfRole, type BoardSpec, type CalibrationGuide, type CalibrationRecording, type CalibrationRecordingRequest, type CameraRole, type CameraSubject, type LiveCheckRecord, type LiveCheckStatus } from "./calibrationTypes";
 import { formatElapsed } from "./RecordingPanel";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
+import { KeyHint, StartKeyNote, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** The calls the recorder makes; the real routes unless a test passes fakes. */
 export interface CalibrationRecorderBackend {
   /** Starts the calibration take. */
   start: (controlToken: string, request: CalibrationRecordingRequest) => Promise<CalibrationRecording>;
-  /** Reads where the recording stands and its newest guidance. */
-  poll: (controlToken: string, signal: AbortSignal) => Promise<CalibrationRecording>;
+  /** Reads where the recording stands and its newest guidance. `have` names the live picture the recorder
+   * already holds, which is then not sent again while it is the newest; it is left out while it holds none. */
+  poll: (controlToken: string, signal: AbortSignal, have?: string) => Promise<CalibrationRecording>;
   /** Stops the take and keeps it. */
   stop: (controlToken: string) => Promise<CalibrationRecording>;
   /** Discards the take. */
@@ -74,6 +89,12 @@ export interface CalibrationRecorderProps {
    * opens. The take then counts as recording until the recorder has read it, and is asked about until it has.
    */
   takeInProgress?: boolean;
+  /**
+   * Whether the tool around the recorder is asking the operator something of its own, as a tool that is closed
+   * over a take asks what to do with it. The take keys press nothing meanwhile: a letter must not end or start a
+   * take under a question it is no answer to. The buttons stay as they are.
+   */
+  keysHeld?: boolean;
   /** The calls the recorder makes; the real routes unless a test passes fakes. */
   backend?: CalibrationRecorderBackend;
 }
@@ -86,8 +107,18 @@ export const REAL_CALIBRATION_RECORDER_BACKEND: CalibrationRecorderBackend = {
   cancel: cancelCalibrationRecording,
 };
 
-/** How long after one answer the next is asked for while a take records: about three a second, as the guide advances. */
-export const RECORDER_POLL_MS = 350;
+/**
+ * How long after one answer the next is asked for while a take records. The live picture is only as fresh as the
+ * last answer, and the backend takes a few tens of milliseconds to look at a picture and send it, so the pause is
+ * kept short: several pictures a second, never two requests at once.
+ */
+export const RECORDER_POLL_MS = 80;
+
+/** How long after an answer that failed the next is asked for: a backend in trouble is not asked in a hurry. */
+export const RECORDER_RETRY_MS = 350;
+
+/** How long after one answer the live check is asked about again: about three a second. */
+export const CHECK_POLL_MS = 350;
 
 /** How many of the guide's hints are shown at once. */
 export const HINTS_SHOWN = 3;
@@ -112,6 +143,17 @@ function saysTakeLost(error: unknown): error is SettingsHttpError & { status: nu
   return error instanceof SettingsHttpError && error.status !== undefined && TAKE_LOST_STATUSES.includes(error.status);
 }
 
+/** The tool a take was started from, by the entry of the tools list: a camera take is Headset calibration's or
+ * Wrist camera calibration's by the camera it is of. */
+type TakeTool = CameraSubject;
+
+/** Each of them as the operator knows it, for a take that another tool started. */
+const TOOL_NAMES: Record<TakeTool, string> = { head: "headset calibration", wrist: "wrist camera calibration" };
+
+/** Which tool a recording, or a request for one, is of. */
+function takeToolOf(take: { role?: CameraRole }): TakeTool {
+  return subjectOfRole(take.role);
+}
 
 /** A request the operator made that has not answered yet, or the one that last failed. */
 type Action = "start" | "stop" | "cancel";
@@ -499,10 +541,23 @@ function leadOf(guide: CalibrationGuide): { words: string; tone: "ready" | "stop
   return { words: guide.hints[0], tone: stopped ? "stop" : "go", fromHints: true };
 }
 
-/** The take as it records: the one thing to do now, the live picture with what was covered, and each measure against what is asked. */
-function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRecording; state: string; pollFailure: string | null }) {
+/** The picture's width over its height, for the box it is drawn in; null when the backend sent no size that is one. */
+function aspectOf(preview: CalibrationRecording["preview"]): number | null {
+  const [width, height] = [numberOf(preview?.width), numberOf(preview?.height)];
+  return width !== null && height !== null && width > 0 && height > 0 ? width / height : null;
+}
+
+/**
+ * The take as it records: the one thing to do now, the live picture with what was covered, and each measure
+ * against what is asked. `actions` are the buttons that end the take; they are drawn under the picture, in the
+ * column that stays in view, so that neither is at the end of a scroll.
+ */
+function LiveTake({ recording, state, pollFailure, actions }: { recording: CalibrationRecording; state: string; pollFailure: string | null; actions: ReactNode }) {
   const { guide } = recording;
   const jpeg = typeof recording.preview?.jpeg === "string" ? recording.preview.jpeg : null;
+  // The box takes the picture's own shape before the picture has loaded, so nothing under it moves when it does.
+  const aspect = aspectOf(recording.preview);
+  const shape = aspect === null ? undefined : ({ "--calib-aspect": String(aspect) } as CSSProperties);
   const camera = typeof recording.camera === "string" ? recording.camera : null;
   const lead = leadOf(guide);
   // The lead is the first hint; someone holding a camera can act on a few more at most.
@@ -521,18 +576,22 @@ function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRec
         {lead.words}
       </p>
       <div className="calib-live-columns">
-        <figure className="calib-preview">
-          {/* The picture's own box, so that what is laid over it covers the picture and not its caption. */}
-          <div className="calib-picture">
-            {jpeg === null ? <div className="camera-placeholder">No live picture</div> : <img src={jpegDataUrl(jpeg)} alt={`Live picture${camera === null ? "" : ` from ${camera}`}, with what the guide found drawn on it`} />}
-            {jpeg !== null && density !== null && <Density density={density} />}
-            <p className="calib-clock">
-              <span className="calib-rec-dot" aria-hidden="true" />
-              {state} · <span role="timer">{formatElapsed(recording.elapsed_s * 1000)}</span>
-            </p>
-          </div>
-          {jpeg !== null && density !== null && <figcaption>Each area of the picture shows how many views of the board sampled it.</figcaption>}
-        </figure>
+        {/* Pinned while the dialog scrolls: the picture the operator steers by, and the buttons that end the take. */}
+        <div className="calib-stage">
+          <figure className="calib-preview">
+            {/* The picture's own box, so that what is laid over it covers the picture and not its caption. */}
+            <div className="calib-picture" style={shape}>
+              {jpeg === null ? <div className="camera-placeholder">No live picture</div> : <img src={jpegDataUrl(jpeg)} alt={`Live picture${camera === null ? "" : ` from ${camera}`}, with what the guide found drawn on it`} />}
+              {jpeg !== null && density !== null && <Density density={density} />}
+              <p className="calib-clock">
+                <span className="calib-rec-dot" aria-hidden="true" />
+                {state} · <span role="timer">{formatElapsed(recording.elapsed_s * 1000)}</span>
+              </p>
+            </div>
+            {jpeg !== null && density !== null && <figcaption>Each area of the picture shows how many views of the board sampled it.</figcaption>}
+          </figure>
+          {actions}
+        </div>
         {/* While nothing counts the bars step back: they would otherwise read as progress being made. */}
         <div className={`calib-guide${lead.tone === "stop" ? " calib-guide--held" : ""}`}>
           <Measures title="Board" measures={boardMeasures(guide)} />
@@ -575,6 +634,7 @@ export function CalibrationRecorder({
   onRecordingChange,
   onStartingChange,
   takeInProgress = false,
+  keysHeld = false,
   backend = REAL_CALIBRATION_RECORDER_BACKEND,
 }: CalibrationRecorderProps) {
   // The recording as the backend last described it; null until a take is started here or found in progress.
@@ -611,10 +671,21 @@ export function CalibrationRecorder({
   // The phase the last cue was judged from, so each ending is said once however it was reached.
   const cuedPhase = useRef<CalibrationRecording["phase"] | null>(null);
   const active = recording !== null && isActive(recording.phase);
+  // A take another tool started is shown and can be ended here, but it is not this tool's to solve.
+  const foreign = recording !== null && takeToolOf(recording) !== takeToolOf(request);
   const { poll } = backend;
+  // The live picture last sent whole, by the name the backend gave it: a read names it, and an answer that
+  // names it back without sending it again is given it from here.
+  const picture = useRef<{ seq: string; jpeg: string } | null>(null);
   /** Take the backend's newest description of the recording. */
   const accept = (next: CalibrationRecording) => {
     writing.current = isActive(next.phase);
+    const { preview } = next;
+    if (preview !== null && typeof preview.seq === "string") {
+      if (typeof preview.jpeg === "string") picture.current = { seq: preview.seq, jpeg: preview.jpeg };
+      // Named and not sent: the picture is the one already held, so it is shown on.
+      else if (picture.current?.seq === preview.seq) return setRecording({ ...next, preview: { ...preview, jpeg: picture.current.jpeg } });
+    }
     setRecording(next);
   };
 
@@ -648,7 +719,7 @@ export function CalibrationRecorder({
         // The dialog knows of a take that could not be read. It stays counted as recording, and is looked for
         // again, so the tool is not closed over it for want of one answer.
         setLookFailure(errorMessage(error));
-        retry = setTimeout(lookAgain, RECORDER_POLL_MS);
+        retry = setTimeout(lookAgain, RECORDER_RETRY_MS);
       },
     );
     return () => {
@@ -665,10 +736,12 @@ export function CalibrationRecorder({
     const read = () => {
       const sentAfter = replies.current;
       /** The next poll is set only once this one has answered, so two are never in flight. */
-      const again = () => {
-        if (writing.current) timer = setTimeout(read, RECORDER_POLL_MS);
+      const again = (after = RECORDER_POLL_MS) => {
+        if (writing.current) timer = setTimeout(read, after);
       };
-      poll(controlToken, controller.signal).then(
+      // The picture already held is named, so that it is not sent again while it is the newest.
+      const held = picture.current;
+      (held === null ? poll(controlToken, controller.signal) : poll(controlToken, controller.signal, held.seq)).then(
         (answer) => {
           if (controller.signal.aborted) return;
           if (replies.current !== sentAfter) return again();
@@ -688,7 +761,7 @@ export function CalibrationRecorder({
             return;
           }
           setPollFailure(errorMessage(error));
-          again();
+          again(RECORDER_RETRY_MS);
         },
       );
     };
@@ -742,7 +815,7 @@ export function CalibrationRecorder({
     else if (discarded) playCue("discarded");
   }, [phase, discarded]);
 
-  const savedTake = recording !== null && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
+  const savedTake = recording !== null && !foreign && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
   useEffect(() => {
     // The saved state is rendered more than once; the dialog starts its next step from this call.
     if (savedTake === null || told.current.saved) return;
@@ -750,18 +823,27 @@ export function CalibrationRecorder({
     onSaved(savedTake);
   }, [savedTake, onSaved]);
 
+  // A take that ended under another tool leaves this one where it began.
+  const shown = foreign && !active ? null : recording;
   // Which buttons are offered: to end the take, none while a take the dialog knows of is still to be read or once
   // the take is handed on, to start, or to record again.
-  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : recording === null ? "before" : "ended";
+  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : shown === null ? "before" : "ended";
   useEffect(() => {
     // The button that was pressed went with the stage it belonged to, and keyboard focus with it. It goes to the
-    // stage's first button, so a take started from the keyboard can be stopped from the keyboard.
-    if (focusHeld.current && document.activeElement === document.body) section.current?.querySelector("button")?.focus();
+    // stage's first button, so a take started from the keyboard can be stopped from the keyboard. Without
+    // scrolling: the browser would otherwise bring that button into view and take the live picture out of it.
+    if (focusHeld.current && document.activeElement === document.body) section.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [stage]);
+
+  // The page's takes that wait, and whether the question before one is discarded is open over the tool.
+  const pendingTakes = useContext(PendingTakesContext);
+  const [questionOpen, setQuestionOpen] = useState(false);
+  // Whether a Recover or a Discard of that take, sent from here, is on its way: no take is started meanwhile.
+  const [resolving, setResolving] = useState(false);
 
   /** Start a take; a refusal leaves the button and shows the backend's reason. */
   const start = () => {
-    if (pending !== null) return;
+    if (pending !== null || resolving) return;
     setPending("start");
     setFailure(null);
     backend
@@ -803,6 +885,18 @@ export function CalibrationRecorder({
       .finally(() => setPending(null));
   };
 
+  // Each key is its button's: offered only in the stage that shows the button, and guarded by the same handler.
+  // None while a question is open, the one before a waiting take is discarded or one of the tool's own: the keys
+  // are not its answers.
+  const startOffered = stage === "before" || stage === "ended";
+  const keysFree = !questionOpen && !keysHeld;
+  // S is offered only while Start could be pressed, so a start that is under way forgets a first press of it.
+  const { startWaits } = useTakeKeys(section, {
+    [TAKE_KEYS.start]: startOffered && keysFree && !resolving && pending === null ? start : null,
+    [TAKE_KEYS.stop]: active && keysFree ? () => end("stop") : null,
+    [TAKE_KEYS.discard]: active && keysFree ? () => end("cancel") : null,
+  });
+
   const ending = pending === "stop" || pending === "cancel" || recording?.phase === "stopping";
   // The backend reports one phase for a take being ended, kept or discarded alike, so only an end asked for
   // here is named for what it is.
@@ -823,30 +917,39 @@ export function CalibrationRecorder({
     >
       {/* While the guide leads, its one instruction is what to read; the list is for before the take, and for a
           take the guide cannot see. */}
-      {instructions.length > 0 && !(active && recording !== null && recording.guide.available) && (
+      {instructions.length > 0 && !(active && shown !== null && shown.guide.available) && (
         <ul className="calib-instructions" aria-label="How to record">
           {instructions.map((line, index) => (
             <li key={`${index}:${line}`}>{line}</li>
           ))}
         </ul>
       )}
-      {recording !== null && active && (
+      {shown !== null && active && (
         <>
-          <LiveTake recording={recording} state={clock} pollFailure={pollFailure} />
-          <div className="settings-actions">
-            {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
-            <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} onClick={() => end("stop")}>
-              {pending === "stop" ? "Stopping…" : "Stop and keep"}
-            </button>
-            <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} onClick={() => end("cancel")}>
-              {pending === "cancel" ? "Discarding…" : "Discard"}
-            </button>
-            {failure !== null && failure.action !== "start" && (
-              <span className="settings-note tone-warning" role="alert">
-                {failure.action === "stop" ? "Not stopped" : "Not discarded"}: {failure.message}
-              </span>
-            )}
-          </div>
+          {foreign && <p className="settings-note tone-warning">This take was started from the {TOOL_NAMES[takeToolOf(shown)]} tool. Stop or discard it before recording here.</p>}
+          <LiveTake
+            recording={shown}
+            state={clock}
+            pollFailure={pollFailure}
+            actions={
+              <div className="settings-actions">
+                {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
+                <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.stop} onClick={() => end("stop")}>
+                  {pending === "stop" ? "Stopping…" : "Stop and keep"}
+                </button>
+                <KeyHint k={TAKE_KEYS.stop} />
+                <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.discard} onClick={() => end("cancel")}>
+                  {pending === "cancel" ? "Discarding…" : "Discard"}
+                </button>
+                <KeyHint k={TAKE_KEYS.discard} />
+                {failure !== null && failure.action !== "start" && (
+                  <span className="settings-note tone-warning" role="alert">
+                    {failure.action === "stop" ? "Not stopped" : "Not discarded"}: {failure.message}
+                  </span>
+                )}
+              </div>
+            }
+          />
         </>
       )}
       {stage === "looking" &&
@@ -860,25 +963,30 @@ export function CalibrationRecorder({
             A take is being recorded, but where it stands could not be read: {lookFailure}. Asking again.
           </p>
         ))}
-      {recording !== null && recording.phase === "saved" && savedTake !== null && (
+      {shown !== null && shown.phase === "saved" && savedTake !== null && (
         <p className="settings-note tone-positive" role="status">
           Take saved: {savedTake}
         </p>
       )}
-      {recording !== null && !active && savedTake === null && (
+      {shown !== null && !active && savedTake === null && (
         <p className="settings-note tone-warning" role="alert">
-          {recording.phase === "saved"
+          {shown.phase === "saved"
             ? "The take was kept, but the backend did not say where."
-            : recording.problem === CANCELLED
+            : shown.problem === CANCELLED
               ? "The take was discarded."
-              : `The take was not kept: ${recording.problem ?? "the recorder gave no reason"}`}
+              : `The take was not kept: ${shown.problem ?? "the recorder gave no reason"}`}
         </p>
       )}
-      {(stage === "before" || stage === "ended") && (
+      {/* Wherever a take could be started: the take that would have the start refused, with the way to clear it. */}
+      {startOffered && pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} onCommandChange={setResolving} />}
+      {startOffered && (
         <div className="settings-actions">
-          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} onClick={start}>
-            {starting ? "Starting…" : recording === null ? "Start recording" : "Record again"}
+          {/* Held too while the take that waits is being recovered or discarded from here: the recorder is busy with it. */}
+          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting || resolving} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
+            {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
           </button>
+          <KeyHint k={TAKE_KEYS.start} />
+          <StartKeyNote to="to start" waits={startWaits} />
           {startFailure !== null && (
             <span className="settings-note tone-warning" role="alert">
               Not started: {startFailure}
@@ -1008,7 +1116,7 @@ export function CalibrationCheck({ board, controlToken, unavailable = null, vide
           if (controller.signal.aborted) return;
           setFailure(null);
           setStatus(answer);
-          timer = setTimeout(read, RECORDER_POLL_MS);
+          timer = setTimeout(read, CHECK_POLL_MS);
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
@@ -1021,11 +1129,11 @@ export function CalibrationCheck({ board, controlToken, unavailable = null, vide
             return;
           }
           setFailure(errorMessage(error));
-          timer = setTimeout(read, RECORDER_POLL_MS);
+          timer = setTimeout(read, CHECK_POLL_MS);
         },
       );
     };
-    timer = setTimeout(read, RECORDER_POLL_MS);
+    timer = setTimeout(read, CHECK_POLL_MS);
     return () => {
       controller.abort();
       clearTimeout(timer);

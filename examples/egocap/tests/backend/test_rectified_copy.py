@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import cv2
@@ -91,6 +92,9 @@ class Held:
         self.at = at
         self.reached = threading.Event()
         self.go = threading.Event()
+        #: Set when the copy is over, with what it raised if it raised: it may never come to the held frame.
+        self.over = threading.Event()
+        self.raised: BaseException | None = None
 
     def __call__(self, episode, out, cameras, *, progress, **options):
         def held(camera, written, declared):
@@ -99,10 +103,22 @@ class Held:
                 assert self.go.wait(20)
             progress(camera, written, declared)
 
-        return rectify_episode(episode, out, cameras, progress=held, **options)
+        try:
+            return rectify_episode(episode, out, cameras, progress=held, **options)
+        except BaseException as raised:
+            self.raised = raised
+            raise
+        finally:
+            self.over.set()
 
     async def wait(self) -> None:
-        assert await asyncio.to_thread(self.reached.wait, 20)
+        """Until the copy is held at its frame. A copy that ended before it fails the test at once, with what
+        the library raised: waited out, it would say only that the frame never came."""
+        for _ in range(4000):
+            if self.reached.is_set() or self.over.is_set():
+                break
+            await asyncio.sleep(0.005)
+        assert self.reached.is_set(), f"the copy was over before it wrote frame {self.at}: {self.raised!r}"
 
 
 #: Room on the recordings disk that no test of anything else is held for.
@@ -586,6 +602,21 @@ async def test_cancelling_a_copy_written_by_the_real_h264_encoder_leaves_nothing
     held.go.set()
     assert (await finished(tool))["state"] == CANCELLED
     assert holdings(tmp_path) == before
+    await tool.aclose()
+
+
+async def test_a_copy_that_ends_before_the_frame_a_test_holds_it_at_says_why_at_once(host, monkeypatch):
+    # What an ffmpeg without the encoder makes of a copy: refused by the library before a frame is written.
+    monkeypatch.setattr(rectify_take, "_ffmpeg_encoders", lambda program: frozenset({"mpeg4"}))
+    monkeypatch.setattr(shutil, "which", lambda program: f"/usr/bin/{program}")
+    held = Held(at=3)
+    tool = service(host, held)
+    await tool.start({**BODY, "encoder": "ffmpeg_h264", "quality": 30})
+    started = time.monotonic()
+    with pytest.raises(AssertionError, match="the copy was over before it wrote frame 3: .*needs the libx264"):
+        await held.wait()
+    assert time.monotonic() - started < 10
+    assert (await finished(tool))["state"] == FAILED
     await tool.aclose()
 
 

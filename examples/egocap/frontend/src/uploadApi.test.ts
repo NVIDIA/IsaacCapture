@@ -113,12 +113,21 @@ describe("reading the upload status", () => {
   });
 
   it("reads the sentence about takes that do not say whether they are practice takes, and none when it is not sent", () => {
-    const said = "1 take was recorded before this version marked practice takes; it is sent as a real take.";
+    const said = "1 take was recorded before this version marked mock-capture takes; it is sent as a real take.";
     expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unmarked_takes: 1, unmarked_note: said }).unmarked_note).toBe(said);
     expect(parseUploadStatus(UPLOAD_ANSWERS.waiting).unmarked_note).toBeNull();
     const { unmarked_note: _left_out, ...older } = UPLOAD_ANSWERS.waiting;
     expect(parseUploadStatus(older).unmarked_note).toBeNull();
     for (const odd of ["", 3, { sentence: said }]) expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unmarked_note: odd }).unmarked_note).toBeNull();
+  });
+
+  it("reads the sentence about kept takes uploaded without a time-aligned copy, and none when it is not sent", () => {
+    const said = "2 kept takes have no time-aligned copy, so they are uploaded without one. End of day says which and why.";
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unaligned_takes: 2, unaligned_note: said }).unaligned_note).toBe(said);
+    expect(parseUploadStatus(UPLOAD_ANSWERS.waiting).unaligned_note).toBeNull();
+    const { unaligned_note: _left_out, ...older } = UPLOAD_ANSWERS.waiting;
+    expect(parseUploadStatus(older).unaligned_note).toBeNull();
+    for (const odd of ["", 2, { sentence: said }]) expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unaligned_note: odd }).unaligned_note).toBeNull();
   });
 
   it("rejects bodies it could not show", () => {
@@ -309,5 +318,13 @@ describe("an imported settings file", () => {
       expect(thrown).toBeInstanceOf(SettingsParseError);
       expect((thrown as Error).message).toBe(NOT_A_SETTINGS_FILE);
     }
+  });
+});
+
+describe("practice takes in the upload answer", () => {
+  it("reads how many practice takes are held back, and none from a backend that does not count them", () => {
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, practice_takes: 3 }).practice_takes).toBe(3);
+    const { practice_takes: _none, ...older } = UPLOAD_ANSWERS.waiting as Record<string, unknown>;
+    expect(parseUploadStatus(older).practice_takes).toBe(0);
   });
 });

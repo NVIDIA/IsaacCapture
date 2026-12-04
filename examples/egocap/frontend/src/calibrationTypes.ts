@@ -9,7 +9,7 @@
  */
 
 /** The calibration tools, by the id `GET /api/tools` lists each under and the page opens it by. */
-export const CALIBRATION_TOOL_IDS = ["headset_calibration", "glove_calibration", "rectification"] as const;
+export const CALIBRATION_TOOL_IDS = ["headset_calibration", "wrist_camera_calibration", "glove_calibration", "rectification"] as const;
 
 /** The id of one calibration tool. */
 export type CalibrationToolId = (typeof CALIBRATION_TOOL_IDS)[number];
@@ -28,6 +28,21 @@ export interface BoardSpec {
 
 /** A station camera role. */
 export type CameraRole = "ego" | "wrist_left" | "wrist_right";
+
+/**
+ * Which cameras one opening of the camera calibration tool is for. The tools list has an entry for each: Headset
+ * calibration is the head camera, with its position on the headset; Wrist camera calibration is a wrist camera.
+ */
+export type CameraSubject = "head" | "wrist";
+
+/** The roles each subject calibrates, in the order they are offered. */
+export const SUBJECT_ROLES: Record<CameraSubject, readonly CameraRole[]> = { head: ["ego"], wrist: ["wrist_left", "wrist_right"] };
+
+/** The subject a camera role belongs to; a role the backend did not name counts as the head camera's, which is
+ * what a take or a solve was of before a wrist camera could be chosen. */
+export function subjectOfRole(role: CameraRole | null | undefined): CameraSubject {
+  return role !== null && role !== undefined && SUBJECT_ROLES.wrist.includes(role) ? "wrist" : "head";
+}
 
 /** What a camera calibration solves: intrinsics, the head camera's position on the headset, or both. */
 export type CameraSolveMode = "both" | "intrinsic" | "extrinsic";
@@ -58,7 +73,7 @@ export function lensModelName(value: unknown): string | null {
 
 /** The body of `POST /api/calibration/recording`: what the calibration take is for. */
 export interface CalibrationRecordingRequest {
-  /** The headset calibration tool's take. */
+  /** A take of the camera calibration tool: Headset calibration's or Wrist camera calibration's, by its role. */
   tool: "camera";
   /** The camera role to calibrate. */
   role: CameraRole;
@@ -127,8 +142,12 @@ export interface CalibrationRecording {
   elapsed_s: number;
   /** What the operator should do next. */
   guide: CalibrationGuide;
-  /** The newest live picture with the guide's overlay drawn on it, or null without a live picture. */
-  preview: { jpeg: string; width: number; height: number } | null;
+  /**
+   * The newest live picture with the guide's overlay drawn on it, at the size it is sent, or null without a live
+   * picture. `seq` names the picture, where the backend names its pictures; a read that says which one the page
+   * holds is answered without `jpeg` while that is still the newest.
+   */
+  preview: { jpeg?: string; width: number; height: number; seq?: string } | null;
   /** The saved take, relative to the recording output, once the phase is `saved`. */
   take: string | null;
   /** Why the take was not kept, once the phase is `failed`. */

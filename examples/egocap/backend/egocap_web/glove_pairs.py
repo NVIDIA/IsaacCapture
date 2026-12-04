@@ -20,6 +20,12 @@ Those are the names a calibration is saved under. A pair spelled ``<operator>Lef
 neither file of the names above is there, and the names above win as soon as either of them is. That spelling
 is only ever read: no file is written, moved or removed under it.
 
+A pair made with the glove maker's own software, outside this program, is put in place under those names too
+(``save_given``): its two files arrive as bytes, are never read for what they hold, and are tried as they are.
+A pair is taken out the other way, to be carried to another station or kept: its bytes are read as they are
+(``stored_files``) and copies are written into a folder somebody names (``write_copies``), always under the
+names a calibration is saved under.
+
 Writing a character by its number takes room, and a file name has only so much: a name can have up to 122
 letters from A to Z, digits and "_", or about 24 letters of an alphabet such as Greek or Cyrillic, or about 20
 characters of Chinese, Japanese or Korean script. A longer name has no files and is refused in words
@@ -33,6 +39,7 @@ in it.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import logging
 import os
@@ -43,6 +50,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from capture_server import protocol as p
 
@@ -81,8 +89,11 @@ _CJK_CHARACTERS = (MAX_ENCODED_CHARS - len(_LEAD)) // len(".674e-")
 #: writes a ``-`` only at its start, after ``0``, and to close a character's number.
 _ATTEMPT_LEFT = re.compile(rf"(cal-[0-9a-f]{{12}})_{LEFT}\.mcal")
 
+#: Nobody is the operator in use. The backend hears an operator's name only with a take, so this says what
+#: brings the calibration in, and not that a page has no name: the page may well show one.
 NO_OPERATOR = (
-    "no operator name is set, so no glove calibration is loaded; enter the operator name on the recording page"
+    "no take naming an operator has been asked for in this run yet, so no glove calibration is loaded; it is "
+    "loaded for the operator named on the recording page when Record is pressed"
 )
 TOO_LONG = (
     'the operator name "{operator}" is too long to name glove calibration files: a name can have up to '
@@ -142,6 +153,79 @@ NOT_SAVED = (
 NOT_UNDONE = (
     "saving the glove calibration for {operator} failed part-way and could not be undone; calibrate the gloves "
     "again"
+)
+#: The most one given calibration file may hold. Nothing here says how large the glove software writes one, so
+#: this is a generous bound on what a page may send, not a property of the format. The page refuses a larger
+#: file before it reads it, by the same number: ``GLOVE_FILE_MAX_BYTES`` in ``frontend/src/glovesApi.ts``.
+MAX_GIVEN_BYTES = 1024 * 1024
+GIVEN_ONE_EACH = (
+    "choose two calibration files made with the glove software: one for the left glove, one for the right"
+)
+GIVEN_NOT_MCAL = "the file chosen for the {side} glove is not a glove calibration file: its name must end in .mcal"
+GIVEN_UNREADABLE = "the file chosen for the {side} glove did not arrive whole; choose it again"
+GIVEN_EMPTY = "the file chosen for the {side} glove is empty"
+GIVEN_TOO_LARGE = (
+    f"the file chosen for the {{side}} glove is larger than {MAX_GIVEN_BYTES // (1024 * 1024)} MiB, which is more "
+    "than this page takes for a glove calibration file"
+)
+GIVEN_NOT_SAVED = (
+    "the two files could not be saved under {operator}'s name; nothing was changed, and the calibration there was "
+    "before stays"
+)
+GIVEN_NOT_UNDONE = (
+    "saving the two files for {operator} failed part-way and could not be undone; choose the two files and send "
+    "them again"
+)
+GIVEN_SLOW = (
+    "the glove calibration folder did not take the two files in time; if it takes them later, capture restarts "
+    "between takes to load them; whoever looks after the station checks that folder"
+)
+GIVEN_NOT_SENT = (
+    "the glove calibration folder is not answering, so the two files were not saved and the calibration there "
+    "was before stays; whoever looks after the station checks that folder"
+)
+#: The most one stored calibration file may hold for it to be handed out. Nothing here says how large the glove
+#: software writes one, so this only bounds what is read into memory for a page.
+MAX_TAKEN_BYTES = 16 * MAX_GIVEN_BYTES
+NOTHING_TO_TAKE = (
+    "there is no whole glove calibration for {operator} in this station's glove calibration folder, so there "
+    "are no files to download or copy"
+)
+TAKEN_UNREADABLE = (
+    "{operator}'s glove calibration files could not be read; whoever looks after the station checks the glove "
+    "calibration folder"
+)
+TAKEN_TOO_LARGE = (
+    f"one of {{operator}}'s glove calibration files is larger than {MAX_TAKEN_BYTES // (1024 * 1024)} MiB, which "
+    "is more than this page hands out; whoever looks after the station copies the files by hand"
+)
+COPY_NEEDS_FOLDER = (
+    'type the folder the copy is to go into, as its full path on the station computer (one that begins with "/")'
+)
+COPY_NO_FOLDER = (
+    "there is no such folder on the station computer; make the folder first, as this page makes none, or check "
+    "the path"
+)
+COPY_NOT_A_FOLDER = "that path is a file, not a folder; type the folder the copy is to go into"
+COPY_UNREACHABLE = "that folder could not be looked at from the station computer; check the path"
+COPY_INTO_STATION = (
+    "that is the station's own glove calibration folder, where the files already are; choose another folder"
+)
+COPY_INTO_RECORDINGS = (
+    "that folder is inside the station's recordings, which hold only what was recorded; choose another folder"
+)
+COPY_EXISTS = "{which} for {operator} already in that folder; nothing was replaced"
+COPY_NAME_TAKEN = (
+    "that folder holds something under the name of one of {operator}'s files that is not a file (a folder or a "
+    "link), which is never replaced; choose another folder"
+)
+COPY_NOT_WRITTEN = (
+    "the copy could not be written to that folder, and nothing of it was left there; check that the station may "
+    "write to the folder and that it has room"
+)
+COPY_NOT_UNDONE = (
+    "the copy failed part-way and could not be undone; look in that folder and remove what is left of "
+    "{operator}'s files"
 )
 #: What a route that needs no token says in place of a sentence that names an operator or a file.
 PUBLIC_PROBLEM = (
@@ -500,11 +584,27 @@ def _had(marker: Path) -> frozenset[str] | None:
     return frozenset(words) if set(words) <= set(SIDES) else None
 
 
-def _check(folder: Path, pair: Pair, places: _Places) -> None:
-    """Refuse a save that cannot be carried out, before anything is written."""
+class _SaveWords(NamedTuple):
+    """The sentences of one kind of save, each with a place for the operator: a guided calibration's files and
+    two files a page sent are put in place by the same steps and refused in their own words."""
+
+    #: The source files are not in the folder.
+    not_found: str
+    #: The pair was left as it was.
+    not_saved: str
+    #: The save failed part-way and the pair could not be put back.
+    not_undone: str
+
+
+_CALIBRATED = _SaveWords(FILES_NOT_FOUND, NOT_SAVED, NOT_UNDONE)
+_GIVEN = _SaveWords(GIVEN_NOT_SAVED, GIVEN_NOT_SAVED, GIVEN_NOT_UNDONE)
+
+
+def _check(folder: Path, pair: Pair, places: _Places, words: _SaveWords) -> None:
+    """Refuse a save that cannot be carried out, before the pair is touched, in the sentences of its kind."""
     # An attempt whose files this backend cannot see.
     if not all(_is_plain_file(source) for source in places.sources.values()):
-        raise SaveError(FILES_NOT_FOUND)
+        raise SaveError(words.not_found.format(operator=pair.operator))
     # On a disk that folds case, the pair's names would open another operator's files.
     if look(folder, pair).clash:
         raise SaveError(f"{CASE_CLASH.format(operator=pair.operator)}; nothing was saved")
@@ -517,7 +617,7 @@ def _check(folder: Path, pair: Pair, places: _Places) -> None:
         replaceable = False
     if not replaceable:
         logger.warning("a glove calibration pair cannot be saved: a name it needs is taken by something else")
-        raise SaveError(NOT_SAVED.format(operator=pair.operator))
+        raise SaveError(words.not_saved.format(operator=pair.operator))
 
 
 def _put_right(places: _Places) -> None:
@@ -606,8 +706,13 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
     if not _written(pair):
         logger.warning("a glove calibration is not saved under names that are only read")
         raise SaveError(NOT_SAVED.format(operator=pair.operator))
-    places = _places(folder, pair, made)
-    _check(folder, pair, places)
+    _put_in_place(folder, pair, _places(folder, pair, made), _CALIBRATED)
+
+
+def _put_in_place(folder: Path, pair: Pair, places: _Places, words: _SaveWords) -> None:
+    """Carry out a save whose source files are in the folder: check, stage, swap and tidy, as ``save`` describes.
+    ``words`` are the refusals of this kind of save."""
+    _check(folder, pair, places, words)
     try:
         # An earlier save of this pair that was cut short is undone first, so this one starts from a pair that
         # is whole and has that pair to go back to.
@@ -616,7 +721,7 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
         had = frozenset(side for side in SIDES if _there(places.finals[side]))
     except OSError as exc:
         logger.error("a glove calibration save that was cut short could not be put right: %s", exc)
-        raise SaveError(NOT_UNDONE.format(operator=pair.operator)) from None
+        raise SaveError(words.not_undone.format(operator=pair.operator)) from None
     try:
         _stage(folder, places, had)
         _swap(folder, places, had)
@@ -626,8 +731,8 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
             _put_right(places)
         except OSError as again:
             logger.error("a glove calibration that was half put in place could not be undone: %s", again)
-            raise SaveError(NOT_UNDONE.format(operator=pair.operator)) from None
-        raise SaveError(NOT_SAVED.format(operator=pair.operator)) from None
+            raise SaveError(words.not_undone.format(operator=pair.operator)) from None
+        raise SaveError(words.not_saved.format(operator=pair.operator)) from None
     # The pair is in place. What is left is tidying, the marker last: a failure here leaves the pair whole.
     for path in (*places.sources.values(), *places.working, places.marker):
         try:
@@ -635,3 +740,256 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
         except OSError as exc:
             logger.warning("a file left over from saving a glove calibration could not be removed: %s", exc)
     _sync(folder)
+
+
+# --- a pair made with the glove software itself ------------------------------------------------------------------
+
+
+def given_files(left: object, right: object) -> dict[str, bytes]:
+    """The bytes of the two files a page sent for an operator's pair, per hand, or ``SaveError`` with the
+    sentence for what is wrong with them.
+
+    Each file arrives as ``{"name", "content"}``: the name it had where it was chosen and its bytes in base64.
+    The name is read for its extension and for nothing else, so no path a client sends is ever used. What the
+    bytes hold is not looked at: only the glove software can say whether they are a calibration.
+    """
+    files: dict[str, bytes] = {}
+    for side, sent in zip(SIDES, (left, right), strict=True):
+        name, content = (sent.get("name"), sent.get("content")) if isinstance(sent, dict) else (None, None)
+        # A hand with no file: the two are only ever stored together.
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise SaveError(GIVEN_ONE_EACH)
+        if not name.lower().endswith(".mcal"):
+            raise SaveError(GIVEN_NOT_MCAL.format(side=side))
+        # Told from the text's length, before it is decoded into memory a second time.
+        if len(content) > (MAX_GIVEN_BYTES + 2) // 3 * 4:
+            raise SaveError(GIVEN_TOO_LARGE.format(side=side))
+        try:
+            data = base64.b64decode(content, validate=True)
+        except ValueError:
+            raise SaveError(GIVEN_UNREADABLE.format(side=side)) from None
+        # The text's length is that of a whole group of three bytes; the bytes themselves are the measure.
+        if len(data) > MAX_GIVEN_BYTES:
+            raise SaveError(GIVEN_TOO_LARGE.format(side=side))
+        # CaptureServer never lists an empty file, so one would only read as a pair that cannot be loaded.
+        if not data:
+            raise SaveError(GIVEN_EMPTY.format(side=side))
+        files[side] = data
+    return files
+
+
+def save_given(folder: Path, pair: Pair, files: Mapping[str, bytes]) -> None:
+    """Put two given files in place as an operator's pair, both or neither, exactly as ``save`` puts a
+    calibration's: the bytes are first written to working files of this function's own (names that begin with a
+    dot and do not end in ``.mcal``, so CaptureServer never lists them), which then stand where an attempt's
+    files stand in ``save``. A pair there was before is replaced, and stays whole if a step fails.
+
+    Blocking file work, for a worker thread. ``SaveError`` carries the operator's sentence.
+    """
+    # Only the names a calibration is saved under are ever written, and only both hands together.
+    if not _written(pair) or set(files) != set(SIDES):
+        raise SaveError(GIVEN_NOT_SAVED.format(operator=pair.operator))
+    places = _places(folder, pair, {side: f".{pair.name(side)}.given" for side in SIDES})
+    try:
+        for side in SIDES:
+            # One left by an earlier attempt that died is no reason to refuse this one.
+            _remove(places.sources[side])
+            _write_new(places.sources[side], files[side])
+        _put_in_place(folder, pair, places, _GIVEN)
+    except (OSError, SaveError) as exc:
+        # The pair is as it was, or as ``_put_in_place`` said; the working files must not stay behind.
+        for source in places.sources.values():
+            with contextlib.suppress(OSError):
+                _remove(source)
+        if isinstance(exc, SaveError):
+            raise
+        logger.warning("given glove calibration files could not be written: %s", exc)
+        raise SaveError(GIVEN_NOT_SAVED.format(operator=pair.operator)) from None
+
+
+# --- taking a pair out -------------------------------------------------------------------------------------------
+
+
+class NoPairToTake(SaveError):
+    """The operator has no whole pair in the folder, so there is nothing to hand out."""
+
+
+class CopyExists(SaveError):
+    """A copy was not written because files of its names are in the folder already and replacing was not asked
+    for; ``sides`` says which hands' files."""
+
+    def __init__(self, operator: str, sides: tuple[str, ...]) -> None:
+        """Word the refusal from the hands whose files are there."""
+        which = "left and right files are" if len(sides) == len(SIDES) else f"a {sides[0]} file is"
+        super().__init__(COPY_EXISTS.format(which=which, operator=operator))
+        self.sides = sides
+
+
+def _read_whole(path: Path, most: int) -> bytes | None:
+    """A file's bytes, never read through a link; None when it holds more than ``most``."""
+    handle = os.open(path, os.O_RDONLY | _NO_FOLLOW)
+    with os.fdopen(handle, "rb") as reader:
+        data = reader.read(most + 1)
+    return None if len(data) > most else data
+
+
+def stored_files(folder: Path, operator: str) -> dict[str, bytes]:
+    """The bytes of an operator's pair as the folder holds it, per hand, or ``SaveError`` with the sentence for
+    why there is nothing to hand out (``NoPairToTake`` where there is no whole pair).
+
+    The pair is the one a look would read: the names a calibration is saved under, or the spelling that is only
+    read where the folder holds that one alone. Only a regular, nonempty file spelled exactly so counts, as only
+    such a file is ever loaded. Reads the folder, so it is for a worker thread.
+    """
+    try:
+        listed = frozenset(os.listdir(folder))
+        pair = pair_for(operator, listed, listed)
+        if pair is None:
+            raise NoPairToTake(TOO_LONG.format(operator=operator))
+        files: dict[str, bytes] = {}
+        for side in SIDES:
+            name = pair.name(side)
+            # A name the disk answers to but does not list is another operator's file in another case.
+            if name not in listed or not _is_plain_file(folder / name):
+                raise NoPairToTake(NOTHING_TO_TAKE.format(operator=operator))
+            data = _read_whole(folder / name, MAX_TAKEN_BYTES)
+            if data is None:
+                raise SaveError(TAKEN_TOO_LARGE.format(operator=operator))
+            files[side] = data
+    except OSError as exc:
+        logger.warning("an operator's glove calibration files could not be read to hand them out: %s", exc)
+        raise SaveError(TAKEN_UNREADABLE.format(operator=operator)) from None
+    return files
+
+
+def copy_destination(typed: object) -> Path:
+    """The folder somebody typed for a copy, as a path, or ``SaveError`` when it is not a full path: a relative
+    one would be read from wherever the backend happens to run, and ``~`` is nobody's home here."""
+    if not isinstance(typed, str) or not typed.strip() or "\0" in typed or not os.path.isabs(typed.strip()):
+        raise SaveError(COPY_NEEDS_FOLDER)
+    return Path(typed.strip())
+
+
+def _within(path: Path, root: Path | None) -> bool:
+    """Whether a resolved folder is ``root`` or lies inside it. Folders are compared as the disk identifies
+    them, so neither a link nor a spelling in another case gets past; a root that is not there holds nothing."""
+    if root is None:
+        return False
+    for candidate in (path, *path.parents):
+        with contextlib.suppress(OSError):
+            if os.path.samefile(candidate, root):
+                return True
+    return False
+
+
+def _copy_folder(destination: Path, station: Path, recordings: Path | None) -> Path:
+    """The folder a copy goes into, with every link in its path resolved, or ``SaveError`` with why not: it must
+    be there already, be a folder, and be neither the glove calibration folder (or inside it) nor the
+    recordings (or inside them). Links are resolved first, so a link into one of those is refused as well."""
+    try:
+        folder = Path(os.path.realpath(destination, strict=True))
+        is_folder = stat.S_ISDIR(os.stat(folder).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        raise SaveError(COPY_NO_FOLDER) from None
+    except OSError as exc:
+        logger.warning("a folder named for a copy of glove calibration files could not be looked at: %s", exc)
+        raise SaveError(COPY_UNREACHABLE) from None
+    if not is_folder:
+        raise SaveError(COPY_NOT_A_FOLDER)
+    # CaptureServer lists that folder and the save's working files live there: a copy would be read as a pair.
+    if _within(folder, station):
+        raise SaveError(COPY_INTO_STATION)
+    # The recordings hold only what the recorder wrote, and are uploaded as they stand.
+    if _within(folder, recordings):
+        raise SaveError(COPY_INTO_RECORDINGS)
+    return folder
+
+
+def _place_new(source: Path, destination: Path) -> None:
+    """Give a written file its final name without ever replacing a file that has it: ``FileExistsError`` when
+    the name is taken. A hard link refuses a taken name in one step; a disk without hard links, as a memory
+    stick's often is, gets a look and a rename."""
+    try:
+        os.link(source, destination)
+    except FileExistsError:
+        raise
+    except OSError:
+        if _there(destination):
+            raise FileExistsError(destination) from None
+        os.rename(source, destination)
+        return
+    os.unlink(source)
+
+
+def write_copies(
+    destination: Path,
+    pair: Pair,
+    files: Mapping[str, bytes],
+    *,
+    replace: bool,
+    station: Path,
+    recordings: Path | None,
+) -> Path:
+    """Write copies of an operator's two files into a folder somebody named, both or neither, and return that
+    folder with its links resolved. ``pair`` gives the copies' names, which are the operator's and the hand's
+    and never a client's; ``station`` is the glove calibration folder and ``recordings`` the recordings output,
+    neither of which a copy is written into.
+
+    Nothing is created but the two files, each written under a working name in that folder (one that begins
+    with a dot) and then given its own. A file already there under a copy's name is left alone, and
+    ``CopyExists`` says which, unless ``replace`` is set; it is then set aside until both copies are in place
+    and put back if either fails. A folder or a link under such a name is never replaced.
+
+    Blocking file work, for a worker thread. ``SaveError`` carries the operator's sentence.
+    """
+    folder = _copy_folder(destination, station, recordings)
+    finals = {side: folder / pair.name(side) for side in SIDES}
+    try:
+        taken = tuple(side for side in SIDES if _there(finals[side]))
+        plain = all(_is_file(finals[side]) for side in taken)
+    except OSError as exc:
+        logger.warning("a folder named for a copy of glove calibration files could not be read: %s", exc)
+        raise SaveError(COPY_NOT_WRITTEN) from None
+    if not plain:
+        raise SaveError(COPY_NAME_TAKEN.format(operator=pair.operator))
+    if taken and not replace:
+        raise CopyExists(pair.operator, taken)
+    parts = {side: folder / f".{finals[side].name}.copying" for side in SIDES}
+    aside = {side: folder / f".{finals[side].name}.replaced" for side in taken}
+    placed: list[str] = []
+    moved: list[str] = []
+    try:
+        # Both are written whole before either gets its name, so a disk that fills leaves neither.
+        for side in SIDES:
+            # One left by an earlier attempt that died is no reason to refuse this one.
+            _remove(parts[side])
+            _write_new(parts[side], files[side])
+        for side in SIDES:
+            if side in aside:
+                _remove(aside[side])
+                _rename(finals[side], aside[side])
+                moved.append(side)
+            _place_new(parts[side], finals[side])
+            placed.append(side)
+    except OSError as exc:
+        logger.warning("a copy of glove calibration files could not be written: %s", exc)
+        try:
+            # Back to what the folder held: the copies that got their names go, and what was set aside returns.
+            for side in placed:
+                _remove(finals[side])
+            for side in moved:
+                _rename(aside[side], finals[side])
+        except OSError as again:
+            logger.error("a copy of glove calibration files that failed part-way could not be undone: %s", again)
+            raise SaveError(COPY_NOT_UNDONE.format(operator=pair.operator)) from None
+        finally:
+            for part in parts.values():
+                with contextlib.suppress(OSError):
+                    _remove(part)
+        raise SaveError(COPY_NOT_WRITTEN) from None
+    # Both copies are in place. What they replaced is only tidied away now.
+    for side in moved:
+        with contextlib.suppress(OSError):
+            _remove(aside[side])
+    _sync(folder)
+    return folder

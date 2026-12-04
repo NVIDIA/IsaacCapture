@@ -12,6 +12,7 @@
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
 import type { RecordingActions, RecordingSnapshot } from "./recordingTypes";
+import { RESTART_THE_BACKEND, interruptedTakeHolds, newBatchHeldBy, takeNeedingRestart } from "./takeOutcomeText";
 
 export type RecordingActionKind = "startEpisode" | "stopEpisode" | "discardEpisode" | "taskEdit" | "newBatch" | "resolvePending";
 
@@ -42,6 +43,9 @@ const BUSY_KIND: Partial<Record<RecordingPhase, RecordingActionKind>> = {
   discardingPending: "resolvePending",
 };
 
+/** Why a new batch waits while takes of this one are still being checked. */
+export const NEW_BATCH_AFTER_CHECKS = "Takes are still being checked -- a new batch can be started once their outcomes are shown";
+
 /** Why nothing can be sent before an operator name is entered. */
 export const NO_OPERATOR_REASON = "Enter an operator name before using recording controls";
 
@@ -62,6 +66,10 @@ export function computeEligibility(
   const episodePhase = snapshot?.episodePhase ?? null;
   const busyKind = BUSY_KIND[phase];
   const busy = phase !== "idle" && phase !== "recording";
+  // A take the backend cannot let go of holds Record until the backend is restarted. And while the backend
+  // holds an encoder of a take at all, a new batch cannot close its session. Neither is sent.
+  const needsRestart = snapshot !== null && takeNeedingRestart(snapshot.pendingTakes) !== null;
+  const newBatchHeld = snapshot === null ? null : newBatchHeldBy(snapshot.pendingTakes);
 
   function result(kind: RecordingActionKind, compute: () => Eligibility): Eligibility {
     // A command's real outcome is unresolved -- block everything until an
@@ -76,7 +84,9 @@ export function computeEligibility(
       if (!connected) return blocked("Recording backend not connected yet");
       if (actions.onStartEpisode === undefined) return blocked("Start is not available yet");
       // The more specific reason first: while an episode is active, "already active" is the true one.
-      if (episodePhase === "RECOVERY_REQUIRED") return blocked("A take was interrupted -- recover or discard it first");
+      if (needsRestart) return blocked(RESTART_THE_BACKEND);
+      // The header's own sentence, so the button's reason and the header never say two things of one take.
+      if (episodePhase === "RECOVERY_REQUIRED") return blocked(interruptedTakeHolds(snapshot.pendingTakes));
       if (episodePhase !== "IDLE") return blocked("An episode is already active");
       if (snapshot.taskText === null || snapshot.taskText.trim() === "") return blocked("Set a task first");
       // The backend's own reason (station setup, a stale source) when it gave one.
@@ -128,6 +138,10 @@ export function computeEligibility(
       if (phase === "uncertain") return blocked("Previous command's outcome is unknown -- waiting to confirm");
       if (phase === "recording") return blocked("Stop/save or discard the current take first");
       if (phase !== "idle") return blocked("Another action is still in progress");
+      if (newBatchHeld !== null) return blocked(newBatchHeld);
+      // The backend refuses it too: a new batch clears what is shown of the batch's takes, and a take whose
+      // outcome is not in yet would lose it there. Offered again with the snapshot that brings the outcome.
+      if (snapshot.checkingTakes.length > 0) return blocked(NEW_BATCH_AFTER_CHECKS);
       return eligible();
     })(),
   };

@@ -44,6 +44,7 @@ from egocap.calibration.camera_lag import CAMERA_LAG_KEY, TRACKING_LATENCY_KEY, 
 from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     ROLE_LENS_INTRINSICS,
+    SESSION_CAMERA_ROLES,
     CalibrationFileError,
     absent,
     pose_source_problem,
@@ -76,7 +77,8 @@ logger = logging.getLogger("isaaccapture.egocap.aligned_writer")
 
 #: Session-level files carried into the aligned session when the raw session has them. A session whose video
 #: was corrected while it was recorded holds, per corrected camera, the lens file its correction was built
-#: from beside the file describing the recorded picture; a reader needs both, so both are carried.
+#: from beside the file describing the recorded picture; a reader needs both, so both are carried. The
+#: session's record of which camera filled each role says whose the role-named files are, and goes with them.
 ALIGNED_SESSION_SIDECARS = (
     "config.yaml",
     "data_check_config.yaml",
@@ -87,6 +89,7 @@ ALIGNED_SESSION_SIDECARS = (
     "right_wrist_camera_intrinsics.json",
     "rectification.json",
     *ROLE_LENS_INTRINSICS.values(),
+    SESSION_CAMERA_ROLES,
 )
 #: The take attribute the recorder writes: per source, the seconds it took off that source's times.
 LATENCY_ATTR = "latency"
@@ -398,9 +401,9 @@ def publish_aligned_episode(
 
     The episode is built and validated in a private staging directory beside the aligned session (same
     filesystem, so the videos stay linked), so a reader sees the finished episode or none. Each attempt owns its
-    staging directory, so concurrent runs never touch each other's work. An existing aligned episode is never
-    replaced: it is refused. A crashed run leaves its staging directory behind. Arguments and refusals are those
-    of :func:`write_aligned_episode`.
+    staging directory, named after its process, so concurrent runs never touch each other's work. An existing
+    aligned episode is never replaced: it is refused. A crashed run leaves its staging directory behind.
+    Arguments and refusals are those of :func:`write_aligned_episode`.
     """
     _check_separate(raw_session, aligned_session)
     key = f"episode_{episode_index}"
@@ -409,7 +412,11 @@ def publish_aligned_episode(
     if final.exists():
         raise AlignedWriteError(f"{final} already exists; it is not replaced")
     aligned_session.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{aligned_session.name}.staging-", dir=aligned_session.parent))
+    # Named after this process, so that whoever started it and has to stop it can tell its staging from
+    # another run's.
+    staging = Path(
+        tempfile.mkdtemp(prefix=f".{aligned_session.name}.staging-{os.getpid()}-", dir=aligned_session.parent)
+    )
     try:
         _check_separate(raw_session, staging)
         aligned = write_aligned_episode(

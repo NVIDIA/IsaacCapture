@@ -46,8 +46,21 @@ describe("the recording snapshot's take result", () => {
       issues: [],
       earlierSession: false,
       durationMs: 2000,
+      alignment: null,
     });
     expect(lastResultOf(wireResult({ earlier_session: true }))?.earlierSession).toBe(true);
+  });
+
+  it("reads whether the last take's time-aligned copy was made, in the backend's sentences", () => {
+    const failed = { state: "failed", word: "Failed", reason: "Alignment took too long and was stopped.", attempts: 2, next_try_at: "2026-03-09T14:04:00+00:00", note: "Tried 2 times, last at 14:02. Next try at 14:04.", again: true };
+    expect(lastResultOf(wireResult({ alignment: failed })).alignment).toEqual({ state: "failed", word: "Failed", reason: failed.reason, note: failed.note });
+    expect(lastResultOf(wireResult({ alignment: { state: "aligned", word: "Aligned", reason: null, note: null } })).alignment).toEqual({ state: "aligned", word: "Aligned", reason: null, note: null });
+  });
+
+  it("keeps the snapshot when the alignment is absent, null or of another shape, and reads it as none", () => {
+    for (const sent of [undefined, null, "aligned", ["aligned"], { word: "Aligned" }, { state: 3 }]) {
+      expect(lastResultOf(wireResult({ alignment: sent })).alignment).toBeNull();
+    }
   });
 
   it.each([
@@ -93,6 +106,7 @@ describe("the recording snapshot's take result", () => {
       issues: [],
       earlierSession: false,
       durationMs: 2000,
+      alignment: null,
     });
   });
 
@@ -150,6 +164,14 @@ describe("the recording snapshot's counts and pending takes", () => {
     expect(parseRecordingSnapshot(older)).toMatchObject({ savedCount: 2, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, pendingTakes: [] });
   });
 
+  it("reads whether the take stopped taking data, and takes it to go on when the backend does not say", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({ current_episode_elapsed_ms: 900, current_episode_ending: true }))).toMatchObject({ currentEpisodeEnding: true });
+    const { current_episode_ending: _e, ...older } = wireSnapshot({ current_episode_elapsed_ms: 900 });
+    expect(parseRecordingSnapshot(older)).toMatchObject({ currentEpisodeElapsedMs: 900, currentEpisodeEnding: false });
+    // A value of the wrong shape breaks the snapshot's structure, like any other field.
+    expect(parseRecordingSnapshot(wireSnapshot({ current_episode_ending: "yes" }))).toBeNull();
+  });
+
   it("reads each pending take with why it waits and what Recover would do", () => {
     const snapshot = parseRecordingSnapshot(wireSnapshot({ episode_phase: "RECOVERY_REQUIRED", ready_to_record: false, pending_takes: [wirePendingTake()] }));
     expect(snapshot?.pendingTakes).toEqual([
@@ -161,6 +183,8 @@ describe("the recording snapshot's counts and pending takes", () => {
         recoverable: false,
         recoverableKnown: true,
         discardable: true,
+        needsRestart: false,
+        blocksNewBatch: false,
         current: true,
         reason: CAMERA_STOPPED,
         recoverNote: ONLY_DISCARD,
@@ -187,6 +211,16 @@ describe("the recording snapshot's counts and pending takes", () => {
   it("reads a complete take whose recovery is not known yet as exactly that, not as one that cannot be recovered", () => {
     const waiting = wirePendingTake({ phase: "CHECKED", current: false, recoverable_known: false, recover_note: NOT_KNOWN_YET });
     expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [waiting] }))?.pendingTakes[0]).toMatchObject({ recoverable: false, recoverableKnown: false, discardable: true, unreadable: null });
+  });
+
+  it("reads a take the backend cannot let go of while it runs, and takes no word of it for a take that can be resolved", () => {
+    const held = wirePendingTake({ needs_restart: true, blocks_new_batch: true });
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [held] }))?.pendingTakes[0]).toMatchObject({ needsRestart: true, blocksNewBatch: true, recoverable: false, discardable: true, unreadable: null });
+    // A take whose encoder a discard stops holds a new batch back and is offered Discard.
+    const inDoubt = wirePendingTake({ needs_restart: false, blocks_new_batch: true });
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [inDoubt] }))?.pendingTakes[0]).toMatchObject({ needsRestart: false, blocksNewBatch: true, discardable: true, unreadable: null });
+    // A backend that predates the fields says nothing of them, and its row is read whole.
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [wirePendingTake()] }))?.pendingTakes[0]).toMatchObject({ needsRestart: false, blocksNewBatch: false, discardable: true, unreadable: null });
   });
 
   it("reads a record found in a folder it was not written for: neither command is offered", () => {
@@ -231,5 +265,37 @@ describe("the recording snapshot's counts and pending takes", () => {
     ["a negative count", { rejected_count: -1 }],
   ])("refuses a snapshot with %s", (_what, fields) => {
     expect(parseRecordingSnapshot(wireSnapshot(fields))).toBeNull();
+  });
+
+  it("takes a batch for a practice batch only when the backend says so outright", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: true }))?.practice).toBe(true);
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: false }))?.practice).toBe(false);
+    // A backend that predates practice batches says nothing, and any other word is not a yes.
+    expect(parseRecordingSnapshot(wireSnapshot())?.practice).toBe(false);
+    for (const word of ["true", 1, null, {}]) expect(parseRecordingSnapshot(wireSnapshot({ practice: word }))?.practice).toBe(false);
+  });
+});
+
+describe("the recording snapshot's takes that are checked after Record is offered again", () => {
+  const checking = wireResult({ disposition: "CHECKING", outcome: "checking", qc_decision: null, location: `${SESSION}/episode_1.pending` });
+
+  it("reads a take that is being checked as checking, never as kept", () => {
+    expect(lastResultOf(checking)).toMatchObject({ outcome: "checking", qcDecision: null });
+    // The word with another disposition is not one this page understands.
+    expect(lastResultOf({ ...checking, disposition: "KEPT" }).outcome).toBe("unknown");
+  });
+
+  it("reads which takes are being checked and the outcomes that came in afterwards", () => {
+    const rejected = wireResult({ disposition: "REJECTED", outcome: "rejected", qc_decision: "REJECTED_CAMERA", media_removed: true, location: null });
+    const snapshot = parseRecordingSnapshot(wireSnapshot({ last_result: checking, checking_takes: [`${SESSION}/episode_1`], checked_takes: [rejected] }));
+    expect(snapshot?.checkingTakes).toEqual([`${SESSION}/episode_1`]);
+    expect(snapshot?.checkedTakes).toMatchObject([{ outcome: "rejected", location: null }]);
+  });
+
+  it("takes a backend that sends neither list to have no such take, and drops a snapshot whose lists are broken", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({}))).toMatchObject({ checkingTakes: [], checkedTakes: [] });
+    expect(parseRecordingSnapshot(wireSnapshot({ checking_takes: "one" }))).toBeNull();
+    expect(parseRecordingSnapshot(wireSnapshot({ checked_takes: [null] }))).toBeNull();
+    expect(parseRecordingSnapshot(wireSnapshot({ checked_takes: {} }))).toBeNull();
   });
 });

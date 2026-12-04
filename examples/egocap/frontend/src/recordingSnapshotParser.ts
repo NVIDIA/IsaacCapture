@@ -17,7 +17,7 @@
  *   buttons, never the panel: the row is kept, marked unreadable with what was wrong, and offers nothing.
  */
 
-import type { EpisodeResultSummary, PendingPhase, PendingTake, RecordingSnapshot, TakeOutcome } from "./recordingTypes";
+import type { EpisodeResultSummary, PendingPhase, PendingTake, RecordingSnapshot, TakeAlignmentSummary, TakeOutcome } from "./recordingTypes";
 
 /** Thrown by the field checks below; never escapes `parseRecordingSnapshot`. */
 class InvalidRecordingSnapshot extends Error {}
@@ -92,6 +92,7 @@ const OUTCOME_FACTS: Record<TakeOutcome, { disposition: string; mediaRemoved: bo
   rejected_data_kept: { disposition: "REJECTED", mediaRemoved: false },
   discarded: { disposition: "DISCARDED", mediaRemoved: true },
   interrupted: { disposition: "RECOVERY_REQUIRED", mediaRemoved: false },
+  checking: { disposition: "CHECKING", mediaRemoved: false },
 };
 
 /** What the capture checks can have decided about a kept take: it passed, or nothing was measured. */
@@ -131,6 +132,16 @@ function shownOutcome(r: Record<string, unknown>): Pick<EpisodeResultSummary, "o
 
 /** Raises unless `value` is null or an episode result with its structural fields in place; see the module
  * comment for how its judgement fields are read. */
+/** The last take's alignment as sent. Never refuses the snapshot: a backend that does not time-align sends
+ * none, and one whose answer is of another shape is read as having none. */
+function parseAlignment(value: unknown): TakeAlignmentSummary | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const a = value as Record<string, unknown>;
+  if (typeof a.state !== "string") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { state: a.state, word: text(a.word), reason: text(a.reason), note: text(a.note) };
+}
+
 function parseEpisodeResult(value: unknown): EpisodeResultSummary | null {
   if (value === null) return null;
   if (typeof value !== "object") throw new InvalidRecordingSnapshot();
@@ -146,6 +157,7 @@ function parseEpisodeResult(value: unknown): EpisodeResultSummary | null {
     earlierSession: r.earlier_session === true,
     // Frozen at the moment the take ended, so its length stays on screen after the live clock stops.
     durationMs: requireNonNegativeSafeInt(r.duration_ms),
+    alignment: parseAlignment(r.alignment),
   };
 }
 
@@ -161,6 +173,8 @@ function unreadableTake(what: string): PendingTake {
     recoverable: false,
     recoverableKnown: true,
     discardable: false,
+    needsRestart: false,
+    blocksNewBatch: false,
     current: false,
     reason: "",
     recoverNote: "",
@@ -196,6 +210,9 @@ function parsePendingTake(value: unknown): PendingTake {
     recoverable: read("recoverable", isFlag, false),
     recoverableKnown: read("recoverable_known", isFlag, true),
     discardable: read("discardable", isFlag, false),
+    // Both absent from a backend that predates them, which offers its two commands for every take.
+    needsRestart: r.needs_restart === true,
+    blocksNewBatch: r.blocks_new_batch === true,
     current: read("current", isFlag, false),
     reason: read("reason", isText, ""),
     recoverNote: read("recover_note", isText, ""),
@@ -216,6 +233,16 @@ function parsePendingTakes(value: unknown): PendingTake[] {
   return value.map(parsePendingTake);
 }
 
+/** A list of takes' results, or the snapshot is broken: an outcome that cannot be read is never dropped quietly. */
+function requireResults(value: unknown): EpisodeResultSummary[] {
+  if (!Array.isArray(value)) throw new InvalidRecordingSnapshot();
+  return value.map((item) => {
+    const result = parseEpisodeResult(item);
+    if (result === null) throw new InvalidRecordingSnapshot();
+    return result;
+  });
+}
+
 /** Converts the backend's snake_case recording snapshot into a `RecordingSnapshot`, or null when its structure
  * is broken. */
 export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
@@ -227,16 +254,23 @@ export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
       episodePhase: requireEnum(r.episode_phase, EPISODE_PHASES),
       currentEpisodeId: requireNullableString(r.current_episode_id),
       currentEpisodeElapsedMs: requireNullableNonNegativeSafeInt(r.current_episode_elapsed_ms),
+      // Absent from a backend that predates it: the take is then taken to go on until its result arrives.
+      currentEpisodeEnding: r.current_episode_ending === undefined ? false : requireBoolean(r.current_episode_ending),
       taskText: requireNullableString(r.task_text),
       // Absent from a backend that predates task details: treat as none rather than dropping the snapshot.
       taskDetails: r.task_details === undefined ? "" : requireString(r.task_details),
       defaultOperator: requireNullableString(r.default_operator),
       autoFillOperatorName: requireBoolean(r.auto_fill_operator_name),
+      // Only a plain "yes" is a practice batch; a backend that predates practice batches sends none.
+      practice: r.practice === true,
       savedCount: requireNonNegativeSafeInt(r.saved_count),
       flaggedCount: countOrZero(r.flagged_count),
       quarantinedCount: countOrZero(r.quarantined_count),
       rejectedCount: countOrZero(r.rejected_count),
       lastResult: parseEpisodeResult(r.last_result),
+      // Both absent from a backend that waits for the checks before it answers a stop.
+      checkingTakes: r.checking_takes === undefined ? [] : requireStrings(r.checking_takes),
+      checkedTakes: r.checked_takes === undefined ? [] : requireResults(r.checked_takes),
       pendingTakes: parsePendingTakes(r.pending_takes),
       readyToRecord: requireBoolean(r.ready_to_record),
       // Absent from a backend that predates the reason: treat as none rather than dropping the snapshot.

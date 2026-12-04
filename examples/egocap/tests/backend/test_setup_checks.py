@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -88,10 +89,22 @@ ANOTHER_TRACKING = "{name} was made with another tracking source or another tool
 NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
 
 
+#: The camera each file of a camera names, as a solve stamps it: the one in the file's role at this station.
+#: A file that names none warns, which is its own subject (test_lens_confirmation.py).
+STAMPED_FOR = {
+    "head_camera_intrinsics.json": "cam_head",
+    "head_camera_extrinsics.json": "cam_head",
+    "left_wrist_camera_intrinsics.json": "cam_left",
+}
+
+
 def _calibrate(tmp_path, *names: str, content: str = OPENXR) -> None:
     (tmp_path / "calibration").mkdir(exist_ok=True)
     for name in names:
-        (tmp_path / "calibration" / name).write_text(content)
+        text = content
+        if name in STAMPED_FOR and content.startswith("{") and content.endswith("}"):
+            text = json.dumps({**json.loads(content), "camera": STAMPED_FOR[name]})
+        (tmp_path / "calibration" / name).write_text(text)
 
 
 def test_every_device_the_station_needs_passes_and_an_unused_wrist_is_skipped(tmp_path):
@@ -158,7 +171,9 @@ def test_a_device_the_station_requires_fails_when_it_is_not_connected_and_the_ot
     assert first_warning(items) == "Left controller: not connected"
 
 
-def test_a_device_the_station_requires_is_named_as_the_station_tab_names_it_and_no_other_device_is(tmp_path):
+def test_a_device_a_station_can_require_has_the_station_tabs_name_whether_or_not_this_station_requires_it(
+    tmp_path,
+):
     # The capture session describes its devices in its own words; a glove is a "hand" to it.
     devices = (
         DeviceFact("Pico headset", True, headset=True, kind="headset"),
@@ -166,24 +181,45 @@ def test_a_device_the_station_requires_is_named_as_the_station_tab_names_it_and_
         DeviceFact("Right hand", False, "unavailable", kind="glove_right"),
         DeviceFact("Waist tracker", False, "degraded"),
     )
-    said = _items(tmp_path, _facts(devices=devices, mock=True))
-    # A station that requires nothing shows every device exactly as the session describes it, as it always did.
-    assert [(item.label, item.status) for item in said if item.group == "tracking"] == [
-        ("Pico headset", PASS),
-        ("Left hand", WARN),
-        ("Right hand", WARN),
-        ("Waist tracker", WARN),
+
+    def rows(required: tuple[str, ...]) -> list[tuple[str, str | None, str]]:
+        items = _items(tmp_path, _facts(devices=devices, mock=True), required_devices=required)
+        return [(item.label, item.reported_as, item.status) for item in items if item.group == "tracking"]
+
+    # One name for a device in every row, the Station tab's, with the session's own name beside it. A device no
+    # station can require has only the session's name, which then stands as its label.
+    assert rows(()) == [
+        ("Headset", "Pico headset", PASS),
+        ("Left glove", "Left hand", WARN),
+        ("Right glove", "Right hand", WARN),
+        ("Waist tracker", None, WARN),
+    ]
+    # Requiring a device changes whether it holds a take, never what it is called.
+    assert rows(("glove_left",)) == [
+        ("Headset", "Pico headset", PASS),
+        ("Left glove", "Left hand", FAIL),
+        ("Right glove", "Right hand", WARN),
+        ("Waist tracker", None, WARN),
     ]
     items = _items(tmp_path, _facts(devices=devices, mock=True), required_devices=("glove_left",))
-    # Only the row of a device the station requires takes the station's word, so the box that was ticked and
-    # the row that fails name one thing.
-    assert [(item.label, item.status) for item in items if item.group == "tracking"] == [
-        ("Pico headset", PASS),
-        ("Left glove", FAIL),
-        ("Right hand", WARN),
-        ("Waist tracker", WARN),
-    ]
     assert first_failure(items) == "Left glove: unavailable; this station requires it"
+    assert first_warning(items) == "Right glove: unavailable"
+
+
+def test_the_sessions_name_of_a_device_is_not_repeated_where_it_is_the_stations_and_is_sent_with_the_item(
+    tmp_path,
+):
+    devices = (HEADSET, DeviceFact("Left Manus glove", True, kind="glove_left"))
+    items = _items(tmp_path, _facts(devices=devices, mock=True), required_devices=("glove_right",))
+    sent = [item.to_json() for item in items if item.group == "tracking"]
+    assert [(row["label"], row["reported_as"]) for row in sent] == [
+        ("Headset", None),
+        ("Left glove", "Left Manus glove"),
+        # No device answers this requirement, so the session has no name for it.
+        ("Right glove", None),
+    ]
+    # Every item carries the field; only a tracking device's ever holds a name.
+    assert all(item.to_json()["reported_as"] is None for item in items if item.group != "tracking")
 
 
 def test_a_required_device_that_is_degraded_meets_its_requirement_only_while_it_still_delivers(tmp_path):
@@ -213,10 +249,11 @@ def test_a_required_device_that_is_degraded_meets_its_requirement_only_while_it_
         rows, held = tracking(glove(detail, reason))
         assert rows[1] == ("Left glove", FAIL, f"{detail}; this station requires it")
         assert held == f"Left glove: {detail}; this station requires it"
-    # A station that does not require the glove only warns of it, in every one of those states.
+    # A station that does not require the glove only warns of it, in every one of those states, under the name
+    # the row has when it is required.
     unrequired = _items(tmp_path, _facts(devices=(HEADSET, glove("device error", "DEVICE_ERROR")), mock=True))
     assert first_failure(unrequired) is None
-    assert ("Left hand", WARN, "device error") in [(item.label, item.status, item.detail) for item in unrequired]
+    assert ("Left glove", WARN, "device error") in [(item.label, item.status, item.detail) for item in unrequired]
     # Any other state than connected is not there to record with: each holds the take.
     for state in ("unavailable", "unknown", "initializing", "disconnected", "failed"):
         gone = (HEADSET, DeviceFact("Left hand", False, state, kind="glove_left"))
@@ -616,4 +653,11 @@ def test_the_first_failure_reads_as_one_phrase():
     ]
     assert first_failure(items) == "Gloves" and first_warning(items) is None
     assert first_warning([CheckItem("d", "tracking", "Glove", WARN, "degraded")]) == "Glove: degraded"
-    assert items[2].to_json() == {"id": "c", "group": "system", "label": "Cam", "status": "fail", "detail": "x"}
+    assert items[2].to_json() == {
+        "id": "c",
+        "group": "system",
+        "label": "Cam",
+        "status": "fail",
+        "detail": "x",
+        "reported_as": None,
+    }

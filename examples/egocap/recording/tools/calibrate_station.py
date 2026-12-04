@@ -36,7 +36,8 @@ Usage, from this example's ``egocap`` directory::
         --role {ego,wrist_left,wrist_right} [--mode {both,intrinsic,extrinsic}] [--model {pinhole,fisheye}] \
         [--squares 14x9] [--square-mm 40] [--marker-mm 30] [--dictionary DICT_5X5_1000] \
         [--camera-latency-ms auto] [--latency-search-ms 200] [--scan-step 1] [--picks 30] [--out DIR] \
-        [--calibration-dir DIR] [--install --operator NAME] [--video-as-received] [--verbose]
+        [--calibration-dir DIR] [--install --operator NAME] [--stream-divisor D --stream-source-size WxH] \
+        [--video-as-received] [--verbose]
 
     uv run python recording/tools/calibrate_station.py rectify EPISODE_DIR --camera ROLE=NAME \
         [--camera ROLE=NAME ...] [--out DIR] [--calibration-dir DIR] [--out-size 640x480] [--balance 0] \
@@ -96,7 +97,10 @@ from egocap.calibration.rectification_files import (
     camera_as_recorded,
     declared_divisor,
     knows_how_recorded,
+    published_by,
     recorded_rectification,
+    stamp_stream,
+    stream_stamp,
     take_sessions,
 )
 from egocap.calibration.rectify import (
@@ -349,6 +353,23 @@ def _add_camera_parser(commands: Any) -> None:
         "--operator",
         metavar="NAME",
         help="who is installing, stored as takes store it (spaces as underscores); required with --install",
+    )
+    parser.add_argument(
+        "--stream-divisor",
+        type=_count,
+        metavar="D",
+        help="the whole number the camera bridge divided this camera's picture by before the take recorded it, "
+        "written into the solved intrinsics with --stream-source-size as their stream entry. Needed when the "
+        "take was recorded from a bridged camera and the launcher is to rectify with these intrinsics: without "
+        "the entry it takes them only for a picture of their own size and refuses to start on a divided one. "
+        "The Rectification tool's card for the camera states both numbers",
+    )
+    parser.add_argument(
+        "--stream-source-size",
+        type=_pair,
+        metavar="WxH",
+        help="size of the picture the camera bridge receives from this camera, before it divides it; given "
+        "with --stream-divisor. Refused when the take's picture is not this size divided by D",
     )
     parser.set_defaults(run=_camera, parser=parser)
 
@@ -712,6 +733,33 @@ def _install(
         print(f"Installed: {name} in {directory}{together}")
 
 
+def _stream_stamp(args: argparse.Namespace, mode: str) -> dict[str, Any] | None:
+    """The stream entry the solved intrinsics are to carry, from the two options that state it; None when
+    neither was given. An argument error for one without the other, and beside a run that solves no lens."""
+    divisor, source = args.stream_divisor, args.stream_source_size
+    if divisor is None and source is None:
+        return None
+    # The entry is both numbers: half of it would declare a picture nobody stated.
+    if divisor is None or source is None:
+        args.parser.error("--stream-divisor and --stream-source-size are given together")
+    # A position-only run writes no intrinsics for the entry to go into.
+    if mode == "extrinsic":
+        args.parser.error(
+            "--stream-divisor applies only when the intrinsics are solved, not with --mode extrinsic"
+        )
+    return stream_stamp(divisor, source)
+
+
+def _stream_refusal(stamp: dict[str, Any], size_wh: tuple[int, int]) -> str:
+    """Why a take is not solved with the stream stated for it: its picture is not that stream's published one."""
+    (width, height), (source_width, source_height) = size_wh, stamp["source_size_wh"]
+    return (
+        f"the take's {width}x{height} picture is not the {source_width}x{source_height} picture the camera bridge "
+        f"receives divided by {stamp['divisor']}; give the stream's own --stream-divisor and "
+        "--stream-source-size, or leave both out for a take that was not recorded from a divided stream"
+    )
+
+
 def _camera(args: argparse.Namespace) -> int:
     """Run the ``camera`` subcommand; returns the exit status."""
     mode = args.mode or ("both" if args.role == _HEAD_ROLE else "intrinsic")
@@ -737,6 +785,7 @@ def _camera(args: argparse.Namespace) -> int:
         spec = BoardSpec(args.squares, args.square_mm / 1000.0, args.marker_mm / 1000.0, args.dictionary)
     except BoardError as refused:
         args.parser.error(f"the board: {refused}")
+    stamp = _stream_stamp(args, mode)
     searching = args.camera_latency_ms is None
     # A lag given as a number is used as it stands; a range to search around it would be ignored without a word.
     if not searching and args.latency_search_ms is not None:
@@ -756,6 +805,12 @@ def _camera(args: argparse.Namespace) -> int:
         # Asked before the solve, as the page asks: a take recorded corrected is not a picture of the lens.
         lens_file = directory / ROLE_INTRINSICS[args.role]
         seen = _camera_of_take(args.episode, args.camera, mode, lens_file, args.video_as_received)
+        # Settled before the solve as well: a divisor that is not the take's would be found only after it.
+        if stamp is not None:
+            size = CalibrationTake(args.episode).image_size(args.camera)
+            if not published_by(stamp, size):
+                print(f"not solved: {_stream_refusal(stamp, size)}", file=sys.stderr)
+                return 1
         result = run_camera_calibration(
             args.episode,
             args.camera,
@@ -803,10 +858,17 @@ def _camera(args: argparse.Namespace) -> int:
             f"corrected picture's camera and not the installed {ROLE_INTRINSICS[args.role]}"
         )
     _print_summary(result, extrinsics_problem)
+    # Stamped as the page's solve stamps it, so the launcher reads the same entry whoever installs the file.
+    if stamp is not None and result.intrinsics is not None:
+        print(stamp_stream(result.intrinsics, stamp)[1])
     print(f"Review files: {out}")
     if args.install:
         try:
             _install(result, args.role, directory, operator, extrinsics_problem)
+        except station_store.StationStoreError as refused:
+            # The store's own sentence, such as a move of lens files a stopped backend left unfinished.
+            print(f"not installed: {refused}", file=sys.stderr)
+            return 1
         except OSError as failure:
             print(f"not installed: the calibration directory could not be written: {failure}", file=sys.stderr)
             return 1

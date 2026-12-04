@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from egocap_web.app import app as real_app
 from egocap_web.operator_settings import (
+    CAMERA_ROLES,
     CAMERA_TYPES,
     OperatorSettings,
     OperatorSettingsError,
@@ -81,10 +82,14 @@ def test_get_reports_defaults_and_the_accepted_types(tmp_path):
         "camera_type": None,
         "camera_types": list(CAMERA_TYPES),
         "camera_roles": {"ego": None, "wrist_left": None, "wrist_right": None},
+        "camera_labels": {},
         "roles": ["ego", "wrist_left", "wrist_right"],
         "task_file": None,
         "preselected_task": None,
         "require_calibration": False,
+        # On unless someone switched it off; this small application has no aligner for it to switch.
+        "auto_align": True,
+        "auto_align_available": False,
     }
 
 
@@ -183,26 +188,43 @@ def test_an_unusable_file_shows_defaults_so_the_form_can_repair_it(tmp_path):
     assert "invalid" in response.json()["warning"]
 
 
-def test_the_three_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
+def test_the_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
     body = _client(tmp_path).get("/api/tools").json()
     assert [tool["id"] for tool in body["tools"]] == [
         "headset_calibration",
+        "wrist_camera_calibration",
         "glove_calibration",
         "rectification",
     ]
     assert [tool["name"] for tool in body["tools"]] == [
         "Headset calibration",
+        "Wrist camera calibration",
         "Glove calibration",
         "Rectification",
     ]
     # The glove maker's calibration says what it costs meanwhile; the last tool saves a choice as well as
     # showing one.
-    assert "the cameras and tracking pause while it runs" in body["tools"][1]["description"]
-    assert "save how each camera's picture is corrected" in body["tools"][2]["description"]
+    assert "the cameras and tracking pause while it runs" in body["tools"][2]["description"]
+    assert "save how each camera's picture is corrected" in body["tools"][3]["description"]
     for tool in body["tools"]:
         assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
         # One sentence the page shows beside the name.
         assert tool["description"].endswith(".") and tool["description"].count(". ") == 0
+
+
+def test_the_head_camera_and_the_wrist_cameras_are_calibrated_from_two_entries(tmp_path):
+    tools = {tool["id"]: tool for tool in _client(tmp_path).get("/api/tools").json()["tools"]}
+    head, wrist = tools["headset_calibration"], tools["wrist_camera_calibration"]
+    # Each entry says what it is for, and neither claims the other's cameras.
+    assert "the head camera's intrinsics and its position on the headset" in head["description"]
+    assert "wrist" not in head["description"]
+    assert "a wrist camera's intrinsics" in wrist["description"] and "headset" not in wrist["description"]
+    # Each names the camera roles it calibrates, which is what the page offers it by; every role is one of the
+    # station's, and no role is calibrated from two entries.
+    assert (head["camera_roles"], wrist["camera_roles"]) == (["ego"], ["wrist_left", "wrist_right"])
+    assert sorted(head["camera_roles"] + wrist["camera_roles"]) == sorted(CAMERA_ROLES)
+    # A tool that is not about one camera names none, and is offered whatever cameras the station has.
+    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "rectification")] == [None, None]
 
 
 def test_the_real_application_honors_the_settings_path_override(monkeypatch, unused_tcp_port, tmp_path):
@@ -435,9 +457,30 @@ def test_a_settings_file_saved_before_the_requirement_existed_or_unreadable_does
 
 def test_the_calibration_requirement_is_saved_while_a_station_is_in_use(tmp_path):
     client = _client(tmp_path)
-    selected = SimpleNamespace(camera_type="oak_d", camera_roles={"ego": "cam_head"})
+    selected = SimpleNamespace(camera_type="oak_d", camera_roles={"ego": "cam_head"}, camera_labels={})
     client.app.state.station_service = SimpleNamespace(registry=SimpleNamespace(selected=selected))
     saved = client.put("/api/operator-settings", json={"require_calibration": True}, headers=AUTH)
     assert saved.status_code == 200 and saved.json()["require_calibration"] is True
     # The camera setup still belongs to the station.
     assert client.put("/api/operator-settings", json={"camera_type": "oak_d"}, headers=AUTH).status_code == 400
+
+
+def test_an_answer_about_a_calibration_file_is_refused_where_nothing_asks_about_one(tmp_path):
+    # An application built without the station service changes no camera role in effect, so it asks nothing.
+    client = _client(tmp_path)
+    refused = client.put(
+        "/api/operator-settings",
+        json={"camera_type": "oak_d", "unnamed": {"left_wrist_camera_intrinsics.json": "follow"}},
+        headers={"X-Control-Token": TOKEN},
+    )
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"detail": "unnamed answers a change of the camera roles, and none is made here"},
+    )
+    assert client.get("/api/operator-settings").json()["camera_type"] is None
+    # No answer is no answer, and is not a setting to store.
+    saved = client.put(
+        "/api/operator-settings", json={"camera_type": "oak_d", "unnamed": {}}, headers={"X-Control-Token": TOKEN}
+    )
+    assert saved.status_code == 200 and "unnamed" not in saved.json()
+    assert "unnamed" not in json.loads((tmp_path / "operator_settings.json").read_text())

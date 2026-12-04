@@ -113,12 +113,17 @@ replaced, so the lag comes off only when the take is aligned again into a sessio
 hold it yet (`tools/align_episode.py`). A take whose `latency` already has an entry of that name is refused. An
 episode whose session states a lag for a stated tracking latency, while the take does not say which
 latency it was recorded under, is refused. The session's calibration files, the lens files and
-`rectification.json` among them, are carried into the aligned session as they are. See
+`rectification.json` among them, are carried into the aligned session as they are, and so is
+`camera_roles.json`, the session's record of which camera filled each role. See
 [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-lag-in-aligned-takes). A session file written in a
 layout newer than this software reads raises `NewerLayoutError`, and the aligner tool
 (`tools/align_episode.py`) exits with a status of its own for it: 0 aligned, 1 refused for good, 2 the
 manifest could not be read, 3 a newer build is needed. The background aligner marks a take refused only for
-1, so a take refused under 3 is aligned once the software is updated. `calibration.provenance.newer_layout()`
+1, so a take refused under 3 is aligned once the software is updated. For 2, 3 and a child that was stopped
+it records a failed attempt beside the copies instead, tries the take again after a growing wait, and stops a
+child that runs past its time limit; the states an operator sees, and "Align again", are described in
+[`../README.md`](../README.md#time-aligned-copies) and
+[`../backend/README.md`](../backend/README.md#time-alignment). `calibration.provenance.newer_layout()`
 names a layout this build cannot read, however the number is written, and one beyond `LAYOUT_CEILING` as
 far newer than any it knows.
 

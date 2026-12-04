@@ -17,6 +17,7 @@ import type { LatencySample } from "./displayLatency";
 import { MONOTONIC_TIMESTAMP_BASES } from "./captureProtocol";
 import type { LiveKitClockSync } from "./liveKitClockSync";
 import type { LiveKitSight } from "./livekitSightings";
+import { CorrectionMark } from "./streamCorrection";
 import type { LiveKitPhase } from "./useLiveKitPreview";
 
 /** No decoded frame for this long means the picture is frozen. */
@@ -68,6 +69,7 @@ export function LiveKitCameraTile({
   clock = null,
   basis = 0,
   onSight,
+  corrected = null,
 }: {
   name: string;
   track: RemoteTrack | null;
@@ -79,6 +81,8 @@ export function LiveKitCameraTile({
   basis?: number;
   /** Called with what the tile sees of its stream whenever that changes, and with null when the tile goes away. */
   onSight?: (sight: LiveKitSight | null) => void;
+  /** Whether this run corrects the camera's picture before it is shown and recorded; null when the run does not say. */
+  corrected?: boolean | null;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // The frame effect runs once per track, but the clock arrives (and the basis can change) after the track does, so
@@ -236,6 +240,7 @@ export function LiveKitCameraTile({
       {placeholder !== null && <div className="camera-placeholder">{placeholder}</div>}
       <figcaption>
         {name}
+        <CorrectionMark corrected={corrected} />
         {fpsLabel !== null && <span className="camera-stats">{fpsLabel}</span>}
         {fpsLabel !== null && (
           <span

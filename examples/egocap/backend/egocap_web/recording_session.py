@@ -70,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -102,6 +103,7 @@ if TYPE_CHECKING:
     from egocap_web.livekit_recording import LiveKitRecordingSource
 from recording_service import RecordingService as _RecordingService
 from recording_service import RecordingSnapshot as ServiceSnapshot
+from recording_service.stage_clock import StageClock
 
 _T = TypeVar("_T")
 
@@ -113,6 +115,10 @@ logger = logging.getLogger("isaaccapture.egocap.recording_session")
 #: service's own internal bound for its close()), since this wraps that
 #: call plus this coordinator's own additional settlement steps.
 _CLOSE_DEADLINE_SECONDS = 35.0
+#: A start, or a stop, that takes longer than this is logged as a warning with its stages: what an operator waits
+#: for at the press, and before the next take. A stop's own stages are in the recording service's line.
+_SLOW_START_SECONDS = 0.3
+_SLOW_STOP_SECONDS = 1.0
 
 
 class SessionStatus(Enum):
@@ -182,6 +188,8 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
     "This take failed its integrity check and cannot be recovered. It can only be discarded."
 )
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
+#: Why a waiting take is not recovered or discarded yet: the session's earlier takes are being given their places.
+TAKES_BEING_CHECKED = "takes of this session are still being checked"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
 SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
@@ -243,6 +251,80 @@ ReadinessCheck = Callable[[], tuple[bool, str | None]]
 _logger = logging.getLogger(__name__)
 
 
+#: Where a station notes that the batch being recorded is a practice batch, under the recording output: a
+#: backend that starts again finds it and goes on in practice.
+PRACTICE_MARKER = Path(".egocap") / "practice-batch"
+
+
+#: What a batch is refused with when its kind cannot be noted on disk. The command's handler knows both by
+#: their first words and says them to the operator in sentences of its own.
+PRACTICE_NOT_NOTED = "practice batch could not be noted"
+PRACTICE_NOT_CLEARED = "practice batch's note could not be removed"
+
+
+def _practice_was_left(marker: Path | None) -> bool:
+    """Whether the run before this one was recording a practice batch, by the marker it left.
+
+    A marker that cannot be looked at is taken for one that is there: a station that cannot tell goes on in
+    practice, where nothing leaves it, and the page says so until the operator ends practice. Where the
+    marker's folder is not a folder there can be no marker, and no practice batch could have been started.
+    """
+    if marker is None:
+        return False
+    try:
+        os.lstat(marker)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        logger.warning("whether the last batch was a practice batch could not be read (%s)", type(exc).__name__)
+    return True
+
+
+def _write_marker(marker: Path) -> None:
+    """Put the marker in place whole and on the disk: written beside it, synced, renamed over it, and the
+    folder synced, so that a power cut leaves either no marker or a complete one."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    beside = marker.with_name(f"{marker.name}.writing")
+    try:
+        with open(beside, "w", encoding="utf-8") as handle:
+            handle.write("practice\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(beside, marker)
+    except OSError:
+        # Nothing half-written is left beside a marker that could not be put in place.
+        with contextlib.suppress(OSError):
+            beside.unlink()
+        raise
+    folder = os.open(marker.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _note_practice(marker: Path | None, practice: bool) -> bool:
+    """Leave the marker for a practice batch, or take it away for a real one; returns whether the disk now
+    says what was asked. Never raises: what failed is logged by its kind, and the caller refuses the batch,
+    so that what the page shows and what a restart would find never differ."""
+    if marker is None:
+        return True
+    try:
+        if practice:
+            _write_marker(marker)
+        else:
+            marker.unlink(missing_ok=True)
+    except NotADirectoryError:
+        # The marker's folder is not a folder: no marker can be there, which is what a real batch asks for.
+        return not practice
+    except OSError as exc:
+        logger.warning(
+            "the note of a %s batch could not be kept (%s)", "practice" if practice else "real", type(exc).__name__
+        )
+        return False
+    return True
+
+
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
     lifetime (one slot, ``self._service`` -- a close that fails to
@@ -266,8 +348,12 @@ class RecordingSessionCoordinator:
         watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
         capture_is_synthetic: Callable[[], bool | None] | None = None,
+        practice_marker: Path | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # The file that says, across a restart of the backend, that the batch being recorded is a practice
+        # batch. Without it (a test, a tool) a coordinator starts with a real batch and notes nothing.
+        self._practice_marker = practice_marker
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
@@ -301,11 +387,15 @@ class RecordingSessionCoordinator:
         self._scan_failure: str | None = None
         # One read at a time, so a read that started earlier can never overwrite the result of a later one.
         self._scan_lock = asyncio.Lock()
-        # Optional LiveKit video for each take: joined before storage opens, fed after the ingress starts, left
-        # before the ingress is retired.
+        # Optional LiveKit video for each take: ready before the take is admitted (the application's source
+        # stands in the room between takes), fed from the press, its feed ended as the ingress is closed.
         self._livekit_source = livekit_source
         # The station's estimated delay per tracking source, applied to every take's tracking times.
         self._tracking_latency = dict(tracking_latency or {})
+        # Times the start or the stop under way and its stages, for the line logged when it ends.
+        self._clock = StageClock()
+        # The leave of the video room begun when the last take was cut, until it has ended.
+        self._room_leave: asyncio.Task[None] | None = None
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
         #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
@@ -319,6 +409,8 @@ class RecordingSessionCoordinator:
         self._status = SessionStatus.CLOSED
         self._operation: OperationKind | None = None
         self._operation_task: asyncio.Task[Any] | None = None
+        # One task per take answered CHECKING, kept until that take's verdict has been published.
+        self._verdict_tasks: set[asyncio.Task[None]] = set()
         # A configured deployment station YAML seeds this before the first snapshot can ever be
         # published (see app.py's lifespan) -- None (the untouched default) preserves today's
         # empty-task development start.
@@ -369,7 +461,16 @@ class RecordingSessionCoordinator:
         self.on_episode_starting: Callable[[], None] | None = None
         # The starts that were asked for and have not been answered yet.
         self._takes_asked = 0
+        #: Called when a take's data begins: where the take was asked for. A take announced here that then
+        #: does not start is followed by ``on_episode_not_started``.
         self.on_episode_started: Callable[[], None] | None = None
+        #: Called when a take announced by ``on_episode_started`` did not start after all, and holds nothing.
+        self.on_episode_not_started: Callable[[], None] | None = None
+        #: Called at the instant a take stops taking data, before it is drained and finished.
+        self.on_episode_ending: Callable[[], None] | None = None
+        #: Called when a stop or a discard that ``on_episode_ending`` announced is refused: the take is still the
+        #: recorder's, nothing is ending it, and the command can be sent again.
+        self.on_episode_not_ended: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
@@ -377,6 +478,11 @@ class RecordingSessionCoordinator:
         #: on the event loop. It must not raise; what it finds is its owner's to report.
         self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
+        #: Whether the batch being recorded is a practice batch: every take started in it is marked as
+        #: practice in its own record and never uploaded. Set only as a batch starts (``new_batch``), so one
+        #: recording session holds takes of one kind. A backend that starts goes on as the run before it
+        #: left off: a restart in the middle of a rehearsal must not turn what follows into data.
+        self._practice = _practice_was_left(practice_marker)
         #: Awaited when a take is asked for, with the take's operator and the tracking devices the take
         #: records with (None for all of them), before anything about the take is checked: what belongs to
         #: that operator is brought in line then (the glove service looks the operator's calibration files up
@@ -418,7 +524,7 @@ class RecordingSessionCoordinator:
         if self._operation is not None:
             raise CoordinatorBusyError(f"{self._operation.value} already in progress")
         self._operation = kind
-        task: asyncio.Task[_T] = asyncio.create_task(make_coro())
+        task: asyncio.Task[_T] = asyncio.create_task(self._until_room_left(make_coro()))
         self._operation_task = task
 
         def _on_done(t: asyncio.Task[_T]) -> None:
@@ -436,6 +542,46 @@ class RecordingSessionCoordinator:
 
         task.add_done_callback(_on_done)
         return await asyncio.shield(task)
+
+    async def _until_room_left(self, work: Coroutine[Any, Any, _T]) -> _T:
+        """Run an operation's work, and end only once the take's video source, which it began to stop, has
+        stopped.
+
+        A take is cut and finished while its video source is stopped (``_leave_room``): the recorder's own
+        source ends its feed and stays in the room, a source joined for one use leaves it. The operation that
+        follows finds the source stopped either way.
+        """
+        try:
+            return await work
+        finally:
+            await self._room_left()
+
+    def _leave_room(self) -> None:
+        """Begin stopping the take's video source without waiting for it; ``_room_left`` waits.
+
+        Stopping can wait on the network (a source that leaves its room), and nothing that finishes a take
+        needs it: the take is drained, sealed and checked meanwhile.
+        """
+        if self._room_leave is None or self._room_leave.done():
+            self._room_leave = asyncio.create_task(self._leave_quietly())
+
+    async def _leave_quietly(self) -> None:
+        """Stop the take's video source; what that raises is logged and fails neither a take nor a shutdown."""
+        assert self._livekit_source is not None
+        try:
+            await self._livekit_source.stop()
+        except Exception:  # noqa: BLE001 -- the take's data is already cut; a failed leave must not cost it
+            logger.exception("leaving the video room failed")
+
+    async def _room_left(self) -> None:
+        """Wait for a stop of the video source that is under way; returns at once when there is none."""
+        leave = self._room_leave
+        if leave is None:
+            return
+        # Shielded: a cancelled waiter must not cancel the leave. The task stays referenced until it has ended.
+        await asyncio.shield(leave)
+        if self._room_leave is leave:
+            self._room_leave = None
 
     def _require_open(self) -> _RecordingService:
         if self._closing:
@@ -597,6 +743,8 @@ class RecordingSessionCoordinator:
         start itself as one retained operation. The take is announced (``on_episode_starting``) before the
         first thing here that can take time."""
         announce = self._announce_take if self.on_episode_starting is not None else None
+        # From here, where the take was asked for: what the operator waits for is all of it.
+        clock = StageClock()
         # First, so that every check below is made of the station as it stands for this operator.
         if self.before_take is not None:
             # Announced before it: what is done before a take can last seconds, and nothing else says a take
@@ -604,7 +752,8 @@ class RecordingSessionCoordinator:
             if announce is not None:
                 announce()
                 announce = None
-            await self.before_take(operator, devices)
+            with clock.stage("before the take"):
+                await self.before_take(operator, devices)
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._service is not None and self._status is SessionStatus.FAILED:
@@ -623,7 +772,14 @@ class RecordingSessionCoordinator:
         # above was refused at once, and no take was coming.
         if announce is not None:
             announce()
-        return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
+        return await self._run_operation(OperationKind.STARTING, partial(self._timed_start, frozen_context, clock))
+
+    async def _timed_start(self, frozen_context: TaskContext, clock: StageClock) -> EpisodeInfo:
+        """Start the take, and say in one line how long that took since it was asked for and where it went."""
+        self._clock = clock
+        episode = await self._start_episode_impl(frozen_context)
+        clock.log(logger, _SLOW_START_SECONDS, f"the start of take {episode.episode_id}")
+        return episode
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:
         if self._current_ingress is not None:
@@ -642,7 +798,8 @@ class RecordingSessionCoordinator:
             return await self._start_episode_with_storage(frozen_context)
         # LiveKit video must be flowing before any storage is opened, so a missing camera fails the start itself.
         try:
-            await self._livekit_source.prepare()
+            with self._clock.stage("video room"):
+                await self._livekit_source.prepare()
         except Exception as exc:  # noqa: BLE001 -- any prepare failure is a refused start, never a half-open take
             raise CoordinatorBusyError(f"LiveKit video is not ready: {exc}") from exc
         try:
@@ -653,21 +810,103 @@ class RecordingSessionCoordinator:
             raise
 
     async def _start_episode_with_storage(self, frozen_context: TaskContext) -> EpisodeInfo:
-        service = await self._open_storage_if_needed()
+        """Start the take from where it was asked for: hold what is captured, then open what writes it.
+
+        The take begins here, at the press. Its ingress holds the tracking and the pictures capture delivers,
+        and the frames of the video room the recorder already stands in, while storage opens and the encoders
+        start, and hands them over in order once the take can write. Tracking and video begin together: the
+        capture checks judge a camera over the take's span.
+        """
+        # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
+        ingress = RecordingIngress(
+            queue_capacity=self._queue_capacity,
+            queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
+            convert=partial(convert_raw_item, latency=self._tracking_latency, skips=self._skip_log),
+        )
+        # Whom a failure of the video feed is told to: the episode once there is one. Before that the take is
+        # only held, so the feed's failure closes the ingress and the start refuses with the feed's reason.
+        episode_of: list[tuple[_RecordingService, str]] = []
+        feed_failures: list[str] = []
+
+        def video_failed(message: str) -> None:
+            """Settle the take the feed failed under, or fail the start that has no take yet."""
+            if episode_of:
+                self._schedule_failure_settlement(*episode_of[0], message)
+            elif ingress.accepting:
+                # The feed's own failure. One that only says the ingress takes nothing more is not: the hold
+                # overflowed or capture was lost, and the start is refused with that.
+                feed_failures.append(message)
+                ingress.close()
+
+        try:
+            self._begin_take(ingress)
+            if self._livekit_source is not None:
+                self._livekit_source.start(ingress, video_failed)
+            return await self._open_take(frozen_context, ingress, episode_of, feed_failures)
+        except BaseException:
+            # A start that ended before its ingress was given an episode leaves nothing behind: what was held
+            # is dropped with the ingress. One that failed later keeps its ingress, as a take that records.
+            if not ingress.bound:
+                self._abandon_take_start(ingress)
+            raise
+
+    def _begin_take(self, ingress: RecordingIngress) -> None:
+        """The take's data begins: capture's callbacks reach ``ingress`` from now on, and whoever shows the
+        take is told (``on_episode_started``)."""
+        self._current_ingress = ingress
+        if self.on_episode_started is not None:
+            self.on_episode_started()
+
+    def _abandon_take_start(self, ingress: RecordingIngress) -> None:
+        """Let go of the ingress of a take that did not start, and say so if the take had been announced."""
+        ingress.close()
+        if self._current_ingress is ingress:
+            self._current_ingress = None
+            if self.on_episode_not_started is not None:
+                self.on_episode_not_started()
+
+    async def _open_take(
+        self,
+        frozen_context: TaskContext,
+        ingress: RecordingIngress,
+        episode_of: list[tuple[_RecordingService, str]],
+        feed_failures: list[str],
+    ) -> EpisodeInfo:
+        """Open storage, start the episode and give ``ingress`` to it; refuse, with the episode settled,
+        when the start was overtaken meanwhile. ``episode_of`` is given the episode for the video feed's
+        failures; ``feed_failures`` holds what the feed failed with while the take was only held."""
+        with self._clock.stage("recording session"):
+            service = await self._open_storage_if_needed()
         # Recheck readiness/closing intent right after storage finished
         # opening -- the same "don't trust state from before the last
         # await" pattern as the recheck below, just one await earlier.
         ready, _ = self._readiness_check()
         if not ready or self._closing:
             raise CoordinatorBusyError("start was superseded while storage was opening")
-        episode = await service.start_episode(
-            frozen_context.task_text,
-            frozen_context.operator,
-            task_details=frozen_context.task_details,
-            exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
-            # Asked now, after the readiness recheck above: the capture session that take's frames come from.
-            synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
-        )
+        before = service.snapshot().last_result
+        try:
+            with self._clock.stage("files and encoders"):
+                episode = await service.start_episode(
+                    frozen_context.task_text,
+                    frozen_context.operator,
+                    task_details=frozen_context.task_details,
+                    exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
+                    # Asked now, after the readiness recheck above: the capture session that take's frames come
+                    # from.
+                    synthetic_capture=(
+                        self._capture_is_synthetic() if self._capture_is_synthetic is not None else None
+                    ),
+                    # What the batch was started as: it cannot change while this session is open.
+                    practice=self._practice,
+                )
+        except Exception:
+            # A start that failed after the take's record was written leaves that take waiting to be discarded.
+            # Its result is published like any interrupted take's: otherwise the last result shown would still
+            # be the take before it, beside a take that holds Record.
+            failed = service.snapshot().last_result
+            if failed is not None and failed is not before and failed.disposition is Disposition.RECOVERY_REQUIRED:
+                self._emit_result(failed)
+            raise
         # Recheck readiness AND the service's own phase after the await:
         # start_episode can succeed at the storage level after something
         # else has already superseded this attempt (a source going stale,
@@ -679,32 +918,38 @@ class RecordingSessionCoordinator:
         # Also recheck closing intent: a close() could have been requested
         # concurrently while this start was still in flight -- activating
         # a brand new ingress for a session that's already shutting down
-        # would hand it work nothing is going to retire.
-        if not ready or self._closing or service.snapshot().phase is not RecordingPhase.RECORDING:
+        # would hand it work nothing is going to retire. And the ingress
+        # itself: one that held the take from the press may have been
+        # closed by a capture loss, or have overflowed, while storage opened.
+        if (
+            not ready
+            or self._closing
+            or service.snapshot().phase is not RecordingPhase.RECORDING
+            or not ingress.accepting
+        ):
             # A superseded storage-level start must be explicitly settled,
             # not merely raised past -- discard it so the service doesn't
             # retain an orphaned RECORDING take nothing will ever stop.
+            settled = None
             with contextlib.suppress(Exception):
-                await service.discard_episode(episode.episode_id)
+                settled = await service.discard_episode(episode.episode_id)
+            if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
+                # The discard could not remove the take, so it waits. Said, for the same reason as above.
+                self._emit_result(settled)
+            # The ingress's own failure first: once it has failed, whatever the video feed says is its echo.
+            if ingress.failure is not None:
+                raise CoordinatorBusyError(f"the take could not hold what capture delivered: {ingress.failure}")
+            if feed_failures:
+                raise CoordinatorBusyError(f"LiveKit video is not ready: {feed_failures[0]}")
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
-        # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
-        ingress = RecordingIngress(
-            queue_capacity=self._queue_capacity,
-            queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
-            submit=partial(service.submit_sample, episode_id),
-            on_failure=lambda message: self._schedule_failure_settlement(service, episode_id, message),
-            convert=partial(convert_raw_item, latency=self._tracking_latency, skips=self._skip_log),
+        # From here a failure of the ingress or of the video feed settles the take, through one path.
+        episode_of.append((service, episode_id))
+        ingress.bind(
+            partial(service.submit_sample, episode_id),
+            lambda message: self._schedule_failure_settlement(service, episode_id, message),
         )
         await ingress.start()
-        self._current_ingress = ingress
-        if self._livekit_source is not None:
-            # A feed failure settles the take through the same path as an ingress failure.
-            self._livekit_source.start(
-                ingress, lambda message: self._schedule_failure_settlement(service, episode_id, message)
-            )
-        if self.on_episode_started is not None:
-            self.on_episode_started()
         return episode
 
     def _schedule_failure_settlement(self, service: _RecordingService, episode_id: str, message: str) -> None:
@@ -772,6 +1017,11 @@ class RecordingSessionCoordinator:
         self._emit_result(result)
         return result
 
+    def _say_not_ended(self) -> None:
+        """Tell whoever shows the take that its end was refused: nothing is ending it now."""
+        if self.on_episode_not_ended is not None:
+            self.on_episode_not_ended()
+
     def _emit_result(self, result: EpisodeResult) -> None:
         """The one place ``on_episode_result`` is invoked -- covers the
         user-initiated stop/discard paths AND the automatic mid-recording
@@ -786,14 +1036,50 @@ class RecordingSessionCoordinator:
         if result.disposition is Disposition.KEPT and self.on_episode_kept is not None:
             self.on_episode_kept(result)
 
-    async def stop_episode(self, episode_id: str) -> EpisodeResult:
+    async def stop_episode(self, episode_id: str, *, wait_for_verdict: bool = True) -> EpisodeResult:
+        """End the take and return what became of it.
+
+        With ``wait_for_verdict`` false the call returns once the take is sealed on disk, with the disposition
+        CHECKING: the next take can be started at once. Its checks follow in the background, and their verdict
+        is published like any take's result (``on_episode_result``, and ``on_episode_kept`` for a kept one)
+        when it is in. A caller that needs the verdict itself (a calibration tool) waits, as before.
+        """
         service = self._require_open()
         self._require_matching_active_episode(service, episode_id)
         return await self._run_operation(
-            OperationKind.STOPPING, partial(self._stop_episode_impl, service, episode_id)
+            OperationKind.STOPPING, partial(self._stop_episode_impl, service, episode_id, wait_for_verdict)
         )
 
-    async def _stop_episode_impl(self, service: _RecordingService, episode_id: str) -> EpisodeResult:
+    def _follow_verdict(self, service: _RecordingService, episode_id: str) -> None:
+        """Publish the verdict of a take that was answered CHECKING, when its checks have ended.
+
+        In a task this coordinator keeps, so that the notice of a kept take outlives whoever asked for the stop.
+        """
+        task = asyncio.create_task(self._publish_verdict(service, episode_id), name=f"verdict-{episode_id}")
+        self._verdict_tasks.add(task)
+        task.add_done_callback(self._verdict_tasks.discard)
+
+    async def _publish_verdict(self, service: _RecordingService, episode_id: str) -> None:
+        """Wait for one take's verdict and publish it; a failure of the wait is logged and publishes nothing."""
+        try:
+            result = await service.episode_verdict(episode_id)
+        except Exception:  # noqa: BLE001 - the take stays on disk as it is and is listed as waiting
+            logger.exception("the verdict of take %s could not be read", episode_id)
+            return
+        self._emit_result(result)
+
+    async def verdicts_published(self) -> None:
+        """Wait until every verdict being followed has been published."""
+        while self._verdict_tasks:
+            await asyncio.wait(set(self._verdict_tasks))
+
+    def takes_being_checked(self) -> tuple[str, ...]:
+        """The open session's takes that are sealed on disk and have no verdict yet, in the order recorded."""
+        return self._service.checking_episodes() if self._service is not None else ()
+
+    async def _stop_episode_impl(
+        self, service: _RecordingService, episode_id: str, wait_for_verdict: bool = True
+    ) -> EpisodeResult:
         # A capture loss or stale source that no settlement has reached
         # yet must not let this Stop save a truncated take as KEPT -- but
         # only a pending interruption for THIS episode: a leftover from a
@@ -808,11 +1094,14 @@ class RecordingSessionCoordinator:
             ready, reason = self._readiness_check()
             if not ready:
                 interruption = f"capture lost: {reason or 'a required source is no longer ready'}"
-        retirement = await self._retire_current_ingress()
+        clock = self._clock = StageClock()
+        with clock.stage("draining what was captured"):
+            retirement = await self._retire_current_ingress()
         if not retirement.settled:
             # Still genuinely in flight -- refuse this Stop rather than
             # act past an ingress that hasn't actually released yet; the
             # caller sees an ordinary busy rejection and may retry.
+            self._say_not_ended()
             raise CoordinatorBusyError(retirement.failure or "ingress did not settle yet")
         failure = retirement.failure or interruption
         if failure is not None:
@@ -832,8 +1121,13 @@ class RecordingSessionCoordinator:
             self._emit_result(result)
             return result
         self._attach_evidence(service, episode_id)
-        result = await service.stop_episode(episode_id)
+        # Named for what the operator waited for: a stop that does not wait is answered once the take is sealed.
+        with clock.stage("sealing, checking and publishing" if wait_for_verdict else "sealing"):
+            result = await service.stop_episode(episode_id, wait_for_verdict=wait_for_verdict)
         self._emit_result(result)
+        if result.disposition is Disposition.CHECKING:
+            self._follow_verdict(service, episode_id)
+        clock.log(logger, _SLOW_STOP_SECONDS, f"the stop of take {episode_id}")
         return result
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
@@ -852,6 +1146,7 @@ class RecordingSessionCoordinator:
         # -- refuse until it's actually confirmed retired.
         retirement = await self._retire_current_ingress()
         if not retirement.settled:
+            self._say_not_ended()
             raise CoordinatorBusyError(retirement.failure or "ingress did not settle yet")
         result = await service.discard_episode(episode_id)
         self._emit_result(result)
@@ -929,6 +1224,14 @@ class RecordingSessionCoordinator:
         ingress = self._current_ingress
         if ingress is None:
             return _IngressRetirement(settled=True, failure=None)
+        # The take ends here, in one step with no await in it: the video feed first, so that it never offers a
+        # frame to an ingress that refuses it, then the ingress, which takes nothing more from capture. What
+        # was offered before this instant is the take; what the rest of this method waits for is not.
+        if self._livekit_source is not None:
+            self._livekit_source.stop_feeding()
+        ingress.close()
+        if self.on_episode_ending is not None:
+            self.on_episode_ending()
         # What the tracking times are, whatever media the take has: the same latency its conversion applied.
         # Diagnostics are best effort: an unreadable source leaves its block out and never blocks retirement.
         unavailable: list[str] = []
@@ -951,8 +1254,8 @@ class RecordingSessionCoordinator:
                 unavailable.append("livekit_receiver")
         self._timing_evidence = evidence
         if self._livekit_source is not None:
-            # The producer stops first, so nothing is offered to an ingress that is draining.
-            await self._livekit_source.stop()
+            # Begun now and waited for when the operation ends: the drain below does not wait for the network.
+            self._leave_room()
         settled = await ingress.stop()
         if not settled:
             return _IngressRetirement(
@@ -1034,6 +1337,9 @@ class RecordingSessionCoordinator:
         if in_open_session or earlier is None:
             if in_open_session and (writing or self._current_ingress is not None):
                 raise CoordinatorBusyError(RECORDING_IN_THE_WAY)
+            if in_open_session and self.takes_being_checked():
+                # Takes are given their places one at a time: a waiting one is resolved after the checker.
+                raise CoordinatorBusyError(TAKES_BEING_CHECKED)
             # The open service answers for its own takes, and refuses an id it does not know.
             service = self._require_open()
             return await self._run_operation(
@@ -1096,8 +1402,9 @@ class RecordingSessionCoordinator:
                     self._last_issue = "an earlier session did not fully release"
                 elif own_beat:
                     # The session was at rest before this process took it, so it is at rest again now: without
-                    # this its own beat would hide the session's other takes for a watch time.
-                    self._output_scan.note_closed(session_path)
+                    # this its own beat would hide the session's other takes for a watch time. In a thread: the
+                    # note reads the lock file and waits for a read of the whole output that is in flight.
+                    await asyncio.to_thread(self._output_scan.note_closed, session_path)
             finally:
                 self._refresh_pending_soon()
         # What the step did is reported without waiting for the read.
@@ -1170,8 +1477,10 @@ class RecordingSessionCoordinator:
 
         Called at backend start, after New batch (which leaves an interrupted take behind), after each
         resolution, and from time to time, since whether a take can be recovered depends on the cameras accepted
-        by now and another recorder's session may have ended. After the first read only the sessions that still
-        hold a take, and the ones that appeared since, are opened again. The file reading runs in a worker thread.
+        by now and another recorder's session may have ended. After the first read a settled session is not
+        opened again; one that still holds a take, one that appeared since, one whose ``config.yaml`` could not
+        be read and one whose lock file says nothing are (``OutputScan``). A session of another station costs
+        its ``config.yaml`` once. The file reading runs in a worker thread.
 
         A session is listed from the second look at it on, once its beat was found unchanged a watch time
         apart: a take a previous run left behind appears a few seconds after the backend starts, not at once.
@@ -1223,9 +1532,22 @@ class RecordingSessionCoordinator:
         await asyncio.sleep(delay)
         await self.refresh_pending()
 
-    async def new_batch(self) -> None:
+    @property
+    def practice(self) -> bool:
+        """Whether the batch being recorded is a practice batch, whose takes are never uploaded."""
+        return self._practice
+
+    async def new_batch(self, *, practice: bool | None = None) -> None:
         """Releases the current storage session, if any, and rotates the
         batch -- it does NOT eagerly open a replacement.
+        ``practice`` says what the new batch is: True for a practice batch,
+        False for a real one. None keeps what the batch before it was,
+        which is what every rotation that no operator chose does (a change
+        of station, new glove files, End of day) and what a page that does
+        not say gets: leaving practice is the operator's own, deliberate
+        step, never a side effect. A change of kind that cannot be noted
+        on disk is refused after the old session was closed: the next
+        take then opens a session of the kind the batch had.
         Real storage for the new batch is opened fresh, with the
         then-current valid profile, by the NEXT ``start_episode`` call
         (see ``_open_storage_if_needed``); opening it here would freeze a
@@ -1240,6 +1562,12 @@ class RecordingSessionCoordinator:
         session."""
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
+        if self.takes_being_checked() or self._verdict_tasks:
+            # Rotating the batch clears what the page shows of its takes. A take whose verdict is not
+            # published yet would lose it there, and a rejected one would pass unseen: the batch stays
+            # until every verdict is out. Asked before anything is closed, so a backlog of checks can
+            # never run a close into its deadline.
+            raise CoordinatorBusyError(TAKES_BEING_CHECKED)
         if self._current_ingress is not None:
             # A previous take's ingress is still the live one -- never
             # release/rotate storage out from under a consumer that's
@@ -1253,9 +1581,11 @@ class RecordingSessionCoordinator:
             phase = self._service.snapshot().phase
             if phase not in (RecordingPhase.IDLE, RecordingPhase.RECOVERY_REQUIRED):
                 raise CoordinatorBusyError("an episode is active")
-        await self._run_operation(OperationKind.NEW_BATCH, self._new_batch_impl)
+        await self._run_operation(OperationKind.NEW_BATCH, lambda: self._new_batch_impl(practice))
 
-    async def _new_batch_impl(self) -> None:
+    async def _new_batch_impl(self, practice: bool | None = None) -> None:
+        """Close the open session, if any, then start the next batch as ``practice`` says (None: of the same
+        kind as the one that ends)."""
         service = self._service
         if service is not None:
             session = service.snapshot().session
@@ -1271,8 +1601,9 @@ class RecordingSessionCoordinator:
             self._service = None
             self._status = SessionStatus.CLOSED
             if session is not None:
-                # The beat that just stopped was this process's own, so the session needs no second look.
-                self._output_scan.note_closed(session.session_path)
+                # The beat that just stopped was this process's own, so the session needs no second look. In a
+                # thread, as every other call into the reader: it waits for a read of the output in flight.
+                await asyncio.to_thread(self._output_scan.note_closed, session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
             # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
             # whether or not the output can be read, and without waiting behind a read in flight.
@@ -1282,6 +1613,13 @@ class RecordingSessionCoordinator:
                 *(p for p in left if p.episode_id not in known),
             )
             self._refresh_pending_soon()
+        if practice is not None and practice != self._practice:
+            # Noted on disk first, in a thread as every file write here, so that a restart finds it. A kind
+            # that cannot be noted is refused: the batch stays of the kind it was, on the page and on disk.
+            if not await asyncio.to_thread(_note_practice, self._practice_marker, practice):
+                raise CoordinatorBusyError(PRACTICE_NOT_NOTED if practice else PRACTICE_NOT_CLEARED)
+            # Only here, with the session of the batch before released: no open session ever changes its kind.
+            self._practice = practice
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 
@@ -1345,6 +1683,8 @@ class RecordingSessionCoordinator:
             retirement = _IngressRetirement(settled=False, failure="ingress retirement raised during close")
             with contextlib.suppress(Exception):
                 retirement = await self._retire_current_ingress()
+            # Shutdown leaves no subscriber behind: the leave the retirement began is waited for here.
+            await self._room_left()
             if not retirement.settled:
                 # Genuinely still unresolved (e.g. a stuck conversion) --
                 # retained, not cleared, so a later close() retry can
@@ -1360,6 +1700,9 @@ class RecordingSessionCoordinator:
         self._status = SessionStatus.CLOSING
         result = await self._service.close()
         if result.released:
+            # Whoever is told of a kept take (the aligner, upload) hears of the last ones before shutdown goes
+            # on. A service that did not release may never give a verdict, so it is not waited for.
+            await self.verdicts_published()
             self._service = None
         self._status = SessionStatus.CLOSED if result.released else SessionStatus.FAILED
         if not result.released:
@@ -1468,7 +1811,14 @@ class RecordingSessionCoordinator:
         ``_settle_failed_episode_impl``'s own existing identity/ingress
         check already enforces that boundary, exactly as it does for an
         ingress-reported failure."""
-        if self._current_ingress is None or self._service is None or self._pending_interruption is not None:
+        if self._current_ingress is None:
+            return
+        if not self._current_ingress.bound:
+            # A take that is still starting has no episode to settle. Its ingress takes nothing more, and the
+            # start refuses when it finds it closed.
+            self._current_ingress.close()
+            return
+        if self._service is None or self._pending_interruption is not None:
             return
         episode = self._service.snapshot().episode
         if episode is None:

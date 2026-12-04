@@ -33,7 +33,7 @@ export type RecordingEpisodePhase =
  * `flagged` and `quarantined` were both marked bad by the capture checks, the first left with its session and the
  * second set apart; `rejected` lost its media, `rejected_data_kept` did not; `interrupted` waits to be recovered
  * or discarded. */
-export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted";
+export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted" | "checking";
 
 /** A take's outcome as the page shows it: one the backend named, or `unknown` when its report is not one this
  * page can vouch for. Nothing but a report that says `kept` and agrees with itself is ever shown as kept. */
@@ -50,6 +50,19 @@ export interface RecordingBatchIdentity {
 export interface RecordingEpisodeIdentity {
   batchId: string;
   episodeId: string;
+}
+
+/** Whether the last take has its time-aligned copy, in the backend's words. It goes on changing after the take's
+ * outcome is final: the copy is made in the background. */
+export interface TakeAlignmentSummary {
+  /** `waiting`, `aligning`, `aligned`, `failed`, `refused` or `not_needed`, or a word this page does not know. */
+  state: string;
+  /** The backend's word for the state; null when it sent none. */
+  word: string | null;
+  /** Why, in one sentence, for a take that failed, was refused or is not needed; null otherwise. */
+  reason: string | null;
+  /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
+  note: string | null;
 }
 
 /** What became of the take that last ended, or of the pending take that was last recovered or discarded. Every
@@ -81,6 +94,9 @@ export interface EpisodeResultSummary {
    * recording stops. Carried on this existing fact rather than a second
    * parallel completion record. */
   durationMs: number;
+  /** Whether the take's time-aligned copy was made; null for a take with none to make (one that was not kept),
+   * and from a station that does not time-align its takes. */
+  alignment: TakeAlignmentSummary | null;
 }
 
 /** How far a waiting take got, in the backend's words: cut off while it was being written; written but not judged;
@@ -108,6 +124,12 @@ export interface PendingTake {
   recoverableKnown: boolean;
   /** Whether Discard is offered. False for a record nothing may act on from the page. */
   discardable: boolean;
+  /** True for a take whose video encoder outlived a kill when the take was last discarded. Discard is still
+   * offered, since the backend tries again; when that fails too, the backend has to be restarted. */
+  needsRestart: boolean;
+  /** True while the backend holds a video encoder of the take at all: its session cannot be closed, so no new
+   * batch can be started until the take is discarded or the backend restarted. */
+  blocksNewBatch: boolean;
   /** True for the take of the open session, which holds Record until it is resolved. */
   current: boolean;
   /** Why the take waits, in one backend sentence. */
@@ -155,6 +177,9 @@ export interface RecordingSnapshot {
    * instead of inventing a local basis from whenever that viewer happened
    * to observe "recording". */
   currentEpisodeElapsedMs: number | null;
+  /** True from the instant the current take stopped taking data until its result is known: it is being drained,
+   * sealed and checked (or removed), and `currentEpisodeElapsedMs` stands still. See takeClock.ts. */
+  currentEpisodeEnding: boolean;
   taskText: string | null;
   /** Optional free-text details the operator attached to the task; "" when none. */
   taskDetails: string;
@@ -167,6 +192,10 @@ export interface RecordingSnapshot {
    * all -- off by default (station YAML's auto_fill_operator_name). Even when true,
    * this never means auto-commit: the operator still has to press "Set operator". */
   autoFillOperatorName: boolean;
+  /** Whether this batch was started as a practice batch: every take recorded in it is marked as practice in its
+   * own record and is never uploaded. Set when the batch starts and the same for as long as it lasts; false from
+   * a backend that does not say. */
+  practice: boolean;
   /** Good takes of this batch: those the checks kept. A take marked bad or rejected is counted below instead. */
   savedCount: number;
   /** Takes of this batch the checks marked bad and left with their session. */
@@ -177,6 +206,12 @@ export interface RecordingSnapshot {
   rejectedCount: number;
   /** What became of the take that last ended or was last resolved; null in a batch with none yet. */
   lastResult: EpisodeResultSummary | null;
+  /** The batch's takes that are safe on disk and whose checks have not ended, in the order recorded. Record is
+   * offered while they are checked; each one's outcome follows. */
+  checkingTakes: readonly string[];
+  /** The outcomes that came in after Record was offered again and were not simply "kept", oldest first, for the
+   * whole batch: a take rejected while the next one was recorded is still said here. */
+  checkedTakes: readonly EpisodeResultSummary[];
   /** Every take that waits for the operator: first the open session's unresolved one, then its takes the
    * integrity check rejected with their data kept, then what earlier sessions of this station left behind, which
    * can be many and of any day. */
@@ -232,7 +267,10 @@ export interface RecordingActions {
   onStartEpisode?: (target: RecordingBatchIdentity) => Promise<RecordingCommandResult>;
   onStopEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
   onDiscardEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
-  onNewBatch?: (target: RecordingBatchIdentity) => Promise<RecordingCommandResult>;
+  /** Ends the batch and starts the next one, as a practice batch when `practice` is true and as a real one
+   * otherwise. What a batch is cannot be changed once it has started. The page sends `false` from a practice
+   * batch only through End practice, after its question was answered. */
+  onNewBatch?: (target: RecordingBatchIdentity, practice: boolean) => Promise<RecordingCommandResult>;
   /** Finishes a pending take: runs its checks if they did not run, then keeps, quarantines, rejects or closes it
    * as they decide. "ok" means the step ran; what became of the take is the next snapshot's `lastResult`. */
   onRecoverPending?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;

@@ -18,6 +18,7 @@ from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     ROLE_INTRINSICS,
     ROLE_LENS_INTRINSICS,
+    SESSION_CAMERA_ROLES,
     WRIST_OFFSETS,
 )
 from egocap.calibration.rectification_files import RECORD_NAME
@@ -287,6 +288,22 @@ def test_a_session_recorded_corrected_has_its_lens_files_carried_byte_for_byte_b
     before = raw_listing(raw)
     write_steps(raw, tmp_path / "aligned", [(0, 1)])
     assert {name: (tmp_path / "aligned" / name).read_bytes() for name in content} == content
+    assert raw_listing(raw) == before
+
+
+def test_the_sessions_record_of_its_camera_roles_goes_into_the_aligned_copy_with_the_files_it_explains(tmp_path):
+    raw = tmp_path / "raw"
+    build_raw(raw, META["scenarios"]["basic_ds1"])
+    # Which camera filled each role when the session opened: the role-named files do not all say it themselves.
+    assert (
+        SESSION_CAMERA_ROLES == "camera_roles.json"
+        and SESSION_CAMERA_ROLES in aligned_writer.ALIGNED_SESSION_SIDECARS
+    )
+    roles = b'{"version": 1, "camera_roles": {"ego": "cam_a", "wrist_left": "cam_b", "wrist_right": null}}'
+    (raw / SESSION_CAMERA_ROLES).write_bytes(roles)
+    before = raw_listing(raw)
+    write_steps(raw, tmp_path / "aligned", [(0, 1)])
+    assert (tmp_path / "aligned" / SESSION_CAMERA_ROLES).read_bytes() == roles
     assert raw_listing(raw) == before
 
 

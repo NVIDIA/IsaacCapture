@@ -257,7 +257,7 @@ def test_takes_whose_record_does_not_say_are_counted_and_said_before_anything_is
     assert station.state() == "not_set_up" and station.sent() == []
     assert told() == (
         3,
-        "3 takes were recorded before this version marked practice takes; they are sent as real takes.",
+        "3 takes were recorded before this version marked mock-capture takes; they are sent as real takes.",
     )
     # An open batch is sent once it has ended, so its takes are counted too.
     open_batch = make_session(station.out, session_name(clock="090000", tail="open00"))
@@ -272,7 +272,7 @@ def test_takes_whose_record_does_not_say_are_counted_and_said_before_anything_is
     # What is left to say is the open batch's one take, in the singular.
     assert told() == (
         1,
-        "1 take was recorded before this version marked practice takes; it is sent as a real take.",
+        "1 take was recorded before this version marked mock-capture takes; it is sent as a real take.",
     )
     station.service.observe(recording=False, open_session=None)
     station.service.upload_now()

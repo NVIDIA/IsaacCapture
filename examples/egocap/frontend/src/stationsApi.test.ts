@@ -75,6 +75,13 @@ describe("station uptime", () => {
     await expect(saveStationNotes("tok", "Bench A", "x")).rejects.toMatchObject({ message: "the station in use changed; reload the report", status: 409 });
     stubFetch(503, { detail: "stations are not available yet" });
     await expect(fetchStationUptime()).rejects.toThrow(new SettingsHttpError("stations are not available yet", 503));
+    // Only a body that says so marks a move left half-done: the status alone is also a save that failed.
+    stubFetch(503, { detail: "could not save the station registry" });
+    await expect(selectStation("tok", null)).rejects.toMatchObject({ status: 503, halfDone: false });
+    stubFetch(503, { detail: "the move is not finished", half_done: true });
+    await expect(selectStation("tok", null)).rejects.toMatchObject({ message: "the move is not finished", status: 503, halfDone: true });
+    stubFetch(503, { detail: "the move is not finished", half_done: "yes" });
+    await expect(selectStation("tok", null)).rejects.toMatchObject({ halfDone: false });
     for (const body of [null, { ...UPTIME_FIXTURE, state: "active" }, { ...UPTIME_FIXTURE, down_seconds: "60" }, { ...UPTIME_FIXTURE, blockers: 2 }, { ...UPTIME_FIXTURE, notes: null }]) {
       stubFetch(200, body);
       await expect(fetchStationUptime()).rejects.toThrow(SettingsParseError);

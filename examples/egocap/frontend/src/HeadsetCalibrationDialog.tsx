@@ -3,8 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The headset calibration tool: choose a camera and describe the board, record a calibration take with live
+ * The camera calibration tool: choose a camera and describe the board, record a calibration take with live
  * guidance, have the backend solve it, and install what it found.
+ *
+ * The tools list opens it under two names, each set to its cameras (`subject`): Headset calibration is the head
+ * camera, its intrinsics and its position on the headset; Wrist camera calibration is a wrist camera's intrinsics,
+ * the left or the right chosen here. Each shows only what belongs to it: its cameras, its files, and a take or a
+ * solve of its own. The backend keeps one take and one solve for the station, so what the other name left there
+ * is not taken up; a take the other is recording is shown, so that it can be ended.
  *
  * The dialog decides nothing about a calibration. The backend solves and grades the take and says which parts
  * its install policy lets through; the dialog shows that and sends the operator's choices. Whatever is in
@@ -35,8 +41,10 @@ import {
 } from "./CalibrationRecorder";
 import {
   LENS_MODEL_NAMES,
+  SUBJECT_ROLES,
   knownLensModel,
   lensModelName,
+  subjectOfRole,
   type BoardSpec,
   type CalibrationCamera,
   type CalibrationDialogProps,
@@ -50,6 +58,7 @@ import {
   type CameraRole,
   type CameraSolveMode,
   type CameraSolveRequest,
+  type CameraSubject,
   type KeptCameraTake,
   type LensModel,
 } from "./calibrationTypes";
@@ -87,10 +96,59 @@ export const REAL_HEADSET_CALIBRATION_BACKEND: HeadsetCalibrationBackend = {
   install: installCameraCalibration,
 };
 
-/** What the page gives the headset calibration tool. */
+/** What the page gives the camera calibration tool. */
 export interface HeadsetCalibrationDialogProps extends CalibrationDialogProps {
+  /** Which cameras this opening is for: the head camera, or a wrist camera. The head camera when absent. */
+  subject?: CameraSubject;
   /** The calls the dialog makes; the real routes unless a test passes fakes. */
   backend?: HeadsetCalibrationBackend;
+}
+
+/** The head camera's position on the headset, as the station's file for it is named. */
+const HEAD_EXTRINSICS_FILE = "head_camera_extrinsics.json";
+
+/** What differs between the two names the tool is opened under. */
+interface SubjectWords {
+  /** The tool's name, as the tools list and the dialog's title have it. */
+  title: string;
+  /** What the Camera card says it is for. */
+  cameraLead: string;
+  /** What Set up says when the station assigns no camera this tool calibrates. */
+  noCamera: string;
+  /** The kinds of calibration the station's ledger keeps that this tool installs. */
+  ledgerKinds: readonly string[];
+}
+
+/** Each name's own words. */
+export const SUBJECT_WORDS: Record<CameraSubject, SubjectWords> = {
+  head: {
+    title: "Headset calibration",
+    cameraLead: "The head camera, and what to solve for it: its intrinsics, its position on the headset, or both.",
+    noCamera: "No camera is assigned to the head camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.",
+    ledgerKinds: ["headset"],
+  },
+  wrist: {
+    title: "Wrist camera calibration",
+    cameraLead: "Which wrist camera to calibrate. A wrist camera is solved for its intrinsics.",
+    noCamera: "No camera is assigned to a wrist camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.",
+    ledgerKinds: ["wrist_left_camera", "wrist_right_camera"],
+  },
+};
+
+/** Whether a take or a solve of this role is this opening's own. One that names no role is the head camera's. */
+function ownRole(role: CameraRole | null | undefined, subject: CameraSubject): boolean {
+  return subjectOfRole(role) === subject;
+}
+
+/** The solve as this opening sees it: the one the backend holds when it is of this tool's cameras, else none. */
+function ownJob(job: CameraJob, subject: CameraSubject): CameraJob {
+  return job.state === "idle" || ownRole(job.role, subject) ? job : { state: "idle" };
+}
+
+/** The calibration files this opening installs, by name: its cameras' intrinsics and, for the head camera, its position. */
+function ownFiles(overview: CalibrationOverview, subject: CameraSubject): string[] {
+  const lenses = overview.cameras.filter((camera) => ownRole(camera.role, subject)).map((camera) => camera.intrinsics_file);
+  return subject === "head" ? [...lenses, HEAD_EXTRINSICS_FILE] : lenses;
 }
 
 /** How long after one answer the solve is asked about again: its progress moves frame by frame, not faster. */
@@ -251,6 +309,12 @@ function keptIn(overview: CalibrationOverview): KeptTake | null {
   return { take: recording.take, role: recording.role, mode: recording.mode, model: recording.model };
 }
 
+/** That take, when it was recorded for one of this opening's cameras: the other name's take is not offered here. */
+function ownKeptIn(overview: CalibrationOverview, subject: CameraSubject): KeptTake | null {
+  const saved = keptIn(overview);
+  return saved !== null && ownRole(saved.role, subject) ? saved : null;
+}
+
 /** Whether the overview leaves open which camera take was kept last. One that does not name that take shows one
  * calibration recording, the one started last; when that is not a kept camera take, one may have
  * been kept before it. */
@@ -270,12 +334,15 @@ function solveKey(job: CameraJob): string {
   return job.id ?? "";
 }
 
-/** The choices the dialog opens with: what is in progress if anything is, else the first camera and the board last used. */
-function initialForm(overview: CalibrationOverview): SetupForm {
-  const { board, recording, camera_job: job } = overview;
-  // A take or a solve in progress was started with its own choices; the dialog carries on with those.
-  const inProgress = recording !== null && recordingNow(overview) ? recording : job.state === "idle" ? null : job;
-  const role = inProgress?.role ?? overview.cameras.find((camera) => camera.camera !== null)?.role ?? "ego";
+/** The choices the dialog opens with: what is in progress if anything is, else the first of its cameras and the board last used. */
+function initialForm(overview: CalibrationOverview, subject: CameraSubject): SetupForm {
+  const { board, recording } = overview;
+  const job = ownJob(overview.camera_job, subject);
+  // A take or a solve in progress was started with its own choices; the dialog carries on with those. One of
+  // the other name's cameras is not this opening's to carry on with.
+  const taken = recording !== null && recordingNow(overview) && ownRole(recording.role, subject) ? recording : null;
+  const inProgress = taken ?? (job.state === "idle" ? null : job);
+  const role = inProgress?.role ?? overview.cameras.find((camera) => camera.camera !== null && ownRole(camera.role, subject))?.role ?? SUBJECT_ROLES[subject][0];
   return {
     role,
     mode: inProgress?.mode ?? "both",
@@ -288,10 +355,12 @@ function initialForm(overview: CalibrationOverview): SetupForm {
   };
 }
 
-/** Where the dialog opens: on whatever the backend is in the middle of, so that reopening resumes it. */
-function initialStep(overview: CalibrationOverview): Step {
+/** Where the dialog opens: on whatever the backend is in the middle of, so that reopening resumes it. A take
+ * being recorded is shown whichever tool started it, since it can be ended here; a solve only when it is this
+ * opening's own. */
+function initialStep(overview: CalibrationOverview, subject: CameraSubject): Step {
   if (recordingNow(overview)) return "record";
-  return overview.camera_job.state === "idle" ? "setup" : "solve";
+  return ownJob(overview.camera_job, subject).state === "idle" ? "setup" : "solve";
 }
 
 /** Where to stand for a take the camera's position is solved from, in the calibration library's own words for it. */
@@ -381,6 +450,7 @@ function rectifiedWords(role: CameraRole, changeWaits: boolean): string {
 /** Set up: the camera, what to solve and with which lens model, the board, how to move, and what is installed now. */
 function SetupStep({
   overview,
+  subject,
   form,
   onForm,
   problem,
@@ -390,6 +460,8 @@ function SetupStep({
   check,
 }: {
   overview: CalibrationOverview;
+  /** Which cameras this opening is for; only they, and their files, are shown. */
+  subject: CameraSubject;
   form: SetupForm;
   onForm: (form: SetupForm) => void;
   /** Why recording cannot start with these choices, or null when it can. */
@@ -398,11 +470,15 @@ function SetupStep({
   /** The action that solves a take without recording again, as its label and which take it is of; null when there is no such take. */
   solveLast: { label: string; about: string } | null;
   onSolveLast: () => void;
-  /** The live check of the installed head-camera calibration, shown in a card of its own. */
-  check: ReactNode;
+  /** The live check of the installed head-camera calibration, shown in a card of its own; null where the tool has none. */
+  check: ReactNode | null;
 }) {
   const id = useId();
-  const assigned = overview.cameras.filter((camera) => camera.camera !== null);
+  const words = SUBJECT_WORDS[subject];
+  const assigned = overview.cameras.filter((camera) => camera.camera !== null && ownRole(camera.role, subject));
+  // What this opening installs, and who last installed it: the other name's files are that tool's to show.
+  const files = ownFiles(overview, subject);
+  const ledger = Object.fromEntries(Object.entries(overview.ledger ?? {}).filter(([kind]) => words.ledgerKinds.includes(kind)));
   const chosen = cameraOf(form, overview);
   // A role carried over from a take or a solve may have lost its camera since; it is still what the form holds.
   const offered = chosen === undefined || chosen.camera !== null ? assigned : [...assigned, chosen];
@@ -434,9 +510,9 @@ function SetupStep({
           {note}
         </p>
       ))}
-      <Card title="Camera" lead="Which camera to calibrate, and what to solve for it.">
+      <Card title="Camera" lead={words.cameraLead}>
         {assigned.length === 0 ? (
-          <p className="settings-note tone-warning">No camera is assigned to a role on this station. Assign the cameras in Settings, on the Station tab, then open this tool again.</p>
+          <p className="settings-note tone-warning">{words.noCamera}</p>
         ) : (
           <div className="settings-fields">
             <label htmlFor={`${id}-role`}>Camera</label>
@@ -448,26 +524,27 @@ function SetupStep({
                 </option>
               ))}
             </select>
-            <label htmlFor={`${id}-mode`}>What to solve</label>
-            {/* A wrist camera has no position on the headset, so for one there is nothing to choose. */}
-            <select
-              id={`${id}-mode`}
-              className="settings-input"
-              value={mode}
-              disabled={form.role !== "ego"}
-              aria-describedby={rectified ? `${id}-mode-why ${id}-rectified` : `${id}-mode-why`}
-              onChange={(e) => onForm({ ...form, mode: e.target.value as CameraSolveMode })}
-            >
-              {(Object.keys(MODE_NAMES) as CameraSolveMode[])
-                .filter((choice) => form.role === "ego" || choice === "intrinsic")
-                .map((choice) => (
-                  // The position alone is solved on top of installed intrinsics, so without them it is not offered;
-                  // the intrinsics are not offered for a camera whose video is being corrected.
-                  <option key={choice} value={choice} disabled={choice === "extrinsic" ? !hasIntrinsics : rectified}>
-                    {MODE_NAMES[choice]}
-                  </option>
-                ))}
-            </select>
+            {/* A wrist camera has no position on the headset, so for one there is nothing to choose and no choice is shown. */}
+            {subject === "head" && (
+              <>
+                <label htmlFor={`${id}-mode`}>What to solve</label>
+                <select
+                  id={`${id}-mode`}
+                  className="settings-input"
+                  value={mode}
+                  aria-describedby={rectified ? `${id}-mode-why ${id}-rectified` : `${id}-mode-why`}
+                  onChange={(e) => onForm({ ...form, mode: e.target.value as CameraSolveMode })}
+                >
+                  {(Object.keys(MODE_NAMES) as CameraSolveMode[]).map((choice) => (
+                    // The position alone is solved on top of installed intrinsics, so without them it is not offered;
+                    // the intrinsics are not offered for a camera whose video is being corrected.
+                    <option key={choice} value={choice} disabled={choice === "extrinsic" ? !hasIntrinsics : rectified}>
+                      {MODE_NAMES[choice]}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             <label htmlFor={`${id}-model`}>Lens model</label>
             <select
               id={`${id}-model`}
@@ -489,7 +566,7 @@ function SetupStep({
         )}
         {assigned.length > 0 && (
           <p className="settings-note" id={`${id}-mode-why`}>
-            {form.role !== "ego"
+            {subject === "wrist"
               ? "A wrist camera is solved for intrinsics only: it has no position on the headset."
               : hasIntrinsics
                 ? "Solving the position alone keeps the intrinsics that are installed."
@@ -533,21 +610,25 @@ function SetupStep({
           ))}
         </ul>
       </Card>
-      <Card title="Installed now" lead="The calibration files this station keeps. Installing a result replaces a file and archives the one it replaces.">
+      <Card title="Installed now" lead="The calibration files this tool installs. Installing a result replaces a file and archives the one it replaces.">
         <ul className="settings-list" aria-label="Installed calibration files">
-          {overview.files.map((file) => (
-            <InstalledFile key={file.name} file={file} />
-          ))}
+          {overview.files
+            .filter((file) => files.includes(file.name))
+            .map((file) => (
+              <InstalledFile key={file.name} file={file} />
+            ))}
         </ul>
-        {lastInstalls(overview.ledger).map((line) => (
+        {lastInstalls(ledger).map((line) => (
           <p key={line} className="settings-note">
             {line}
           </p>
         ))}
       </Card>
-      <Card title="Check the installed calibration" lead="Whether the head camera's installed lens and position still predict where a still board appears as you move your head. Nothing is solved, recorded or changed.">
-        {check}
-      </Card>
+      {check !== null && (
+        <Card title="Check the installed calibration" lead="Whether the head camera's installed lens and position still predict where a still board appears as you move your head. Nothing is solved, recorded or changed.">
+          {check}
+        </Card>
+      )}
       <div className="settings-actions">
         {/* Held, never disabled: the overview is read again under the operator, and a problem it turns up must not
             take keyboard focus from the button it holds. */}
@@ -789,6 +870,13 @@ const REPLACED_WORDS: Record<ReplacedInstall, string> = {
   shown: "Installed from the solve that was shown here. Another solve was started while it was being installed and is shown now: nothing is installed from that one.",
 };
 
+/** The same, where the solve that took its place is of the other name's cameras and so is not shown here. */
+const REPLACED_ELSEWHERE_WORDS: Record<ReplacedInstall, string> = {
+  nothing: "Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since.",
+  replacement: "The solve that was shown here was replaced just before it was installed: what was installed is from the solve that took its place.",
+  shown: "Installed from the solve that was shown here. Another solve was started while it was being installed: nothing is installed from that one.",
+};
+
 /** Result: the grades, each part's figures and install, the advice, and the frames the solve picked. */
 function ResultStep({
   job,
@@ -961,8 +1049,9 @@ const KEPT_UNNAMED =
   "This page is shown only the calibration take recorded last, which is not a camera take that was kept. The backend solves the camera take it kept last, for the camera chosen above, and the solve says which take that is.";
 
 /** Calibrate a station camera: set up, record a take with guidance, solve it, and install what the policy allows. */
-export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, backend = REAL_HEADSET_CALIBRATION_BACKEND }: HeadsetCalibrationDialogProps) {
+export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, subject = "head", backend = REAL_HEADSET_CALIBRATION_BACKEND }: HeadsetCalibrationDialogProps) {
   const dialogRef = useModalFocus(true);
+  const { title } = SUBJECT_WORDS[subject];
   const missing = missingCredentials(controlToken, operatorName);
   const [overview, setOverview] = useState<Loaded<CalibrationOverview>>({ kind: "loading" });
   // Bumped to read the overview again: after an install, on going back to Set up, and when the operator asks
@@ -976,6 +1065,22 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
   const [job, setJob] = useState<CameraJob | null>(null);
   const [solveStart, runSolveStart] = useAction();
   const [jobFailure, setJobFailure] = useState<string | null>(null);
+  // The other name of this tool whose solve the station was last found to hold in place of one of this
+  // opening's cameras; null while the solve it holds is this opening's own, or it holds none.
+  const [solveElsewhere, setSolveElsewhere] = useState<CameraSubject | null>(null);
+  /**
+   * Take a solve the backend answered with. The station holds one solve, whichever tool or browser started it:
+   * one of the other name's cameras is never shown here, with its figures and its install buttons, but said to
+   * have taken the place of this opening's.
+   */
+  const takeJob = useCallback(
+    (next: CameraJob) => {
+      const own = ownJob(next, subject);
+      setSolveElsewhere(own === next ? null : subjectOfRole(next.role));
+      setJob(own);
+    },
+    [subject],
+  );
   // What became of an install that found another solve in place of the one on screen, and what it meant for the
   // takes recorded next; null otherwise.
   const [replaced, setReplaced] = useState<{ words: string; batch: BatchWord | null } | null>(null);
@@ -1021,11 +1126,12 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
     if (!confirming) return;
     // The question replaces Close in the header: focus goes to its safe answer, and afterwards back to where the
     // operator was, or to Close when that control is gone.
+    // Never scrolling: the question is in the header, and the take's live picture must stay where it is.
     const previous = document.activeElement;
-    keepButton.current?.focus();
+    keepButton.current?.focus({ preventScroll: true });
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus();
-      else closeButton.current?.focus();
+      if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+      else closeButton.current?.focus({ preventScroll: true });
     };
   }, [confirming]);
 
@@ -1037,13 +1143,13 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
         if (controller.signal.aborted) return;
         setOverview({ kind: "loaded", value });
         // Every read may show a take kept since the last: by another browser, or ended from the recording panel.
-        const saved = keptIn(value);
+        const saved = ownKeptIn(value, subject);
         if (saved !== null) setKept(saved);
         if (placed.current) return;
         placed.current = true;
-        setForm(initialForm(value));
-        setJob(value.camera_job);
-        setStep(initialStep(value));
+        setForm(initialForm(value, subject));
+        setJob(ownJob(value.camera_job, subject));
+        setStep(initialStep(value, subject));
         setKeptHidden(hidesKeptTake(value));
         // The close is guarded from here on: the recorder's own look comes later and can fail.
         setRecording(recordingNow(value));
@@ -1056,14 +1162,15 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
       },
     );
     return () => controller.abort();
-  }, [controlToken, missing, loadOverview, reads]);
+  }, [controlToken, missing, loadOverview, reads, subject]);
 
   const shownStep = step === "solve" && job?.state === "done" ? "result" : step;
   useEffect(() => {
     // A control that was pressed can go with what it did: a step that moves on, a solve that starts, a result
     // that is replaced. Keyboard focus then falls to the page behind, and the dialog takes it back. Checked after
-    // every render, since no list of the renders that remove a control stays complete.
-    if (document.activeElement === document.body) dialogRef.current?.focus();
+    // every render, since no list of the renders that remove a control stays complete. The dialog's own scroll
+    // is left where it is.
+    if (document.activeElement === document.body) dialogRef.current?.focus({ preventScroll: true });
   });
 
   const solving = step === "solve" && job?.state === "running";
@@ -1077,7 +1184,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
         (next) => {
           if (controller.signal.aborted) return;
           setJobFailure(null);
-          setJob(next);
+          takeJob(next);
           if (next.state === "running") timer = setTimeout(read, SOLVE_POLL_MS);
         },
         (error: unknown) => {
@@ -1093,7 +1200,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [solving, controlToken, loadJob]);
+  }, [solving, controlToken, loadJob, takeJob]);
 
   // A kept take that the solve the dialog knows of is not of has not been solved.
   const waiting = kept !== null && kept.take !== job?.take ? kept : null;
@@ -1123,12 +1230,13 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
     const request: CameraSolveRequest = { role: form.role, mode: modeOf(form, overview.value), take, camera_latency_ms: null, board, model: modelOf(form, overview.value) };
     lastTake.current = take;
     setJob(null);
+    setSolveElsewhere(null);
     setJobFailure(null);
     setReplaced(null);
     setStep("solve");
     runSolveStart(async () => {
       const started = await backend.solve(controlToken, request);
-      setJob(started);
+      takeJob(started);
       // Asked for no take in particular, the backend solves the camera take it kept last, and its answer names it.
       if (take === null && typeof started.take === "string") setKept({ take: started.take });
     });
@@ -1157,7 +1265,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
 
   /** Take the job an install answered with, and read the overview again: Set up lists what is installed. */
   const installedJob = (next: CameraJob) => {
-    setJob(next);
+    takeJob(next);
     // What an earlier install came to is no longer the last word on this solve.
     setReplaced(null);
     readAgain();
@@ -1165,9 +1273,10 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
 
   /** Show what the backend holds in place of the solve that was on screen, and say what became of the install. */
   const replacedJob = (next: CameraJob, install: ReplacedInstall) => {
-    setJob(next);
+    takeJob(next);
     // An install that went through says what it meant for the takes recorded next, whichever solve it was from.
-    setReplaced({ words: REPLACED_WORDS[install], batch: batchWordOf(next) });
+    const words = ownJob(next, subject) === next ? REPLACED_WORDS : REPLACED_ELSEWHERE_WORDS;
+    setReplaced({ words: words[install], batch: batchWordOf(next) });
     // Set up lists what is installed, and something was.
     if (install !== "nothing") readAgain();
   };
@@ -1231,8 +1340,9 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
             : finished !== null
               ? { label: "Solve the last take again", take: finished.take ?? null, about: lastSolveOf(finished) }
               : null;
-      // The check looks at the board the form describes, whichever camera the form is set to calibrate next.
-      const headCheck = (
+      // The check is of the head camera's files, so only the head camera's tool has it. It looks at the board the
+      // form describes.
+      const headCheck = subject !== "head" ? null : (
         <CalibrationCheck
           board={checked !== null && "board" in checked ? checked.board : null}
           controlToken={controlToken}
@@ -1244,6 +1354,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
       return (
         <SetupStep
           overview={overview.value}
+          subject={subject}
           form={form}
           onForm={setForm}
           problem={problem}
@@ -1270,6 +1381,8 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
             onRecordingChange={setRecording}
             onStartingChange={setStarting}
             takeInProgress={recording}
+            // The header is asking what to do with the take: S, W and A are no answers to that.
+            keysHeld={confirming}
             backend={backend.recorder}
           />
           <div className="settings-actions">
@@ -1283,7 +1396,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
       );
     }
     const result = job?.state === "done" ? job.result : undefined;
-    const subject = job === null ? "" : subjectOf(job);
+    const solvedOf = job === null ? "" : subjectOf(job);
     return (
       <>
         {replaced !== null && (
@@ -1306,7 +1419,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
         )}
         {job?.state === "running" && (
           <Card title="Solving" lead="The backend is looking for the board in the take and solving from the views it picks. This can be left open or closed: the solve carries on either way.">
-            {subject !== "" && <p className="settings-lead">{subject}</p>}
+            {solvedOf !== "" && <p className="settings-lead">{solvedOf}</p>}
             <progress className="calib-progress" aria-label="Solve progress" max={1} value={typeof job.progress === "number" ? job.progress : undefined} />
             <p className="settings-note" role="status">
               {job.message ?? "Solving…"}
@@ -1317,13 +1430,21 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
         {job?.state === "failed" && (
           <>
             {/* Which take failed: a reopened dialog shows the last solve, which need not be of the last take. */}
-            {subject !== "" && <p className="settings-lead">{subject}</p>}
+            {solvedOf !== "" && <p className="settings-lead">{solvedOf}</p>}
             <p className="settings-note tone-warning" role="alert">
               The solve failed: {job.error ?? "the backend gave no reason"}
             </p>
           </>
         )}
-        {job?.state === "idle" && <p className="settings-note tone-warning">No solve is running or finished on the backend any more.</p>}
+        {job?.state === "idle" &&
+          (solveElsewhere === null ? (
+            <p className="settings-note tone-warning">No solve is running or finished on the backend any more.</p>
+          ) : (
+            // The station holds one solve. It is shown, and installed from, in the tool whose cameras it is of.
+            <p className="settings-note tone-warning" role="alert">
+              The backend no longer holds this tool's solve: a solve started from {SUBJECT_WORDS[solveElsewhere].title} has taken its place, and is shown there. Record again or go back to set up to solve here.
+            </p>
+          ))}
         {job !== null && job.state !== "idle" && result !== undefined && (
           // Keyed by the solve, so nothing a part's install left on screen is carried over to another solve's result.
           <ResultStep key={solveKey(job)} job={job} result={result} controlToken={controlToken} operatorName={operatorName} backend={backend} onJob={installedJob} onReplaced={replacedJob} />
@@ -1355,10 +1476,10 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
   return (
     <>
       <div className="settings-backdrop" onClick={requestClose} aria-hidden="true" />
-      <div ref={dialogRef} tabIndex={-1} className="settings-modal calib-modal" role="dialog" aria-modal="true" aria-label="Headset calibration">
+      <div ref={dialogRef} tabIndex={-1} className="settings-modal calib-modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="settings-content">
           <header className="settings-content-header">
-            <h3>Headset calibration</h3>
+            <h3>{title}</h3>
             {confirming ? (
               <div className="wrap-up-discard calib-close-guard" role="group" aria-label={asking}>
                 <span role="alert">{unstarted ? `${asking}: it can be stopped or discarded once it is recording.` : `${asking}.`}</span>

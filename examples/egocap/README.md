@@ -355,11 +355,95 @@ says at its top when a station runs with the rule off or weakened.
   machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
   another's marker, and a machine that goes to sleep while it holds a session.
 - **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
+- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the mock
+  CaptureServer only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
+  seconds, ten takes): the take's first picture was received 9 ms after the press at the median and 17 ms at
+  worst, the page said so 1 ms after the press, and Record was offered again 0.35 s after the press that stopped
+  the take at the median (0.43 s at worst), once the take was safe on disk; with takes of sixteen seconds, 0.51 s.
+  What the checks made of the take followed 0.75 s after that press (1.5 s for sixteen seconds): the integrity
+  check decodes every frame, so it grows with the length of the take, and it now runs after Record is offered.
+  It stands aside while a take is started, recorded or stopped, so takes recorded with no pause between them are
+  checked when the operator next pauses; in ten such takes the last verdict came 50 s after its stop. Not
+  measured: the GPU writer's start and release, whether a check that resumes between takes costs a station's next
+  take anything, and a station whose video comes through LiveKit. There the recorder stands in the video room between takes, so
+  a take's start joins nothing; that was run against a stand-in for the room only (see
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room)). The backend's log says how long
+  each took (`the start of take ... took`, `getting the take's video ready took` once per join of the room,
+  `episode ...: stop took`, `episode ...: the checks after its stop was answered took`, with how long they stood
+  aside for a take), as a warning when a start took over 0.3 s, or a stop or a take's checks over 1 s.
 - **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
   process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait
   between its two looks switched off, and those that keep it use far shorter times than the 1 s and 2.5 s a station
   runs with. The marker's own tests run in real time with shortened times, so one can fail on a machine that stalls
   at the wrong moment. The page was run against the mock stack only.
+
+## Time-aligned copies
+
+On a station whose file names an index camera, each kept take is time-aligned in the background after it is
+kept, and the aligned copy is written beside the take's session, in `<session>_aligned`. The recorded take is
+only read. The page says what became of each take's alignment in two places: under the take's outcome, above the
+cameras, and in the **Alignment** column of End of day.
+
+| The page says | What it means | What happens next |
+| --- | --- | --- |
+| Waiting | The take is queued behind others, or the backend has not taken it up yet. | It is aligned when its turn comes; a take nothing has queued is taken at the next start of the backend. |
+| Aligning | Its copy is being made now. | Nothing to do. |
+| Aligned | The copy is there. | Nothing to do. |
+| Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. A take whose record could not be read, or whose session needs newer software, is not tried again by itself at all, since waiting mends neither: press **Align again** once the cause is put right, or start the backend again. |
+| Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, the take's record holds no evidence that its rows are continuous). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
+| Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
+| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch or by a calibration tool, or it was recorded without the timing evidence alignment goes by: a camera without a sensor capture time, or a tracking source without a qualified event time, as on a station whose file sets no tracking delay. A take with no refusal on file reads so whether it was kept a moment ago or found when the backend started. A take that an earlier version handed to the aligner, and that was refused for this reason, keeps reading "Refused", and **Align again** on it is refused again. Adding `alignment.tracking_latency_s` to the station file helps only takes recorded afterwards: whether a source's time is qualified is written into a take when it is recorded. The reason is on hover. | Nothing. |
+
+End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
+session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
+time-aligned copy: a take whose alignment failed or was refused is uploaded as it was recorded, and its batch
+still reads "Uploaded".
+
+**Practice takes are not time-aligned.** A take recorded in a
+[practice batch](UPLOAD.md#practice-batches) is not data, so no copy is made of it: not when it is kept, not
+when the backend starts, not when alignment is switched on, and not by a retry. It reads *Not needed* under its
+outcome and in End of day, with "This take was recorded in a practice batch, and practice takes are not
+time-aligned." on hover, and it is in none of the counts of takes without a copy. It has no **Align now** or
+**Align again**, and asking for one through the backend is refused with that sentence. A practice take that an
+earlier version of the software aligned, or tried to, reads the same; what that left on the disk stays there
+and is not uploaded.
+
+**Calibration takes are not time-aligned** either. A take that a calibration tool records is read by the tool
+as it was recorded and is never uploaded, so it is treated in every way like a practice take: no copy is made,
+it reads *Not needed* with "This take was recorded by a calibration tool, and calibration takes are not
+time-aligned.", it is in no count, and it has no **Align now** or **Align again**. One that an earlier version
+handed to the aligner and that was refused reads *Not needed* too, and no longer counts as a take not aligned.
+
+**Align again** is on a failed or a refused take in End of day and needs the control token. It forgets the
+take's failed attempts, or its refusal, and puts the take in the queue; the row then reads Waiting. It does not
+change the recorded take. It can be pressed while a take is being recorded: an alignment runs at low priority in
+a process of its own and has never waited for a take.
+
+**Switching time alignment off and on.** Settings, Devices, *Time alignment* has one box, *Time-align kept
+takes automatically*. It is on unless someone switched it off, and changing it needs the control token. Aligned
+copies are what those who use the recordings usually want, so leave it on unless there is a reason not to align
+at this station.
+
+- **Off:** the backend aligns no take by itself: not when a take is kept, not when the backend starts, and no
+  failed take is tried again. A take that was being aligned when it was switched off is finished, so no half-made
+  copy is left; takes that were waiting are no longer waiting. Takes kept from then on read *Switched off*. End
+  of day says in a sentence that alignment is switched off and how many of the day's takes have no copy for that
+  reason, and the Upload tab says that such takes are uploaded without a time-aligned copy because alignment is
+  switched off. **Align now** on a take, and **Align again** on a failed or refused one, still align that take.
+- **On again:** the takes kept meanwhile are found and aligned without a restart, by the same search the backend
+  makes when it starts, one take at a time in the background. After a long time off that can take a while; the
+  rows read *Waiting* until their turn. A take that had failed before keeps its retries and their limit: one that
+  used them up stays *Failed* until **Align again** is pressed or the backend is started again.
+
+A station with no index camera in its file aligns nothing whatever the box says: it shows no Alignment column,
+and the box says so.
+
+### Not yet verified on hardware
+
+The states, the retries, the time limit and Align again were exercised with a stand-in for the aligner's tool,
+with the real tool on synthetic takes, and with the page against fixtures. No real take has failed to align at
+a station. Not measured there: how long the alignment of a long real take takes against the limit of ten minutes
+plus twice the take's length, and whether an alignment running during a take costs that take any frames.
 
 ## One command for the whole stack
 
@@ -370,31 +454,73 @@ says at its top when a station runs with the rule off or weakened.
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
 ```
 
-It prints the page URL and the recording control token. CaptureServer runs real acquisition, which needs a built
-IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
+It prints the page URL and the recording control token, and writes what it and its helpers print to
+`launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
+file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
+end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
+IsaacCapture checkout (`ISAAC_ROOT`), tracking hardware and a running CloudXR service (the launcher says whether
+one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
-the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`.
-It is not in this tree (it is added by the camera_streamer mock-sender change, PR #1476), so give its path with
+the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`,
+`examples/camera_streamer/mock_sender/mock_sender.py` in this repository; give its path with
 `--mock-sender` or `EGOCAP_MOCK_SENDER`; it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The sender release the profile describes, its deploy tool, the
-timesync tool, the LiveKit server and the bridge are not in this tree's base, so pass their paths (or set
-`EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_TIMESYNC_TOOL`, `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`); `--orin` needs the timesync
-tool and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+cut off; the launcher prints the stop time at startup. The sender, its deploy tool, the mock sender, the bridge and
+the timesync tool are all in this repository; a LiveKit server is not. The launcher is told where two programs are
+that it cannot find by itself: the LiveKit server (`--livekit-server` or `EGOCAP_LIVEKIT_SERVER`) and the bridge,
+which is built from `examples/camera_livekit_bridge` (`--bridge` or `EGOCAP_BRIDGE`). The deploy tool is
+`examples/camera_streamer/argus_sender/deploy/deploy_sender.py`, named with `--deploy-script` (or
+`EGOCAP_DEPLOY_SCRIPT`). The timesync tool is `src/core/timesync/tools/timesync_tool.py`, which the launcher uses
+unless `--timesync-tool` (or `EGOCAP_TIMESYNC_TOOL`) names another; `--orin` needs it and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address
 is printed, and a failure leaves the preview up with capture times unavailable (`--require-chrony` makes it fatal). For
 the SIPL backend the launcher also stops `nvargus-daemon` on the Orin before starting the sender, since it holds the
 cameras; it does not restart it.
+
+**Stopping.** Ctrl-C once stops everything: the children last started first, each given its time to finish (the
+backend closes a take that is being recorded), then the sender on the Orin. The stop is carried out to its end
+whatever happens to the terminal. A second Ctrl-C does not abort it: it hurries it, so the children still running
+are killed at once without their time to finish; any further one changes nothing. The launcher waits for each
+child to be gone, asks the Orin's deploy tool to stop the sender and says `the Orin sender is stopped` once that is
+confirmed. Whatever is not known to have stopped is named with the command that ends it, and the exit status is
+then 1: a child by its process group, the sender with the deploy tool's `check` and `stop`.
+
+What the stop does not reach:
+
+- A program one of the children started and moved out of that child's process group is not the launcher's to
+  find: it is neither stopped nor reported.
+- The launcher killed outright (`kill -9`) stops nothing: its children run in sessions of their own.
+- The Orin is given 60 s to answer the request to stop its sender. An answer that never comes is cut off then and
+  reported as not confirmed; nothing pressed shortens that wait.
+- Output piped into a program that stays alive and never reads blocks the launcher once the pipe is full, the
+  stop included, until that program reads or ends. `launcher.log` holds everything printed, so no pipe is needed.
+
+**Before it starts anything** the launcher refuses a start while a port the stack is about to bind is taken. It
+checks each port only when the program that binds it will be started, and on the address that program binds:
+
+| Port | Whose | Checked when | On |
+| --- | --- | --- | --- |
+| `--backend-port`, 8010, TCP | the backend | always | loopback |
+| 8082, TCP | CaptureServer | always | loopback |
+| `EGOCAP_VISER_PORT`, 8085, TCP | the backend's 3D view | unless `EGOCAP_VISER_ENABLED` switches it off | `EGOCAP_VISER_HOST`, loopback unless set |
+| 7880, TCP | LiveKit, signalling | with `--livekit-server` | loopback |
+| 7881, TCP and 7882, UDP | LiveKit, media | with `--livekit-server` | every address of this PC, since LiveKit listens for media on the network interfaces' own addresses |
+| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | loopback |
+| `--chrony-cmd-port`, 12301, UDP | the time-sync follower | with `--orin` | loopback |
+
+The refusal names each port, whose it is and, where the system tells (`ss`, else `lsof`), the program that holds
+it, which is usually a program an earlier run left behind. A port taken after the check is reported by the
+program that fails to bind it, and the stack is stopped. A port outside 1 to 65535 is refused on the command line.
 
 The page needs the frontend built once (`cd frontend && npm install && npm run build`); the launcher refuses to start
 without `frontend/dist`. For the default receiver, the launcher runs the receiver's `setup.sh` (venv, requirements,
@@ -404,28 +530,34 @@ scripts.
 
 The sender settings come from the checked-in profile `configs/default-camera-settings.yaml` (60 fps, 4 Mbit/s HEVC). Pass another file with `--sender-config`, or override single values with
 `--fps`, `--bitrate-mbps` and `--sender-port`; the receiver, bridge and CaptureServer descriptor are
-built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
+built from the same effective values. `--bridge-bitrate-mbps` and `--bridge-idr-period` pass the bridge its own
+bitrate maximum and keyframe period for each LiveKit track; without them the bridge's defaults stand. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
 **All the station's cameras.** A profile may hold from one to three mono streams, one for each station camera:
 the head camera and the two wrist cameras. The launcher then deploys and starts one sender for all of them, writes
 one receiver config that lists each stream with its own size and CUDA IPC name, and starts one bridge with a
-`--stream` for each, every stream under a LiveKit track of its own. Which stream is which camera is said at every
-start, with `--stream-role STREAM=ROLE` for each stream; the launcher takes no role from a stream's name or its
-place in the profile, and refuses to start while a stream of several has none:
+`--stream` for each, every stream under a LiveKit track of its own. Which stream is which camera is the station's
+saved assignment, made on the page (Settings, Station: by port label, or by identifying one camera at a time) and
+read by the launcher at every start; it takes no role from a stream's name or its place in the profile, and a
+stream without a role is published as received until the page gives it one. When the roles are changed there,
+each camera's lens calibration follows it to its new role, and the page says what the change will do to the
+calibration files before it is made. A calibration file that names no camera stays where it is, unless the
+operator answers there that it was made with the camera that had the role:
 
 ```bash
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
-  --sender-config YOUR_COPY_OF_THE_EXAMPLE --station-config YOUR_STATION_FILE \
-  --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
+  --sender-config YOUR_COPY_OF_THE_EXAMPLE --station-config YOUR_STATION_FILE
 ```
 
 The station file is part of the command: the default one requests CaptureServer cameras, which the launcher
 refuses to start without. `recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a
 station whose cameras all arrive through the bridge.
 
-`configs/three-camera-settings.example.yaml` shows such a profile, with a placeholder for every value that belongs
-to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
+`configs/three-camera-settings.example.yaml` shows such a profile for an Orin with the SIPL API, and
+`configs/three-camera-settings.argus.example.yaml` for one without it, which captures through Argus
+([`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-example-a-station-uses) says how to tell). Each has a placeholder
+for every value that belongs to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
 link between the Orin and the PC, and `--fps` and `--bitrate-mbps` set every stream alike. See
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras) for what the streams share, what the
 station file and the station's roles on the page must then name, and the bitrate.
@@ -441,16 +573,24 @@ and the lens it was corrected from is kept beside it. Where the plan states an o
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
 stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run
 in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received
-whatever the plan says, which calibrating a camera's lens needs. `--stream-role STREAM=ROLE` names the camera role
-a bridged stream fills (a profile's only stream is `ego` by default). The launcher tells the backend what it
-applied to each camera through a file named in `EGOCAP_STREAMS_STATE`. See
+whatever the plan says, which calibrating a camera's lens needs. The camera role of each bridged stream is the
+station's saved assignment (a profile's only stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE`
+saves one for a station that has none yet, at a start that goes ahead and not at one that is refused. A start is
+refused when the flag contradicts the saved roles, when saving it would move a camera's lens file, which only the
+page does, and while a move of the lens files that the page began stands unfinished: the launcher then prints what
+ends it (see [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes
+`--stream-role` at every start is refused in the same way once its roles cross lens files that name their cameras:
+drop the flag and assign the cameras on the page. A lens file that names another camera than the stream's stops the
+start; one that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops
+nothing. The launcher writes a camera's name into no file. It tells the backend what it applied to each camera
+through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 
 Not yet verified on hardware:
 
-- **Three cameras through the launcher have never been run on an Orin.** What was and was
-  not run, and what a first run on a station must check, is in
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
   [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 
 ### Integration boundary
@@ -467,10 +607,75 @@ recording admission, recovery and shutdown); until then it is the supported way 
 
 CaptureServer's real mode needs its own Python bindings built in an
 [IsaacCapture](https://github.com/NVIDIA/IsaacCapture) checkout (`ISAAC_ROOT`, the checkout root)
-for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. See
+for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. The bindings have to be built for
+this example's Python, 3.12: configure the checkout with `-DISAAC_TELEOP_PYTHON_VERSION=3.12`, since its default
+is 3.11 and bindings built for another Python are not found when this example imports them. A build directory
+that was already configured for another Python cannot be switched; remove it and configure again. See
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
+
+### The CloudXR service: status, start, stop
+
+Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
+attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
+none either. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
+
+```bash
+uv run python tools/cloudxr_session.py status    # is one running: its processes, ports, headset and log
+uv run python tools/cloudxr_session.py start     # start it in the background and wait until it is ready
+uv run python tools/cloudxr_session.py stop      # stop it, also one left by an earlier run
+uv run python tools/cloudxr_session.py restart   # stop, then start
+```
+
+- **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
+  earlier run left behind. Its `headset:` line says whether the headset is streaming, in the service's own words.
+  In the few seconds after a start the service has not reported yet, and the line says "not reported yet ...
+  ask again in a few seconds"; a service started without `--setup-oob` never reports, one started with
+  `--defer-oob-connect` reports only once it is asked to connect, and a status written in a version this tool
+  does not read is said to be unreadable. While the service waits for something done at the headset the line
+  says what, and for how long it has not streamed, counted from the last time it streamed or from the last
+  change of the headset's situation, whichever is later: "Put the headset
+  on and bring its browser with the CloudXR page to the front (leave any other application)" while it verifies
+  or opens the browser, to put it on or wake it while it sleeps, and to connect the cable and accept the USB
+  debugging prompt while the headset is not seen over USB. The service waits in these states for as long as it
+  takes, and neither it nor this tool restarts anything by itself: with another application in front the page
+  cannot stream, and it resumes once the browser is in front again. If it stays, run `restart`.
+- **`start`** runs the service's own entry point, `python -m isaaccapture.cloudxr.service start --setup-oob
+  --usb-local` (the headset set up over its USB cable, as [`capture_server/README.md`](capture_server/README.md)
+  describes), from the built checkout in `ISAAC_ROOT` where that is set. What follows a bare `--` replaces those
+  options and is passed on as it is: `start -- --accept-eula --setup-oob --usb-local` the first time, to accept the
+  CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
+  on a failure prints the end of the service's log. It waits (90 s by default, `--timeout`) only for the runtime
+  to be ready, not for the headset: its last lines say to bring the headset's browser to the front, and `status`
+  tells when the headset streams.
+- **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
+  marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
+  outlasts the wait has started in the meantime (named under `killing:` when that happens). It signals the
+  service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
+  are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
+  something could not be stopped (named), 4 when nothing was attempted.
+
+Only processes of the current user that are identified exactly are signalled: the service by its command line (the
+entry point above run by Python, serving the same install directory, `~/.cloudxr` unless
+`--cloudxr-install-dir` names another), its runtime, and what those started and kept in their process group. A
+service of another user or of another install directory is listed and left alone; so is anything whose command
+line merely contains the name, and a daemon the service started that detached itself (listed as `left running`).
+
+Do not run `stop` or `restart` from a shell that the service itself started, or from a program it started: the
+command never ends itself or anything it runs under, so there it stops nothing, says so, and exits 1. Use
+another terminal.
+
+Stopping or restarting the service while CaptureServer holds a capture session ends that session with an error:
+begin capture again once the service is back. When started with real capture, `tools/start_system.py` says
+whether a service is already running and names the command to stop or start it; it never stops one itself.
+
+Not yet verified on hardware: the tool was run only against stand-in processes with the service's command line,
+files and ports. Against a real service, on a station, these remain to be checked: `status` while it runs, with
+and without a headset; `stop` of a service left by an earlier run, and that the GPU is free afterwards; `start`,
+then the headset connecting; `restart` while CaptureServer runs.
 
 ## Both UIs
 

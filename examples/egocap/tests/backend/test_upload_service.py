@@ -532,7 +532,7 @@ def test_a_busy_storage_is_tried_again_and_then_uploading_stops_until_retry_now(
     assert "stopped at take 5 of 5, after 5 tries. The 4 takes already uploaded are safe" in described["detail"]
     assert described["actions"] == ["upload_now"] and described["batches"][0]["word"] == "Stopped"
     assert station.puts("episode_4/head.mp4") == 5
-    # Nothing is tried again by itself, also with the switch on.
+    # Nothing is tried again at once, also with the switch on: a stop waits minutes before it comes back.
     station.service.set_auto(True)
     station.service.round()
     assert station.puts("episode_4/head.mp4") == 5 and station.state() == "stopped"

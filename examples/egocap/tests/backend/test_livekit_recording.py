@@ -496,6 +496,21 @@ async def test_stop_leaves_no_running_tasks():
     await feed.stop()  # idempotent
 
 
+async def test_a_frame_that_arrived_as_the_feed_was_ended_is_not_offered():
+    receiver = FakeReceiver({16: [_received(16)]})
+    receiver.gates[16] = asyncio.Event()
+    ingress = FakeIngress()
+    feed = _feed(receiver, [_stream(16, "head")], ingress)
+    feed.start()
+    await _settle()
+    # The frame is handed to the feed's task and the feed is ended in the same step, as a take's stop does.
+    receiver.gates[16].set()
+    feed.end()
+    await _settle()
+    assert ingress.offered == [] and feed.failure is None
+    await feed.stop()
+
+
 async def test_stop_before_start_is_a_no_op():
     feed = _feed(FakeReceiver({}), [_stream(16, "Head left")], FakeIngress())
     await feed.stop()

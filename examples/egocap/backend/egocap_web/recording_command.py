@@ -25,6 +25,7 @@ closes anything.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -46,10 +47,13 @@ from recording_service import (
 from .livekit_recording import own_start_refusal
 from .recording_session import (
     MISPLACED_TAKE,
+    PRACTICE_NOT_CLEARED,
+    PRACTICE_NOT_NOTED,
     RECORDING_IN_THE_WAY,
     REJECTED_TAKE_NOT_RECOVERABLE,
     SESSION_GONE,
     SESSION_OPEN_ELSEWHERE,
+    TAKES_BEING_CHECKED,
     CoordinatorBusyError,
     CoordinatorSnapshot,
     PendingTake,
@@ -58,17 +62,26 @@ from .recording_session import (
     TakeHeld,
 )
 from .take_outcome import (
+    CHECKING,
     FLAGGED,
     KEPT,
     NEEDS_SAME_SETUP,
+    NOT_RECOVERABLE_ENCODER_RUNNING,
     QUARANTINED,
     REJECTED,
     REJECTED_DATA_KEPT,
     SETUP_NOT_KNOWN_YET,
+    STILL_RUNNING_AFTER_KILL,
+    STILL_RUNNING_AFTER_RETRY,
     STORAGE_SENTENCES,
     describe_pending,
     describe_result,
+    encoder_held,
+    needs_restart,
 )
+
+#: How many outcomes that came in after Record was offered again are listed for a batch.
+_CHECKED_TAKES_LISTED = 50
 
 #: Which of the batch's counts a take's outcome adds to; an outcome not listed (discarded, interrupted) adds to
 #: none. "Saved" is good takes only: one the checks marked bad is counted as flagged or quarantined instead.
@@ -130,11 +143,38 @@ _NOT_PENDING = "That take is no longer pending."
 _TAKE_WAITING = (
     "A take is waiting to be recovered or discarded. Resolve it, or start a new batch, before recording."
 )
+#: What a start and a new batch are refused with when the take that waits is one whose encoder outlived a kill:
+#: another discard may end it, and a restart of the backend does when that fails.
+RESTART_BEFORE_RECORDING = (
+    "A take is waiting whose video encoder was still running when it was stopped. Discard that take again; if "
+    "that fails, restart the backend before recording again."
+)
+#: What they are refused with while this backend holds an encoder of the take that waits which a discard of the
+#: take stops: "start a new batch" is no way out, since its session cannot be closed until then.
+DISCARD_BEFORE_RECORDING = (
+    "A take is waiting whose video encoder did not confirm that it stopped. Discard that take before recording."
+)
+DISCARD_BEFORE_NEW_BATCH = (
+    "A take is waiting whose video encoder did not confirm that it stopped, so its session cannot be closed. "
+    "Discard that take before starting a new batch."
+)
 _STILL_WRITING = "The take is still being written; try again in a moment."
 #: The sentence for each refusal of a recording command, by a part of what the coordinator or the recording
 #: service said. Their own texts are written for the log: they name recorder states, ids and directories, and
 #: several end in whatever a lower layer raised. None of that is passed on.
 _COMMAND_REFUSALS = (
+    (
+        PRACTICE_NOT_NOTED,
+        "A practice batch was not started: this station could not note it on the recordings disk, so a restart "
+        "would have recorded what follows as data. The batch is still a real batch. Check the recordings disk; "
+        "the backend log says what failed.",
+    ),
+    (
+        PRACTICE_NOT_CLEARED,
+        "Practice was not ended: this station could not remove its note from the recordings disk, so a restart "
+        "would have gone back to practice. The batch is still a practice batch. Check the recordings disk; the "
+        "backend log says what failed.",
+    ),
     ("recording session is closing", "The recorder is shutting down; no recording command is accepted."),
     ("service is closing or closed", "The recorder is shutting down; no recording command is accepted."),
     ("already in progress", "Another recording command is still running; try again in a moment."),
@@ -145,9 +185,14 @@ _COMMAND_REFUSALS = (
     ("has not yet settled", _STILL_WRITING),
     ("did not settle", _STILL_WRITING),
     ("start was superseded", "Capture stopped being ready while the take was starting; try again."),
+    (
+        "could not hold what capture delivered",
+        "The take took too long to start to keep everything captured meanwhile; try again.",
+    ),
     ("no matching active episode", "That take is not the one being recorded."),
     ("no active episode", "That take is not the one being recorded."),
     (RECORDING_IN_THE_WAY, "Finish or discard the take being recorded first."),
+    (TAKES_BEING_CHECKED, "Takes are still being checked. Try again when their outcomes are shown."),
     ("an episode is active", "Stop or discard the take being recorded first."),
     ("while RECOVERY_REQUIRED", _TAKE_WAITING),
     ("needs recovery", _TAKE_WAITING),
@@ -302,8 +347,17 @@ def _validate_set_task(payload: dict[str, Any]) -> None:
 
 
 def _validate_batch_target(payload: dict[str, Any]) -> None:
-    """Requires a batch id -- used by actions that target the batch alone (start/new_batch)."""
+    """Requires a batch id -- used by the action that targets the batch alone (start)."""
     _require_str(payload, "batch_id")
+
+
+def _validate_new_batch(payload: dict[str, Any]) -> None:
+    """Requires a batch id, and takes ``practice``: whether the batch that starts is a practice batch, whose
+    takes are never uploaded. It is a plain yes or no; left out, the batch is of the kind the one before it
+    was, so that a page which does not know of practice batches cannot end one."""
+    _require_str(payload, "batch_id")
+    if "practice" in payload and not isinstance(payload["practice"], bool):
+        raise RecordingCommandError("payload.practice must be true or false")
 
 
 def _validate_episode_target(payload: dict[str, Any]) -> None:
@@ -321,7 +375,7 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     "start_episode": _validate_batch_target,
     "stop_episode": _validate_episode_target,
     "discard_episode": _validate_episode_target,
-    "new_batch": _validate_batch_target,
+    "new_batch": _validate_new_batch,
     # A pending take is named by its episode id, which holds its session: one of the open session and one of
     # an earlier session are resolved by the same two commands.
     "recover_pending": _validate_episode_target,
@@ -374,6 +428,26 @@ def control_token_valid(candidate: object, expected: str) -> bool:
     return secrets.compare_digest(candidate, expected)
 
 
+def restart_needed(coordinator: RecordingSessionCoordinator) -> bool:
+    """Whether the open session's take that holds the recorder is one only a restart of the backend lets go of:
+    a video encoder of it outlived a kill, so it can be neither recovered nor discarded by this process."""
+    return any(take.current and needs_restart(take.episode) for take in coordinator.pending_takes())
+
+
+def encoder_holds_session(coordinator: RecordingSessionCoordinator) -> bool:
+    """Whether this backend holds a video encoder of a take of the open session, so that the session cannot be
+    closed: until that take is discarded or, when a restart is needed, until the backend is restarted."""
+    return any(take.current and encoder_held(take.episode) for take in coordinator.pending_takes())
+
+
+def held_by_encoder(coordinator: RecordingSessionCoordinator, to_discard: str, to_restart: str) -> str | None:
+    """Which of two sentences says what a take that holds an encoder asks for before anything else is done: to
+    be discarded, or the backend to be restarted. None when no encoder of the open session's takes is held."""
+    if restart_needed(coordinator):
+        return to_restart
+    return to_discard if encoder_holds_session(coordinator) else None
+
+
 def interrupted_take(service: Any) -> bool:
     """Whether the recording service (a snapshot of it, or None) holds a take that was interrupted and waits
     to be recovered or discarded. The service keeps such a take as its episode, but nothing is writing it."""
@@ -420,6 +494,10 @@ class RecordingContext:
     #: next take. Called on the event loop at any time, so it must answer from memory and never raise.
     #: Keyword-only, so the fields after it keep their places for a caller that passes them by position.
     settle_tools: Callable[[], None] | None = field(default=None, repr=False, kw_only=True)
+    #: Whether the time-aligned copy of the take named by an episode id was made, as the page words it, or
+    #: None when nothing is known of that take (see auto_align.py's ``last_take_state``). Published under the
+    #: last take's outcome. Called on the event loop at any time, so it must answer from memory.
+    alignment: Callable[[str], dict[str, Any] | None] | None = field(default=None, repr=False, kw_only=True)
     batch_id: str = field(default_factory=_new_batch_id)
     #: The batch's takes by outcome. ``saved_count`` is good takes only; a take the checks marked bad adds to
     #: ``flagged_count`` or ``quarantined_count``, a rejected one (media removed or data kept) to
@@ -430,6 +508,14 @@ class RecordingContext:
     quarantined_count: int = 0
     rejected_count: int = 0
     last_result: dict[str, Any] | None = None
+    #: The batch's takes that are safe on disk and whose checks have not ended, in the order recorded.
+    checking_takes: list[str] = field(default_factory=list)
+    #: What the checks made of each take of the batch whose outcome came after Record was offered again and
+    #: was not simply "kept", oldest first. Kept for the whole batch, so that a take rejected while the next
+    #: one was recorded is still said when the operator looks; the newest are kept when there are very many.
+    checked_takes: list[dict[str, Any]] = field(default_factory=list)
+    #: The last take that a command of the page started, as opposed to one a tool recorded for itself.
+    _own_take: str | None = field(default=None, repr=False)
     #: Monotonic clock basis (time.monotonic()) the current episode started
     #: at, or None when idle -- process-local, never serialized directly;
     #: used only to compute current_episode_elapsed_ms fresh at snapshot
@@ -437,6 +523,11 @@ class RecordingContext:
     #: re-derived from the service, which has no live elapsed-time concept
     #: of its own -- only a finished EpisodeResult's duration_seconds).
     _episode_started_monotonic: float | None = field(default=None, repr=False)
+    #: When the current episode stopped taking data (the coordinator's on_episode_ending), or None while it
+    #: still does: the elapsed time published stands still from then until the take's result is known.
+    _episode_ended_monotonic: float | None = field(default=None, repr=False)
+    #: One event per viewer that asked to be woken (``watch``), set whenever ``revision`` advances.
+    _watchers: set[asyncio.Event] = field(default_factory=set, repr=False)
     #: Bumped exactly once a real projection change has actually happened
     #: -- a plain counter, not a derived/hashed value. Two sources feed it:
     #: (1) the coordinator's own on_episode_started/on_episode_result/
@@ -468,12 +559,52 @@ class RecordingContext:
         callbacks are invoked synchronously from within that same task,
         not a second independently-created one."""
         self.coordinator.on_episode_started = self._on_episode_started
+        self.coordinator.on_episode_not_started = self._on_episode_not_started
+        self.coordinator.on_episode_ending = self._on_episode_ending
+        self.coordinator.on_episode_not_ended = self._on_episode_not_ended
         self.coordinator.on_episode_result = self._on_episode_result
         self.coordinator.on_batch_rotated = self._on_batch_rotated
 
-    def _on_episode_started(self) -> None:
-        self._episode_started_monotonic = time.monotonic()
+    def watch(self) -> asyncio.Event:
+        """An event set whenever the recording facts change, for a viewer's sender to wait on beside its own
+        poll: a take that began, or stopped taking data, is then pushed at once. The caller clears the event
+        before it reads ``revision`` and hands it back with ``unwatch``."""
+        event = asyncio.Event()
+        self._watchers.add(event)
+        return event
+
+    def unwatch(self, event: asyncio.Event) -> None:
+        """Stop setting an event ``watch`` gave out; unknown events are ignored."""
+        self._watchers.discard(event)
+
+    def _changed(self) -> None:
+        """Advance ``revision`` and wake every watching viewer: for a fact that changed at a known instant."""
         self.revision += 1
+        for event in self._watchers:
+            event.set()
+
+    def _on_episode_started(self) -> None:
+        """The take's data begins now: its elapsed time counts from here."""
+        self._episode_started_monotonic = time.monotonic()
+        self._episode_ended_monotonic = None
+        self._changed()
+
+    def _on_episode_not_started(self) -> None:
+        """A take that was announced did not start: no take is running, and its refusal is in the reply."""
+        self._episode_started_monotonic = None
+        self._changed()
+
+    def _on_episode_ending(self) -> None:
+        """The take takes no more data: its elapsed time stands still while it is drained and finished."""
+        if self._episode_started_monotonic is not None and self._episode_ended_monotonic is None:
+            self._episode_ended_monotonic = time.monotonic()
+            self._changed()
+
+    def _on_episode_not_ended(self) -> None:
+        """The take's stop or discard was refused: it is not being ended, so the page offers the command again."""
+        if self._episode_ended_monotonic is not None:
+            self._episode_ended_monotonic = None
+            self._changed()
 
     def _on_episode_result(self, result: EpisodeResult) -> None:
         """Publish what became of a take: one just stopped, discarded or interrupted, or a pending one resolved.
@@ -481,22 +612,50 @@ class RecordingContext:
         An interrupted take is published too, with the reason it waits, so the page can offer to recover or
         discard it instead of showing the previous take's outcome in its place.
         """
-        self._episode_started_monotonic = None
         # A take of an earlier session, resolved from the page, was not recorded in this batch: the page names
         # its session, since its number alone could be a take of this batch, and it adds to no count.
         earlier = result.session_id != self.coordinator.open_session_id()
-        self.last_result = {**describe_result(result), "earlier_session": earlier}
-        counted = _COUNT_OF_OUTCOME.get(self.last_result["outcome"])
-        if counted is not None and not earlier:
+        described = {**describe_result(result), "earlier_session": earlier}
+        if result.episode_id in self.checking_takes:
+            self._on_verdict(result, described)
+            return
+        self._episode_started_monotonic = None
+        self.last_result = described
+        if described["outcome"] == CHECKING:
+            # Counted when its verdict is in, not now: nobody knows yet which count it adds to.
+            self.checking_takes.append(result.episode_id)
+        self._count(described)
+        self._changed()
+
+    def _count(self, described: dict[str, Any]) -> None:
+        """Add a take to the count of the batch its outcome belongs to, if to any."""
+        counted = _COUNT_OF_OUTCOME.get(described["outcome"])
+        if counted is not None and not described["earlier_session"]:
             setattr(self, counted, getattr(self, counted) + 1)
-        self.revision += 1
+
+    def _on_verdict(self, result: EpisodeResult, described: dict[str, Any]) -> None:
+        """Publish the verdict of a take whose stop was answered before its checks had ended.
+
+        Another take may be recording by now, so nothing of the current take's is touched. The verdict takes
+        the place of the take's own "checking" where that is still what is shown, and one that is not simply
+        "kept" is also listed for the batch, where a later take's result cannot displace it.
+        """
+        self.checking_takes.remove(result.episode_id)
+        self._count(described)
+        if self.last_result is not None and self.last_result["episode_id"] == result.episode_id:
+            self.last_result = described
+        if described["outcome"] != KEPT:
+            self.checked_takes = [*self.checked_takes, described][-_CHECKED_TAKES_LISTED:]
+        self._changed()
 
     def _on_batch_rotated(self) -> None:
         self.batch_id = _new_batch_id()
         self.saved_count = self.flagged_count = self.quarantined_count = self.rejected_count = 0
         self.last_result = None
+        self.checking_takes = []
+        self.checked_takes = []
         self._episode_started_monotonic = None
-        self.revision += 1
+        self._changed()
 
     def _decision_state(
         self, coordinator_snapshot: CoordinatorSnapshot, ready: bool, reason: str | None
@@ -521,6 +680,8 @@ class RecordingContext:
             )
             for take in self.coordinator.pending_takes()
         )
+        # The last take's alignment changes with no callback either: its copy is made in the background.
+        alignment = self._last_alignment()
         return (
             coordinator_snapshot.status,
             phase_value,
@@ -528,7 +689,15 @@ class RecordingContext:
             ready,
             reason,
             pending,
+            None if alignment is None else (alignment.get("state"), alignment.get("note")),
         )
+
+    def _last_alignment(self) -> dict[str, Any] | None:
+        """Whether the last take's time-aligned copy was made, as the aligner says it now; None with no last
+        take, with no aligner, and for a take the aligner was not told of (one that was not kept)."""
+        if self.alignment is None or self.last_result is None:
+            return None
+        return self.alignment(self.last_result["episode_id"])
 
     def _settle_tools(self) -> None:
         """Lets another tool put back what it holds over the recorder (see ``settle_tools``), when one does."""
@@ -548,6 +717,8 @@ class RecordingContext:
         decision_state = self._decision_state(coordinator_snapshot, ready, reason)
         if decision_state != self._last_decision_state:
             self._last_decision_state = decision_state
+            # No viewer is woken for this: it is found by a viewer's own poll, which pushes it in the same
+            # pass, and a reason that reads differently at every look must not keep every sender awake.
             self.revision += 1
         return coordinator_snapshot, decision_state
 
@@ -563,7 +734,7 @@ class RecordingContext:
     def snapshot(self) -> dict[str, Any]:
         """The current recording facts, in the wire shape the frontend's RecordingSnapshot parser expects."""
         coordinator_snapshot, decision_state = self._observe()
-        status, phase_value, active_operation, ready, reason, _pending = decision_state
+        status, phase_value, active_operation, ready, reason, _pending, _alignment = decision_state
         service_snapshot = coordinator_snapshot.service
         current_episode_id = None
         if service_snapshot is not None and service_snapshot.episode is not None:
@@ -574,6 +745,9 @@ class RecordingContext:
             "episode_phase": phase_value,
             "current_episode_id": current_episode_id,
             "current_episode_elapsed_ms": elapsed_ms,
+            # True from the instant the take stopped taking data until its result is known: it is being
+            # drained, sealed and checked, and the elapsed time above stands still.
+            "current_episode_ending": elapsed_ms is not None and self._episode_ended_monotonic is not None,
             "task_text": coordinator_snapshot.context.task_text,
             "task_details": coordinator_snapshot.context.task_details,
             # The committed context's operator, exposed only as a PREFILL hint for the entry
@@ -585,11 +759,19 @@ class RecordingContext:
             # text at all -- off by default. Even when true, the frontend must still require an
             # explicit "Set operator" action; this never means auto-commit.
             "auto_fill_operator_name": self.auto_fill_operator_name,
+            # Whether this batch is a practice batch: its takes are marked so and never uploaded, and the page
+            # says it for as long as the batch lasts.
+            "practice": self.coordinator.practice,
             "saved_count": self.saved_count,
             "flagged_count": self.flagged_count,
             "quarantined_count": self.quarantined_count,
             "rejected_count": self.rejected_count,
-            "last_result": self.last_result,
+            # With the take's alignment as it stands now: it goes on changing after the take's outcome is final.
+            "last_result": self._published_last_result(),
+            # Takes that are safe on disk and still being checked, and the outcomes that came in afterwards and
+            # were not simply "kept" (see the fields).
+            "checking_takes": list(self.checking_takes),
+            "checked_takes": list(self.checked_takes),
             # Every take that waits for the operator: the open session's unresolved one (it blocks Record), takes
             # rejected for integrity whose data is still on disk, and what earlier sessions left behind. The same
             # two commands act on all of them; each row says which of the two it takes.
@@ -618,6 +800,14 @@ class RecordingContext:
             "revision": self.revision,
         }
 
+    def _published_last_result(self) -> dict[str, Any] | None:
+        """The last take's result as the page is sent it: what became of the take, with ``alignment`` saying
+        whether its time-aligned copy was made (None when the aligner has no word about that take). A station
+        that aligns nothing sends the result without the field."""
+        if self.last_result is None or self.alignment is None:
+            return self.last_result
+        return {**self.last_result, "alignment": self._last_alignment()}
+
     def snapshot_message(self) -> dict[str, Any]:
         """The proactive-push wire message carrying this context's current
         facts -- distinct from a ``recording_reply`` (which also carries a
@@ -629,11 +819,12 @@ class RecordingContext:
 
     def _elapsed_ms_now(self) -> int:
         """Elapsed ms since the current episode's own monotonic start, as of
-        right now -- 0 if none was ever started (defensive; both call sites
-        only reach this with an active episode)."""
+        right now, or as of when it stopped taking data -- 0 if none was ever
+        started (defensive; both call sites only reach this with an active episode)."""
         if self._episode_started_monotonic is None:
             return 0
-        return int((time.monotonic() - self._episode_started_monotonic) * 1000)
+        until = time.monotonic() if self._episode_ended_monotonic is None else self._episode_ended_monotonic
+        return int((until - self._episode_started_monotonic) * 1000)
 
     async def apply(self, command: RecordingCommand) -> tuple[str, str | None]:
         """Applies one command's real effect through the coordinator.
@@ -693,12 +884,17 @@ class RecordingContext:
                 if len(details) > MAX_TASK_DETAILS_CHARS:
                     return "rejected", f"details are limited to {MAX_TASK_DETAILS_CHARS} characters"
                 self.coordinator.set_task(task, task_details=details)
-                self.revision += 1
+                self._changed()
                 return "ok", None
             if command.action == "start_episode":
                 # A take freezes the task text it starts under, so a tool's own text must be gone by now: no
                 # snapshot may have been read since that tool's take ended.
                 self._settle_tools()
+                # Said before the recorder is asked: its own refusal names a way out (start a new batch) that
+                # a take whose encoder this backend holds does not have.
+                held = held_by_encoder(self.coordinator, DISCARD_BEFORE_RECORDING, RESTART_BEFORE_RECORDING)
+                if held is not None:
+                    return "rejected", held
                 if self.coordinator.snapshot().context.task_text.strip() == "":
                     return "rejected", "set a task before starting an episode"
                 # Station setup decides admission here; it never stops a take already recording (see setup_gate).
@@ -708,10 +904,15 @@ class RecordingContext:
                 # The coordinator asks readiness itself, once it has told whose take this is: what that changes
                 # (capture restarting with the operator's glove calibration) is then the reason given. It
                 # refuses in the readiness sentence, the one the snapshot publishes (``TakeHeld``).
-                await self.coordinator.start_episode(operator)
+                started = await self.coordinator.start_episode(operator)
+                self._own_take = started.episode_id
                 return "ok", None
             if command.action == "stop_episode":
-                await self.coordinator.stop_episode(command.payload["episode_id"])
+                # A take started from the page is answered once it is safe on disk: Record is offered again
+                # and the checks follow. A take a tool started is the tool's to judge, so its stop waits for
+                # the verdict the tool reads.
+                episode_id = command.payload["episode_id"]
+                await self.coordinator.stop_episode(episode_id, wait_for_verdict=episode_id != self._own_take)
                 return "ok", None
             if command.action == "discard_episode":
                 await self.coordinator.discard_episode(command.payload["episode_id"])
@@ -722,7 +923,14 @@ class RecordingContext:
                 # command -- but idle, recovery-required and failed are
                 # all safe points to rotate from (enforced for real by
                 # the coordinator itself).
-                await self.coordinator.new_batch()
+                held = held_by_encoder(self.coordinator, DISCARD_BEFORE_NEW_BATCH, RESTART_BEFORE_RECORDING)
+                if held is not None:
+                    # Not tried: the session of such a take cannot be closed, and a new batch that fails to
+                    # close it leaves the recording session failed, with nothing but a restart to follow.
+                    return "rejected", held
+                # The operator's own choice for the batch that starts. A page that does not say keeps the
+                # kind: practice ends only by a command that says so outright.
+                await self.coordinator.new_batch(practice=command.payload.get("practice"))
                 return "ok", None
             if command.action in ("recover_pending", "discard_pending"):
                 return await self._resolve_pending(command)
@@ -748,6 +956,12 @@ class RecordingContext:
         )
         if listed is None:
             return "rejected", _NOT_PENDING
+        discarding = command.action == "discard_pending"
+        # Read before the step: afterwards the take's notes say the same whether this kill was the first.
+        killed_before = needs_restart(listed.episode)
+        if killed_before and not discarding:
+            # Never recoverable. A discard goes through: the recorder tries again to stop the encoder.
+            return "rejected", NOT_RECOVERABLE_ENCODER_RUNNING
         resolve = (
             self.coordinator.recover_episode
             if command.action == "recover_pending"
@@ -779,6 +993,13 @@ class RecordingContext:
         except Exception as exc:  # noqa: BLE001 -- e.g. a full disk; the reply must still reach the viewer
             _logger.exception("%s of %s failed", command.action, episode_id)
             return "rejected", _public_failure(self.coordinator.recordings_disk_problem(exc), _CANNOT_RESOLVE)
+        if discarding and any(
+            take.episode.episode_id == episode_id and needs_restart(take.episode)
+            for take in self.coordinator.pending_takes()
+        ):
+            # The recorder ran the discard and the encoder outlived the kill: the take still waits, which "ok"
+            # would not say. Only a second kill that failed leaves the restart as the one thing to do.
+            return "rejected", STILL_RUNNING_AFTER_RETRY if killed_before else STILL_RUNNING_AFTER_KILL
         return "ok", None
 
 

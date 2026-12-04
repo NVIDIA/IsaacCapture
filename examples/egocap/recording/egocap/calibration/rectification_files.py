@@ -188,6 +188,12 @@ class StreamsState:
     #: Whether the run was started with rectification switched off, which is not the plan asking for none:
     #: started the same way again, such a run applies no saved choice either.
     no_rectify: bool = False
+    #: The sender's capture backend the devices are numbered by (``argus`` or ``sipl``); None when the
+    #: launcher stated none.
+    capture_backend: str | None = None
+    #: Each camera as the sender's profile names it (``cameras[0].device``), as text, by camera name. A camera
+    #: the launcher stated no device for is absent, as every camera of a stand-in sender is.
+    devices: Mapping[str, str] = field(default_factory=dict)
 
     def camera(self, name: str | None) -> CameraStream | None:
         """The stream of the camera ``name``, or None when the launcher reported none for it."""
@@ -206,7 +212,7 @@ class StreamsState:
         stream = self.camera(name)
         if stream is None or stream.rectified or stream.divisor is None or stream.source_size_wh is None:
             return None
-        return {"divisor": stream.divisor, "source_size_wh": list(stream.source_size_wh)}
+        return stream_stamp(stream.divisor, stream.source_size_wh)
 
     def corrected_camera(self, name: str | None) -> Intrinsics | None:
         """The ideal pinhole camera the corrected video of ``name`` is a picture of; None when its video is not
@@ -221,6 +227,48 @@ class StreamsState:
         record of its rectification. None when no camera is corrected, and a session then carries no record."""
         corrected = {name: dict(stream.rectification) for name, stream in self.cameras.items() if stream.rectified}
         return {"version": RECORD_VERSION, "cameras": corrected} if corrected else None
+
+
+#: What a solve's log says of the stream a lens was solved on, whichever program solved it.
+STREAM_RECORDED = (
+    "Stream: solved on the {source[0]}x{source[1]} picture the camera bridge receives, divided by {divisor}; the "
+    "calibration records that for rectification."
+)
+STREAM_NOT_RECORDED = (
+    "Stream: the take's {size[0]}x{size[1]} picture is not the {source[0]}x{source[1]} picture the camera bridge "
+    "receives divided by {divisor}, so the calibration records no stream; rectification will take it only for a "
+    "picture of its own size."
+)
+
+
+def stream_stamp(divisor: int, source_size_wh: Iterable[int]) -> dict[str, Any]:
+    """The ``stream`` entry of a lens calibration solved on a bridged camera's published picture: the whole
+    number the bridge divides the picture by and the size of the picture it receives."""
+    return {"divisor": divisor, "source_size_wh": list(source_size_wh)}
+
+
+def published_by(stamp: Mapping[str, Any], size_wh: Iterable[int]) -> bool:
+    """Whether a picture of ``size_wh`` is the one a stream with this stamp publishes: the picture the bridge
+    receives, divided by the stamp's divisor."""
+    width, height = size_wh
+    divisor = stamp["divisor"]
+    return [width * divisor, height * divisor] == list(stamp["source_size_wh"])
+
+
+def stamp_stream(record: dict[str, Any], stamp: Mapping[str, Any]) -> tuple[bool, str]:
+    """Record in solved intrinsics the stream they were solved on, so that a rectification planned from them
+    brings the lens to the bridge's picture by a declared divisor and never a guessed one. Whether the entry
+    was written, and the sentence for the solve's log either way.
+
+    Written only when the take's picture is this stream's published one: a take recorded under another divisor
+    would be declared against a picture it was not made from. The page's solve and the command line's both
+    stamp here, so the launcher reads one entry whoever installed the file.
+    """
+    size, said = record["image_size_wh"], {"source": stamp["source_size_wh"], "divisor": stamp["divisor"]}
+    if not published_by(stamp, size):
+        return False, STREAM_NOT_RECORDED.format(size=size, **said)
+    record["stream"] = dict(stamp)
+    return True, STREAM_RECORDED.format(**said)
 
 
 def declared_divisor(intrinsics: Intrinsics) -> Any:
@@ -273,11 +321,19 @@ def _stream_entry(stream: CameraStream) -> dict[str, Any]:
     }
 
 
-def write_streams_state(path: Path, cameras: Iterable[CameraStream], *, no_rectify: bool) -> None:
+def write_streams_state(
+    path: Path,
+    cameras: Iterable[CameraStream],
+    *,
+    no_rectify: bool,
+    capture_backend: str | None = None,
+    devices: Mapping[str, str] | None = None,
+) -> None:
     """Write what a run publishes each bridged camera as, keyed by the camera's name, atomically.
 
     ``no_rectify`` says the run was started with rectification switched off, which ``StreamsState`` keeps
-    apart from a plan that asked for none.
+    apart from a plan that asked for none. ``devices`` names each camera as the sender's profile does, by
+    camera name, and ``capture_backend`` the sender backend those devices are numbered by.
     """
     record = {
         "version": STREAMS_STATE_VERSION,
@@ -286,6 +342,10 @@ def write_streams_state(path: Path, cameras: Iterable[CameraStream], *, no_recti
         "no_rectify": bool(no_rectify),
         "cameras": {stream.camera: _stream_entry(stream) for stream in cameras},
     }
+    if capture_backend is not None or devices:
+        # Beside the cameras, not among a camera's facts, and only when stated: what a camera is published
+        # as, and the file of a run that states no sender, stay as they were.
+        record["sender"] = {"capture_backend": capture_backend, "devices": dict(devices or {})}
     write_json(Path(path), record)
 
 
@@ -309,11 +369,23 @@ def read_streams_state(path: Path) -> StreamsState:
         applied = entry.get("rectification") if isinstance(entry, dict) else None
         if not isinstance(entry, dict) or not (applied is None or isinstance(applied, dict)):
             raise CalibrationFileError(f"{path.name} does not describe the stream of camera {camera!r}")
+    sender = record.get("sender")
+    backend, devices = (
+        (sender.get("capture_backend"), sender.get("devices")) if isinstance(sender, dict) else (None, {})
+    )
     return StreamsState(
         cameras={camera: _camera_stream(camera, entry) for camera, entry in cameras.items()},
         path=path,
         # Only a real true: a run is not taken for one with rectification switched off on a word that is not one.
         no_rectify=record.get("no_rectify") is True,
+        # Only a name: the page says the device in words made from it.
+        capture_backend=backend if isinstance(backend, str) and backend else None,
+        # Only text stated for a camera of this file is a device.
+        devices={
+            camera: device
+            for camera, device in (devices.items() if isinstance(devices, dict) else ())
+            if camera in cameras and isinstance(device, str) and device
+        },
     )
 
 

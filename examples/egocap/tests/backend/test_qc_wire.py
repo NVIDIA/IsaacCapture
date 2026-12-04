@@ -40,6 +40,7 @@ from tests.backend.qc_takes import (
     offer,
     take_frames,
     tree,
+    with_verdict,
 )
 
 TOKEN = "<test-token>"
@@ -76,7 +77,9 @@ async def _send(context: RecordingContext, action: str, request_id: str = "r", *
             "control_token": TOKEN,
         }
     )
-    return await handle_recording_command(command, context)
+    reply = await handle_recording_command(command, context)
+    # What a take's checks made of it is published after its stop is answered: these tests read the verdict.
+    return await with_verdict(context, reply) if action == "stop_episode" else reply
 
 
 async def _take(context: RecordingContext, frames=None) -> dict:
@@ -265,6 +268,8 @@ async def test_an_interrupted_take_is_sent_as_interrupted_and_listed_as_the_one_
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
+        "blocks_new_batch": False,
         "current": True,
         "reason": INTERRUPTED,
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "
@@ -483,6 +488,8 @@ async def test_a_take_left_writing_by_a_killed_recorder_is_listed_after_a_restar
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
+        "blocks_new_batch": False,
         "current": False,
         "reason": "The recorder stopped while this take was being written.",
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "

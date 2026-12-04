@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import secrets
 import sys
@@ -48,11 +49,13 @@ from .auto_align import AutoAligner
 from .calibration_check import LiveCheckService
 from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
+from .calibration_moves import MoveUnfinished
+from .calibration_moves import recover as recover_moves
 from .calibration_routes import router as calibration_router
 from .calibration_service import (
-    INTERRUPTED_TAKE_WAITS,
     TAKE_BEING_WRITTEN,
     CalibrationService,
+    interrupted_take_waits,
     stored_camera_roles,
     stored_camera_type,
 )
@@ -85,12 +88,13 @@ from .recording_adapter import (
     RecordingAdapterError,
     validate_tracking_descriptor,
 )
-from .recording_command import RecordingContext, interrupted_take
-from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
+from .recording_command import RecordingContext, held_by_encoder, interrupted_take
+from .recording_session import PRACTICE_MARKER, CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
 from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
+from .session_roles import SessionRoles
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
@@ -100,10 +104,11 @@ from .station_config import (
     ResolvedStation,
     StationConfigError,
     load_station_config,
+    recording_output_root,
     station_config_path_from_env,
 )
 from .station_routes import router as station_router
-from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
+from .station_service import TAKE_IN_PROGRESS, StationService, journal_saver, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
 from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
 from .streams_state import (
@@ -160,6 +165,10 @@ _ALIGNER_SHUTDOWN_SECONDS = 30.0
 # frames to the ingress queue, and the receiver's queues (see
 # livekit_receiver.RECEIVER_FRAMES_PER_STREAM) are added to the total budget.
 _LIVEKIT_INGRESS_FRAMES_PER_STREAM = 6
+# A take begins at the press, and its ingress holds each stream's decoded frames while the take's files are
+# opened and its encoders start. The ingress is given room for this long of every stream at its own rate; a start
+# that outlasts it is refused, in words, with nothing left recording.
+_LIVEKIT_START_HOLD_SECONDS = 0.5
 
 
 def _livekit_frame_bytes(started: Any) -> list[int]:
@@ -168,8 +177,15 @@ def _livekit_frame_bytes(started: Any) -> list[int]:
 
 
 def _livekit_ingress_bytes(started: Any) -> int:
-    """Extra raw-ingress bytes the recordable LiveKit streams need."""
-    return sum(_livekit_frame_bytes(started)) * _LIVEKIT_INGRESS_FRAMES_PER_STREAM
+    """Extra raw-ingress bytes the recordable LiveKit streams need: a few frames of each for a consumer that
+    stalls a moment, or what each sends while a take's files are opened, whichever is more."""
+    return sum(
+        s.width
+        * s.height
+        * 3
+        * max(_LIVEKIT_INGRESS_FRAMES_PER_STREAM, math.ceil(s.fps * _LIVEKIT_START_HOLD_SECONDS))
+        for s in recordable_livekit_streams(started)
+    )
 
 
 def _livekit_receiver_bytes(started: Any) -> int:
@@ -188,9 +204,7 @@ def _recording_output_root(station_data_dir: Path | None = None) -> Path:
     docstring for the same rule applied to capture configuration). Resolves
     from the station YAML's ``recording.data_dir`` when configured, else the
     fixed development default."""
-    if station_data_dir is not None:
-        return station_data_dir
-    return Path("./recordings").expanduser()
+    return recording_output_root(station_data_dir)
 
 
 # Per-station calibration files copied into every new session (and, once there, into each
@@ -302,6 +316,24 @@ def _load_qc_policy(station: ResolvedStation | None) -> tuple[CaptureQcPolicy | 
         return None, QC_CONFIG_INVALID
 
 
+def _held_while_video_not_ready(
+    video_problem: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check with the recorder's place in the video room: a take is not ready while
+    the recorder is joining the room, reconnecting to it, or a camera's video has stopped arriving. Capture's
+    own reason comes first: the room is joined only for a session that runs."""
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while the video is not; from memory."""
+        ready, reason = check()
+        if not ready:
+            return ready, reason
+        problem = video_problem()
+        return (True, None) if problem is None else (False, problem)
+
+    return held
+
+
 def _held_while_capture_changes(
     note: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
 ) -> Callable[[], tuple[bool, str | None]]:
@@ -320,9 +352,10 @@ def _held_while_capture_changes(
 def _capture_change_blocked(coordinator: RecordingSessionCoordinator) -> str | None:
     """Why capture may not be restarted or given up now, in the calibration tools' own words: a take is being
     recorded, a recording command is still running, or an interrupted take waits to be dealt with."""
+    waits = interrupted_take_waits(coordinator)
+    if waits is not None:
+        return waits
     snapshot = coordinator.snapshot()
-    if interrupted_take(snapshot.service):
-        return INTERRUPTED_TAKE_WAITS
     writing = snapshot.service is not None and snapshot.service.episode is not None
     return TAKE_BEING_WRITTEN if writing or snapshot.active_operation is not None else None
 
@@ -346,6 +379,7 @@ def _recording_config_factory(
     qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
     opens_sessions: bool = True,
     glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
+    roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -367,7 +401,8 @@ def _recording_config_factory(
     ``session_files`` are the files a session carries because this run corrects a camera's video; see
     ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
     calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
-    same two names with nothing to copy.
+    same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
+    record of which camera filled each role (session_roles.py).
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -440,7 +475,8 @@ def _recording_config_factory(
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
-            + (glove_assets() if glove_assets is not None else ()),
+            + (glove_assets() if glove_assets is not None else ())
+            + (roles_record() if roles_record is not None else ()),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -579,8 +615,17 @@ def _station_change_blocked(coordinator: RecordingSessionCoordinator) -> str | N
 
 #: The reason the station is logged down while an interrupted take waits to be recovered or discarded.
 INTERRUPTED_TAKE = "an interrupted take needs recovery"
-#: Why a change that would start a new batch is refused while an interrupted take waits.
+#: Why a change that would start a new batch is refused while an interrupted take waits: what the take asks for.
 RESOLVE_INTERRUPTED_TAKE = "recover or discard the interrupted take first"
+#: The same while this backend holds a video encoder of that take: one a discard of the take stops, or one that
+#: outlived a kill, which another discard may end and a restart of the backend does.
+DISCARD_INTERRUPTED_TAKE = (
+    "discard the interrupted take first: a video encoder of it did not confirm that it stopped"
+)
+RESTART_FOR_INTERRUPTED_TAKE = (
+    "discard the interrupted take again first, and if that fails restart the backend: a video encoder of it "
+    "was still running when it was stopped"
+)
 #: Why a station change is refused while the recording session cannot end its batch, by what stopped it.
 STATION_CHANGE_BUSY = "the recording session is busy; finish the current take before changing stations"
 STATION_CHANGE_REFUSED = "the recording session cannot change stations in its current state"
@@ -596,7 +641,8 @@ _UPLOAD_OBSERVE_SECONDS = 0.25
 #: storage is doing; this bounds the rest.
 _UPLOAD_SHUTDOWN_SECONDS = 2.0
 #: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
-#: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
+#: cameras accepted by now. After the first read a settled session is not opened again; which sessions are
+#: read again every time is the reader's rule (``OutputScan``).
 _PENDING_TAKES_SECONDS = 5.0
 #: How often the glove service carries out what was waiting: a change of calibration files a take held back,
 #: and the end of a guided calibration whose page went away.
@@ -692,9 +738,12 @@ async def _rotate_batch_for_station(coordinator: RecordingSessionCoordinator) ->
     configuration is frozen when it opens, so the label can only change between sessions.
 
     Refused while an interrupted take waits: it belongs to the station that recorded it, and that station is
-    logged as down until the take is recovered or discarded, which the page can do before the change."""
+    logged as down until the take is recovered or discarded, which the page can do before the change. The
+    refusal says what that take asks for: while this backend holds a video encoder of it, a discard, or a
+    restart of the backend."""
     if interrupted_take(coordinator.snapshot().service):
-        raise StationError(RESOLVE_INTERRUPTED_TAKE)
+        held = held_by_encoder(coordinator, DISCARD_INTERRUPTED_TAKE, RESTART_FOR_INTERRUPTED_TAKE)
+        raise StationError(held or RESOLVE_INTERRUPTED_TAKE)
     try:
         await coordinator.new_batch()
     except CoordinatorBusyError as exc:
@@ -807,26 +856,52 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _recorder_livekit_token,
         ),
         decoded_frames,
-        # A take and the live check never run together: the check leaves the room before the recorder joins.
+        # A take and the live check never run together: the check ends before a take's video begins. The
+        # recorder stands in the room between takes, under an identity of its own, and a check may be in the
+        # room beside it then.
         before_join=lambda: app.state.calibration_check.yield_to_take(),
     )
+    # In the video room from the moment a session offers streams to record, so that no take waits for a join.
+    livekit_source.stand()
     # Shared by the aligner and the end-of-day correction: whichever holds a session's lock has its labels.
     session_locks = SessionLocks()
     app.state.session_locks = session_locks
     # Kept episodes are time-aligned in the background when the station configures an index camera.
     aligner = (
-        AutoAligner(recording_output_root, resolved_station.alignment_index, session_locks)
+        AutoAligner(
+            recording_output_root,
+            resolved_station.alignment_index,
+            session_locks,
+            # The station's switch, in the operator settings; the worker reads it at each look.
+            app.state.operator_settings_store.auto_align_on,
+        )
         if resolved_station is not None and resolved_station.alignment_index is not None
         else None
     )
+    # The day's report asks it what became of each take's alignment; None on a station that aligns nothing.
+    app.state.aligner = aligner
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
+    # A change of the camera roles that an earlier run left half-way through moving the lens files is ended
+    # here, before anything reads a calibration file or a role: finished, since the journal is its commit, or
+    # dropped when it can no longer be finished and changed no file. A journal that stays holds every take,
+    # with the sentence that says what to do.
+    stations_store = StationStore(station_store_path(operator_settings_file))
+    moves_finished: tuple[str, ...] = ()
+    try:
+        moves_finished = recover_moves(
+            calibration_dir(), journal_saver(stations_store, app.state.operator_settings_store)
+        )
+    except MoveUnfinished as unfinished:
+        logger.error("A move of lens files is not ended (the lines above say why): %s", unfinished)
     # What the launcher did to each camera's stream, read once: the bridge takes its arguments only at start.
     streams = streams_state_from_env()
     # The files every session of a run that corrects a camera carries, written here once.
     session_files = SessionFiles(streams, calibration_dir)
     session_files.ensure()
+    # Which camera fills each role, as every session states it; the station service below knows the roles.
+    session_roles = SessionRoles(lambda: station_service.roles_in_effect(), streams)
 
     def recording_config(
         on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
@@ -850,6 +925,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # configuration that only looks names the two files and takes no copy: asking for the copy is how
             # the glove service knows which pair the open session holds.
             glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
+            # Written when a session opens; the configuration that only looks names the file.
+            roles_record=session_roles.session_asset if opens_sessions else session_roles.named,
         )
 
     coordinator = RecordingSessionCoordinator(
@@ -869,8 +946,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 session_files,
                 _held_while_capture_changes(
                     lambda: gloves.capture_note(),
-                    _recording_readiness_check(
-                        monitor, station_config_error, config.capture_server_url, qc_config_error
+                    _held_while_video_not_ready(
+                        livekit_source.problem,
+                        _recording_readiness_check(
+                            monitor, station_config_error, config.capture_server_url, qc_config_error
+                        ),
                     ),
                 ),
             ),
@@ -881,6 +961,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
         capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
         capture_facts=lambda: capture_session_facts(monitor.native),
+        # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
+        # until the operator starts a real batch.
+        practice_marker=recording_output_root / PRACTICE_MARKER,
     )
     # A copy that went away since the backend started is written again before each session opens. That is file
     # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
@@ -898,6 +981,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_open=lambda: coordinator.snapshot().service is not None,
         # The calibration service below ends a batch the way an installed calibration file does.
         rotate_batch=lambda: calibration.after_install(),
+        # A copy of an operator's files that the page asks for is never written among the recordings.
+        recordings=recording_output_root,
     )
     app.state.gloves = gloves
     # A take that is asked for makes its operator the one in use; the gate then says what holds the take.
@@ -906,7 +991,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
     station_service = StationService(
-        StationStore(station_store_path(operator_settings_file)),
+        stations_store,
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
@@ -917,10 +1002,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             renamed=station_uptime.rename,
         ),
         default_label=config.station_label,
+        # What the launcher started each bridged camera as, and what the lens files say of the cameras now
+        # in the roles: the Station tab lists both beside the assignment. The lens files follow their camera
+        # when the roles in effect change, the camera setup's included.
+        streams=streams,
+        calibration_dir=calibration_dir,
+        camera_setup=app.state.operator_settings_store.current,
+        finished=moves_finished,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
-    # What operator pages see of the LiveKit cameras: between takes the backend is not in their room.
+    # What operator pages see of the LiveKit cameras, each from its own reception; the recorder's own place in
+    # the room is in the recording readiness.
     livekit_sightings = LiveKitSightings()
     app.state.livekit_sightings = livekit_sightings
     # The start-of-day flow: the live station checklist, which gates a take for a station in use.
@@ -950,6 +1043,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         control_token=control_token,
         auto_fill_operator_name=auto_fill_operator_name,
         setup_gate=setup_service.block_reason,
+        # Under the last take's outcome the page says whether its time-aligned copy was made.
+        alignment=aligner.last_take_state if aligner is not None else None,
     )
     # The calibration tools record their takes through the same coordinator and gate as any other take.
     calibration = CalibrationService(
@@ -1041,7 +1136,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from .upload_settings import SettingsStore  # noqa: PLC0415
 
         return UploadService(
-            recording_output_root, SettingsStore(keep_out=(recording_output_root, calibration_dir()))
+            recording_output_root,
+            SettingsStore(keep_out=(recording_output_root, calibration_dir())),
+            # So that upload can say why kept takes go without an aligned copy; a station that aligns
+            # nothing has no switch to speak of.
+            auto_align=app.state.operator_settings_store.auto_align_on if aligner is not None else None,
         )
 
     # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,
@@ -1077,7 +1176,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         ),
         # Its first pass finds what a previous run left behind; it reads manifests, so it stays off the startup
-        # path and off the event loop. Later passes open only the sessions that still hold a take.
+        # path and off the event loop. Later passes leave a settled session closed and read the others again,
+        # by the reader's rule (``OutputScan``): not only the sessions that still hold a take.
         asyncio.create_task(
             _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
         ),
@@ -1126,6 +1226,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # retire any in-flight take cleanly. An unreleased close is
             # surfaced, not silently discarded.
             close_result = await coordinator.close(final=True)
+            # The recorder stood in the video room between takes; it leaves now that no take can start.
+            try:
+                await livekit_source.close()
+            except Exception:  # noqa: BLE001 -- a leave that fails must not keep the capture owner running
+                logger.exception("the recorder could not leave the video room")
             # After the recorder closed: nothing new is recorded, and what the uploader has in flight is
             # abandoned cleanly. Joining its thread stays off the event loop.
             try:

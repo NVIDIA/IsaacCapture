@@ -5,10 +5,13 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { GLOVE_CALIBRATION_NOTES, GLOVE_REFRESH_MS, GloveCalibrationDialog, REAL_GLOVE_CALIBRATION_BACKEND, outcomeLines, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
-import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
-import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
+import { COPY_FOLDER_LABEL, GIVEN_FILES_TITLE, TAKE_OUT_TITLE, copiedWords, downloadedWords, replaceQuestion, takeOutNote, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { GLOVE_FILE_MAX_BYTES, cancelGloveCalibration, confirmGloveStep, copyGloveFiles, fetchGloveFiles, fetchGloves, lookUpGloveFiles, saveInBrowser, sendGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
+import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NOT_MCAL, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
+import { pendingTake } from "./recordingTestDoubles";
+import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
+import { PendingTakesContext } from "./WaitingTake";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -156,7 +159,53 @@ describe("before a calibration", () => {
     await renderDialog();
     const notes = within(within(dialog()).getByRole("region", { name: "Before you start" })).getAllByRole("term").map((term) => term.textContent);
     expect(notes).toEqual(GLOVE_CALIBRATION_NOTES.map(([title]) => title));
-    expect(notes).toEqual(["The cameras and tracking pause meanwhile", "Both gloves are saved together", "The words come from the glove's own software"]);
+    expect(notes).toEqual(["The cameras and tracking pause meanwhile", "Both gloves are saved together", "The steps are the glove software's own"]);
+    // What it says of the words stays true of a step the station renames.
+    expect(GLOVE_CALIBRATION_NOTES[2][1]).toBe(
+      "Each step's instruction is shown as the glove software gives it, so it matches the glove maker's manual. Where this station names a step in its own words, that name leads the step and the glove software's instruction is shown under it, marked as the software's.",
+    );
+  });
+
+  it("tells a new operator, over Start, whose name a calibration is saved under and what to do after it", async () => {
+    await renderDialog(fakeGloves(GLOVES_ELSEWHERE), { operatorName: "Sam" });
+    const card = within(dialog()).getByRole("region", { name: "Glove calibration for Sam" });
+    expect(card.querySelector(".glovecal-new-operator")?.textContent).toBe(
+      "New operator: the calibration is saved under the operator name in the recording panel, now Sam. Set your own name there before you calibrate. After the calibration, record your first take to apply it.",
+    );
+    expect(newOperatorHint("Sam", true)).toBe(card.querySelector(".glovecal-new-operator")?.textContent);
+    // It comes before the button it is about.
+    const hint = card.querySelector(".glovecal-new-operator") as HTMLElement;
+    expect(hint.compareDocumentPosition(button("Calibrate again")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("promises no take that applies a calibration at a station whose capture loads none", async () => {
+    await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    expect(dialog().querySelector(".glovecal-new-operator")?.textContent).toBe(
+      "New operator: the calibration is saved under the operator name in the recording panel, now Alex. Set your own name there before you calibrate.",
+    );
+  });
+
+  it("lists a new operator's three steps before a calibration is started, the name first", async () => {
+    await renderDialog();
+    const before = within(dialog()).getByRole("region", { name: "Before you start" });
+    expect(NEW_OPERATOR_STEPS_TITLE).toBe("Setting up glove calibration (new operators)");
+    expect(within(before).getByRole("heading", { name: NEW_OPERATOR_STEPS_TITLE })).toBeTruthy();
+    expect(within(within(before).getByRole("list", { name: NEW_OPERATOR_STEPS_TITLE })).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Set your own operator name in the recording panel. The calibration is saved under that name.",
+      "Do the glove calibration here: press Start calibration and follow each step.",
+      "Record your first take. This applies the calibration to your gloves: the cameras and tracking restart to load it, then press Record again.",
+    ]);
+  });
+
+  it("lists no take that applies a calibration at a station whose capture loads none: the steps end with the calibration", async () => {
+    await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    expect(within(dialog()).getByText(/does not run the glove plugin, so it loads no glove calibration/)).toBeTruthy();
+    const listed = within(within(dialog()).getByRole("list", { name: NEW_OPERATOR_STEPS_TITLE })).getAllByRole("listitem").map((item) => item.textContent);
+    expect(listed).toEqual([
+      "Set your own operator name in the recording panel. The calibration is saved under that name.",
+      "Do the glove calibration here: press Start calibration and follow each step.",
+    ]);
+    expect(dialog().textContent).not.toMatch(/Record your first take|applies the calibration/);
   });
 
   it("holds Start where the backend could not save the result, and says who can change that", async () => {
@@ -315,6 +364,32 @@ describe("a step", () => {
     expect(within(within(dialog()).getByRole("region", { name: "Right glove" })).getByText("Starts after the left glove.")).toBeTruthy();
   });
 
+  it("leads a step the station renames with the station's name, names it so everywhere, and keeps the glove software's instruction under it as the software's", async () => {
+    const software = "Touch your knuckles with your thumb";
+    const station = "Touch your inner knuckle with your thumb";
+    const instruction = "Move your thumb to the base of your little finger and extend it outwards repeatedly";
+    const renamed = step("left", 3, { count: 8, title: station, software_title: software, instruction });
+    const before = step("left", 2, { count: 8, software_title: "Thumb to fingertips" });
+    await renderDialog(fakeGloves(withRun({ step: renamed, offered: [before, renamed] })));
+    expect(line().querySelector(".glovecal-instruction")?.textContent).toBe(station);
+    expect(SOFTWARE_SAYS).toBe("The glove software says:");
+    expect(line().querySelector(".glovecal-software")?.textContent).toBe(`The glove software says: ${instruction}`);
+    expect(line().querySelector(".glovecal-where")?.textContent).toBe(`Left glove, step 4 of 8: ${station}. Press Ready once you are holding the pose.`);
+    expect(stepsOf("Left")).toEqual(["✓Thumb to fingertipsdone", `●${station}now`]);
+    // The glove software's own name for the step is shown nowhere.
+    expect(dialog().textContent).not.toContain(software);
+  });
+
+  it("leads every other step with the glove software's instruction and marks nothing, whether or not the backend sends the software's name", async () => {
+    for (const sent of [{}, { software_title: "Fist" }]) {
+      await renderDialog(fakeGloves(withRun({ step: step("left", 1, sent), offered: [step("left", 0), step("left", 1, sent)] })));
+      expect(line().querySelector(".glovecal-instruction")?.textContent).toBe("Make a fist and hold it.");
+      expect(line().querySelector(".glovecal-software")).toBeNull();
+      expect(line().querySelector(".glovecal-where")?.textContent).toBe("Left glove, step 2 of 3: Fist. Press Ready once you are holding the pose.");
+      cleanup();
+    }
+  });
+
   it("hands focus to Ready when a step waits, and sends that step's token on the operator's press", async () => {
     const { backend } = await renderDialog(fakeGloves(withRun({})));
     expect(document.activeElement).toBe(button("Ready"));
@@ -447,6 +522,338 @@ describe("a step", () => {
   });
 });
 
+describe("the S and A keys", () => {
+  /** Press one key once, the way the keyboard does: on whatever has focus. */
+  const once = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Use a key as an operator does: S twice in quick succession, which is how every start is made; A and W once. */
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    once(key, init);
+    if (key === "s") once(key, init);
+  };
+  /** How often the backend was asked to start a calibration, to start a step and to cancel. */
+  const asked = (backend: FakeGloves) => [(backend.start as Mock).mock.calls.length, (backend.confirm as Mock).mock.calls.length, (backend.cancel as Mock).mock.calls.length];
+  /** The keys drawn in the dialog, each with the button it comes straight after. */
+  const keysBeside = () => Array.from(dialog().querySelectorAll("kbd.take-key")).map((key) => [key.previousElementSibling?.textContent, key.textContent]);
+  const waitingStep = () => fakeGloves(withRun({}));
+  const readStep = () => fakeGloves(withRun({ phase: "capturing_step", step: step("left", 1, { mode: "motion", duration_seconds: 6 }), elapsed_seconds: 1 }));
+
+  it("shows S beside Ready and A beside Cancel, and says under them that no key stops a step", async () => {
+    await renderDialog(waitingStep());
+    expect(keysBeside()).toEqual([
+      ["Ready", "s"],
+      ["Cancel", "a"],
+    ]);
+    expect([button("Ready").getAttribute("aria-keyshortcuts"), button("Cancel").getAttribute("aria-keyshortcuts")]).toEqual(["s", "a"]);
+    expect(GLOVE_KEYS_NOTE).toBe("With your hands in the gloves: Press S twice for Ready. A cancels. A step ends by itself, so no key stops one.");
+    expect(GLOVE_KEYS_NOTE).toContain(pressTwiceWords("for Ready"));
+    expect(line().querySelector(".glovecal-keys")?.textContent).toBe(GLOVE_KEYS_NOTE);
+  });
+
+  it("shows only A while a step is being read, since Ready is not there to press", async () => {
+    await renderDialog(readStep());
+    expect(keysBeside()).toEqual([["Cancel", "a"]]);
+    // The note stands through every step, so the two presses are known before Ready comes back.
+    expect(line().querySelector(".glovecal-keys")?.textContent).toBe(GLOVE_KEYS_NOTE);
+  });
+
+  it("starts no step on one press of S, says at Ready that a second press does, and starts the step on that press", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(line().querySelector(".take-key-again")?.textContent).toBe("Press S again for Ready");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    expect(line().querySelector(".take-key-again")).toBeNull();
+  });
+
+  it("starts no step when the second press comes too late, is the key held down, or finds another step waiting", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    once("s");
+    await settle(SECOND_PRESS_MS);
+    expect(line().querySelector(".take-key-again")).toBeNull();
+    once("s");
+    for (let n = 0; n < 4; n += 1) once("s", { repeat: true });
+    // The step that waited was started from elsewhere and the next one waits: the first press was for the other.
+    await becomes(backend, withRun({ step: step("left", 2), offered: [step("left", 0), step("left", 1), step("left", 2)] }));
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(line().querySelector(".take-key-again")?.textContent).toBe("Press S again for Ready");
+  });
+
+  it("starts no calibration on one press of S on the first screen, and says there that a second press starts", async () => {
+    const { backend } = await renderDialog();
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(dialog().querySelector(".take-key-again")?.textContent).toBe("Press S again to start");
+    expect(dialog().querySelector(".take-key-twice")).toBeNull();
+    await settle(SECOND_PRESS_MS);
+    expect(dialog().querySelector(".take-key-again")).toBeNull();
+    expect(dialog().querySelector(".take-key-twice")?.textContent).toBe("Press S twice to start");
+    once("s");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("starts a step on one click of Ready, or on Enter with focus on it, and cancels on one press of A", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    expect(document.activeElement).toBe(button("Ready"));
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    once("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 1]);
+  });
+
+  it("starts the waiting step on S, with that step's token, as Ready does", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    press("s");
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledWith("tok", "Alex", "c1", "left-1");
+    expect(asked(backend)).toEqual([0, 1, 0]);
+  });
+
+  it("keeps focus on Ready when a step waits, so Enter starts it as before", async () => {
+    await renderDialog(waitingStep());
+    expect(document.activeElement).toBe(button("Ready"));
+  });
+
+  it("does nothing on S while a step is being read or the gloves are looked for", async () => {
+    const { backend } = await renderDialog(readStep());
+    press("s");
+    await becomes(backend, withRun({ phase: "connecting", step: null, offered: [] }));
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("cancels the calibration on A while a step waits and while one is read, as Cancel does", async () => {
+    for (const backend of [waitingStep(), readStep()]) {
+      await renderDialog(backend);
+      press("a");
+      await settle();
+      expect(backend.cancel).toHaveBeenCalledWith("tok", "Alex", "c1");
+      expect(asked(backend)).toEqual([0, 0, 1]);
+      expect(within(dialog()).getByRole("region", { name: "Last calibration" }).querySelector(".glovecal-instruction")?.textContent).toBe("The calibration was cancelled.");
+      cleanup();
+    }
+  });
+
+  it("does nothing on W, whatever the calibration is doing", async () => {
+    for (const backend of [fakeGloves(), waitingStep(), readStep()]) {
+      await renderDialog(backend);
+      press("w");
+      await settle();
+      expect(asked(backend)).toEqual([0, 0, 0]);
+      cleanup();
+    }
+  });
+
+  it("starts a calibration on S where Start calibration is the button that waits, and shows the key beside it", async () => {
+    const { backend } = await renderDialog();
+    expect(keysBeside()).toEqual([["Start calibration", "s"]]);
+    expect(dialog().querySelector(".take-key-twice")?.textContent).toBe("Press S twice to start");
+    expect(dialog().querySelector(".take-key-twice")?.previousElementSibling?.textContent).toBe("s");
+    expect(button("Start calibration").getAttribute("aria-keyshortcuts")).toBe("s");
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    press("s");
+    await settle();
+    expect(backend.start).toHaveBeenCalledWith("tok", "Alex");
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(line().textContent).toContain("Pausing the cameras and tracking");
+  });
+
+  it.each([
+    ["saved", SAVED, "Calibrate again"],
+    ["failed", "the glove software did not complete the calibration; nothing was saved", "Try again"],
+    ["cancelled", CANCELLED, "Try again"],
+  ] as const)("starts no calibration on S on the screen that says a calibration was %s: only its button does", async (phase, message, label) => {
+    // The last step waits and S starts it, as it started every step before it.
+    const { backend } = await renderDialog(waitingStep());
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    // The calibration ends; the tool leads with how, and offers to calibrate again.
+    await becomes(backend, withRun({ phase, active: false, step: null, message, capture_back: true }, { ...GLOVES_LOADED }));
+    expect(within(dialog()).getByRole("region", { name: "Last calibration" })).toBeTruthy();
+    // One press too many, or a second press on the last step: nothing is started and capture is not given up.
+    press("s");
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    // The button shows no key and names none, and still starts a calibration when it is pressed.
+    expect(keysBeside()).toEqual([]);
+    expect(button(label).getAttribute("aria-keyshortcuts")).toBeNull();
+    fireEvent.click(button(label));
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("starts no calibration on S for the rest of an opening that followed one, also after its result is no longer the newest", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    await becomes(backend, withRun({ phase: "cancelled", active: false, step: null, message: CANCELLED }));
+    // Another browser's calibration came and went meanwhile: this opening shows no result at its head any more.
+    await becomes(backend, withRun({ id: "c2", phase: "cancelled", active: false, step: null, message: CANCELLED }));
+    expect(within(dialog()).queryByRole("region", { name: "Last calibration" })).toBeNull();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(keysBeside()).toEqual([]);
+  });
+
+  it("starts nothing on S where Start is held because the result could not be saved, and shows no key there", async () => {
+    const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
+    expect(keysBeside()).toEqual([]);
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("sends one change however the keys are pressed while it is on its way, as the held buttons do", async () => {
+    const backend = waitingStep();
+    (backend.confirm as Mock).mockImplementation(() => new Promise(() => {}));
+    await renderDialog(backend);
+    press("s");
+    press("s");
+    press("a");
+    expect(asked(backend)).toEqual([0, 1, 0]);
+  });
+
+  it("cancels nothing on A while the calibration is already stopping", async () => {
+    const { backend } = await renderDialog(fakeGloves(withRun({ phase: "stopping", step: null })));
+    expect(held(button("Cancelling…"))).toBe(true);
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("takes no key with a modifier held, on key repeat, or while a text field or the 3D view has the keyboard", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    for (const how of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }]) {
+      press("s", how);
+      press("a", how);
+    }
+    for (const tag of ["input", "iframe"]) {
+      const elsewhere = dialog().appendChild(document.createElement(tag));
+      elsewhere.focus();
+      expect(document.activeElement).toBe(elsewhere);
+      press("s");
+      press("a");
+      elsewhere.remove();
+    }
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("presses neither Ready nor Cancel under the question the tool asks before it closes over its calibration", async () => {
+    // A calibration this dialog started, waiting at a step.
+    const backend = fakeGloves();
+    await renderDialog(backend);
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    await becomes(backend, withRun({}));
+    fireEvent.click(button("Close"));
+    expect(within(dialog()).getByRole("group", { name: "Cancel the calibration and close?" })).toBeTruthy();
+    press("s");
+    press("a");
+    press("w");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    // The operator keeps calibrating: S is Ready's again.
+    fireEvent.click(button("Keep calibrating"));
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("takes no key before the token and the operator's name are entered", async () => {
+    const { backend } = await renderDialog(fakeGloves(), { controlToken: null });
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("keeps the three keys from a listener the page added for them", async () => {
+    const page = vi.fn();
+    window.addEventListener("keydown", page);
+    const { backend } = await renderDialog(waitingStep());
+    for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(window, { key });
+    window.removeEventListener("keydown", page);
+    expect(page).not.toHaveBeenCalled();
+    // S started the step; W did nothing; A found the change still on its way.
+    expect(asked(backend)).toEqual([0, 1, 0]);
+  });
+});
+
+describe("a take that holds the recorder", () => {
+  it("shows the take that has a calibration refused with the page's buttons for it, over Start, and sends the page's Discard", async () => {
+    const take = pendingTake();
+    const page = { takes: [take], lastResult: null, blockedReason: null, recover: vi.fn(async () => ({ outcome: "ok" as const, reason: null })), discard: vi.fn(async () => ({ outcome: "ok" as const, reason: null })) };
+    const backend = fakeGloves();
+    render(
+      <PendingTakesContext.Provider value={page}>
+        <GloveCalibrationDialog onClose={vi.fn()} controlToken="tok" operatorName="Alex" backend={backend} />
+      </PendingTakesContext.Provider>,
+    );
+    await settle();
+    // The recorder holds the take, so the backend refuses the calibration in its own sentence.
+    backend.refuse = refusal("an interrupted take is waiting; recover or discard it on the recording page first");
+    const waiting = within(dialog()).getByRole("region", { name: "Take holding the recorder" });
+    expect(waiting.compareDocumentPosition(button("Start calibration")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // This tool records no take: what the take holds back here is the calibration, and the tool says so.
+    expect(within(waiting).getByText("No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.")).toBeTruthy();
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(within(dialog()).getByRole("alert").textContent).toBe("An interrupted take is waiting; recover or discard it on the recording page first.");
+    // The question opens over the tool; S does not start a calibration under it, and Escape keeps the take and the tool.
+    fireEvent.click(within(waiting).getByRole("button", { name: "Discard take 1" }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard take 1" }));
+    expect(page.discard).toHaveBeenCalledWith(take);
+    await settle();
+  });
+
+  it("starts no calibration, by key or by button, while a Recover it sent for the waiting take is on its way", async () => {
+    const take = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: "Recover runs the checks on this take and finishes it." });
+    let answer: (reply: { outcome: "ok"; reason: null }) => void = () => undefined;
+    const page = { takes: [take], lastResult: null, blockedReason: null, recover: vi.fn(() => new Promise<{ outcome: "ok"; reason: null }>((resolve) => (answer = resolve))), discard: vi.fn(async () => ({ outcome: "ok" as const, reason: null })) };
+    const backend = fakeGloves();
+    render(
+      <PendingTakesContext.Provider value={page}>
+        <GloveCalibrationDialog onClose={vi.fn()} controlToken="tok" operatorName="Alex" backend={backend} />
+      </PendingTakesContext.Provider>,
+    );
+    await settle();
+    fireEvent.click(button("Recover take 1"));
+    expect(held(button("Start calibration"))).toBe(true);
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    await act(async () => answer({ outcome: "ok", reason: null }));
+    expect(held(button("Start calibration"))).toBe(false);
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows nothing of it without a page around or while no take holds the recorder", async () => {
+    await renderDialog();
+    expect(within(dialog()).queryByRole("region", { name: "Take holding the recorder" })).toBeNull();
+  });
+});
+
 describe("how a calibration ends", () => {
   const FAILED = "the glove software did not complete the calibration (the worker did not respond within 20 s; it may be blocked inside the SDK); nothing was saved, and the calibration there was before stays";
   const RETRYING = "capture is coming back after the glove calibration; the capture server cannot be reached; trying again";
@@ -468,6 +875,33 @@ describe("how a calibration ends", () => {
     // Once a capture session runs again, it says so in as many words.
     await becomes(backend, { ...backend.state, capture: null, capture_running: true });
     expect(lines()[1]).toBe("Capture loads it whenever Alex records. The cameras and tracking are back.");
+  });
+
+  /** What the saved screen says to do next; null when it says nothing. */
+  const next = () => last().querySelector(".glovecal-next")?.textContent ?? null;
+
+  it("tells an operator capture does not run for yet to record a first take, which loads the saved calibration", async () => {
+    const SAVED_FOR_SAM = "Sam's glove calibration is saved for both gloves; capture loads it whenever Sam records";
+    const rendered = await renderDialog(fakeGloves(withRun({}, GLOVES_ELSEWHERE)), { operatorName: "Sam" });
+    await becomes(rendered.backend, withRun({ active: false, step: null, capture_back: true, phase: "saved", message: SAVED_FOR_SAM }, GLOVES_ELSEWHERE));
+    expect(lines()[0]).toBe("Sam's glove calibration is saved for both gloves.");
+    expect(next()).toBe("Next: record your first take as Sam to apply it. The first press of Record restarts the cameras and tracking to load your calibration; press Record again when they are back.");
+    expect(savedHint("Sam", false)).toBe(next());
+  });
+
+  it("tells the operator capture already runs for that the next take is recorded with the saved calibration", async () => {
+    await watched({ phase: "saved", message: SAVED }, GLOVES_LOADED);
+    expect(next()).toBe("Capture runs for Alex already, so it comes back with this calibration and your next take is recorded with it.");
+    expect(savedHint("Alex", true)).toBe(next());
+  });
+
+  it("says nothing of a next take after a calibration that was not saved, or at a station whose capture loads none", async () => {
+    await watched({ phase: "cancelled", message: CANCELLED });
+    expect(next()).toBeNull();
+    cleanup();
+    await watched({ phase: "saved", message: SAVED }, { ...GLOVES_LOADED, uses_gloves: false });
+    expect(lines()[0]).toBe("Alex's glove calibration is saved for both gloves.");
+    expect(next()).toBeNull();
   });
 
   it("says the cameras and tracking are back only while a capture session runs", async () => {
@@ -698,10 +1132,337 @@ describe("keeping the calibration going", () => {
 
 describe("the page's own backend", () => {
   it("is the gloves' routes", () => {
-    expect(REAL_GLOVE_CALIBRATION_BACKEND).toEqual({ read: fetchGloves, lookUp: lookUpGloveFiles, start: startGloveCalibration, confirm: confirmGloveStep, cancel: cancelGloveCalibration });
+    expect(REAL_GLOVE_CALIBRATION_BACKEND).toEqual({ read: fetchGloves, lookUp: lookUpGloveFiles, start: startGloveCalibration, giveFiles: sendGloveFiles, download: fetchGloveFiles, saveInBrowser, copy: copyGloveFiles, confirm: confirmGloveStep, cancel: cancelGloveCalibration });
   });
 
   it("quotes the sentences its fixtures stand for", () => {
     expect(NO_PAIR).toContain("there is no glove calibration for Alex");
+  });
+});
+
+describe("files made with the glove software", () => {
+  const given = () => within(dialog()).getByRole("region", { name: GIVEN_FILES_TITLE });
+  const picker = (side: "Left" | "Right") => within(given()).getByLabelText(`${side} glove`) as HTMLInputElement;
+  const alerts = () => within(given()).queryAllByRole("alert").map((alert) => alert.textContent);
+  const file = (name: string, content = "bytes of a calibration") => new File([content], name);
+  /** Choose a file in one glove's picker, as the browser's own file window would. */
+  const pick = (side: "Left" | "Right", chosen: File) => fireEvent.change(picker(side), { target: { files: [chosen] } });
+
+  it("offers one picker for each glove and says the files are tried as they are and that a take shows whether the gloves took them", async () => {
+    await renderDialog();
+    expect(given().querySelector("h4")?.textContent).toBe("Use calibration files made with the glove software");
+    expect([picker("Left").type, picker("Left").accept, picker("Right").type, picker("Right").accept]).toEqual(["file", ".mcal", "file", ".mcal"]);
+    const note = given().querySelector(".settings-note")?.textContent;
+    expect(note).toBe(givenFilesNote("Alex", true));
+    expect(note).toContain("tried as they are");
+    expect(note).toContain("This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it");
+    expect(note).toContain("record a take afterwards");
+    // No key presses it: the keys of this tool are Start's, Ready's and Cancel's.
+    expect(button("Use these files").getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("sends the two files by the picker each was chosen in, whatever they are called, and shows the pair as found", async () => {
+    const { backend } = await renderDialog();
+    const [left, right] = [file("right_export.mcal"), file("left_export.mcal")];
+    pick("Left", left);
+    pick("Right", right);
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect((backend.giveFiles as Mock).mock.calls).toEqual([["tok", "Alex", left, right]]);
+    expect(filesOf()["Files for this operator"]).toBe(`${ALEX_FILES} — found`);
+    expect(within(given()).getByRole("status").textContent).toBe(givenFilesSaved("Alex", true));
+    expect(givenFilesSaved("Alex", true)).toBe("The two files are saved under Alex's name. Record a take as Alex: it shows whether the gloves accept them.");
+    // The pickers start over, so a second press sends nothing.
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+  });
+
+  it("sends nothing until a file is chosen for each glove, nor a file too large to be one", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    fireEvent.click(button("Use these files"));
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+    pick("Right", file("right.mcal", "x".repeat(GLOVE_FILE_MAX_BYTES + 1)));
+    expect(alerts()).toEqual([]);
+    fireEvent.click(button("Use these files"));
+    expect(alerts()).toEqual([givenFileTooLarge("right")]);
+    expect(givenFileTooLarge("right")).toBe("The file chosen for the right glove is larger than 1 MiB, which is more than this page takes for a glove calibration file.");
+    await settle();
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+  });
+
+  it("shows the backend's sentence under the pickers when it refuses the files, and keeps the files chosen", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.txt"));
+    pick("Right", file("right.mcal"));
+    for (const sentence of [NOT_MCAL, TAKE_FIRST]) {
+      backend.refuse = refusal(sentence, 409, GLOVES_MISSING);
+      fireEvent.click(button("Use these files"));
+      await settle();
+      expect(alerts()).toEqual([`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`]);
+      expect(within(given()).queryByRole("status")).toBeNull();
+    }
+    expect(filesOf()["Files for this operator"]).toBe(`${ALEX_FILES} — none to load`);
+    // The refusal is said once, where the files are, and not beside Start.
+    expect(within(dialog()).getAllByRole("alert")).toHaveLength(1);
+    backend.refuse = null;
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(3);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("shows a glove that did not accept its file afterwards, as for any file", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    fireEvent.click(button("Use these files"));
+    await settle();
+    await becomes(backend, { ...GLOVES_LOADED, problem: RIGHT_REFUSED, hands: { left: null, right: RIGHT_REFUSED } });
+    expect(within(dialog()).getAllByRole("status").map((said) => said.textContent)).toContain(`${RIGHT_REFUSED.charAt(0).toUpperCase()}${RIGHT_REFUSED.slice(1)}.`);
+  });
+
+  it("says nothing of a take at a station whose capture loads no glove calibration, before the files are sent and after", async () => {
+    const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    const note = given().querySelector(".settings-note")?.textContent;
+    expect(note).toBe(givenFilesNote("Alex", false));
+    expect(note).toContain("the gloves decide that when capture loads it, and this station's capture loads none.");
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(1);
+    const saved = within(given()).getByRole("status").textContent;
+    expect(saved).toBe("The two files are saved under Alex's name. This station's capture loads no glove calibration, so no take here shows whether the gloves accept them.");
+    for (const said of [note, saved]) expect(said).not.toMatch(/[Rr]ecord a take/);
+  });
+
+  it("is not offered where the backend could not store the files, nor while a calibration runs", async () => {
+    const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+    await becomes(backend, withRun({}));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+  });
+
+  it("forgets the files chosen once a calibration took their pickers away, so the pickers that come back empty send nothing", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    // A calibration starts, here or from another page: the section and its pickers go.
+    await becomes(backend, withRun({}));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+    await becomes(backend, GLOVES_LOADED);
+    expect([picker("Left").files?.length ?? 0, picker("Right").files?.length ?? 0]).toEqual([0, 0]);
+    fireEvent.click(button("Use these files"));
+    await settle();
+    // The pair chosen before would otherwise go over the calibration just saved, with no file shown as chosen.
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+  });
+
+  it("is not pressed by the keys that start a calibration", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    for (const key of ["s", "s", "a", "w", "Enter"]) fireEvent.keyDown(dialog(), { key });
+    await settle();
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("taking an operator's files out", () => {
+  const FOLDER_KEY = "egocap.gloveCopyFolder";
+  const out = () => within(dialog()).getByRole("region", { name: TAKE_OUT_TITLE });
+  const folder = () => within(out()).getByLabelText(COPY_FOLDER_LABEL) as HTMLInputElement;
+  const alerts = () => within(out()).queryAllByRole("alert").map((alert) => alert.textContent);
+  const statuses = () => within(out()).queryAllByRole("status").map((status) => status.textContent);
+  const question = () => within(out()).queryByRole("group", { name: "Replace the files in that folder?" });
+  const type = (path: string) => fireEvent.change(folder(), { target: { value: path } });
+  const EXISTS = "left and right files are for Alex already in that folder; nothing was replaced";
+  const NO_SUCH = "there is no such folder on the station computer; make the folder first, as this page makes none, or check the path";
+
+  beforeEach(() => window.localStorage.clear());
+
+  it("is offered only where the operator's two files were found, and says what the files are for and that they are used as they are", async () => {
+    const { backend } = await renderDialog();
+    // No pair yet: there is nothing to take out.
+    expect(within(dialog()).queryByRole("region", { name: TAKE_OUT_TITLE })).toBeNull();
+    await becomes(backend, { ...GLOVES_LOADED, found: null });
+    expect(within(dialog()).queryByRole("region", { name: TAKE_OUT_TITLE })).toBeNull();
+    await becomes(backend, GLOVES_LOADED);
+    expect(out().querySelector("h4")?.textContent).toBe("Take these calibration files out");
+    expect(out().querySelector(".settings-note")?.textContent).toBe(takeOutNote("Alex"));
+    expect(takeOutNote("Alex")).toBe(
+      'Download or copy Alex\'s two files to move this calibration to another station, or to keep a copy: they are used as they are, and another station takes them under "Use calibration files made with the glove software".',
+    );
+    // The path is one of the station computer's, which the label says: the browser may be on another.
+    expect(COPY_FOLDER_LABEL).toBe("Folder on the station computer (the computer the station's software runs on, which may not be the one this browser is on)");
+    expect(folder().type).toBe("text");
+    // No key presses either action.
+    expect([button("Download the calibration files").getAttribute("aria-keyshortcuts"), button("Save a copy to a folder").getAttribute("aria-keyshortcuts")]).toEqual([null, null]);
+  });
+
+  it("downloads both files under the names the backend gave them, and says so", async () => {
+    const { backend } = await renderDialog(fakeGloves(GLOVES_LOADED));
+    fireEvent.click(button("Download the calibration files"));
+    await settle();
+    expect((backend.download as Mock).mock.calls).toEqual([["tok", "Alex"]]);
+    const saved = (backend.saveInBrowser as Mock).mock.calls.map(([file]) => [file.side, file.name, new TextDecoder().decode(file.bytes)]);
+    expect(saved).toEqual([
+      ["left", "Alex_left.mcal", "left file"],
+      ["right", "Alex_right.mcal", "right file"],
+    ]);
+    expect(statuses()).toEqual(["Downloaded Alex_left.mcal and Alex_right.mcal. Your browser put them where it keeps downloads."]);
+    expect(statuses()).toEqual([downloadedWords([{ name: "Alex_left.mcal" }, { name: "Alex_right.mcal" }] as never)]);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("saves neither file and shows the backend's sentence there when the download is refused", async () => {
+    const backend = fakeGloves(GLOVES_LOADED);
+    await renderDialog(backend);
+    backend.refuse = refusal(NO_PAIR, 404, GLOVES_MISSING);
+    fireEvent.click(button("Download the calibration files"));
+    await settle();
+    expect(backend.saveInBrowser).not.toHaveBeenCalled();
+    // The state beside the refusal is shown too: the pair is gone, and with it the actions.
+    expect(within(dialog()).queryByRole("region", { name: TAKE_OUT_TITLE })).toBeNull();
+    backend.state = GLOVES_LOADED;
+    await settle(GLOVE_REFRESH_MS);
+    backend.refuse = refusal(TAKE_FIRST, 409);
+    fireEvent.click(button("Download the calibration files"));
+    await settle();
+    expect(alerts()).toEqual([`${TAKE_FIRST[0].toUpperCase()}${TAKE_FIRST.slice(1)}.`]);
+    expect(statuses()).toEqual([]);
+    // Said beside the action it is about, and not at Start as well.
+    expect(within(dialog()).getAllByRole("alert")).toHaveLength(1);
+    expect(backend.saveInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("has the backend copy both files into the folder typed, says where they went, and remembers the folder", async () => {
+    const { backend } = await renderDialog(fakeGloves(GLOVES_LOADED));
+    expect(folder().value).toBe("");
+    // Nothing is sent for no folder at all.
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect(backend.copy).not.toHaveBeenCalled();
+    type("  /media/stick/gloves ");
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect((backend.copy as Mock).mock.calls).toEqual([["tok", "Alex", "/media/stick/gloves", false]]);
+    expect(statuses()).toEqual(["Saved Alex_left.mcal and Alex_right.mcal in /media/stick/gloves on the station computer."]);
+    expect(statuses()).toEqual([copiedWords({ folder: "/media/stick/gloves", left: "Alex_left.mcal", right: "Alex_right.mcal" })]);
+    expect(window.localStorage.getItem(FOLDER_KEY)).toBe("/media/stick/gloves");
+    expect(question()).toBeNull();
+  });
+
+  it("starts from the folder this browser remembers, and works where the browser keeps nothing", async () => {
+    window.localStorage.setItem(FOLDER_KEY, "/srv/carry");
+    const first = await renderDialog(fakeGloves(GLOVES_LOADED));
+    expect(folder().value).toBe("/srv/carry");
+    first.unmount();
+    const blocked = () => {
+      throw new Error("storage is blocked");
+    };
+    const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    try {
+      const { backend } = await renderDialog(fakeGloves(GLOVES_LOADED));
+      expect(folder().value).toBe("");
+      type("/srv/other");
+      fireEvent.click(button("Save a copy to a folder"));
+      await settle();
+      expect(backend.copy).toHaveBeenCalledTimes(1);
+      expect(statuses()).toEqual(["Saved Alex_left.mcal and Alex_right.mcal in /srv/other on the station computer."]);
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
+  });
+
+  it("asks before files already in the folder are replaced, and replaces them only on Replace", async () => {
+    const backend = fakeGloves(GLOVES_LOADED);
+    await renderDialog(backend);
+    type("/srv/carry");
+    backend.refuse = refusal(EXISTS, 409, GLOVES_LOADED, ["left", "right"]);
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect(within(question() as HTMLElement).getByRole("alert").textContent).toBe("Left and right files for Alex are already in that folder. Replace them?");
+    expect(replaceQuestion("Alex", ["right"])).toBe("A right file for Alex is already in that folder. Replace it?");
+    // The question is the whole of what is said: the backend's sentence for it is not shown as a failure too.
+    expect(alerts()).toEqual(["Left and right files for Alex are already in that folder. Replace them?"]);
+    expect(window.localStorage.getItem(FOLDER_KEY)).toBeNull();
+    // Kept: nothing more is sent.
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Keep them" }));
+    await settle();
+    expect([question(), (backend.copy as Mock).mock.calls.length]).toEqual([null, 1]);
+    // Asked again, and answered with Replace: the same folder is sent with the word to replace.
+    backend.refuse = refusal(EXISTS, 409, GLOVES_LOADED, ["left", "right"]);
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Replace" }));
+    await settle();
+    expect((backend.copy as Mock).mock.calls.slice(1)).toEqual([
+      ["tok", "Alex", "/srv/carry", false],
+      ["tok", "Alex", "/srv/carry", true],
+    ]);
+    expect(question()).toBeNull();
+    expect(statuses()).toEqual(["Saved Alex_left.mcal and Alex_right.mcal in /srv/carry on the station computer."]);
+    expect(window.localStorage.getItem(FOLDER_KEY)).toBe("/srv/carry");
+  });
+
+  it("drops the question when another folder is typed, and takes no start key while it is open", async () => {
+    const backend = fakeGloves(GLOVES_LOADED);
+    await renderDialog(backend);
+    type("/srv/carry");
+    backend.refuse = refusal(EXISTS, 409, GLOVES_LOADED, ["left"]);
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect(within(question() as HTMLElement).getByRole("alert").textContent).toBe("A left file for Alex is already in that folder. Replace it?");
+    // S pressed twice starts a calibration from this screen, but not under a question it is no answer to.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.keyDown(document.body, { key: "s" });
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    type("/srv/elsewhere");
+    expect(question()).toBeNull();
+    expect(backend.copy).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the backend's sentence for a folder that will not do, and remembers no such folder", async () => {
+    const backend = fakeGloves(GLOVES_LOADED);
+    await renderDialog(backend);
+    type("/srv/not-made");
+    backend.refuse = refusal(NO_SUCH, 409, GLOVES_LOADED);
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect(alerts()).toEqual(["There is no such folder on the station computer; make the folder first, as this page makes none, or check the path."]);
+    expect([question(), statuses(), window.localStorage.getItem(FOLDER_KEY)]).toEqual([null, [], null]);
+    // The next action clears what was said of the last.
+    fireEvent.click(button("Download the calibration files"));
+    await settle();
+    expect(alerts()).toEqual([]);
+    expect(statuses()).toHaveLength(1);
+  });
+
+  it("holds both actions while one is on its way, so nothing is sent twice", async () => {
+    const backend = fakeGloves(GLOVES_LOADED);
+    type Copy = { folder: string; left: string; right: string };
+    let answer: (copy: Copy) => void = () => undefined;
+    backend.copy = vi.fn(() => new Promise<Copy>((resolve) => (answer = resolve)));
+    await renderDialog(backend);
+    type("/srv/carry");
+    fireEvent.click(button("Save a copy to a folder"));
+    await settle();
+    expect(button("Saving…").getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button("Saving…"));
+    fireEvent.click(button("Download the calibration files"));
+    await settle();
+    expect([(backend.copy as Mock).mock.calls.length, (backend.download as Mock).mock.calls.length]).toEqual([1, 0]);
+    answer({ folder: "/srv/carry", left: "Alex_left.mcal", right: "Alex_right.mcal" });
+    await settle();
+    expect(statuses()).toHaveLength(1);
   });
 });

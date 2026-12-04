@@ -252,9 +252,11 @@ export function startCalibrationRecording(controlToken: string, request: Calibra
 }
 
 /** Read where the calibration recording stands and its newest guidance; rejects with a 404 `SettingsHttpError`
- * when none has been started since the backend started. */
-export function fetchCalibrationRecording(controlToken: string, signal?: AbortSignal): Promise<CalibrationRecording> {
-  return read("/recording", controlToken, signal, async (response) => parseRecording(await response.json()));
+ * when none has been started since the backend started. `have` names the live picture the page already holds
+ * (`preview.seq`): the reply then carries that picture's JPEG only once there is a newer one. */
+export function fetchCalibrationRecording(controlToken: string, signal?: AbortSignal, have?: string): Promise<CalibrationRecording> {
+  const path = have === undefined ? "/recording" : `/recording?have=${encodeURIComponent(have)}`;
+  return read(path, controlToken, signal, async (response) => parseRecording(await response.json()));
 }
 
 /** Stop the calibration take and keep it. */
@@ -331,6 +333,24 @@ export function fetchCalibrationFiles(controlToken: string, signal?: AbortSignal
 /** Read, for each camera role, the calibration a correction rests on, what is saved for it and what this run applies. */
 export function fetchRectification(controlToken: string, signal?: AbortSignal): Promise<RectificationListing> {
   return read("/rectification", controlToken, signal, async (response) => parseRectification(await response.json()));
+}
+
+/** For each camera the reply names, whether the run corrects it; a camera whose entry does not say is left out. */
+function parseRunStreams(value: unknown): Record<string, boolean> {
+  const said: Record<string, boolean> = {};
+  for (const [camera, stream] of Object.entries(fieldsOf(fieldsOf(value).streams))) {
+    const corrected = fieldsOf(stream).corrected;
+    // Only a real true or false is taken: text such as "false" would pass for corrected.
+    if (typeof corrected === "boolean") said[camera] = corrected;
+  }
+  return said;
+}
+
+/** Read, by camera name, whether this run's camera bridge corrects each camera it carries: true for a corrected
+ * picture, false for one published as received. A camera the run says nothing of is absent. It is the
+ * rectification listing's own word on the run, so the live tiles and the Rectification tool cannot disagree. */
+export function fetchRunStreams(controlToken: string, signal?: AbortSignal): Promise<Record<string, boolean>> {
+  return read("/rectification", controlToken, signal, async (response) => parseRunStreams(await response.json()));
 }
 
 /** Plan a correction of one role's picture with the geometry given and render a picture before and after; rejects

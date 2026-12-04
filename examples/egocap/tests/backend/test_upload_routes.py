@@ -35,6 +35,7 @@ class _Recorder:
         self.open: str | None = None
         self.ended = 0
         self.busy = False
+        self.practice = False
 
     def open_session_id(self) -> str | None:
         return self.open
@@ -440,6 +441,11 @@ def test_end_of_day_ends_the_open_batch_only_when_it_will_be_uploaded(station: S
     assert (
         client.post("/api/upload/end-of-day", json={}).json()["ended_open_batch"] is False and recorder.ended == 1
     )
+    # A practice batch is left open: nothing of it is uploaded, and leaving practice is the operator's own step.
+    recorder.open, recorder.practice = "session_practice", True
+    left = client.post("/api/upload/end-of-day", json={}).json()
+    assert left["ended_open_batch"] is False and left["ended_sentence"] is None and recorder.ended == 1
+    assert recorder.open == "session_practice"
 
 
 def test_the_answer_to_end_of_day_does_not_call_the_batch_it_just_ended_open(station: Station):

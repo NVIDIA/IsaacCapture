@@ -43,6 +43,13 @@ export const DROP_WARNINGS = [
   "Camera head_human_camera averaged 15.5 fps, 48% below its declared 30 fps.",
 ];
 
+/** The backend's two sentences for a take whose video encoder outlived a kill: why it waits, and the way out. */
+export const ENCODER_NOT_STOPPED = "A video encoder of this take was still running when the take was stopped. Discard the take again; if that fails, restart the backend.";
+export const RESTART_NOTE =
+  "A video encoder of this take was still running after it was killed, so the take was kept. Discard tries again to stop it and removes the take. If that fails, restart the backend; the take is then listed among the takes waiting for a decision, where it can be discarded.";
+/** The backend's two sentences for a take whose encoder did not confirm it finished the video: a discard ends it. */
+export const NOT_FINISHED = "Finishing the take failed part-way; see the backend log.";
+export const DISCARD_STOPS_ENCODER = "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard removes the take and stops the encoder.";
 /** What Recover would do to a take cut off while it was being written. */
 export const ONLY_DISCARD = "This take was cut off while it was being written, so it is incomplete. It can only be discarded.";
 
@@ -72,6 +79,7 @@ const BY_OUTCOME: Record<ShownOutcome, Partial<EpisodeResultSummary>> = {
   rejected_data_kept: { qcDecision: "SKIPPED", reasons: [INTEGRITY_FAILED], location: `${SESSION}/episode_1.pending` },
   discarded: { location: null, durationMs: 0 },
   interrupted: { reasons: [CAMERA_STOPPED], issues: [CAMERA_STOPPED], location: `${SESSION}/episode_1.pending`, durationMs: 1000 },
+  checking: { location: `${SESSION}/episode_1.pending` },
   unknown: { reportedAs: "archived" },
 };
 
@@ -88,6 +96,7 @@ export function takeResult(outcome: ShownOutcome, overrides: Partial<EpisodeResu
     issues: [],
     earlierSession: false,
     durationMs: 2000,
+    alignment: null,
     ...BY_OUTCOME[outcome],
     ...overrides,
   };
@@ -103,6 +112,8 @@ export function pendingTake(overrides: Partial<PendingTake> = {}): PendingTake {
     recoverable: false,
     recoverableKnown: true,
     discardable: true,
+    needsRestart: false,
+    blocksNewBatch: false,
     current: true,
     reason: CAMERA_STOPPED,
     recoverNote: ONLY_DISCARD,
@@ -112,6 +123,17 @@ export function pendingTake(overrides: Partial<PendingTake> = {}): PendingTake {
     unreadable: null,
     ...overrides,
   };
+}
+
+/** The same take as the backend lists it when a video encoder of it outlived a kill: Discard tries again. */
+export function takeHeldByEncoder(overrides: Partial<PendingTake> = {}): PendingTake {
+  return pendingTake({ needsRestart: true, blocksNewBatch: true, reason: ENCODER_NOT_STOPPED, recoverNote: RESTART_NOTE, ...overrides });
+}
+
+/** The same take as the backend lists it when its encoder did not confirm that it finished the video: Discard
+ * removes it, and until then its session cannot be closed. */
+export function takeWithVideoInDoubt(overrides: Partial<PendingTake> = {}): PendingTake {
+  return pendingTake({ blocksNewBatch: true, reason: NOT_FINISHED, recoverNote: DISCARD_STOPS_ENCODER, ...overrides });
 }
 
 /** The same session's take 2, rejected by the integrity check with its data kept: it holds nothing. */
@@ -149,16 +171,20 @@ export function recordingSnapshot(overrides: Partial<RecordingSnapshot> = {}): R
     episodePhase: "IDLE",
     currentEpisodeId: null,
     currentEpisodeElapsedMs: null,
+    currentEpisodeEnding: false,
     taskText: "Pour water.",
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,
@@ -221,6 +247,7 @@ export function wireSnapshot(overrides: Record<string, unknown> = {}): Record<st
     episode_phase: "IDLE",
     current_episode_id: null,
     current_episode_elapsed_ms: null,
+    current_episode_ending: false,
     task_text: "Pour water.",
     task_details: "",
     default_operator: null,

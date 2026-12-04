@@ -22,6 +22,10 @@
  * Takes waiting to be recovered or discarded lead the dialog, with the two commands. They come from the recording
  * snapshot, not from the report, so one of an earlier day is listed too.
  *
+ * On a station that time-aligns its takes, each take's row also says whether its aligned copy was made, why not
+ * when it was not, and offers "Align again" for a take that failed or was refused; the count of such takes is said
+ * above the sessions and in each session's summary line, so a closed session does not hide it.
+ *
  * Upload has a card of its own (`UploadDayCard`), and each take's row says whether it was uploaded, never where
  * to. Saving the report is what tells upload that the day is ending; opening the dialog changes nothing. The
  * report itself is never uploaded.
@@ -29,6 +33,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   CorrectionRefused,
+  alignAgain,
   correctSession,
   correctStudio,
   fetchDayReport,
@@ -43,6 +48,7 @@ import {
   type StudioCorrection,
   type StudioCorrectionReply,
   type TakeDisposition,
+  type TallyEntry,
   type TallyRow,
 } from "./dayReportApi";
 import { formatElapsed } from "./formatElapsed";
@@ -69,6 +75,8 @@ export interface WrapUpBackend {
   correctStudio: (controlToken: string, correction: StudioCorrection) => Promise<StudioCorrectionReply>;
   /** Saves the day's notes for `station`; rejects with a 409 `SettingsHttpError` when that is no longer the station in use. */
   saveNotes: (controlToken: string, station: string, notes: string) => Promise<StationUptime>;
+  /** Asks for a take that failed to align, or was refused, to be aligned again; rejects with the backend's sentence. */
+  alignAgain: (controlToken: string, episodeId: string) => Promise<unknown>;
 }
 
 /** Notes as typed, with the station whose day they were typed for. */
@@ -80,7 +88,7 @@ interface NotesDraft {
 }
 
 /** The backend's own routes; the dialog uses these unless a test passes fakes. */
-export const REAL_WRAP_UP_BACKEND: WrapUpBackend = { load: fetchDayReport, save: saveDayReport, correct: correctSession, correctStudio, saveNotes: saveStationNotes };
+export const REAL_WRAP_UP_BACKEND: WrapUpBackend = { load: fetchDayReport, save: saveDayReport, correct: correctSession, correctStudio, saveNotes: saveStationNotes, alignAgain };
 
 /** The longest notes the backend accepts, so the field stops where a save would be refused. */
 const MAX_NOTES_CHARS = 4000;
@@ -344,7 +352,17 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                       onStationChanged={() => setStationChanged(true)}
                       onReload={reloadForStation}
                     />
-                    <Sessions sessions={reply.report.sessions} controlToken={controlToken} correct={backend.correct} correctStudio={backend.correctStudio} onCorrected={reload} onTyped={noteCorrectionTyped} />
+                    <Sessions
+                      sessions={reply.report.sessions}
+                      notAligned={reply.report.alignment?.note ?? null}
+                      alignmentOff={reply.report.alignment?.off_note ?? null}
+                      controlToken={controlToken}
+                      correct={backend.correct}
+                      correctStudio={backend.correctStudio}
+                      alignAgain={backend.alignAgain}
+                      onCorrected={reload}
+                      onTyped={noteCorrectionTyped}
+                    />
                     <SaveReport controlToken={controlToken} save={backend.save} onSaved={countReportSave} />
                   </>
                 )}
@@ -363,7 +381,7 @@ function Totals({ reply }: { reply: DayReportReply }) {
   // The take being written is a tile only while there is one.
   const rows = tallyRows(totals.by_disposition).filter((row) => row.known !== "recording" || row.count > 0);
   return (
-    <Card title="Takes" lead={`${totals.episodes} take${totals.episodes === 1 ? "" : "s"}, ${formatActivity(totals.seconds)} recorded.`}>
+    <Card title="Takes" lead={`${totals.episodes} take${totals.episodes === 1 ? "" : "s"}, ${formatActivity(totals.seconds)} recorded.${practiceLead(totals.practice)}`}>
       <ul className="wrap-up-tiles" aria-label="Takes by outcome">
         {rows.map((row) => {
           const view = viewOf(row);
@@ -378,9 +396,23 @@ function Totals({ reply }: { reply: DayReportReply }) {
             </li>
           );
         })}
+        {/* Practice takes have a tile of their own, shown on a day that has any: they are in no tile above. */}
+        {totals.practice.count > 0 && (
+          <li className="wrap-up-tile wrap-up-tile--practice">
+            <span className="wrap-up-tile-count">{totals.practice.count}</span>
+            <span className="wrap-up-tile-label">Practice</span>
+            <span className="wrap-up-tile-time">{formatActivity(totals.practice.seconds)}</span>
+            <span className="wrap-up-tile-hint">never uploaded, not counted above</span>
+          </li>
+        )}
       </ul>
     </Card>
   );
+}
+
+/** What the Takes card adds to its first line on a day with practice takes: how many, and that they are apart. */
+function practiceLead(practice: TallyEntry): string {
+  return practice.count > 0 ? ` Also ${practice.count} practice take${practice.count === 1 ? "" : "s"}, ${formatActivity(practice.seconds)}: not counted here and never uploaded.` : "";
 }
 
 /** What became of one take: its outcome's mark and word. A rejected take says which kind it is, and a word this
@@ -391,7 +423,8 @@ function OutcomeCell({ episode }: { episode: ReportEpisode }) {
   const view = DISPOSITION_VIEW[known];
   // The media of a camera rejection is gone; the data of an integrity failure is still on disk.
   const kind = known === "rejected" && episode.media_removed !== null ? (episode.media_removed ? ", media removed" : ", data kept") : "";
-  return <OutcomeMark shape={view.shape}>{`${view.label}${kind}`}</OutcomeMark>;
+  // A practice take keeps its outcome and says beside it what it is.
+  return <OutcomeMark shape={view.shape}>{`${episode.practice ? "Practice: " : ""}${view.label}${kind}`}</OutcomeMark>;
 }
 
 /** Whether one take was uploaded, in the backend's own words for the column ("Uploaded 14:08", "Waiting",
@@ -399,6 +432,53 @@ function OutcomeCell({ episode }: { episode: ReportEpisode }) {
 function uploadWord(episode: ReportEpisode): string {
   if (episode.upload === null) return "—";
   return episode.upload.word ?? episode.upload.state;
+}
+
+/** The states of a take's alignment that are told apart by more than their word: the two that leave a take
+ * without its copy. */
+const NOT_ALIGNED_STATES: readonly string[] = ["failed", "refused"];
+
+/** Whether one take has its time-aligned copy: the backend's word for the state, its reason beneath for a take
+ * that failed or was refused (and on hover for every state that has one), when a failed take is tried next, and
+ * "Align again" where the backend offers it. Asking again changes nothing recorded: it queues the take. */
+function AlignmentCell({ episode, controlToken, alignAgain, onAsked }: { episode: ReportEpisode; controlToken: string; alignAgain: WrapUpBackend["alignAgain"]; onAsked: () => void }) {
+  const [{ busy, failure }, run] = useAction();
+  const { alignment } = episode;
+  if (alignment === null) return <>—</>;
+  const attention = NOT_ALIGNED_STATES.includes(alignment.state);
+  // A take left alone by the station's switch was never tried: the button says "now", and its reason is
+  // written out, since the row would otherwise not say why a kept take has no copy.
+  const never = alignment.state === "switched_off";
+  /** Ask once, then read the report again so the row shows the take waiting. */
+  const ask = () => {
+    if (busy) return;
+    run(async () => {
+      await alignAgain(controlToken, episode.episode_id);
+      onAsked();
+    });
+  };
+  return (
+    <>
+      {/* The word carries the state; the mark in front of it only draws the eye to a take left without its copy. */}
+      <span className={attention ? "wrap-up-alignment wrap-up-alignment--attention" : "wrap-up-alignment"} title={alignment.reason ?? undefined}>
+        {attention && <span aria-hidden="true">! </span>}
+        {alignment.word ?? alignment.state}
+      </span>
+      {(attention || never) && alignment.reason !== null && <span className="wrap-up-finding">{alignment.reason}</span>}
+      {alignment.note !== null && <span className="wrap-up-finding">{alignment.note}</span>}
+      {alignment.again && (
+        // Held, not disabled, while it is sent, so it keeps focus.
+        <button type="button" className="settings-quiet wrap-up-align-again" aria-disabled={busy} aria-busy={busy} aria-label={`Align take ${episodeNumber(episode)} ${never ? "now" : "again"}`} onClick={ask}>
+          {busy ? "Asking…" : never ? "Align now" : "Align again"}
+        </button>
+      )}
+      {failure !== null && (
+        <span className="wrap-up-finding tone-warning" role="alert">
+          Not queued: {failure}
+        </span>
+      )}
+    </>
+  );
 }
 
 /** What was wrong with one take, in the backend's sentences: every reason written out, since one take can fail
@@ -534,28 +614,58 @@ function StationTime({
 /** Every session of the day, each opening to its takes. */
 function Sessions({
   sessions,
+  notAligned,
+  alignmentOff,
   controlToken,
   correct,
   correctStudio,
+  alignAgain,
   onCorrected,
   onTyped,
 }: {
   sessions: ReportSession[];
+  /** The backend's sentence for how many of the day's takes are left without a time-aligned copy; null for none. */
+  notAligned: string | null;
+  /** The backend's sentence while the station has time alignment switched off; null while it is on. */
+  alignmentOff: string | null;
   controlToken: string;
   correct: WrapUpBackend["correct"];
   correctStudio: WrapUpBackend["correctStudio"];
+  alignAgain: WrapUpBackend["alignAgain"];
   onCorrected: () => void;
   /** Told which session's correction form holds typed input, and when it no longer does. */
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
   return (
     <Card title="Sessions" lead="Each recording session of the day and its takes, and whether each take was uploaded, never where to. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.">
+      {/* Above the sessions, which can be closed: a take left without its copy is otherwise seen only in its row. */}
+      {notAligned !== null && (
+        <p className="settings-note tone-warning" role="status">
+          {notAligned}
+        </p>
+      )}
+      {/* A setting someone chose, not a fault: said plainly, apart from the count above. */}
+      {alignmentOff !== null && (
+        <p className="settings-note" role="note">
+          {alignmentOff}
+        </p>
+      )}
       {sessions.length === 0 ? (
         <p className="settings-note">Nothing was recorded today.</p>
       ) : (
         sessions.map((session, index) => (
           // The latest session opens by default: it is the one an operator is finishing.
-          <SessionDetails key={session.session_id} session={session} open={index === sessions.length - 1} controlToken={controlToken} correct={correct} correctStudio={correctStudio} onCorrected={onCorrected} onTyped={onTyped} />
+          <SessionDetails
+            key={session.session_id}
+            session={session}
+            open={index === sessions.length - 1}
+            controlToken={controlToken}
+            correct={correct}
+            correctStudio={correctStudio}
+            alignAgain={alignAgain}
+            onCorrected={onCorrected}
+            onTyped={onTyped}
+          />
         ))
       )}
     </Card>
@@ -569,6 +679,7 @@ function SessionDetails({
   controlToken,
   correct,
   correctStudio,
+  alignAgain,
   onCorrected,
   onTyped,
 }: {
@@ -577,6 +688,7 @@ function SessionDetails({
   controlToken: string;
   correct: WrapUpBackend["correct"];
   correctStudio: WrapUpBackend["correctStudio"];
+  alignAgain: WrapUpBackend["alignAgain"];
   onCorrected: () => void;
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
@@ -584,6 +696,8 @@ function SessionDetails({
     .filter((row) => row.count > 0)
     // The backend's own word for an outcome this page does not know is written as it came.
     .map((row) => `${row.count} ${row.known === null ? viewOf(row).label : viewOf(row).label.toLowerCase()}`);
+  // A practice batch is said so in its line, with how many takes it holds: none of them is counted above.
+  if (session.practice.count > 0) counts.push(`${session.practice.count} practice`);
   // Only a take that was finalized has recorded data whose task can be relabelled.
   const holders = [...new Set(session.episodes.filter((episode) => episode.disposition === "kept" || episode.disposition === "flagged").map(holderOf))];
   const { session_id: sessionId } = session;
@@ -606,12 +720,16 @@ function SessionDetails({
   const noteStudioTyped = useCallback((typed: boolean) => noteTyped("studio", typed), [noteTyped]);
   // Listed only when the backend says it for this session: one that does not upload has no such column.
   const uploads = session.episodes.some((episode) => episode.upload !== null);
+  // The same for alignment: a station that time-aligns nothing has no such column.
+  const aligns = session.episodes.some((episode) => episode.alignment !== null);
+  // Counted in the summary line too, which is all a closed session shows.
+  const notAligned = session.episodes.filter((episode) => episode.alignment !== null && NOT_ALIGNED_STATES.includes(episode.alignment.state)).length;
   return (
     <details className="wrap-up-session" open={open}>
       <summary>
         <span className="settings-list-name">{startedAt(session) === "" ? session.session_id : `${startedAt(session)} · ${session.session_id}`}</span>
         <span className="settings-note">
-          {[session.station, ...counts].filter((part) => part !== null).join(" · ")}
+          {[session.station, ...counts, notAligned > 0 ? `${notAligned} not aligned` : null].filter((part) => part !== null).join(" · ")}
         </span>
       </summary>
       {session.problems.map((problem) => (
@@ -641,6 +759,7 @@ function SessionDetails({
                 {labelled && <th scope="col">Studio</th>}
                 <th scope="col">Operator</th>
                 <th scope="col">What was wrong</th>
+                {aligns && <th scope="col">Alignment</th>}
                 {uploads && <th scope="col">Upload</th>}
               </tr>
             </thead>
@@ -659,6 +778,11 @@ function SessionDetails({
                   <td>
                     <Findings episode={episode} />
                   </td>
+                  {aligns && (
+                    <td>
+                      <AlignmentCell episode={episode} controlToken={controlToken} alignAgain={alignAgain} onAsked={onCorrected} />
+                    </td>
+                  )}
                   {uploads && <td>{uploadWord(episode)}</td>}
                 </tr>
               ))}

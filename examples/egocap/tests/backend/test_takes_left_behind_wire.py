@@ -34,7 +34,16 @@ from egocap.recording.episode_layout import read_manifest
 from egocap.recording.episode_store import EpisodeStore
 from egocap_web import recording_adapter
 from egocap_web.recording_command import RecordingContext, handle_recording_command, parse_recording_command
-from tests.backend.qc_takes import CAMERA, changed, config_factory, make_coordinator, offer, take_frames, tree
+from tests.backend.qc_takes import (
+    CAMERA,
+    changed,
+    config_factory,
+    make_coordinator,
+    offer,
+    take_frames,
+    tree,
+    with_verdict,
+)
 
 TOKEN = "<test-token>"
 OTHER_CAMERA = SimpleNamespace(name="wrist_camera", width=64, height=48, fps=30.0)
@@ -77,7 +86,9 @@ async def _send(context: RecordingContext, action: str, **payload) -> dict:
             "control_token": TOKEN,
         }
     )
-    return await handle_recording_command(command, context)
+    reply = await handle_recording_command(command, context)
+    # What a take's checks made of it is published after its stop is answered: these tests read the verdict.
+    return await with_verdict(context, reply) if action == "stop_episode" else reply
 
 
 async def _take(context: RecordingContext, frames=None) -> dict:
@@ -293,6 +304,29 @@ async def test_a_take_whose_files_carry_times_in_the_future_is_listed_and_discar
 
 
 # --- every name the station has had ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", ["discard_pending", "new_batch"])
+async def test_a_session_just_released_is_noted_in_a_thread_never_on_the_event_loop(tmp_path, monkeypatch, action):
+    """The note waits for a read of the whole output in flight: on the loop it would stop the preview and every
+    viewer for that long."""
+    root = tmp_path / "out"
+    episode_id = await _a_take_left_interrupted(root)
+    context = await _restart(root)
+    if action == "new_batch":
+        await _take(context)  # a session of this batch is open, so New batch has one to close
+    noted_on: list[int] = []
+    note_closed = output_scan.OutputScan.note_closed
+
+    def noting(self, session_path):
+        noted_on.append(threading.get_ident())
+        note_closed(self, session_path)
+
+    monkeypatch.setattr(output_scan.OutputScan, "note_closed", noting)
+    reply = await _send(context, action, **({"episode_id": episode_id} if action == "discard_pending" else {}))
+    assert (reply["outcome"], reply["reason"]) == ("ok", None)
+    assert len(noted_on) == 1 and noted_on[0] != threading.get_ident()
+    await context.coordinator.close()
 
 
 async def test_a_take_left_before_the_station_was_renamed_is_still_listed_and_discarded(tmp_path):
@@ -1045,6 +1079,8 @@ async def test_a_take_rejected_for_integrity_is_listed_with_its_state_offers_dis
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
+        "blocks_new_batch": False,
         "current": False,
         "reason": "This take failed its integrity check; its data was kept on disk.",
         "recover_note": "This take failed its integrity check and cannot be recovered. Discard removes its data.",
