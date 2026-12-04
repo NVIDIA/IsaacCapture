@@ -734,6 +734,55 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def prepare_orin(args: argparse.Namespace, python: str, workdir: Path) -> Path:
+    """Stop leftovers, optionally reboot, deploy a release and return the sender profile to run.
+
+    With the default profile and the SIPL backend the deploy detects which route the camera is attached to and
+    writes the profile for it; that file is what the launcher then loads. An explicit ``--sender-config`` is a
+    manual override and is used as given. With ``--skip-deploy`` the release's own detected profile is read back.
+    """
+    deploy = [python, args.deploy_script, args.orin]
+    template = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
+    sipl = template.get("capture_backend") == "sipl"
+    detect = sipl and args.sender_config == DEFAULT_SENDER_CONFIG
+    # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left by an
+    # earlier run outlives its ssh session.
+    subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S)
+    if args.reboot_orin:
+        # The reboot command waits for ssh itself, so it gets no short timeout.
+        subprocess.run([*deploy, "reboot"], check=True)
+    if sipl:
+        subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S)
+    detected = workdir / "detected-sender.yaml"
+    detection_flags = (
+        ["--detect-camera-template", str(args.sender_config), "--detected-out", str(detected)] if detect else []
+    )
+    if not args.skip_deploy:
+        print("deploying the sender to", args.orin)
+        subprocess.run(
+            [
+                *deploy,
+                "deploy",
+                *(["--with-sipl"] if sipl else []),
+                "--replace",
+                "--name",
+                args.release,
+                *detection_flags,
+            ],
+            check=True,
+        )
+    elif detect:
+        shown = subprocess.run(
+            [*deploy, "show-detected", "--name", args.release],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=ORIN_COMMAND_TIMEOUT_S,
+        )
+        detected.write_text(shown.stdout)
+    return detected if detect else args.sender_config
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Bring the stack up in dependency order, print how to use it, then wait until interrupted."""
     args = parse_args(argv)
@@ -758,6 +807,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise StartupError("--orin needs --bridge and --livekit-server to carry the video to the page")
         # The camera chain (sender, receiver, bridge, LiveKit) runs for the Orin, or for --mock when the tools to
         # carry its video are given; without them --mock is just CaptureServer's own synthetic cameras.
+        # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
+        if args.orin:
+            try:
+                ipaddress.IPv4Address(orin_host)
+            except ValueError as error:
+                raise StartupError(f"--orin needs an IPv4 address for the Orin, got {orin_host!r}") from error
         chain = bool(args.orin) or (args.mock and bool(args.bridge and args.livekit_server))
         if chain and args.mock and not (args.mock_sender and args.mock_sender.is_file()):
             raise StartupError(
@@ -767,19 +822,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         # for the whole session, so catch it here instead of at the first Begin.
         if not args.mock:
             check_station_cameras(args.station_config, args.capture_camera)
+        # Without a build the backend serves no page, and announcing a URL that answers 404 would mislead.
+        if not FRONTEND_INDEX.is_file():
+            raise StartupError(
+                f"the frontend is not built ({FRONTEND_INDEX} is missing); run `npm install && npm run build` "
+                f"in {EGOCAP_ROOT / 'frontend'}"
+            )
         basis = MOCK_TIMESTAMP_BASIS if args.mock else TIMESTAMP_BASIS
+        # The Orin is prepared first: the profile it runs may be one the deploy detected, and everything below
+        # (receiver, bridge, descriptor) must come from that exact profile.
+        sender_path = prepare_orin(args, sys.executable, workdir) if args.orin else args.sender_config
+        orin_contacted = bool(args.orin)
         # One loaded profile is the source for the sender, the receiver, the bridge and the descriptor.
-        sender_config = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
+        sender_config = load_sender_config(sender_path, args.fps, args.bitrate_mbps, args.sender_port)
         sender = sender_settings(sender_config)
         width, height = frame_size(sender, args.width, args.height, args.bridge_scale_div)
         if args.bridge_bitrate_mbps is not None and not 1 <= args.bridge_bitrate_mbps <= 4294:
             raise StartupError("--bridge-bitrate-mbps must fit a positive 32-bit bitrate in bits per second")
-        # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
-        if args.orin:
-            try:
-                ipaddress.IPv4Address(orin_host)
-            except ValueError as error:
-                raise StartupError(f"--orin needs an IPv4 address for the Orin, got {orin_host!r}") from error
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
         (workdir / "streams.yaml").write_text(
             streams_yaml(
@@ -817,12 +876,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.orin:
                 stop_at = time.strftime("%H:%M:%S", time.localtime(time.time() + args.seconds))
                 print(f"the Orin sender stops after {args.seconds} s (about {stop_at}), which stops this stack")
-        # Without a build the backend serves no page, and announcing a URL that answers 404 would mislead.
-        if not FRONTEND_INDEX.is_file():
-            raise StartupError(
-                f"the frontend is not built ({FRONTEND_INDEX} is missing); run `npm install && npm run build` "
-                f"in {EGOCAP_ROOT / 'frontend'}"
-            )
         token_file = workdir / "publisher-token.txt"
         token_file.write_text(publisher_token(LIVEKIT_DEV_KEY, LIVEKIT_DEV_SECRET, room, publisher))
         token_file.chmod(0o600)
@@ -843,31 +896,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.orin:
             tool = load_timesync_tool(args.timesync_tool)
             lan_ip = args.host_lan_ip or tool.lan_address_toward(orin_host)
-        # 1. The Orin sender: deploy a release (never activating a service), then run it for a bounded time.
+        # 1. The Orin sender runs the profile that was prepared above, for a bounded time.
         if args.orin:
-            orin_contacted = True
             deploy = [python, args.deploy_script, args.orin]
-            # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left
-            # by an earlier run outlives its ssh session.
-            subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S)
-            if args.reboot_orin:
-                # The reboot command waits for ssh itself, so it gets no short timeout.
-                subprocess.run([*deploy, "reboot"], check=True)
-            if sender.sipl:
-                subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S)
-            if not args.skip_deploy:
-                print("deploying the sender to", args.orin)
-                subprocess.run(
-                    [
-                        *deploy,
-                        "deploy",
-                        *(["--with-sipl"] if sender.sipl else []),
-                        "--replace",
-                        "--name",
-                        args.release,
-                    ],
-                    check=True,
-                )
             stack.start(
                 "sender",
                 [
