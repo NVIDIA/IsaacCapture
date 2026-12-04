@@ -190,6 +190,8 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
 #: Why a waiting take is not recovered or discarded yet: the session's earlier takes are being given their places.
 TAKES_BEING_CHECKED = "takes of this session are still being checked"
+#: Said of a take whose checks ended without an answer: nothing judged it, and it is on disk as it was sealed.
+NO_VERDICT = "the take's checks ended without a verdict; it is on disk as it was sealed"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
 SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
@@ -1050,22 +1052,31 @@ class RecordingSessionCoordinator:
             OperationKind.STOPPING, partial(self._stop_episode_impl, service, episode_id, wait_for_verdict)
         )
 
-    def _follow_verdict(self, service: _RecordingService, episode_id: str) -> None:
+    def _follow_verdict(self, service: _RecordingService, answered: EpisodeResult) -> None:
         """Publish the verdict of a take that was answered CHECKING, when its checks have ended.
 
         In a task this coordinator keeps, so that the notice of a kept take outlives whoever asked for the stop.
         """
-        task = asyncio.create_task(self._publish_verdict(service, episode_id), name=f"verdict-{episode_id}")
+        task = asyncio.create_task(self._publish_verdict(service, answered), name=f"verdict-{answered.episode_id}")
         self._verdict_tasks.add(task)
         task.add_done_callback(self._verdict_tasks.discard)
 
-    async def _publish_verdict(self, service: _RecordingService, episode_id: str) -> None:
-        """Wait for one take's verdict and publish it; a failure of the wait is logged and publishes nothing."""
+    async def _publish_verdict(self, service: _RecordingService, answered: EpisodeResult) -> None:
+        """Wait for one take's verdict and publish it.
+
+        Something is always published: a take said to be "being checked" holds New batch, Recover and Discard
+        until its outcome is out. When the wait itself fails, the take is published as interrupted, with the
+        failure: its data is on disk as it was sealed.
+        """
         try:
-            result = await service.episode_verdict(episode_id)
-        except Exception:  # noqa: BLE001 - the take stays on disk as it is and is listed as waiting
-            logger.exception("the verdict of take %s could not be read", episode_id)
-            return
+            result = await service.episode_verdict(answered.episode_id)
+        except Exception as exc:  # noqa: BLE001 - said to the operator below
+            logger.exception("the verdict of take %s could not be read", answered.episode_id)
+            result = replace(
+                answered,
+                disposition=Disposition.RECOVERY_REQUIRED,
+                issues=(*answered.issues, f"{NO_VERDICT}: {exc}"),
+            )
         self._emit_result(result)
 
     async def verdicts_published(self) -> None:
@@ -1126,7 +1137,7 @@ class RecordingSessionCoordinator:
             result = await service.stop_episode(episode_id, wait_for_verdict=wait_for_verdict)
         self._emit_result(result)
         if result.disposition is Disposition.CHECKING:
-            self._follow_verdict(service, episode_id)
+            self._follow_verdict(service, result)
         clock.log(logger, _SLOW_STOP_SECONDS, f"the stop of take {episode_id}")
         return result
 

@@ -147,7 +147,7 @@ export function useInUseQuestion({ controlToken, previewSelect, carryOut, contro
   };
   /** The answers the forecast on screen was asked with, or is being asked with. */
   const given = (): UnnamedAnswers => (question !== null && (question.forecast.kind === "read" || question.forecast.kind === "pending") ? (question.forecast.unnamed ?? {}) : {});
-  /** Ask the dry run again for the question as it stands, from "stay" for every file: what it asks may have changed. */
+  /** Ask the dry run again for the question as it stands, with no file answered: what it asks may have changed. */
   const refresh = () => {
     if (question === null || question.sending || !question.answered) return;
     // The old answer is taken down, so that nobody confirms what no longer holds; the buttons keep their place
@@ -185,7 +185,7 @@ export function inUseWording(ask: InUseAsk, name: string | null): ForecastWordin
       unreadBare: `What deleting ${name} will do to the calibration files could not be read.`,
       heldUnread: heldUnreadSentence("Delete"),
       noToken: noTokenSentence(`deleting ${name}`),
-      refused: "Delete is disabled: this change would be refused. Do what the sentence above says, or keep the station.",
+      refused: "Delete is disabled: this change would be refused. Do what the sentence above says, or keep the station. A choice for a file that names no camera cannot be made here: put another station, or none, in use first.",
     };
   }
   const doing = name === null ? "using no station" : `putting ${name} in use`;
@@ -258,7 +258,7 @@ export function InUseQuestionPanel({ question, name, canAct, onConfirm, onCancel
     <div className="station-question">
       {/* The button waits only once it is on screen: the first dry run shows none. */}
       <ForecastRegion forecast={forecast} wording={answered ? wording : { ...wording, waits: undefined }} heldUnread={heldUnread} onRetry={onRetry} />
-      {/* A deletion asks nothing: every file that names no camera stays where it is. */}
+      {/* A deletion carries no answer: where a file that names no camera is asked about, it is refused in words. */}
       {!deleting && <UnnamedQuestions forecast={forecast} labels={labels} disabled={sending} onAnswer={onAnswer} />}
       {/* The buttons come with the first answer: before it there is nothing to confirm, and focus stays where it was. */}
       {answered && (

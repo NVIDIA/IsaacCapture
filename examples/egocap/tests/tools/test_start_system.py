@@ -602,6 +602,28 @@ def test_a_start_with_real_capture_looks_for_a_cloudxr_service_first_and_a_mock_
     assert looked == []
 
 
+def test_a_station_that_says_it_does_not_use_cloudxr_gets_no_look_and_no_line_about_a_service(
+    recorded_main, monkeypatch, capsys, report_cloudxr
+):
+    # The look itself, with what it would find and say standing by: a station with no service running.
+    looked = []
+    session = SimpleNamespace(
+        default_install_dir=lambda: looked.append("looked") or "install",
+        find_session=lambda install: "session",
+        launch_lines=lambda found: ["CloudXR service: not running. Tracking will not start without it."],
+    )
+    monkeypatch.setitem(sys.modules, "cloudxr_session", session)
+    monkeypatch.setattr(ss, "report_cloudxr", report_cloudxr)
+    argv = ["--orin", "user@192.0.2.10", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
+    assert ss.main([*argv, *CAMERA_ARGS, "--no-cloudxr"]) == 0
+    assert looked == [] and "CloudXR" not in capsys.readouterr().out
+    assert "capture-server" in [c.name for c in recorded_main.children]
+    # Without the option the same start looks, and says the line.
+    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    assert looked == ["looked"]
+    assert "CloudXR service: not running. Tracking will not start without it." in capsys.readouterr().out
+
+
 def test_main_starts_the_orin_chain_in_order(recorded_main):
     argv = ["--orin", "user@192.0.2.10", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     assert ss.main([*argv, *CAMERA_ARGS, "--bridge-bitrate-mbps", "50", "--bridge-scale-div", "1"]) == 0

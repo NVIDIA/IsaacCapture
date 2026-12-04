@@ -10,8 +10,9 @@
  * as sent, above the button that makes the change, in a live region. Save waits for the answer.
  *
  * A file that names no camera is never recorded as a camera's by the way: where its role changes hands the dry run
- * asks, and the question is shown with two answers (`UnnamedQuestions`). "Leave it where it is" is the default. An
- * answer asks the dry run again, and the change is sent with the answers the forecast on screen was asked with.
+ * asks, and the question is shown with two answers (`UnnamedQuestions`). Neither is chosen for the operator: the
+ * backend refuses the change until each question is answered, and says so in the forecast. An answer asks the
+ * dry run again, and the change is sent with the answers the forecast on screen was asked with.
  * An answer that could not be had holds the change only while the listing says a file names no camera.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -36,7 +37,7 @@ export type Forecast =
 /** Asks the backend's dry run for a set of roles, with the operator's answers where there are any. */
 export type AskPreview = (cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
 
-/** No answers: every file that names no camera stays where it is. One object, so that it compares equal to itself. */
+/** No answers: nothing is chosen yet for any file that names no camera. One object, so that it compares equal to itself. */
 const NO_ANSWERS: UnnamedAnswers = {};
 
 /** The backend's answer as a forecast, with the operator's answers it was asked with. */
@@ -44,11 +45,10 @@ export function readForecast(preview: RolesPreview, unnamed: UnnamedAnswers = NO
   return { kind: "read", will: preview.will, refusal: preview.refusal, asks: preview.asks ?? [], unnamed };
 }
 
-/** The answers with one more given. Only `follow` is kept: `stay` is what the backend does with no answer, and an
- * answer is never sent for a file that is not asked about. */
+/** The answers with one more given. `stay` is kept like `follow`: the backend takes no answer for either, and
+ * refuses a change that leaves a question unanswered. */
 export function withAnswer(unnamed: UnnamedAnswers, file: string, answer: UnnamedAnswer): UnnamedAnswers {
-  const { [file]: _dropped, ...rest } = unnamed;
-  return answer === "follow" ? { ...rest, [file]: "follow" } : rest;
+  return { ...unnamed, [file]: answer };
 }
 
 /** The answers a change is sent with: those the forecast on screen was asked with, for the files it asks about.
@@ -82,7 +82,7 @@ export function heldUnreadSentence(button: string): string {
 }
 /** The button that asks a dry run again after it could not be had. */
 export const CHECK_AGAIN = "Check again";
-/** The answer that leaves a file that names no camera where it is; the default. */
+/** The answer that leaves a file that names no camera where it is. */
 export const ANSWER_STAY = "Leave it where it is";
 /** The answer that says a file was made with `camera`, named as the page names cameras. A lens file then goes with
  * that camera; the head position file is only recorded, since it never moves. */
@@ -167,13 +167,13 @@ export interface SaveForecastState {
  * undefined where no dry run can be had. `basis` is what the answer rests on beside the roles (`forecastBasis`):
  * when it changes, as after a lens file was confirmed or a save failed, the answer on screen is dropped and the
  * question is asked again. Only the answer to the roles, the basis and the operator's answers as they stand now is
- * ever shown. The operator's answers last as long as the roles and the basis do: a new question starts from "stay".
+ * ever shown. The operator's answers last as long as the roles and the basis do: a new question starts unanswered.
  */
 export function useSaveForecast(ask: AskPreview | undefined, roles: Record<string, string | null> | null, basis = ""): SaveForecastState {
   // What the questions are asked of, as text: the operator's answers and the questions last known belong to it.
   const base = ask === undefined || roles === null ? null : JSON.stringify([roles, basis]);
   const [chosen, setChosen] = useState<{ base: string; unnamed: UnnamedAnswers } | null>(null);
-  // Answers given to another question are dropped for good: the same roles chosen again later start from "stay".
+  // Answers given to another question are dropped for good: the same roles chosen again later start unanswered.
   if (chosen !== null && chosen.base !== base) setChosen(null);
   const unnamed = chosen !== null && chosen.base === base ? chosen.unnamed : NO_ANSWERS;
   // How often the operator asked again after an answer could not be had.
@@ -219,7 +219,7 @@ export function useSaveForecast(ask: AskPreview | undefined, roles: Record<strin
   const choose = (file: string, given: UnnamedAnswer) => {
     if (base !== null) setChosen({ base, unnamed: withAnswer(unnamed, file, given) });
   };
-  /** Ask again from "stay" for every file: an answer the backend did not take must not be sent a second time. */
+  /** Ask again with no file answered: an answer the backend did not take must not be sent a second time. */
   const retry = () => {
     setChosen(null);
     setTries((count) => count + 1);
@@ -331,7 +331,7 @@ export interface UnnamedQuestionsProps {
 /**
  * The questions a forecast asks, each with its two answers as a pair of radios named by the backend's question.
  * They stand outside the live region, which is no place for controls, between it and the button that makes the
- * change. "Leave it where it is" is chosen until the operator says otherwise. Nothing is drawn where nothing is asked.
+ * change. Neither answer is chosen until the operator chooses one. Nothing is drawn where nothing is asked.
  */
 export function UnnamedQuestions({ forecast, labels, disabled, onAnswer }: UnnamedQuestionsProps) {
   const group = useId();
@@ -342,13 +342,14 @@ export function UnnamedQuestions({ forecast, labels, disabled, onAnswer }: Unnam
     <div className="unnamed-questions">
       {asks.map((ask, index) => {
         const follows = unnamed[ask.file] === "follow";
+        const stays = unnamed[ask.file] === "stay";
         // The head position file never moves: saying it was made with a camera only records that.
         const moves = ask.kind !== "head_position";
         return (
           <fieldset key={ask.file} className="unnamed-question">
             <legend>{fullStop(ask.question)}</legend>
             <label className="settings-check">
-              <input type="radio" name={`${group}-${index}`} checked={!follows} disabled={disabled} onChange={() => onAnswer(ask.file, "stay")} />
+              <input type="radio" name={`${group}-${index}`} checked={stays} disabled={disabled} onChange={() => onAnswer(ask.file, "stay")} />
               {ANSWER_STAY}
             </label>
             <label className="settings-check">

@@ -8,6 +8,7 @@ takes up the takes kept meanwhile."""
 import asyncio
 import datetime
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -148,6 +149,41 @@ async def test_switched_on_again_the_takes_kept_meanwhile_are_aligned_one_at_a_t
     # In the order the scan found them, each handed to the tool once.
     assert [call[0] for call in _stub_calls(stub_tool)] == [str(tmp_path / f"good{index}") for index in range(4)]
     assert aligner.last_take_state("ep3")["state"] == ALIGNED
+
+
+async def test_two_looks_at_once_take_turns_and_a_take_kept_meanwhile_is_handed_to_the_tool_once(
+    tmp_path, stub_tool
+):
+    switch = _Switch(False)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.1)
+    _write_session_manifest(tmp_path, "good", 0)
+    copy = tmp_path / "good_aligned" / "episode_0"
+    scans = []
+    scan = aligner._backlog
+
+    def scan_then_wait():
+        # A second scan made beside the first holds what it found until the first one's take has been
+        # aligned and let go: the list a look that did not wait its turn would queue from.
+        found = scan()
+        scans.append(found)
+        if len(scans) > 1:
+            for _ in range(300):
+                if copy.is_dir() and aligner._current is None:
+                    break
+                time.sleep(0.05)
+        return found
+
+    aligner._backlog = scan_then_wait
+    switch.on = True
+    # The look a change of the setting asks for, and the timer's, at the same moment.
+    await asyncio.gather(aligner.settings_changed(), aligner._look())
+    await _until(lambda: copy.is_dir() and aligner._current is None and aligner._queue.empty())
+    await aligner.close(task, 30)
+    # Only the look that saw the switch go on scanned; the other found it on already.
+    assert len(scans) == 1
+    assert [call[0] for call in _stub_calls(stub_tool)] == [str(tmp_path / "good")]
 
 
 async def test_switching_on_tries_no_take_beyond_its_bound_and_none_that_waiting_does_not_mend(
