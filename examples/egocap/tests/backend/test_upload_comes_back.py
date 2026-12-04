@@ -286,6 +286,44 @@ def test_each_stop_in_a_row_is_asked_for_by_its_number_until_something_is_sent(t
     assert asked == [1, 2, 3, 1, 1] and station.puts("episode_2/head.mp4") == 6
 
 
+def test_a_run_that_left_every_batch_alone_sent_nothing_and_does_not_start_the_row_of_stops_anew(
+    tmp_path, stand_in, clock
+):
+    asked: list[int] = []
+    station = Station(tmp_path, stand_in, clock=clock, come_back=lambda stops: asked.append(stops) or WAIT)
+    add_take(make_session(station.out), 0, "kept")
+    station.set_up()
+    station.store.fail(15, status=503, code="SlowDown", matches=_on("PUT", "episode_0/head.mp4"))
+    station.service.set_auto(True)
+    for _stop_number in range(2):
+        station.service.round()
+        clock.now += WAIT
+    assert asked == [1, 2] and station.puts("episode_0/head.mp4") == 10
+    # The third run finds its only batch reopened by the recorder when it comes to send it: the batch is left
+    # alone, and the run comes through without one request to the storage.
+    ended, land = station.service._ended.ended, station.service._land_left_behind
+    reopened: list[bool] = []
+
+    def landed(epoch):
+        reopened.append(True)
+        return land(epoch)
+
+    def asked_again(*args, **kwargs):
+        answer = ended(*args, **kwargs)
+        return (False, *answer[1:]) if reopened else answer
+
+    station.service._land_left_behind = landed
+    station.service._ended.ended = asked_again
+    station.service.round()
+    assert reopened == [True] and station.puts("episode_0/head.mp4") == 10 and station.sent() == []
+    # The storage was not heard from, so the stop that follows is the third of its row, not the first.
+    station.service._land_left_behind, station.service._ended.ended = land, ended
+    reopened.clear()
+    clock.now += WAIT
+    station.service.round()
+    assert asked == [1, 2, 3] and station.puts("episode_0/head.mp4") == 15
+
+
 def test_retry_now_lifts_a_stop_that_would_be_tried_again_and_starts_the_row_anew(tmp_path, stand_in, clock):
     asked: list[int] = []
     station = Station(tmp_path, stand_in, clock=clock, come_back=lambda stops: asked.append(stops) or WAIT)

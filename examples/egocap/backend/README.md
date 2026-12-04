@@ -166,8 +166,13 @@ A site usually has several stations, and an operator picks the one they are at. 
   a wrong first assignment that is then put right would leave lens files that name the wrong cameras, with
   every warning gone quiet. So the change **asks** (`asks` in the forecast; the role's lens file, and for the head
   role `head_camera_extrinsics.json`), and the save carries the answer in `unnamed`, file name to answer:
-  - **`stay`**, which is what applies where no answer is given (a save without `unnamed`, Delete of the station
-    in use, the launcher's seed): no byte of the file changes. It stays under its role's name, and keeps its
+  - No answer is assumed. A change that leaves a question unanswered is refused, by the forecast and by the
+    save alike (`calibration_moves.choice_needed`): `<file> names no camera, so it cannot be told which camera
+    each belongs to. Choose for each whether it moves with the camera that had its role or stays where it is;
+    the change is saved once that is chosen`. Delete of the station in use carries no answer, so over such a
+    file it is refused with that sentence and `a delete cannot carry that choice, so put another station or
+    none in use first and choose there`.
+  - **`stay`**: no byte of the file changes. It stays under its role's name, and keeps its
     warning wherever its role has a camera afterwards (`<file> names no camera: it stays under the left wrist
     role, with no camera recorded in it, and keeps its warning`; afterwards `... named ... stayed ...`). No
     step, no journal, no history copy.
@@ -211,8 +216,8 @@ A site usually has several stations, and an operator picks the one they are at. 
     being written, and end the recording batch. Every station of a registry shares this backend's one
     calibration directory, and a camera is its stream id on this computer's sender: selecting a station moves
     the lens files to that station's roles. Editing a station that is not in use moves nothing. The launcher's
-    `--stream-role` seed never changes a file: `camera_assignment.write_assignment` gives no answer, so every
-    file that names no camera stays, and it refuses roles whose plan has any step or a refusal. A step that
+    `--stream-role` seed never changes a file: it fills only roles nobody holds, so no role changes hands and
+    no file is asked about, and `camera_assignment.write_assignment` refuses roles whose plan has any step or a refusal. A step that
     records a file (`MoveStep.stamps`) is planned only for the answer `follow`.
   - **All or nothing.** The move is planned by reading (`plan_moves`, which is also what
     `POST /api/camera-roles/preview` and the launcher ask). Then what each step will put in place is written

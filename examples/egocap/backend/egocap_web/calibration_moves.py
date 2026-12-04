@@ -12,11 +12,12 @@ The head camera's position and the wrist offsets are never moved: they are not a
 A file that names no camera is never given one as a side effect. When its role changes hands (its camera
 becomes another camera or none) nothing can tell whether the camera moved or the assignment was wrong, so the
 plan asks (``MovePlan.asks``), about the role's lens file and for the head role the head camera's position too.
-Left unanswered the file stays: under its role's name, byte for byte, with its warning. Answered "follow" it is
-recorded as the camera's that had the role and is from there a stamped file like any other. A role that had no
-camera asks nothing, and a file that names no camera never moves: a change that would have to move one out of
-the way is refused. A ``camera`` entry that is not a camera's name is never written over: such a file is not
-asked about, and stays.
+A plan made with no answer leaves the file where it is, and the backend saves no change with a question open
+(``choice_needed``). Answered "stay" it stays under its role's name, byte for byte, with its warning; "follow"
+it is recorded as the camera's that had the role and is from there a stamped file like any other. A role that
+had no camera asks nothing, and a file that names no camera never moves: a change that would have to move one
+out of the way is refused. A ``camera`` entry that is not a camera's name is never written over: such a file is
+not asked about, and stays.
 
 A change is all or nothing. ``plan_moves`` only reads and says what would happen; ``apply_moves`` stages every
 file it will put in place under a temporary name, writes a journal (the commit point), records the files that
@@ -39,7 +40,8 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -122,8 +124,9 @@ _HEAD_ROLE = "ego"
 ROLE_WORDS = {"ego": "head", "wrist_left": "left wrist", "wrist_right": "right wrist"}
 #: The files that name the camera they were made for, which a "follow" or a confirmation can record.
 STAMPED_FILES = (*ROLE_INTRINSICS.values(), HEAD_EXTRINSICS)
-#: The two answers to what becomes of a file that names no camera when its role changes hands. To stay is
-#: what applies where no answer is given: no caller records a camera in a file without saying so.
+#: The two answers to what becomes of a file that names no camera when its role changes hands. A plan is made
+#: as if an unanswered file stayed, so that no caller records a camera in a file without saying so; whether a
+#: change may be saved with a question unanswered is ``choice_needed``'s to say.
 STAY, FOLLOW = "stay", "follow"
 #: Why answers of another shape are refused.
 ANSWERS_MALFORMED = 'unnamed must be an object of calibration file name to "stay" or "follow"'
@@ -350,6 +353,22 @@ def _answers(unnamed: Any) -> dict[str, str]:
     if not isinstance(unnamed, Mapping) or any(answer not in (STAY, FOLLOW) for answer in unnamed.values()):
         raise MoveRefused(ANSWERS_MALFORMED)
     return dict(unnamed)
+
+
+def choice_needed(plan: MovePlan, unnamed: Any) -> str | None:
+    """Why a change whose plan asks about files that name no camera is not saved yet: a question that was
+    given no answer. None when every question was answered, to follow or to stay. Nothing is assumed for
+    such a file: left where it is by default, it would pass to the camera that takes its role unnoticed."""
+    answered = _answers(unnamed)
+    files = [ask.file for ask in plan.asks if ask.file not in answered]
+    if not files:
+        return None
+    names = ", ".join(files[:-1]) + (" and " if len(files) > 1 else "") + files[-1]
+    return (
+        f"{names} {'names' if len(files) == 1 else 'name'} no camera, so it cannot be told which camera each "
+        "belongs to. Choose for each whether it moves with the camera that had its role or stays where it is; "
+        "the change is saved once that is chosen"
+    )
 
 
 def _question(name: str, role: str, camera: str, labels: Mapping[str, str] | None, successor: bool) -> str:
@@ -637,7 +656,36 @@ def _move_steps(
     return steps
 
 
+#: Why a change of the roles is refused when the files it was planned for are no longer what it would meet.
+CHANGED_SINCE_PLAN = "the calibration files changed while the change was prepared; nothing was changed"
+
+
+@contextmanager
+def directory_held(directory: Path) -> Iterator[None]:
+    """Hold the calibration directory, as an install does, while its files are read for a plan or the roles
+    are saved by one: no install and no other change of the roles comes in between. A directory that is not
+    there holds no file to protect."""
+    if Path(directory).is_dir():
+        with station_store.holding(Path(directory)):
+            yield
+    else:
+        yield
+
+
 def plan_moves(
+    directory: Path,
+    before: Mapping[str, str | None],
+    after: Mapping[str, str | None],
+    labels: Mapping[str, str] | None = None,
+    unnamed: Any = None,
+) -> MovePlan:
+    """``plan_moves_in_hold`` with the directory held while its files are read, so that the plan is of one
+    state of them and never of an install half made."""
+    with directory_held(directory):
+        return plan_moves_in_hold(directory, before, after, labels, unnamed)
+
+
+def plan_moves_in_hold(
     directory: Path,
     before: Mapping[str, str | None],
     after: Mapping[str, str | None],
@@ -895,8 +943,13 @@ def apply_moves(
     journal_roles: Mapping,
     *,
     now: datetime | None = None,
+    again: Callable[[], MovePlan] | None = None,
 ) -> None:
     """Carry out ``plan`` all or nothing, saving the roles through ``save_roles`` once the files are in place.
+
+    The directory is held from before the roles are saved, with or without a step. ``again`` makes the plan
+    once more inside that hold (``plan_moves_in_hold``): a plan that no longer comes out the same is refused
+    with nothing changed, so nothing written between the plan and the save is worked past.
 
     ``journal_roles`` is what the journal states of the new roles and who holds them, as JSON: it is handed
     back to the callable ``recover`` is given, should a later start have to save the roles itself.
@@ -907,15 +960,18 @@ def apply_moves(
     """
     if plan.refusal is not None:
         raise MoveRefused(plan.refusal)
-    if not plan.steps:
-        save_roles()
-        return
     directory = Path(directory)
-    standing = standing_move(directory)
-    if standing is not None:
-        raise MoveUnfinished(standing.sentence)
+    if plan.steps:
+        standing = standing_move(directory)
+        if standing is not None:
+            raise MoveUnfinished(standing.sentence)
     # Held for the whole move: an install in between would archive or replace half of it.
-    with station_store.holding(directory):
+    with directory_held(directory):
+        if again is not None and again() != plan:
+            raise MoveRefused(CHANGED_SINCE_PLAN)
+        if not plan.steps:
+            save_roles()
+            return
         entries = _stage(directory, plan.steps)
         journal = {
             "version": JOURNAL_VERSION,

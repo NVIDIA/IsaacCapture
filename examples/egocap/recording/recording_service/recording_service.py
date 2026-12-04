@@ -1536,6 +1536,10 @@ class RecordingService:
             waited = self._kept_waiting()
             try:
                 verdict = await self._outcome(self._finish_impl(take))
+            except BaseException:
+                # The checker itself is ending. Whoever waits for a verdict is answered, never left waiting.
+                self._checks_stopped()
+                raise
             finally:
                 # A check that waited for a take is not slow: only its own work is held against the limit.
                 aside = self._kept_waiting() - waited
@@ -1548,14 +1552,44 @@ class RecordingService:
                 take.operating = False
                 take.operation = ""
                 self._refresh_idle(take)
-                del self._checking[take.episode_id]
+                self._checking.pop(take.episode_id, None)
             result, error = verdict
+            if error is not None:
+                verdict = result, error = self._left_unjudged(take, error)
             if error is None:
                 self._last_result = result
                 take.left_waiting = result.disposition is Disposition.RECOVERY_REQUIRED
                 self._hold_for_waiting_take()
             assert take.verdict is not None
             take.verdict.set_result(verdict)
+
+    def _left_unjudged(self, take: _Take, error: Exception) -> tuple[Any, Exception | None]:
+        """The verdict of a take whose checks raised past their own handling: it waits, to be recovered.
+
+        Its data is as it was sealed, so it is listed like a take a restart found unjudged, and a recovery
+        runs the checks again. A take that is past judging, or that cannot be listed, keeps the failure.
+        """
+        m = take.manifest
+        logger.error("the checks of episode %s ended without a verdict: %s", m.episode_id, error, exc_info=error)
+        if m.storage_phase not in UNRESOLVED_PHASES:
+            return None, error
+        message = f"its checks could not be finished: {error}"
+        try:
+            take.error = message
+            self._add_pending(m, (message,))
+            self._retained[m.episode_id] = take
+            return self._result(take, Disposition.RECOVERY_REQUIRED, (message,)), None
+        except Exception:  # noqa: BLE001 - the first failure is the one reported
+            logger.exception("episode %s could not be listed as waiting", m.episode_id)
+            return None, error
+
+    def _checks_stopped(self) -> None:
+        """Answer every verdict still waited for with a failure: the checker ends without having given it."""
+        stopped = RuntimeError("the checks were stopped before they had ended")
+        for take in self._checking.values():
+            if take.verdict is not None and not take.verdict.done():
+                take.verdict.set_result((None, stopped))
+        self._checking.clear()
 
     def _hold_for_waiting_take(self) -> None:
         """With no current take, make a take the checker left waiting the current one.

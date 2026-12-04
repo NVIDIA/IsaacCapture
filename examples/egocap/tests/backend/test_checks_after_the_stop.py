@@ -24,7 +24,12 @@ from egocap_web import alignment_state
 from egocap_web.auto_align import AutoAligner
 from egocap_web.recording_adapter import MANUS_GLOVE_SPEC, PICO_CONTROLLER_SPEC
 from egocap_web.recording_command import RecordingContext, _public_refusal, handle_recording_command
-from egocap_web.recording_session import TAKES_BEING_CHECKED, CoordinatorBusyError, RecordingSessionCoordinator
+from egocap_web.recording_session import (
+    TAKES_BEING_CHECKED,
+    CoordinatorBusyError,
+    RecordingSessionCoordinator,
+)
+from egocap_web.take_outcome import CHECKS_GAVE_NO_VERDICT, CHECKS_NOT_FINISHED
 from recording_service import Disposition, RecordingService, ServiceConfig
 from tests.backend.qc_takes import make_coordinator, offer, take_frames
 from tests.backend.test_recording_command import TEST_CONTROL_TOKEN, _command
@@ -536,4 +541,91 @@ async def test_a_take_being_checked_already_holds_its_evidence_in_its_record(tmp
     await station.verdicts()
     kept = read_manifest(manifest_path(station.root / session_id, int(index)))
     assert kept.storage_phase == "FINALIZED" and kept.evidence == sealed.evidence
+    await station.coordinator.close()
+
+
+# --- a verdict that never comes -------------------------------------------------------------------------------
+
+
+async def test_checks_that_raise_past_their_own_handling_leave_the_take_waiting_to_be_recovered(
+    tmp_path, monkeypatch
+):
+    station = Station(tmp_path, monkeypatch)
+    station.may_check.clear()
+    station.fail_check = True
+    retain = RecordingService._retain
+
+    async def no_retain(service, take, message):
+        raise RuntimeError("the record could not be kept either")
+
+    # The check fails, and so does the step that keeps a take whose check failed: nothing judged the take.
+    monkeypatch.setattr(RecordingService, "_retain", no_retain)
+    episode_id = await station.take()
+    assert station.context.snapshot()["checking_takes"] == [episode_id]
+    await station.verdicts()
+
+    # It is published as a take that waits, and is no longer "being checked" anywhere.
+    said = station.context.snapshot()
+    assert said["checking_takes"] == [] and station.coordinator.takes_being_checked() == ()
+    assert station.events[-1] == Disposition.RECOVERY_REQUIRED.value
+    assert (said["last_result"]["episode_id"], said["last_result"]["outcome"]) == (episode_id, "interrupted")
+    assert [listed["episode_id"] for listed in said["checked_takes"]] == [episode_id]
+    assert said["last_result"]["reasons"] == [CHECKS_NOT_FINISHED]
+    (waiting,) = station.coordinator.pending_takes()
+    assert waiting.episode.episode_id == episode_id
+    assert any("its checks could not be finished" in issue for issue in waiting.episode.issues)
+    assert _stored_phase(station.root, episode_id) == "SEALED"
+
+    # Recover runs the checks again, without a restart, and the batch can then be ended.
+    monkeypatch.setattr(RecordingService, "_retain", retain)
+    station.fail_check = False
+    assert (await station.command("recover_pending", episode_id=episode_id))["outcome"] == "ok"
+    assert station.context.snapshot()["last_result"]["outcome"] == "kept"
+    assert (await station.command("new_batch"))["outcome"] == "ok"
+    await station.coordinator.close()
+
+
+async def test_a_verdict_that_cannot_be_read_is_published_as_interrupted_and_a_new_batch_is_accepted(
+    tmp_path, monkeypatch
+):
+    station = Station(tmp_path, monkeypatch)
+    verdict = RecordingService.episode_verdict
+
+    async def no_verdict(service, episode_id):
+        await verdict(service, episode_id)
+        raise RuntimeError("the verdict was lost")
+
+    monkeypatch.setattr(RecordingService, "episode_verdict", no_verdict)
+    station.may_check.clear()
+    episode_id = await station.take()
+    batch = station.context.batch_id
+    assert station.context.snapshot()["checking_takes"] == [episode_id]
+    await station.verdicts()
+
+    said = station.context.snapshot()
+    assert said["checking_takes"] == []
+    assert station.events[-1] == Disposition.RECOVERY_REQUIRED.value
+    assert (said["last_result"]["episode_id"], said["last_result"]["outcome"]) == (episode_id, "interrupted")
+    assert said["checked_takes"][0]["reasons"] == [CHECKS_GAVE_NO_VERDICT]
+    assert (await station.command("new_batch"))["outcome"] == "ok"
+    assert station.events[-1] == "rotated" and station.context.batch_id != batch
+    await station.coordinator.close()
+
+
+async def test_a_checker_that_is_stopped_answers_every_verdict_it_owed(tmp_path, monkeypatch):
+    station = Station(tmp_path, monkeypatch)
+    station.may_check.clear()
+    first = await station.take()
+    second = await station.take()
+    service = station.coordinator._service
+    assert service.checking_episodes() == (first, second)
+
+    service._checker.cancel()
+    await asyncio.wait_for(station.coordinator.verdicts_published(), 10)
+
+    said = station.context.snapshot()
+    assert said["checking_takes"] == [] and service.checking_episodes() == ()
+    assert [listed["episode_id"] for listed in said["checked_takes"]] == [first, second]
+    assert {listed["outcome"] for listed in said["checked_takes"]} == {"interrupted"}
+    station.may_check.set()
     await station.coordinator.close()

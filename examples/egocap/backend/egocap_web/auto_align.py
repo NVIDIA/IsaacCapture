@@ -218,6 +218,9 @@ class AutoAligner:
         # The station's switch, and its position as last read. On until the first read: the default.
         self._enabled = enabled
         self._on = True
+        # One look at a time: a look reads the switch's last position, then scans in a thread, and two at
+        # once (the timer's and one a change of the setting asks for) would both scan and queue the same takes.
+        self._looking = asyncio.Lock()
 
     @property
     def on(self) -> bool:
@@ -244,22 +247,24 @@ class AutoAligner:
 
     async def _look(self) -> None:
         """Read the switch, and queue what is due for it: nothing while it is off; every take the start-up
-        scan finds when it was just switched on; else the failed takes whose wait is over."""
-        was = self._on
-        self._on = await asyncio.to_thread(self._read_switch)
-        if not self._on:
-            # Nothing new starts: what waits is dropped, except a take an operator asked for.
-            self._drop_queued()
-            jobs: list[_Job] = []
-        elif not was:
-            logger.info("time alignment was switched on: looking for the takes kept meanwhile")
-            jobs = await asyncio.to_thread(self._backlog)
-        else:
-            jobs = await asyncio.to_thread(self._due)
-        for job in jobs:
-            self._enqueue(job)
-        if was != self._on and self._last is not None:
-            await asyncio.to_thread(self._refresh_last, self._last[1])
+        scan finds when it was just switched on; else the failed takes whose wait is over. Looks take turns,
+        so the second of two sees what the first one read and queued."""
+        async with self._looking:
+            was = self._on
+            self._on = await asyncio.to_thread(self._read_switch)
+            if not self._on:
+                # Nothing new starts: what waits is dropped, except a take an operator asked for.
+                self._drop_queued()
+                jobs: list[_Job] = []
+            elif not was:
+                logger.info("time alignment was switched on: looking for the takes kept meanwhile")
+                jobs = await asyncio.to_thread(self._backlog)
+            else:
+                jobs = await asyncio.to_thread(self._due)
+            for job in jobs:
+                self._enqueue(job)
+            if was != self._on and self._last is not None:
+                await asyncio.to_thread(self._refresh_last, self._last[1])
 
     def _drop_queued(self) -> None:
         """Take out of the queue every take nobody asked for. The take in hand is not in the queue."""

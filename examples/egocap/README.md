@@ -400,7 +400,10 @@ Record and Stop are answered at the press; what a take needs before and after it
 - **The recorder stays in the video room.** On a station whose video comes through LiveKit the backend joins
   the room when the capture session offers streams and leaves only when it offers none or at shutdown, never
   per take (it rejoins by itself when the room is lost). Between takes the SDK decodes every recorded camera; the frames are counted and let go, none is
-  copied or queued. What that costs the PC in processor and memory is not yet measured on hardware. See
+  copied or queued. This runs on every station that records over the video room; there is no setting for it.
+  What it costs the PC in processor and memory is not yet measured on hardware: nothing in the stack reports
+  it, so it is read off the backend process (`uvicorn egocap_web.app:app`) with the system's own tools, such
+  as `top`, with no take running and the cameras live. See
   [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room).
 - **What the page says.** From the press that stops it a take is `SAVING`, with *Do not unplug anything yet*,
   until it is safe on disk. Stop is then answered with the outcome `checking` (*Take N is being checked*) and
@@ -408,7 +411,8 @@ Record and Stop are answered at the press; what a take needs before and after it
   is started, recorded or stopped. A verdict that arrives after the page has moved on, and is not simply
   "kept", is listed in a block of its own (*Take checked afterwards*) until *Seen* is pressed, beside a line
   counting the earlier takes still being checked. A take a calibration tool records is still answered with its
-  verdict.
+  verdict. Checks that fail without a verdict leave nothing "being checked": the take is published as
+  interrupted and waits like one a restart found unjudged, and Recover runs its checks again.
 - **Refused while checks are pending.** New batch, and Recover and Discard of a waiting take of the open
   session, answer *Takes are still being checked. Try again when their outcomes are shown.* A new batch would
   clear what is shown of takes whose outcome is not in yet, and waiting takes are given their places after the
@@ -672,7 +676,8 @@ process that differs.
 
 Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
 attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
-none either. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+none either: before a start with real capture it only looks for one and says what it found, and with
+`--no-cloudxr` it does not look and says nothing of one. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
 the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
 
 ```bash

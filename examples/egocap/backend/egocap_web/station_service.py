@@ -32,6 +32,8 @@ import contextlib
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -43,8 +45,10 @@ from .calibration_moves import (
     MoveRefused,
     MoveUnfinished,
     apply_moves,
+    choice_needed,
     confirm_lenses,
     move_in_progress,
+    plan_moves_in_hold,
     refuse_answers,
 )
 from .calibration_moves import plan_moves as plan_lens_moves
@@ -76,6 +80,12 @@ _READ_FILES = (*ROLE_INTRINSICS.values(), HEAD_EXTRINSICS)
 #: The field of a change that answers what becomes of the files that name no camera; it is no field of a
 #: station or of the settings, and is never stored.
 ANSWERS_FIELD = "unnamed"
+
+
+#: Added to the refusal of a delete that would ask about a file that names no camera: where that is answered.
+DELETE_CANNOT_CHOOSE = (
+    "a delete cannot carry that choice, so put another station or none in use first and choose there"
+)
 
 
 def split_answers(changes: Any) -> tuple[Any, Any]:
@@ -253,6 +263,8 @@ class StationService:
         self._finished = tuple(finished)
         # One change at a time: a rotation awaits, and a second change must not interleave with it.
         self._changing = asyncio.Lock()
+        #: The plan of the change being saved, to be made once more where its roles are saved; under the lock.
+        self._plan_again: Callable[[], MovePlan] | None = None
         # True while a change to the station in use is being applied; no take is admitted meanwhile.
         self._applying = False
         self._warning: str | None = None
@@ -462,12 +474,14 @@ class StationService:
 
     async def remove(self, station_id: str) -> tuple[str, ...]:
         """Delete one station; deleting the station in use leaves nothing selected, and the camera setup's
-        roles in effect. Answers with what that did to the lens files. A delete carries no answers: every
-        file that names no camera stays as it is."""
+        roles in effect. Answers with what that did to the lens files. A delete carries no answers, so one
+        that would ask about a file that names no camera is refused, and says where the choice can be made."""
         async with self._changing:
             in_use = self._registry.selected_id == station_id
             _after, moved = await self._persist(
-                lambda registry: registry.removed(station_id), touches_station_in_use=in_use
+                lambda registry: registry.removed(station_id),
+                touches_station_in_use=in_use,
+                no_answers=DELETE_CANNOT_CHOOSE,
             )
             return moved
 
@@ -523,7 +537,7 @@ class StationService:
             setup = {key: changes[key] for key in ("camera_roles", "camera_labels") if key in changes}
             candidate = self._setup.updated(setup)
             before, after = dict(self._setup.camera_roles), dict(candidate.camera_roles)
-            plan = await self._planned(before, after, candidate.camera_labels, unnamed)
+            plan = await self._planned(before, after, candidate.camera_labels, unnamed, saving=True)
             if plan.refusal is not None:
                 raise StationError(plan.refusal)
 
@@ -602,7 +616,7 @@ class StationService:
         and why it would be refused, without changing anything. With ``selecting`` the question is what
         putting that station, or none, in use would do. A station that is not in use changes no file when it
         is edited. ``asks`` is each file that names no camera the change asks about, and ``will`` is said for
-        the answers given in ``unnamed``: a file with none stays as it is."""
+        the answers given in ``unnamed``: a file with none refuses the change until it is answered."""
         before = self.roles_in_effect()
         if selecting:
             candidate, setup, touches = self._registry.selecting(station_id), self._setup, True
@@ -626,12 +640,17 @@ class StationService:
         after: Mapping[str, str | None],
         labels: Mapping[str, str],
         unnamed: Any = None,
+        *,
+        saving: bool = False,
+        no_answers: str | None = None,
     ) -> MovePlan:
         """What changing the roles in effect from ``before`` to ``after`` does to the lens files, with the
         answers ``unnamed`` gives for the files that name no camera; the files are read in a thread. A change
         that leaves the roles as they are plans nothing, and neither does a service with no calibration
         directory; while a move is half-done every other one is refused. ``StationError`` for answers of a
         wrong shape, and for an answer to a file the change does not ask about."""
+        if saving:
+            self._plan_again = None
         try:
             if self._calibration_dir is None or dict(before) == dict(after):
                 # No file is read, so none is asked about: an answer was given to another change.
@@ -640,7 +659,16 @@ class StationService:
             if self._half_done is not None:
                 return MovePlan(refusal=self._half_done)
             directory = self._calibration_dir()
-            return await asyncio.to_thread(plan_lens_moves, directory, before, after, labels, unnamed)
+            plan = await asyncio.to_thread(plan_lens_moves, directory, before, after, labels, unnamed)
+            # A file that names no camera gets no answer by default: the change waits for the operator's.
+            choose = choice_needed(plan, unnamed) if plan.refusal is None else None
+            if choose is not None:
+                # Nothing is said to stay or to follow before it is chosen.
+                return replace(plan, refusal=choose + (f"; {no_answers}" if no_answers else ""), will=())
+            if saving:
+                # For the save of this change: the same plan, made again in the save's hold of the directory.
+                self._plan_again = partial(plan_moves_in_hold, directory, before, after, labels, unnamed)
+            return plan
         except MoveRefused as refused:
             raise StationError(str(refused)) from None
 
@@ -649,11 +677,13 @@ class StationService:
         the roles as the last step of it, or only save where the plan has no step; file work, for a worker
         thread. A move that fails before its commit point is a refusal with nothing changed; one that stops
         after it holds recording until a start ends it."""
-        if not plan.steps:
+        again, self._plan_again = self._plan_again, None
+        if again is None and not plan.steps:
             save()
             return
         try:
-            apply_moves(self._calibration_dir(), plan, save, journal)
+            # With the directory held from the plan's second making to the save: nothing comes in between.
+            apply_moves(self._calibration_dir(), plan, save, journal, again=again)
         except MoveRefused as refused:
             raise StationError(str(refused)) from None
         except MoveUnfinished as unfinished:
@@ -666,6 +696,7 @@ class StationService:
         *,
         touches_station_in_use: bool,
         unnamed: Any = None,
+        no_answers: str | None = None,
     ) -> tuple[StationRegistry, tuple[str, ...]]:
         """Persist one change and apply its effect on the live session; the caller holds the change lock.
         ``unnamed`` answers for the files that name no camera. Answers with the registry saved and what the
@@ -683,7 +714,9 @@ class StationService:
         # files follow them, and a change they cannot follow is refused here, before anything is touched.
         before, after = self.roles_in_effect(), _effective_roles(candidate, self._setup)
         follows = before != after
-        plan = await self._planned(before, after, _effective_labels(candidate, self._setup), unnamed)
+        plan = await self._planned(
+            before, after, _effective_labels(candidate, self._setup), unnamed, saving=True, no_answers=no_answers
+        )
         if plan.refusal is not None:
             raise StationError(plan.refusal)
         # A station that keeps its place in the registry under another name was renamed, whether or not it is
