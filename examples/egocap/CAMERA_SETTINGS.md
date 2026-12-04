@@ -83,10 +83,9 @@ missing, timing is unqualified or the mapping has not settled, the page shows no
 
 ## Sender profile keys
 
-These keys belong to the sender release the profile targets, which is not part of this tree: it supports the SIPL
-backend and the timing extension. An older `argus_sender` in this repository has a different parser and rejects some
-of these keys, so check a release's parser before using a key. Defaults are that parser's own and can differ from the
-shipped profile.
+These keys are read by `camera_streamer/argus_sender` (`src/Config.cpp`), which supports the SIPL backend (build it
+with `WITH_SIPL`; the launcher's deploy does) and the timing extension. Check the parser before using a key. Defaults
+are the parser's own and can differ from the shipped profile.
 
 | Key | Default / requirement | Meaning and consumer |
 |---|---|---|

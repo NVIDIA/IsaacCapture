@@ -20,11 +20,10 @@ CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture c
 unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
-The sender release the profile describes, its deploy tool, the timesync tool, the LiveKit server, the bridge and
-the mock sender are not part of this tree's base, so the tools' paths are options (or ``EGOCAP_DEPLOY_SCRIPT``,
-``EGOCAP_TIMESYNC_TOOL``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``). The pure
-helpers sit above the supervisor so they can be tested without
-starting anything.
+The paths of the deploy tool, the LiveKit server, the bridge and the mock sender are options (or
+``EGOCAP_DEPLOY_SCRIPT``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``); the timesync tool
+defaults to the one in ``src/core/timesync`` (``EGOCAP_TIMESYNC_TOOL``). The pure helpers sit above the supervisor
+so they can be tested without starting anything.
 """
 
 from __future__ import annotations
@@ -711,7 +710,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--mock-sender",
         type=Path,
         default=Path(os.environ["EGOCAP_MOCK_SENDER"]) if os.environ.get("EGOCAP_MOCK_SENDER") else None,
-        help="camera_streamer's mock_sender.py (not in this tree), used with --mock (needs ffmpeg with libx265)",
+        help="camera_streamer's mock_sender.py, used with --mock (needs ffmpeg with libx265)",
     )
     parser.add_argument(
         "--capture-camera",
