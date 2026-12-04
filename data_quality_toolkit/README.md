@@ -1,0 +1,178 @@
+<!--
+SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Data Quality SDK
+
+Evaluates saved episodes with named **criteria** and **gates**. Recordings are read in place: nothing is converted,
+re-recorded or annotated. A measurement a recording cannot support is reported `unavailable`, never as a pass.
+
+## Quick start
+
+Run from the repository root (`PYTHONPATH=.`). `profile.json` is a [profile](#profile); omit it for the default.
+
+```python
+import asyncio
+from data_quality_toolkit import sdk
+
+
+async def main():
+    dataset = sdk.open_dataset("/data/recordings", profile="profile.json")
+    criterion = await dataset.get_criterion("minimum_camera_rate").run(episode_id="session_1/episode_0")
+    gate = await dataset.get_gate("timing").run(episode_id="session_1/episode_0")
+    print(criterion["status"], criterion["level"], criterion["score"])
+    print(gate["status"], gate["verdict"], gate["composite_score"], gate["explanation"])
+
+
+asyncio.run(main())
+```
+
+## Entry points
+
+| Call | Input | Returns | Raises |
+|---|---|---|---|
+| `sdk.open_dataset(source, profile=None)` | A tree of episodes, one episode, a collection manifest or a `dataset.json`; a `Profile`, its JSON dict, a path to a JSON file, or `None` for the default profile | `Dataset`: the episode list, frozen in discovery order, and a `revision` hash of the episode ids and file revisions | `ValidationError` if no episode is found or the profile is invalid |
+| `sdk.list_criteria()`, `sdk.list_gates()` | none | Descriptors (purpose, evidence needed, metrics, score formula, and each criterion's JSON Schema) without opening an episode | none |
+| `dataset.get_criterion(id)`, `dataset.get_gate(id)` | A criterion or gate id | `Criterion` or `Gate` | `ValidationError` for an unknown id |
+| `criterion.run(episode_id=None, shard_id=None)` and `gate.run(...)` (async) | An episode id, a shard id, or both | One episode: its result. A shard: `{"dataset_revision", "shard_id", "episodes": [{"episode_id", "result"}]}` in manifest order; an empty shard gives an empty list | `ValidationError`, before any episode is evaluated, for no identifier, an unknown or ambiguous episode, an episode outside the named shard, an unknown shard, or a shard on a dataset that has none |
+
+Evaluation never raises for a bad episode. A recording that cannot be read or has no timestamps gives
+`status: "unavailable"` with the reason in `diagnostic`; an unexpected failure gives `status: "error"`. Work runs in
+threads, with a fixed bound on a shard run, so calls overlap without blocking the event loop.
+
+## Result
+
+Scores are unitless fractions; each descriptor's `score_interpretation` says what its number represents, and the raw
+metrics carry their own units.
+
+Every result a criterion, gate or `evaluate_criterion` returns is validated against its descriptor's JSON Schema
+(Draft 2020-12) before the caller sees it, whatever its status. A result that fails validation is replaced by an
+`error` result that says so; `apply_gate_rule` raises `ValidationError` instead, because it has no episode to report on.
+
+- `status`: `completed`, `unavailable` or `error`.
+- A **criterion** reports an exact `score` (0 to 1) and a `level`: a small integer defined by the descriptor's `levels`
+  rubric, where 0 is not met and the highest is fully met. Both are `null` unless the criterion completed.
+  Non-scoring findings go in `advisories`; a criterion carries no verdict.
+- A **gate** reports the readiness `verdict` (`Ready`, `Partial`, `Not Ready` or `Incomplete`) and a
+  `composite_score`. `Incomplete` when a member could not be assessed, even if another member is at level 0 (those
+  stay listed in `failed_criteria`, so a caller can reject at once); else `Not Ready` if a member is at level 0;
+  else `Ready` if every member is at its top level, otherwise `Partial` (unreachable for the two shipped binary
+  criteria under a valid profile). Members below a profile must-have minimum are listed in `must_have_unmet` whatever
+  the verdict. The rule is `sdk.gates.readiness.readiness` and every gate rule uses it.
+- `metrics` and `evidence` hold the measurements and name the streams behind the score.
+- `source` records the episode revision and the reader, so a result is the same through the SDK, a shard run and the
+  batch application.
+
+## Profile
+
+`Profile` is data: per-stream `required` (default true) and `expected_hz`, optional `camera_streams` (the cameras the
+camera-rate criterion measures), `minimum_rate_threshold` (default 0.86) and `minimum_levels` (must-have criteria:
+criterion id to the lowest level that counts as met). A malformed profile, an unknown field or an
+impossible value raises `ValidationError`; opening a dataset also refuses a must-have that names an unregistered
+criterion or exceeds that criterion's top level.
+
+Camera names and configured rates are resolved in this order, and the evidence names which one was used:
+
+1. the profile (`camera_streams`, each stream's `expected_hz`), recorded as `profile:<profile_id>`;
+2. the recording's own configuration, a `config.yaml` inside the episode directory or beside it, whose
+   `video_sources` give the camera names and whose `record_fps` (per source, else `recording.record_fps`) gives the
+   rates, recorded as `recorded_config:<path>@<digest>`.
+
+A camera with neither is unassessed. The sidecar is part of the episode revision, so editing it invalidates cached
+results.
+
+## Criteria and the timing gate
+
+Both criteria read each stream's capture timestamps in recorded order, or its receive timestamps when it has no capture
+timestamps; the evidence names the field used.
+
+- **`timestamp_integrity`:** per stream, counts non-finite, repeated and reversed timestamps. Score is the fraction
+  of clean rows. Level 2 whenever it completes: defects lower the score and are listed in `advisories`, never as a lower
+  level.
+- **`minimum_camera_rate`:** for each declared camera that is present, the measured rate is
+  `(n - 1) / (last - first)` over its timestamps as recorded, every row counting toward `n`, or 0 with fewer than two
+  rows or a non-positive span. A camera whose first or last timestamp is not finite has no defined rate and is
+  unassessed.
+  Score is the lowest measured/configured ratio, capped at 1. Level 0 if any camera is strictly below the minimum rate
+  threshold (`minimum_rate_threshold` x its configured rate), else level 2. Evidence lists each camera's rates, target,
+  threshold and their source. A
+  camera without a configured rate is unassessed; if none can be assessed the result is `unavailable`.
+- **`timing` gate:** composite is the lower of the two scores; the verdict follows the readiness rule above. If a
+  member is unavailable, or a required stream or camera cannot be assessed, the composite is `null`, the verdict is
+  `Incomplete` and `coverage.missing_evidence` lists why.
+  `limiting` names the member (and camera) with the lowest score; `advisories` lists non-scoring findings.
+  A gate scores only the pinned members' valid results for one episode, revision, reader and profile, and
+  raises `ValidationError` otherwise.
+
+## Adding a criterion and pinning it in a gate
+
+A criterion is a descriptor plus a pure function from the episode's timestamps and the profile to the outcome fields.
+
+```python
+from data_quality_toolkit import sdk
+
+DESCRIPTOR = sdk.CriterionDescriptor(
+    id="stream_count",
+    version="1.0",
+    purpose="Counts the streams an episode recorded.",
+    requires=("a timestamp array per stream",),
+    optional=(),
+    metrics={"streams": sdk.MetricSpec("integer", "Streams recorded", "streams", "always present", 0)},
+    score_formula="score = 1 if any stream was recorded, else unavailable.",
+    levels={0: "not met", 2: "met"},
+)
+
+
+def compute(data, profile):
+    return {
+        "status": "completed",
+        "score": 1.0,
+        "level": 2,
+        "metrics": {"streams": len(data.timestamps)},
+        "evidence": {"streams": sorted(data.timestamps)},
+    }
+
+
+GATE = sdk.GateDescriptor(
+    id="inventory",
+    version="1.0",
+    purpose="Streams are present.",
+    members={"stream_count": "1.0"},
+    gate_rule_id="inventory_gate_rule",
+    gate_rule_version="1.0",
+    scoring_rule="composite = stream_count's score.",
+    min_coverage="stream_count completed",
+)
+
+
+def gate_rule(members, profile):
+    member = members["stream_count"]
+    return sdk.gate_result(
+        GATE,
+        members,
+        profile,
+        status="completed",
+        verdict="Ready" if member["level"] == 2 else "Not Ready",
+        composite_score=member["score"],
+        explanation="stream_count reported",
+    )
+
+
+sdk.register_criterion(DESCRIPTOR, compute)
+sdk.register_gate(GATE, gate_rule)
+```
+
+A registered criterion appears in `sdk.list_criteria()`, runs through `criterion.run`, and becomes a batch process. A gate's
+members must be registered at the pinned versions, and a changed behaviour needs a new version.
+
+## Layout
+
+`sdk/` holds the public API, readers, criteria and gates; [`batch_processing`](batch_processing/README.md) runs the
+same criteria over a tree with caching and resume. The native Zarr reader ships; a reference names its reader.
+Shard selection reads `dataset.json` (`{"shards": {"shard_00": ["episode_a", "episode_b"]}}`, paths relative to the file).
+
+The proposed criterion catalog and reference dataset are described in [BENCHMARK_PROPOSAL.md](BENCHMARK_PROPOSAL.md).
+
+Tests: `cd data_quality_toolkit && python -m pytest`.
