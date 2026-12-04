@@ -467,6 +467,11 @@ def test_a_report_stored_without_the_measurements_a_sentence_reads_falls_back_to
         ),
         ("recorded with a different configuration", "This take was recorded under different settings."),
         (
+            "judged by later settings: they were changed after the take was recorded and before it was checked",
+            "The settings were changed after this take was recorded and before it was checked. It was checked by "
+            "the later settings.",
+        ),
+        (
             "group totals were not refreshed: /data/recordings/Kitchen/x/zarr.json is unreadable",
             "The folder's totals were not refreshed; the next take recomputes them.",
         ),
@@ -574,6 +579,18 @@ def test_a_pending_take_says_what_recover_would_do_or_why_it_is_not_offered(
 ):
     pending = _pending(phase, recoverable=recoverable, finalization=finalization)
     assert describe_pending(pending, current=False)["recover_note"] == note
+
+
+def test_a_take_to_be_checked_under_changed_settings_says_which_settings_will_check_it():
+    pending = _pending("SEALED", recoverable=True, settings_changed=True)
+    described = describe_pending(pending, current=True)
+    assert described["recoverable"] is True and described["recover_note"] == (
+        "The settings were changed after this take was recorded. Recover checks it by the settings in force now "
+        "and finishes it."
+    )
+    # A take that already holds its verdict is finished by that verdict, whatever the flag says.
+    checked = _pending("CHECKED", recoverable=True, finalization="KEEP", settings_changed=True)
+    assert describe_pending(checked, current=True)["recover_note"] == "Recover finishes saving this take."
 
 
 def _manifest(phase, **fields):
