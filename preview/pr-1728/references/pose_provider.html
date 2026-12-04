@@ -670,7 +670,8 @@ camera’s group <code class="docutils literal notranslate"><span class="pre">he
 <code class="docutils literal notranslate"><span class="pre">Ready</span></code> line says how each image reaches the engine, here converted to gray and copied:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Subscribed to camera group 'head', session ...: left eye 'head/left', right eye ...
 Ready: streams 'head/left' and 'head/right', session '...', Body left_optical; left eye
-'head/left' as stream 0: BT.601 luma from BGRA8, copied, field of view 53.1 x 31.4 deg; ...
+'head/left' (GLOBAL shutter, capture moment EXPOSURE_END) as stream 0: BT.601 luma from BGRA8,
+copied, field of view 53.1 x 31.4 deg; ...
 Running
 </pre></div>
 </div>
@@ -679,13 +680,14 @@ Running
 ./build/examples/schemaio/se3_printer<span class="w"> </span>pose_demo
 </pre></div>
 </div>
-<p><strong>You should see</strong> one line per pose, each <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code>: a pose is valid only while the
-engine tracks, and the synthetic pattern gives it nothing to track.</p>
+<p><strong>You should see</strong> about 30 lines a second, one per check for the newest pose, each
+<code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code>: a pose is valid only while the engine tracks, and the synthetic pattern gives
+it nothing to track.</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Sample 0 [tracking lost]
 Sample 1 [tracking lost]
 </pre></div>
 </div>
-<p>Stop in this order with <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code>: the printer (it also stops by itself after 1000 samples), then
+<p>Stop in this order with <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code>: the printer (it also stops by itself after 1000 lines), then
 Pose Provider, then the camera plugin. <strong>You should see</strong> Pose Provider drain and exit with 0:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Draining: up to 5000 ms for the camera input to end and the engine to drain
 Camera input ended; cutoff before capture number 390; 0 later frames released unread
@@ -715,7 +717,8 @@ then your reader; stop them in the reverse order.</p>
 <tbody>
 <tr class="row-even"><td><p>OAK-D on USB 3</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_oak_plugin</span> <span class="pre">--camera=head:width=1280,height=800,fps=30</span></code></p></td>
-<td><p>The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM.</p></td>
+<td><p>The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM; a
+calibration in the fisheye lens model is not supported.</p></td>
 </tr>
 <tr class="row-odd"><td><p>None</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_synthetic_plugin</span> <span class="pre">--camera=head:fps=30</span></code></p></td>
@@ -735,7 +738,8 @@ group <code class="docutils literal notranslate"><span class="pre">head</span></
 <p>Aim the camera at a textured scene, hold it still for about a second while the engine starts,
 then move it. <strong>You should see</strong> the plugin reach <code class="docutils literal notranslate"><span class="pre">Running</span></code>; its <code class="docutils literal notranslate"><span class="pre">Ready</span></code> line says that each
 image is undistorted for cuVSLAM:</p>
-<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Ready: ... left eye 'head/left' as stream 0: undistorted by factor ..., field of view ...
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Ready: ... left eye 'head/left' (GLOBAL shutter, capture moment EXPOSURE_END) as stream 0:
+undistorted by factor ..., field of view ...
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">se3_printer</span> <span class="pre">pose_run1</span></code> prints <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code> for the first samples, then positions in
@@ -783,8 +787,8 @@ no frame for ten frame periods (at least 1 s). Stop Pose Provider before the cam
 <section id="reading-the-poses">
 <h2><a class="toc-backref" href="#id10" role="doc-backlink">Reading the poses</a><a class="headerlink" href="#reading-the-poses" title="Link to this heading">#</a></h2>
 <p>Pose Provider publishes one <code class="docutils literal notranslate"><span class="pre">se3_tracker</span></code> sample for each pose the engine returns on the
-<code class="docutils literal notranslate"><span class="pre">--output-collection</span></code> collection. A frame that the run skips or drops gets no sample, so match
-samples to frames by time. Read it with an <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> on the same collection ID, in C++ as
+<code class="docutils literal notranslate"><span class="pre">--output-collection</span></code> collection; a frame that the run skips or drops gets no sample. Read it
+live with an <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> on the same collection ID, in C++ as
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/schemaio/se3_printer.cpp" rel="noopener noreferrer" target="_blank">se3_printer</a> does, or in Python:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 
@@ -805,16 +809,22 @@ samples to frames by time. Read it with an <code class="docutils literal notrans
             <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">)</span>
 </pre></div>
 </div>
-<p>To record the collection to MCAP and replay it, see <a class="reference internal" href="mcap_record_replay.html"><span class="doc">MCAP Recording &amp; Replay</span></a>.</p>
+<p>Each <code class="docutils literal notranslate"><span class="pre">update()</span></code> keeps only the newest sample, without its time, and <code class="docutils literal notranslate"><span class="pre">get_data()</span></code> returns it
+until a newer one arrives. A live reader therefore sees the latest pose, some repeated and some
+skipped, and cannot match a pose to its frame. A recording of the collection keeps every sample
+with its time, so match poses to frames there; see <a class="reference internal" href="mcap_record_replay.html"><span class="doc">MCAP Recording &amp; Replay</span></a>.</p>
 <p>What a sample means:</p>
 <ul class="simple">
 <li><p><strong>The pose</strong> is the camera’s left optical frame (+X right, +Y down, +Z forward) in the run’s
 map frame, in meters. It is not the OpenXR session space.</p></li>
 <li><p><strong>The map frame</strong> is the left optical frame at the first tracked pose, so a run starts at the
 origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.</p></li>
-<li><p><strong>Validity:</strong> <code class="docutils literal notranslate"><span class="pre">is_valid</span></code> is true only while the engine tracks. Other samples carry an
-identity pose.</p></li>
-<li><p><strong>Time:</strong> a sample’s time is the capture time of its left image.</p></li>
+<li><p><strong>Validity:</strong> <code class="docutils literal notranslate"><span class="pre">is_valid</span></code> is true only while the engine reports that it tracks. Other samples
+carry an identity pose. A valid pose can still be wrong; see <a class="reference internal" href="#tracking">Tracking</a>.</p></li>
+<li><p><strong>Time:</strong> a recorded sample’s time is its left image’s capture time as the camera gives it. The
+left stream’s capture moment, in the <code class="docutils literal notranslate"><span class="pre">Ready</span></code> line and the run log, says which moment of the
+exposure that is, the end of exposure for the OAK-D and the synthetic camera; a camera may leave
+it unknown.</p></li>
 </ul>
 <section id="launching-it-from-an-application">
 <span id="pose-provider-launch"></span><h3><a class="toc-backref" href="#id11" role="doc-backlink">Launching it from an application</a><a class="headerlink" href="#launching-it-from-an-application" title="Link to this heading">#</a></h3>
@@ -836,12 +846,14 @@ like any other plugin:</p>
 <span class="p">)</span>
 </pre></div>
 </div>
-<p>The launcher passes <code class="docutils literal notranslate"><span class="pre">--plugin-root-id</span></code>, under which the plugin reports its device status:
-unknown while the run prepares and after it finishes, connected from Ready until the run ends,
-and failed with the reason when it fails. An
-<code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code> passed this way must be an absolute path, because the launcher starts the plugin
-in its own directory. The OpenXR runtime must have a system before the plugin starts, which a
-<code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> ensures by creating its own session first.</p>
+<p>An <code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code> passed this way must be an absolute path, because the launcher starts the
+plugin in its own directory. The OpenXR runtime must have a system before the plugin starts, which
+a <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> ensures by creating its own session first.</p>
+<p>A run ends once, and nothing restarts it. When it fails, the plugin exits with status 1 and
+<code class="docutils literal notranslate"><span class="pre">session.step()</span></code> raises <code class="docutils literal notranslate"><span class="pre">PluginCrashException</span></code>. When it finishes, the plugin exits with 0 and
+the session goes on without new poses. A <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> does not show this plugin in
+<code class="docutils literal notranslate"><span class="pre">get_status()</span></code>. To track again, start a new run on a new collection, read by a new
+<code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> in a new session.</p>
 </section>
 </section>
 <section id="tracking">
@@ -850,20 +862,26 @@ in its own directory. The OpenXR runtime must have a system before the plugin st
 <li><p><strong>Start-up.</strong> The engine reports that it is initializing, and the samples are not valid, until
 cuVSLAM has given a trustworthy pose for 15 image pairs in a row, about half a second at 30
 frames per second. Hold the camera still and aim it at a textured scene meanwhile.</p></li>
-<li><p><strong>Lost tracking ends the run.</strong> Once tracking has started, the run fails when cuVSLAM loses
-tracking, for example with the lenses covered, or when a pose jumps faster than a camera moves
-(7 m/s or 1000 degrees per second). The plugin exits with status 1 and nothing restarts it; start
-a new run, which starts a new map.</p></li>
+<li><p><strong>Lost tracking ends the run.</strong> Once tracking has started, the run fails when cuVSLAM reports
+lost tracking, or when a pose jumps faster than a camera moves (7 m/s or 1000 degrees per
+second). The plugin exits with status 1 and nothing restarts it; start a new run, which starts a
+new map.</p></li>
+<li><p><strong>Not every loss is reported.</strong> After a gap of a fraction of a second in the frames, or on a
+dark, noisy image, cuVSLAM can keep returning a pose it reports as tracked. The run goes on, the
+samples stay valid, and the poses can stay off for the rest of the run. An application that must
+catch this needs its own check on the poses.</p></li>
 <li><p><strong>Drift.</strong> cuVSLAM runs as visual odometry without loop closure, so the pose drifts with the
 distance traveled. Move steadily, and give the camera light: a blurred image tracks poorly.</p></li>
 </ul>
 <section id="smaller-images-for-the-engine">
 <span id="pose-provider-downscale"></span><h3><a class="toc-backref" href="#id13" role="doc-backlink">Smaller images for the engine</a><a class="headerlink" href="#smaller-images-for-the-engine" title="Link to this heading">#</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">--downscale=K</span></code> averages each <code class="docutils literal notranslate"><span class="pre">K</span></code> x <code class="docutils literal notranslate"><span class="pre">K</span></code> block of pixels into one before the engine sees the
-image, and scales the calibration to match. It saves engine and preparation time at the cost of
-detail. Other readers of the camera still get full-size frames. The start-up check was measured at
-full size: with <code class="docutils literal notranslate"><span class="pre">K</span></code> above 1, a start with covered lenses can be taken as tracking before they
-are uncovered.</p>
+image, and scales the calibration to match. It saves engine time at the cost of detail. On a stream
+that Pose Provider undistorts, such as an OAK-D’s, it can also save preparation time, because the
+undistortion runs on the smaller image; on a stream that it only copies, such as the synthetic
+camera’s, the averaging costs more than the copy. Other readers of the camera still get full-size
+frames. The start-up check was measured at full size: with <code class="docutils literal notranslate"><span class="pre">K</span></code> above 1, a start with covered
+lenses can be taken as tracking before they are uncovered.</p>
 </section>
 <section id="engine-settings">
 <span id="pose-provider-engine-settings"></span><h3><a class="toc-backref" href="#id14" role="doc-backlink">Engine settings</a><a class="headerlink" href="#engine-settings" title="Link to this heading">#</a></h3>
@@ -981,10 +999,12 @@ in <code class="docutils literal notranslate"><span class="pre">--engine-setting
 once the camera is up, not at launch.</p></li>
 <li><p><strong>“Run failed (Setup)”</strong>, otherwise — the camera’s description lacks something the engine needs,
 such as a stream’s shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
-The reason names the stream.</p></li>
+An OAK-D calibrated in the fisheye model fails the same way, with “… has OpenCV’s fisheye lens
+model, which has no form here”. The reason names the stream.</p></li>
 <li><p><strong>“Run failed (CameraInput)”</strong> while running — the camera plugin stopped or restarted, or sent
-no frame for a while. Stop Pose Provider before the camera plugin; check the cable and, for an
-OAK-D, that it is on USB 3.</p></li>
+no usable frame set for a while. If frame sets kept coming, the reason says why none was usable:
+they had no capture time, or the camera SDK flagged them as suspect. Stop Pose Provider before
+the camera plugin; check the cable and, for an OAK-D, that it is on USB 3.</p></li>
 <li><p><strong>“Run failed (Engine): engine fatal error: cuVSLAM lost tracking at image group N”</strong> — see
 <a class="reference internal" href="#tracking">Tracking</a>; start a new run.</p></li>
 <li><p><strong>“Run failed (Engine): engine fatal error: cuVSLAM’s pose at image group N moved faster than a
