@@ -455,8 +455,16 @@ TEST_CASE("SIPL cameras that are lost come back into their buffers, and leave wh
     host.add_camera(std::move(opened[0].source), 8);
     for (int i = 0; i < 60; ++i)
     {
-        const std::optional<FrameSet> frames = reader->next(i == 0 ? 30s : 5s);
+        std::optional<FrameSet> frames = reader->next(i == 0 ? 30s : 5s);
         REQUIRE(frames.has_value());
+        if (i == 0 && frames->generation() == generation)
+        {
+            // The reader reads in order: a frame set that was published between its last read
+            // and the loss was sent to it then, in the room its window had, and comes first.
+            frames.reset();
+            frames = reader->next(30s);
+            REQUIRE(frames.has_value());
+        }
         REQUIRE(frames->generation() == generation + 1);
         for (std::size_t image = 0; image < 2; ++image)
         {
