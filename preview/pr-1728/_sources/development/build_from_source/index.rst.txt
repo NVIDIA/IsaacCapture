@@ -28,7 +28,7 @@ Prerequisites
 - **Internet connection** for downloading dependencies via CMake FetchContent
 
 .. note::
-   **Optional — only needed to build the Televiz visualization module,** ``BUILD_VIZ``.
+   **Optional — only needed to build the visualization module,** ``BUILD_VIZ``.
    ``BUILD_VIZ`` is auto-detected from the GPU stack: it defaults to ``ON`` when both of the
    following are found at configure time and to ``OFF`` otherwise, so a core-only source
    build still configures on a machine without them. Watch the
@@ -43,7 +43,7 @@ Prerequisites
    (``glslang-tools`` on Linux, ``brew install glslang`` on macOS; ships with the Vulkan SDK
    on Windows). On Linux, GLFW's Wayland backend also requires **wayland-scanner**
    (``libwayland-dev``) and **xkbcommon >= 0.5.0** (``libxkbcommon-dev``). Pass
-   ``-DGLFW_BUILD_WAYLAND=OFF`` to build Televiz against X11 only instead.
+   ``-DGLFW_BUILD_WAYLAND=OFF`` to build the visualization module against X11 only instead.
    These dependencies do not gate the auto-default: if one is missing, configure fails
    naming it rather than quietly dropping the module. Most users do not need any of this:
    ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module. See
@@ -129,7 +129,7 @@ tarballs such as:
 - ``CloudXR-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (CloudXR Runtime SDK)
 - ``CloudXR-exp-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (experimental
   runtime). Packaged by default as ``isaaccapture.cloudxr_exp``; needed for Jetson Orin
-  support (for example :doc:`/development/televiz`) until the default runtime covers
+  support (for example :doc:`/development/visualization`) until the default runtime covers
   those platforms.
 - ``nvidia-cloudxr-<version-for-web-sdk>.tgz`` (CloudXR Web SDK)
 
@@ -246,7 +246,7 @@ The CMake options (defined in root :code-file:`CMakeLists.txt` and :code-file:`c
    * - **Clang-format check**
      - ``ENABLE_CLANG_FORMAT_CHECK``
      - ``ON`` on Linux
-   * - **Televiz visualization**
+   * - **Visualization module**
      - ``BUILD_VIZ``
      - Auto: ``ON`` when Vulkan and the CUDA Toolkit are detected, else ``OFF``. Force with ``-DBUILD_VIZ=ON`` / ``-DBUILD_VIZ=OFF``. (Most users don't need this — ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module.)
 

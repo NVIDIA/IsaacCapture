@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
@@ -998,7 +998,7 @@ the default <code class="docutils literal notranslate"><span class="pre">Quest3<
 in <code class="docutils literal notranslate"><span class="pre">--engine-settings</span></code> is wrong; see <a class="reference internal" href="#pose-provider-engine-settings"><span class="std std-ref">Engine settings</span></a>. It is checked only
 once the camera is up, not at launch.</p></li>
 <li><p><strong>“Run failed (Setup)”</strong>, otherwise — the camera’s description lacks something the engine needs,
-such as a stream’s shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
+such as a stream’s lens or pose: an OAK-D that was never calibrated publishes no lens.
 An OAK-D calibrated in the fisheye model fails the same way, with “… has OpenCV’s fisheye lens
 model, which has no form here”. The reason names the stream.</p></li>
 <li><p><strong>“Run failed (CameraInput)”</strong> while running — the camera plugin stopped or restarted, or sent
@@ -1019,6 +1019,10 @@ textured, well-lit scene and hold still. With the synthetic camera this is expec
 <code class="docutils literal notranslate"><span class="pre">--output-collection</span></code>, or Pose Provider is not running.</p></li>
 <li><p><strong>The printer stops with “Environment variable NV_CXR_RUNTIME_DIR is not set”</strong> — load
 <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/run/cloudxr.env</span></code> in its terminal.</p></li>
+<li><p><strong>camera_oak_plugin fails to start with “symbol lookup error: … undefined symbol: …”</strong> — a
+ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on <code class="docutils literal notranslate"><span class="pre">LD_LIBRARY_PATH</span></code>,
+ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
+sourced.</p></li>
 <li><p><strong>“POSE_ENGINE_CUVSLAM is ON, but … which libcuvslam.so names, is not in …”</strong> at
 configuration — CMake did not find a CUDA library that cuVSLAM needs. Point <code class="docutils literal notranslate"><span class="pre">CUDAToolkit_ROOT</span></code>
 at a CUDA Toolkit that has it, or <code class="docutils literal notranslate"><span class="pre">CUVSLAM_</span><wbr><span class="pre">CUDA_</span><wbr><span class="pre">LIBRARY_</span><wbr><span class="pre">DIR</span></code> at a directory holding it; see

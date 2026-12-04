@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
@@ -449,7 +449,8 @@
                   
   <section id="camera-streaming">
 <h1>Camera Streaming<a class="headerlink" href="#camera-streaming" title="Link to this heading">#</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> is the reference camera-streaming sample built on <a class="reference internal" href="../development/televiz.html"><span class="doc">Televiz</span></a> (<code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code>). It captures frames from one or more cameras
+<p><code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> is the reference camera-streaming sample built on the <a class="reference internal" href="../development/visualization.html"><span class="doc">visualization
+module</span></a> (<code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code>). It captures frames from one or more cameras
 and streams them to an XR headset — one plane per camera, aspect-fit — either directly or from a
 robot to a workstation over the network (split mode). It can also stream <a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">recorded camera
 data</span></a> — a video file replayed in place of a live camera — and render
@@ -462,7 +463,7 @@ from setup and a camera-free first run to real cameras and the robot → worksta
 It is the primary user guide for the sample, including commands, configuration, controller
 bindings, and troubleshooting.</p>
 <figure class="align-default" id="id1">
-<a class="no-image-zoom reference internal image-reference" href="../_images/televiz_2d.gif"><img alt="camera_viz in window mode with synthetic multi-camera feeds" class="no-image-zoom" src="../_images/televiz_2d.gif" style="width: 420px;" />
+<a class="no-image-zoom reference internal image-reference" href="../_images/camera_viz_2d.gif"><img alt="camera_viz in window mode with synthetic multi-camera feeds" class="no-image-zoom" src="../_images/camera_viz_2d.gif" style="width: 420px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> in XR mode — one plane per camera.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
@@ -566,8 +567,8 @@ checkout (see <a class="reference external" href="https://github.com/NVIDIA/Isaa
 the choice). It also installs the sample itself there as an editable package, which is what
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture_examples.camera_viz</span></code> imports. When required system packages are
 missing, it prints the exact <code class="docutils literal notranslate"><span class="pre">apt-get</span></code> line to approve — declining, or a non-interactive run,
-aborts. When a source build is selected, this includes the Televiz development headers
-and build tools; setup offers to install them before starting the build.</p>
+aborts. When a source build is selected, this includes the visualization module’s development
+headers and build tools; setup offers to install them before starting the build.</p>
 <p>Setup selects CuPy for the toolkit at <code class="docutils literal notranslate"><span class="pre">CUDA_PATH</span></code>, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> on <code class="docutils literal notranslate"><span class="pre">PATH</span></code> and <code class="docutils literal notranslate"><span class="pre">/usr/local/cuda</span></code>: first one
 with a version file (<code class="docutils literal notranslate"><span class="pre">version.json</span></code>, <code class="docutils literal notranslate"><span class="pre">version.txt</span></code>, or a <code class="docutils literal notranslate"><span class="pre">cuda-X.Y</span></code> directory), then one
@@ -741,7 +742,7 @@ certificate acceptance, and connection.</p>
 <section id="first-run-a-recording-no-camera-required">
 <span id="recorded-camera-streaming"></span><h2><a class="toc-backref" href="#id10" role="doc-backlink">First run — a recording, no camera required</a><a class="headerlink" href="#first-run-a-recording-no-camera-required" title="Link to this heading">#</a></h2>
 <p>The recorded-camera source (<code class="docutils literal notranslate"><span class="pre">type:</span> <span class="pre">video</span></code>) replays a video file through exactly the same
-source → layer → Televiz path a live camera uses. It is the supported way to stream recorded
+source → layer → compositor path a live camera uses. It is the supported way to stream recorded
 camera data, it needs no extra setup, and it is the quickest end-to-end check. A test clip ships
 with the repo, and <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/camera_viz/configs/replay.yaml" rel="noopener noreferrer" target="_blank">configs/replay.yaml</a>
 already points at it. Fetch the clip with Git LFS if your checkout contains only its pointer:</p>
@@ -1060,10 +1061,11 @@ to avoid <strong>divergent parallax</strong>: at a gap equal to your IPD the eye
 beyond it they would have to splay outward. <code class="docutils literal notranslate"><span class="pre">B</span></code> sets the gap to zero in mono mode and
 restores it when switching back to stereo.</p>
 <p>The gap has no effect on the equirect sphere at its default infinite radius, so the right
-stick pans that shape instead. Televiz also offers <code class="docutils literal notranslate"><span class="pre">stereo_convergence_deg</span></code>, a rotation-based
-equivalent for curved layers that works at any radius. Live gap adjustment requires
-<code class="docutils literal notranslate"><span class="pre">Layer.</span><wbr><span class="pre">set_</span><wbr><span class="pre">stereo_</span><wbr><span class="pre">baseline_</span><wbr><span class="pre">mm</span></code>; when using an older wheel without that method, the binding
-disables itself with a notice while <code class="docutils literal notranslate"><span class="pre">A</span></code>, <code class="docutils literal notranslate"><span class="pre">B</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code>, and <code class="docutils literal notranslate"><span class="pre">Y</span></code> remain available.</p>
+stick pans that shape instead. The visualization module also offers
+<code class="docutils literal notranslate"><span class="pre">stereo_convergence_deg</span></code>, a rotation-based equivalent for curved layers that works at any
+radius. Live gap adjustment requires <code class="docutils literal notranslate"><span class="pre">Layer.</span><wbr><span class="pre">set_</span><wbr><span class="pre">stereo_</span><wbr><span class="pre">baseline_</span><wbr><span class="pre">mm</span></code>; when using an older wheel
+without that method, the binding disables itself with a notice while <code class="docutils literal notranslate"><span class="pre">A</span></code>, <code class="docutils literal notranslate"><span class="pre">B</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">Y</span></code> remain available.</p>
 </section>
 </section>
 <section id="display-surfaces">
@@ -1106,11 +1108,12 @@ sources render per-eye textures on the same surface, and <code class="docutils l
 pose shift (no effect on the equirect sphere at its default infinite radius).</p>
 <p>Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
-<a class="reference internal" href="../development/televiz.html#openxr-composition-layers"><span class="std std-ref">OpenXR composition layers</span></a>). For flat planes only,
-<code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> opts a camera back into Televiz’s built-in compositor. On Jetson Orin
-(CloudXR experimental runtime), set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> so the plane is not left black; see
-Troubleshooting below. On the Televiz 2D API the same switch is
-<code class="docutils literal notranslate"><span class="pre">openxr_composition</span> <span class="pre">=</span> <span class="pre">False</span></code> (see <a class="reference internal" href="../development/televiz.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>).</p>
+<a class="reference internal" href="../development/visualization.html#openxr-composition-layers"><span class="std std-ref">OpenXR composition layers</span></a>). For flat planes only,
+<code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> opts a camera back into the visualization module’s built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> so the plane is not
+left black; see Troubleshooting below. On the module’s own API the same switch is
+<code class="docutils literal notranslate"><span class="pre">openxr_composition</span> <span class="pre">=</span> <span class="pre">False</span></code> (see <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>). The
+earlier value <code class="docutils literal notranslate"><span class="pre">televiz</span></code> is still accepted.</p>
 <section id="aiming-an-equirect">
 <h3><a class="toc-backref" href="#id20" role="doc-backlink">Aiming an equirect</a><a class="headerlink" href="#aiming-an-equirect" title="Link to this heading">#</a></h3>
 <p>The middle of the texture maps to the sphere pose’s <strong>−z</strong> direction and the middle row to
@@ -1305,7 +1308,7 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:</p>
 <span class="w">      </span><span class="c1"># stereo_plane_distance_cm: 0   # gap between the eyes' planes</span>
 <span class="w">      </span><span class="c1"># shape: quad           # quad | cylinder | equirect (cylinder/equirect are XR-only)</span>
 <span class="w">      </span><span class="c1"># equirect_yaw_deg: 0.0  # equirect: heading the middle of the feed points at</span>
-<span class="w">      </span><span class="c1"># compositor: openxr    # openxr (default) | televiz — quads only</span>
+<span class="w">      </span><span class="c1"># compositor: openxr    # openxr (default) | builtin — quads only</span>
 <span class="w">      </span><span class="c1"># cylinder_radius_m: 2.0</span>
 <span class="w">      </span><span class="c1"># cylinder_angle_deg: 90</span>
 </pre></div>
@@ -1367,12 +1370,12 @@ environment; rerun <code class="docutils literal notranslate"><span class="pre">
 <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>.</p></li>
 <li><p><strong>Black camera plane on Orin</strong> — with the CloudXR experimental runtime on Orin, the default
 OpenXR compositor shows the camera plane but leaves its contents black. Under the camera’s
-<code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry, set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> (quads only). The same feed displays
+<code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry, set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> (quads only). The same feed displays
 correctly with this workaround:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">cam</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">compositor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">televiz</span>
+<span class="w">      </span><span class="nt">compositor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">builtin</span>
 </pre></div>
 </div>
 </li>
@@ -1406,13 +1409,13 @@ per-source breadcrumbs on both ends.</p></li>
 <section id="how-it-works">
 <h2><a class="toc-backref" href="#id27" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
 <p>The sample is organized so that capture, transport, and visualization are cleanly separated, with
-Televiz as the compositor at the end of the chain:</p>
+the visualization module as the compositor at the end of the chain:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>camera_viz/
 ├── camera_viz.sh          — CLI: setup / loopback / run / deploy / service-*
 ├── configs/               — one YAML per source kind
 ├── test_data/             — sample replay clip (Git LFS)
 ├── python/isaaccapture_examples/camera_viz/
-│   ├── camera_viz.py      — receiver / viewer (drives a Televiz VizSession)
+│   ├── camera_viz.py      — receiver / viewer (drives a VizSession)
 │   ├── camera_streamer.py — robot-side RTP sender (per-camera supervisor)
 │   ├── config.py          — YAML parsing and validation
 │   ├── display.py         — VizSession + one layer per surface
@@ -1453,7 +1456,7 @@ and calls <code class="docutils literal notranslate"><span class="pre">render()<
 an RTP H.264 sender on the robot and a receiver on the workstation, with a native NVENC/NVDEC codec
 module (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/camera_viz/python/isaaccapture_examples/camera_viz/codec" rel="noopener noreferrer" target="_blank">codec/</a>) or a GStreamer fallback.</p></li>
 <li><p><strong>Placement</strong> (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/camera_viz/python/isaaccapture_examples/camera_viz/placements" rel="noopener noreferrer" target="_blank">placements/</a>) holds the XR lock-mode
-strategies. Placement is application policy — Televiz only renders a layer at whatever pose the app
+strategies. Placement is application policy — the visualization module only renders a layer at whatever pose the app
 sets each frame.</p></li>
 </ul>
 </section>
@@ -1464,7 +1467,7 @@ sets each frame.</p></li>
 which then skip creating their own. The viewer builds the session with the trackers’ required
 extensions and forwards the handles through <code class="docutils literal notranslate"><span class="pre">TeleopSessionConfig.</span><wbr><span class="pre">oxr_</span><wbr><span class="pre">handles</span></code>:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">cfg</span><span class="o">.</span><span class="n">required_extensions</span> <span class="o">=</span> <span class="n">DeviceIOSession</span><span class="o">.</span><span class="n">get_required_extensions</span><span class="p">(</span><span class="n">trackers</span><span class="p">)</span>
-<span class="n">viz_session</span> <span class="o">=</span> <span class="n">televiz</span><span class="o">.</span><span class="n">VizSession</span><span class="o">.</span><span class="n">create</span><span class="p">(</span><span class="n">cfg</span><span class="p">)</span>
+<span class="n">viz_session</span> <span class="o">=</span> <span class="n">viz</span><span class="o">.</span><span class="n">VizSession</span><span class="o">.</span><span class="n">create</span><span class="p">(</span><span class="n">cfg</span><span class="p">)</span>
 
 <span class="n">config</span> <span class="o">=</span> <span class="n">TeleopSessionConfig</span><span class="p">(</span>
     <span class="n">app_name</span><span class="o">=</span><span class="s2">"MyApp"</span><span class="p">,</span>
@@ -1473,7 +1476,7 @@ extensions and forwards the handles through <code class="docutils literal notran
 <span class="p">)</span>
 </pre></div>
 </div>
-<p>See the <em>Sharing the XR session</em> section of <a class="reference internal" href="../development/televiz.html"><span class="doc">Televiz</span></a> for the full pattern
+<p>See the <em>Sharing the XR session</em> section of <a class="reference internal" href="../development/visualization.html"><span class="doc">Visualization Module</span></a> for the full pattern
 (imports, frame loop, and how the two sessions’ lifecycles relate), and
 <a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a> for the <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> side.</p>
 <p><code class="docutils literal notranslate"><span class="pre">viz_session.get_oxr_handles()</span></code> returns <code class="docutils literal notranslate"><span class="pre">(instance,</span> <span class="pre">session,</span> <span class="pre">space,</span> <span class="pre">proc_addr)</span></code> as raw
@@ -1486,7 +1489,7 @@ extensions and forwards the handles through <code class="docutils literal notran
 <a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">replay your own recording</span></a>.</p></li>
 <li><p><a class="reference internal" href="#camera-streaming-controls"><span class="std std-ref">Adjust the view</span></a> and save placement settings in YAML.</p></li>
 <li><p><a class="reference internal" href="#split-mode"><span class="std std-ref">Stream from a robot</span></a> when capture and viewing run on separate machines.</p></li>
-<li><p><a class="reference internal" href="../development/televiz.html#sharing-the-xr-session"><span class="std std-ref">Share the XR session with teleoperation</span></a> and map inputs with
+<li><p><a class="reference internal" href="../development/visualization.html#sharing-the-xr-session"><span class="std std-ref">Share the XR session with teleoperation</span></a> and map inputs with
 the <a class="reference internal" href="retargeting/index.html"><span class="doc">retargeting interface</span></a>.</p></li>
 <li><p>Control a physical SO-101 and record demonstrations with
 <a class="reference internal" href="../integrations/lerobot/data_collection_real.html"><span class="doc">LeRobot</span></a>.</p></li>

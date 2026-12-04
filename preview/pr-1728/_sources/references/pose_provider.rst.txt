@@ -543,7 +543,7 @@ says where to look:
   in ``--engine-settings`` is wrong; see :ref:`pose-provider-engine-settings`. It is checked only
   once the camera is up, not at launch.
 - **"Run failed (Setup)"**, otherwise — the camera's description lacks something the engine needs,
-  such as a stream's shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
+  such as a stream's lens or pose: an OAK-D that was never calibrated publishes no lens.
   An OAK-D calibrated in the fisheye model fails the same way, with "... has OpenCV's fisheye lens
   model, which has no form here". The reason names the stream.
 - **"Run failed (CameraInput)"** while running — the camera plugin stopped or restarted, or sent
@@ -564,6 +564,10 @@ says where to look:
   ``--output-collection``, or Pose Provider is not running.
 - **The printer stops with "Environment variable NV_CXR_RUNTIME_DIR is not set"** — load
   ``~/.cloudxr/run/cloudxr.env`` in its terminal.
+- **camera_oak_plugin fails to start with "symbol lookup error: ... undefined symbol: ..."** — a
+  ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on ``LD_LIBRARY_PATH``,
+  ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
+  sourced.
 - **"POSE_ENGINE_CUVSLAM is ON, but ... which libcuvslam.so names, is not in ..."** at
   configuration — CMake did not find a CUDA library that cuVSLAM needs. Point ``CUDAToolkit_ROOT``
   at a CUDA Toolkit that has it, or ``CUVSLAM_CUDA_LIBRARY_DIR`` at a directory holding it; see
