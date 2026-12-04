@@ -146,7 +146,6 @@ class ArgusSource(FrameSource):
                 except Exception:
                     self._start_refs = 0
                     raise
-                # Not "streaming": the first frame arrives later, if ever.
                 notify(self._kind, f"{self._spec.name} started")
             self._start_refs += 1
 
@@ -193,6 +192,8 @@ class ArgusSource(FrameSource):
         view = self._camera.latest()
         if view is None:
             return None
+        if self._cached_view is None:
+            notify(self._kind, f"{self._spec.name} streaming")
         self._cached_view = view
         return view
 

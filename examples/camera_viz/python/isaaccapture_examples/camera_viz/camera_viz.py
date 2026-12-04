@@ -42,7 +42,7 @@ from .controls import (
 )
 from .dashboard import Dashboard
 from .pipeline import VizRunner
-from .pipeline import runner as runner_module
+from .pipeline.runner import SourcesStuckError
 from .sources import (
     resolve_scene_paths,
     resolve_video_paths,
@@ -168,18 +168,6 @@ def _render_extent_note(session, entries) -> List[str]:
     return [note]
 
 
-def _report_stuck(names: list[str]) -> None:
-    many = len(names) > 1
-    print(
-        f"camera_viz: error: source{'s' if many else ''} "
-        f"{', '.join(repr(n) for n in names)} did not stop within "
-        f"{runner_module.SOURCE_STOP_TIMEOUT_S:g}s; "
-        f"exiting without waiting for {'them' if many else 'it'}",
-        file=sys.stderr,
-        flush=True,
-    )
-
-
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     cuda_env.apply_recorded_cuda_path()
@@ -259,9 +247,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     launcher = launch_ctx.__enter__()
     stop_launcher = True
-    stuck_sources: list[str] = []
-    # The exception unwinding main(), if any: os._exit below would drop it.
-    in_flight: Optional[BaseException] = None
+    stuck_sources: tuple[str, ...] = ()
     try:
         controls_cfg = controls_config_from_yaml(cfg.get("display", {}))
         # Window mode has no controllers, so don't ask for their extensions.
@@ -293,11 +279,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         is_xr = session.is_xr_mode()
 
         if source_mode == "local":
-            try:
-                entries = config.build_local_entries(cfg, is_xr)
-            except RuntimeError as e:
-                print(f"camera_viz: error: {e}", file=sys.stderr, flush=True)
-                return 1
+            entries = config.build_local_entries(cfg, is_xr)
         else:
             entries = config.build_rtp_entries(cfg, is_xr)
 
@@ -382,17 +364,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         # neither may happen at all if a worker thread is still alive.
         if controls is not None:
             controls.__enter__()
-        try:
-            runner.start()
-        except IndexError as e:
-            print(f"camera_viz: error: {e}", file=sys.stderr, flush=True)
-            return 1
-        finally:
-            # start() rolls back the sources it had started; one whose stop()
-            # did not return ends the run like a stuck source at teardown.
-            if runner.stuck_sources:
-                stuck_sources = runner.stuck_sources
-                _report_stuck(stuck_sources)
+        runner.start()
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
@@ -403,8 +375,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Vulkan / CUDA handles. Non-daemon thread keeps the process alive;
             # OS reaps at exit. Leave the CloudXR runtime up too (see the
             # launch_ctx comment above).
-            clean = runner.stop()
-            stuck_sources = runner.stuck_sources
+            outcome = runner.stop()
+            stuck_sources = outcome.stuck_sources
             # Unhook first: a source thread that outlives stop() would
             # otherwise notify into a panel that has closed.
             set_notify_sink(None)
@@ -413,10 +385,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 # A stop() still running may be inside the camera's CUDA
                 # teardown, so the session is left for the process exit
                 # below to reclaim.
-                if not clean:
+                if not outcome.workers_exited:
                     stop_launcher = False
-                _report_stuck(stuck_sources)
-            elif clean:
+            elif outcome.workers_exited:
                 if controls is not None:
                     controls.__exit__(None, None, None)
                 session.destroy()
@@ -430,9 +401,6 @@ def main(argv: Optional[list[str]] = None) -> int:
                     file=sys.stderr,
                     flush=True,
                 )
-    except BaseException as e:
-        in_flight = e
-        raise
     finally:
         if stop_launcher:
             launch_ctx.__exit__(None, None, None)
@@ -440,12 +408,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         # launch, and keeping it on disk for the run makes the settings
         # actually in force inspectable while the runtime is up.
         settings_stack.close()
-        if stuck_sources:
+        if stuck_sources or isinstance(sys.exc_info()[1], SourcesStuckError):
             # Not a normal exit: interpreter shutdown can run native
-            # destructors that wait on the same stuck stop. Print what was
-            # unwinding (a dead CloudXR runtime, say) since it never will be.
-            if in_flight is not None:
-                traceback.print_exception(in_flight)
+            # destructors that wait on the same stuck stop. That also skips
+            # printing the exception unwinding main(), if any, so print it here.
+            if sys.exc_info()[1] is not None:
+                traceback.print_exc()
+            print(
+                "camera_viz: error: exiting without finishing teardown",
+                file=sys.stderr,
+                flush=True,
+            )
             logging.shutdown()
             sys.stdout.flush()
             sys.stderr.flush()

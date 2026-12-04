@@ -22,6 +22,7 @@ from repo_paths import repo_root
 CHILD = textwrap.dedent(
     r"""
     import contextlib
+    import functools
     import os
     import sys
     import threading
@@ -35,10 +36,7 @@ CHILD = textwrap.dedent(
     stuck = os.environ.get("CHILD_STUCK", "cam_b" if scenario == "stuck" else "")
     stuck = stuck.split(",")
     start_fail = os.environ.get("CHILD_START_FAIL")
-    # What that start() raises: IndexError (a bad sensor_id) or anything else.
-    start_error = {"RuntimeError": RuntimeError, "OSError": OSError}.get(
-        os.environ.get("CHILD_START_ERROR"), IndexError
-    )
+    argus_frames = bool(os.environ.get("CHILD_ARGUS_FRAMES"))
     rendered = threading.Event()
 
 
@@ -93,26 +91,28 @@ CHILD = textwrap.dedent(
         sys.modules[f"isaaccapture.{name}"] = getattr(isaaccapture, name)
     sys.modules["isaaccapture"] = isaaccapture
 
-    if scenario == "missing_module":
-        # As on a host where argus/build.sh never ran.
-        sys.modules["isaaccapture_examples.camera_viz.argus"] = None
-    elif scenario in ("bad_sensor", "argus_ok"):
+    if scenario == "argus":
 
         class ArgusCamera:
+            # The native module: every latest() is a new frame, if any.
+
             def __init__(self, cfg):
-                self._ids = cfg.sensor_ids
+                self._sequence = 0
 
             def start(self):
-                if scenario == "argus_ok":
-                    return
-                # What the native module raises (std::out_of_range).
-                raise IndexError(
-                    f"Argus sensor_id {self._ids[0]} is out of range; "
-                    "Argus reports 8 camera device(s)"
-                )
+                pass
 
             def latest(self):
-                return None
+                if not argus_frames:
+                    return None
+                self._sequence += 1
+                return types.SimpleNamespace(
+                    sequence=self._sequence,
+                    left_ptr=0,
+                    left_pitch=256,
+                    stereo=False,
+                    timestamp_ns=0,
+                )
 
             def stop(self):
                 event("argus.stop")
@@ -126,7 +126,9 @@ CHILD = textwrap.dedent(
     from isaaccapture_examples.camera_viz.pipeline import runner
 
     if timeout_s:
-        runner.SOURCE_STOP_TIMEOUT_S = timeout_s
+        camera_viz.VizRunner = functools.partial(
+            runner.VizRunner, source_stop_timeout_s=timeout_s
+        )
 
 
     class Session:
@@ -161,11 +163,7 @@ CHILD = textwrap.dedent(
         def start(self):
             event(f"{self.spec.name}.start")
             if self.spec.name == start_fail:
-                if start_error is not IndexError:
-                    raise start_error(f"{self.spec.name} start failed (synthetic)")
-                raise IndexError(
-                    "Argus sensor_id 9 is out of range; Argus reports 8 camera device(s)"
-                )
+                raise RuntimeError(f"{self.spec.name} start failed (synthetic)")
 
         def latest(self):
             return None
@@ -188,7 +186,7 @@ CHILD = textwrap.dedent(
         ]
     camera_viz._build_display = lambda session, entries, switch: (
         [e.source for e in entries],
-        [object() for _ in entries],
+        [types.SimpleNamespace(submit=lambda *a, **kw: None) for _ in entries],
         [None for _ in entries],
         [{} for _ in entries],
     )
@@ -206,21 +204,27 @@ display:
 cameras:
   - name: cam
     type: argus
-    sensor_id: {sensor}
+    sensor_id: 0
     width: 64
     height: 64
 """
 
 # Startup is a few imports; the stuck stop is bounded at CHILD_STOP_TIMEOUT_S.
 STOP_TIMEOUT_S = 1.0
+# A healthy source stop that is slow but within STOP_TIMEOUT_S.
+SLOW_STOP_S = 0.6
+# Interpreter startup and exit on top of the stop bound.
+EXIT_SLACK_S = 5.0
 DEADLINE_S = 20.0
+EVENT = "EVENT "
+EXIT_LINE = "camera_viz: error: exiting without finishing teardown"
 
 
-def _start(tmp_path, scenario, *, mode="xr", sensor=0, env=None):
+def _start(tmp_path, scenario, *, mode="xr", env=None):
     child = tmp_path / "child.py"
     child.write_text(CHILD)
     cfg = tmp_path / "cfg.yaml"
-    cfg.write_text(CONFIG.format(sensor=sensor))
+    cfg.write_text(CONFIG)
     environ = dict(os.environ)
     environ["PYTHONPATH"] = os.pathsep.join(
         [str(repo_root() / "examples/camera_viz/python"), environ.get("PYTHONPATH", "")]
@@ -263,18 +267,13 @@ def _finish(proc, deadline_s=DEADLINE_S):
 
 
 def _events(output):
-    return [line[6:] for line in output.splitlines() if line.startswith("EVENT ")]
+    return [
+        line[len(EVENT) :] for line in output.splitlines() if line.startswith(EVENT)
+    ]
 
 
-def _collapse(events):
-    """Drop repeats of a stop the source already completed."""
-    seen, out = set(), []
-    for e in events:
-        if e in seen and e.endswith((".stop", ".stopped")):
-            continue
-        seen.add(e)
-        out.append(e)
-    return out
+def _stuck_warning(name):
+    return f"source {name!r} did not stop within {STOP_TIMEOUT_S:g}s"
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
@@ -288,27 +287,23 @@ def test_stuck_source_stop_exits_bounded_after_one_signal(tmp_path, signum):
     output = head + tail
 
     assert code == 1, output
-    assert elapsed < STOP_TIMEOUT_S + 5.0, output
+    assert elapsed < STOP_TIMEOUT_S + EXIT_SLACK_S, output
     assert f"camera_viz: stopping (signal {int(signum)})..." in output
-    assert (
-        f"camera_viz: error: source 'cam_b' did not stop within {STOP_TIMEOUT_S:g}s"
-        in output
-    )
-    # Reported once, and nothing else is printed: no exception was in flight.
-    assert output.count("did not stop within") == 1, output
     lines = output.splitlines()
-    stuck_line = next(i for i, x in enumerate(lines) if "did not stop within" in x)
-    assert lines[stuck_line + 1 :] == ["EVENT launcher.exit"], output
+    assert lines.count(_stuck_warning("cam_b")) == 1, output
+    assert "did not stop" not in output.replace(_stuck_warning("cam_b"), ""), output
+    # No exception was in flight, so nothing but the exit line follows.
+    assert "Traceback" not in output, output
+    assert lines[-2:] == ["EVENT launcher.exit", EXIT_LINE], output
     events = _events(output)
     # The sources after the stuck one still get stopped; the session is not
-    # touched while a stop is still running, the launcher is torn down.
+    # touched while a stop is still running.
     assert "cam_c.stopped" in events
     assert "session.destroy" not in events
-    assert events[-1] == "launcher.exit"
 
 
-# Recorded from camera_viz before the bounded-stop change: the teardown a
-# healthy run does after one Ctrl-C (repeat stops of a stopped source dropped).
+# The teardown a healthy run does after one signal: each source is stopped
+# once, in start order, before the session and the launcher.
 HEALTHY_TEARDOWN = [
     "launcher.enter",
     "cam_a.start",
@@ -328,10 +323,10 @@ HEALTHY_TEARDOWN = [
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
-@pytest.mark.parametrize("stop_delay_s", [0.0, 0.6])
-def test_healthy_teardown_is_unchanged(tmp_path, signum, stop_delay_s):
-    # A slow but healthy stop (0.6 s each, under a 1 s bound) must not be
-    # reported as stuck.
+@pytest.mark.parametrize("stop_delay_s", [0.0, SLOW_STOP_S])
+def test_healthy_teardown_stops_each_source_once_and_exits_0(
+    tmp_path, signum, stop_delay_s
+):
     proc = _start(
         tmp_path,
         "healthy",
@@ -346,80 +341,15 @@ def test_healthy_teardown_is_unchanged(tmp_path, signum, stop_delay_s):
     output = head + tail
 
     assert code == 0, output
-    assert _collapse(_events(output)) == HEALTHY_TEARDOWN, output
+    assert _events(output) == HEALTHY_TEARDOWN, output
     assert "did not stop" not in output
+    assert EXIT_LINE not in output
     assert output.count("camera_viz: stopping") == 1, output
 
 
-def test_missing_argus_module_is_one_line_error(tmp_path):
-    proc = _start(tmp_path, "missing_module", mode="window")
-    code, output = _finish(proc)
-    assert code == 1, output
-    assert "Traceback" not in output
-    assert (
-        "camera_viz: error: Argus source requires the native module. Build it with "
-        "`examples/camera_viz/python/isaaccapture_examples/camera_viz/argus/build.sh` "
-        "on the Jetson."
-    ) in output
-
-
-def test_out_of_range_sensor_is_one_line_error(tmp_path):
-    proc = _start(tmp_path, "bad_sensor", mode="xr", sensor=9)
-    code, output = _finish(proc)
-    assert code == 1, output
-    assert "Traceback" not in output
-    assert (
-        "camera_viz: error: Argus sensor_id 9 is out of range; "
-        "Argus reports 8 camera device(s)"
-    ) in output
-    # The launcher started for XR mode is still torn down.
-    assert _events(output)[-2:] == ["launcher.exit", "main.return 1"]
-
-
-def test_stuck_source_in_start_rollback_exits_bounded(tmp_path):
-    # QA's never-streaming sensor (negB2) before an out-of-range one (negB1):
-    # start() rolls back the started source, whose stop() never returns.
-    proc = _start(
-        tmp_path,
-        "start_fail",
-        env={
-            "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
-            "CHILD_STUCK": "cam_a",
-            "CHILD_START_FAIL": "cam_b",
-        },
-    )
-    head = _wait_for(proc, "EVENT cam_a.stop")
-    sent = time.monotonic()
-    proc.send_signal(signal.SIGINT)
-    code, tail = _finish(proc)
-    elapsed = time.monotonic() - sent
-    output = head + tail
-
-    assert code == 1, output
-    assert elapsed < STOP_TIMEOUT_S + 5.0, output
-    assert (
-        "camera_viz: error: Argus sensor_id 9 is out of range; "
-        "Argus reports 8 camera device(s)"
-    ) in output
-    assert (
-        f"camera_viz: error: source 'cam_a' did not stop within {STOP_TIMEOUT_S:g}s; "
-        "exiting without waiting for it"
-    ) in output
-    assert output.count("did not stop within") == 1, output
-    assert "Traceback" not in output, output
-    events = _events(output)
-    assert "cam_c.start" not in events
-    assert "session.destroy" not in events
-    assert events[-1] == "launcher.exit"
-
-
-@pytest.mark.parametrize(
-    ("error", "mode"), [("RuntimeError", "xr"), ("OSError", "window")]
-)
-def test_stuck_rollback_with_propagating_start_error(tmp_path, error, mode):
-    # A start() failure other than the one-line IndexError propagates out of
-    # main(); a rollback stop that never returns must still be reported and
-    # end the run through the stuck exit, with that error printed.
+@pytest.mark.parametrize("mode", ["xr", "window"])
+def test_stuck_start_rollback_exits_bounded_with_the_start_error(tmp_path, mode):
+    # cam_b's start() fails; rolling back cam_a, whose stop() never returns.
     proc = _start(
         tmp_path,
         "start_fail",
@@ -428,29 +358,28 @@ def test_stuck_rollback_with_propagating_start_error(tmp_path, error, mode):
             "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
             "CHILD_STUCK": "cam_a",
             "CHILD_START_FAIL": "cam_b",
-            "CHILD_START_ERROR": error,
         },
     )
-    code, output = _finish(proc)
+    head = _wait_for(proc, "EVENT cam_a.stop")
+    began = time.monotonic()
+    code, tail = _finish(proc)
+    elapsed = time.monotonic() - began
+    output = head + tail
 
     assert code == 1, output
-    stuck = (
-        f"camera_viz: error: source 'cam_a' did not stop within {STOP_TIMEOUT_S:g}s; "
-        "exiting without waiting for it"
-    )
-    assert output.count("did not stop within") == 1, output
+    assert elapsed < STOP_TIMEOUT_S + EXIT_SLACK_S, output
     lines = output.splitlines()
-    assert lines.index(stuck) < lines.index("Traceback (most recent call last):"), (
-        output
-    )
-    assert lines[-1] == f"{error}: cam_b start failed (synthetic)", output
+    assert lines.count(_stuck_warning("cam_a")) == 1, output
+    assert "RuntimeError: cam_b start failed (synthetic)" in lines, output
+    assert any("SourcesStuckError" in line for line in lines), output
+    assert lines[-1] == EXIT_LINE, output
     events = _events(output)
     assert "cam_c.start" not in events
     assert "session.destroy" not in events
     assert "main.return 1" not in events
 
 
-def test_two_stuck_sources_are_named_in_one_plural_line(tmp_path):
+def test_every_stuck_source_is_reported_in_rollback_order(tmp_path):
     proc = _start(
         tmp_path,
         "start_fail",
@@ -463,12 +392,10 @@ def test_two_stuck_sources_are_named_in_one_plural_line(tmp_path):
     code, output = _finish(proc)
 
     assert code == 1, output
-    # Rolled back in reverse start order.
-    assert (
-        "camera_viz: error: sources 'cam_b', 'cam_a' did not stop within "
-        f"{STOP_TIMEOUT_S:g}s; exiting without waiting for them"
-    ) in output.splitlines(), output
-    assert output.count("did not stop within") == 1, output
+    lines = output.splitlines()
+    warnings = [line for line in lines if "did not stop" in line]
+    assert warnings == [_stuck_warning("cam_b"), _stuck_warning("cam_a")], output
+    assert lines.count(EXIT_LINE) == 1, output
 
 
 def test_error_in_flight_at_stuck_exit_is_printed(tmp_path):
@@ -482,9 +409,11 @@ def test_error_in_flight_at_stuck_exit_is_printed(tmp_path):
     code, output = _finish(proc)
 
     assert code == 1, output
-    assert "Traceback" in output, output
-    assert "RuntimeError: CloudXR runtime exited with code -11" in output, output
-    assert output.count("did not stop within") == 1, output
+    lines = output.splitlines()
+    assert "Traceback (most recent call last):" in lines, output
+    assert "RuntimeError: CloudXR runtime exited with code -11" in lines, output
+    assert lines.count(_stuck_warning("cam_b")) == 1, output
+    assert lines[-1] == EXIT_LINE, output
     assert _events(output)[-1] == "launcher.exit"
 
 
@@ -494,7 +423,10 @@ def test_repeat_signals_do_not_cut_a_healthy_teardown_short(tmp_path):
     proc = _start(
         tmp_path,
         "healthy",
-        env={"CHILD_STOP_TIMEOUT_S": "3", "CHILD_STOP_DELAY_S": "0.6"},
+        env={
+            "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
+            "CHILD_STOP_DELAY_S": str(SLOW_STOP_S),
+        },
     )
     output = _wait_for(proc, "EVENT render")
     proc.send_signal(signal.SIGINT)
@@ -506,14 +438,29 @@ def test_repeat_signals_do_not_cut_a_healthy_teardown_short(tmp_path):
     output += tail
 
     assert code == 0, output
-    assert _collapse(_events(output)) == HEALTHY_TEARDOWN, output
-    assert output.count("camera_viz: stopping (signal 2)...") == 3, output
+    assert _events(output) == HEALTHY_TEARDOWN, output
+    assert output.count(f"camera_viz: stopping (signal {int(signal.SIGINT)})...") == 3
     assert "did not stop" not in output
 
 
-def test_argus_start_is_logged_as_started_not_streaming(tmp_path):
-    # The native start() returning is not a frame; "streaming" misled QA.
-    proc = _start(tmp_path, "argus_ok", mode="window")
+def test_argus_reports_streaming_on_its_first_frame(tmp_path):
+    proc = _start(tmp_path, "argus", mode="window", env={"CHILD_ARGUS_FRAMES": "1"})
+    head = _wait_for(proc, "[argus] cam streaming")
+    proc.send_signal(signal.SIGINT)
+    code, tail = _finish(proc)
+    lines = (head + tail).splitlines()
+
+    assert code == 0, lines
+    notes = [line for line in lines if line.startswith("[argus] ")]
+    assert notes == [
+        "[argus] opening cam...",
+        "[argus] cam started",
+        "[argus] cam streaming",
+    ], lines
+
+
+def test_argus_without_frames_reports_started_only(tmp_path):
+    proc = _start(tmp_path, "argus", mode="window")
     head = _wait_for(proc, "EVENT render")
     proc.send_signal(signal.SIGINT)
     code, tail = _finish(proc)
