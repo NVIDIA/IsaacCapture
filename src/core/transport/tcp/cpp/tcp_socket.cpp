@@ -348,12 +348,16 @@ bool TcpSocket::send_all(const uint8_t* data, size_t size)
     const auto deadline = std::chrono::steady_clock::now() + kSendTimeout;
     while (sent < size)
     {
+        // Checked on every pass, after partial progress too: past the deadline poll_until still reports room that
+        // opened up, and a send() that keeps taking a few bytes never reaches the wait at all.
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
         const ssize_t n = ::send(m_fd, data + sent, size - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n < 0)
         {
-            // Past the deadline poll_until still reports room that opened up, so the clock is checked here too.
-            if ((errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) &&
-                std::chrono::steady_clock::now() < deadline && poll_until(m_fd, POLLOUT, deadline) > 0)
+            if ((errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) && poll_until(m_fd, POLLOUT, deadline) > 0)
             {
                 continue;
             }
