@@ -37,6 +37,8 @@ CHILD = textwrap.dedent(
     stuck = stuck.split(",")
     start_fail = os.environ.get("CHILD_START_FAIL")
     argus_frames = bool(os.environ.get("CHILD_ARGUS_FRAMES"))
+    # Frames the fake Argus camera delivers before it says so.
+    FRAMES_BEFORE_STOP = 3
     rendered = threading.Event()
 
 
@@ -106,6 +108,8 @@ CHILD = textwrap.dedent(
                 if not argus_frames:
                     return None
                 self._sequence += 1
+                if self._sequence == FRAMES_BEFORE_STOP:
+                    event("argus.frames")
                 return types.SimpleNamespace(
                     sequence=self._sequence,
                     left_ptr=0,
@@ -445,7 +449,7 @@ def test_repeat_signals_do_not_cut_a_healthy_teardown_short(tmp_path):
 
 def test_argus_reports_streaming_on_its_first_frame(tmp_path):
     proc = _start(tmp_path, "argus", mode="window", env={"CHILD_ARGUS_FRAMES": "1"})
-    head = _wait_for(proc, "[argus] cam streaming")
+    head = _wait_for(proc, "EVENT argus.frames")
     proc.send_signal(signal.SIGINT)
     code, tail = _finish(proc)
     lines = (head + tail).splitlines()
