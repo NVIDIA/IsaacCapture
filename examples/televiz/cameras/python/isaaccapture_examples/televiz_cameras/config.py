@@ -327,13 +327,25 @@ def build_rtp_entries(cfg: dict, is_xr: bool) -> List[SourceEntry]:
     return entries
 
 
-def check_shapes_are_displayable(cfg: dict, effective_mode: str) -> None:
+def check_shapes_are_displayable(
+    cfg: dict, effective_mode: str, *, is_orin: bool = False
+) -> None:
     """Shaped layers are composited by the OpenXR runtime, so they need XR
-    mode. Checked here, before the runtime is launched, rather than as a
-    failure part-way through building the session."""
+    mode, and on a Jetson Orin the CloudXR runtime cannot show what it
+    composites itself. Checked here, before the runtime is launched, rather
+    than as a failure part-way through building the session."""
     placements_cfg = cfg.get("display", {}).get("placements", {})
     for cam in _enabled_cameras(cfg):
-        shape = _shape_for(cam["name"], placements_cfg)[0]
+        shape, compositor = _shape_for(cam["name"], placements_cfg)[:2]
+        if is_orin and effective_mode == "xr" and compositor != "builtin":
+            raise SystemExit(
+                f"televiz_cameras: display.placements.{cam['name']}.compositor "
+                "must be builtin on a Jetson Orin in XR mode. With openxr, the "
+                "CloudXR runtime there can exit when the headset connects, or "
+                "show the plane black. Set compositor: builtin and shape: quad "
+                "for every enabled camera, and select H.264 as Video Codec in "
+                "the CloudXR web client before you connect."
+            )
         if shape != "quad" and effective_mode != "xr":
             raise SystemExit(
                 f"televiz_cameras: placements.{cam['name']}.shape: {shape} is "

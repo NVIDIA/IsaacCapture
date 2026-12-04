@@ -39,3 +39,43 @@ def test_the_built_in_compositor_goes_by_either_name(value):
 def test_an_unknown_compositor_is_refused_with_the_names_that_work():
     with pytest.raises(ValueError, match=r"must be openxr\|builtin, got 'vulkan'"):
         config._shape_for("cam", {"cam": {"compositor": "vulkan"}})
+
+
+@pytest.mark.parametrize("source", ["local", "rtp"])
+@pytest.mark.parametrize(
+    "placement", [None, {}, {"compositor": "openxr"}, {"shape": "cylinder"}]
+)
+def test_a_jetson_orin_asks_for_the_built_in_compositor_in_xr(source, placement):
+    cfg = {"source": source, "cameras": [{"name": "cam"}]}
+    if placement is not None:
+        cfg["display"] = {"placements": {"cam": placement}}
+    with pytest.raises(
+        SystemExit,
+        match=r"placements\.cam\.compositor must be builtin on a Jetson Orin",
+    ):
+        config.check_shapes_are_displayable(cfg, "xr", is_orin=True)
+
+
+@pytest.mark.parametrize("compositor", ["builtin", "BUILTIN", "televiz"])
+def test_a_jetson_orin_takes_the_built_in_compositor_and_its_earlier_name(compositor):
+    cfg = {
+        "cameras": [{"name": "cam"}, {"name": "off", "enabled": False}],
+        "display": {"placements": {"cam": {"compositor": compositor}}},
+    }
+    config.check_shapes_are_displayable(cfg, "xr", is_orin=True)
+
+
+def test_a_jetson_orin_checks_every_enabled_camera():
+    cfg = {
+        "cameras": [{"name": "good"}, {"name": "bad"}],
+        "display": {"placements": {"good": {"compositor": "builtin"}}},
+    }
+    with pytest.raises(SystemExit, match=r"placements\.bad\.compositor"):
+        config.check_shapes_are_displayable(cfg, "xr", is_orin=True)
+
+
+@pytest.mark.parametrize("mode, is_orin", [("window", True), ("xr", False)])
+def test_the_runtimes_compositor_stays_elsewhere(mode, is_orin):
+    config.check_shapes_are_displayable(
+        {"cameras": [{"name": "cam"}]}, mode, is_orin=is_orin
+    )

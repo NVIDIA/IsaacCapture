@@ -164,6 +164,14 @@ def _render_extent_note(session, entries) -> List[str]:
     return [note]
 
 
+def _on_jetson_orin() -> bool:
+    """Whether this machine is a Jetson Orin, as the CloudXR runtime tells
+    it, which also sees it from inside a container."""
+    from isaaccapture.cloudxr.runtime import _is_tegra_t234
+
+    return _is_tegra_t234()
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     cuda_env.apply_recorded_cuda_path()
@@ -188,7 +196,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
 
     effective_mode = (args.mode or cfg.get("display", {}).get("mode", "xr")).lower()
-    config.check_shapes_are_displayable(cfg, effective_mode)
+    is_orin = effective_mode == "xr" and _on_jetson_orin()
+    config.check_shapes_are_displayable(cfg, effective_mode, is_orin=is_orin)
 
     # CloudXR runtime settings (display.cloudxr) go through a generated
     # --cloudxr-env-config file rather than os.environ: an env file is the one
@@ -282,7 +291,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         # Shape switching needs every shape resident, and the shaped layers
         # are XR-only, so it is off outside XR regardless of the config.
-        switch_shapes = want_controls and is_xr and controls_cfg.shape_switching
+        # The shaped layers it keeps resident are composited by the runtime,
+        # which the one on a Jetson Orin cannot show.
+        switch_shapes = (
+            want_controls and is_xr and controls_cfg.shape_switching and not is_orin
+        )
 
         sources, layers, strategies, shape_layers = _build_display(
             session, entries, switch_shapes
