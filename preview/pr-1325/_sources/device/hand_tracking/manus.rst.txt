@@ -202,7 +202,13 @@ bridge's default port. ``--remote`` is part of the default build on Linux; on
 other systems, or with ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` off, the plugin
 stops when it is given. In that mode only the ``human`` and ``sensors``
 datasets are available, and they are the default; ``--datasets=`` naming
-``haptic`` is rejected.
+``haptic`` is rejected. The plugin treats the bridge as it treats a local
+runtime: if the session cannot start (no bridge answers, or the bridge
+refuses it), it logs a warning and keeps running without pushing (started by
+TeleopSession, with ``--plugin-root-id``, it stops instead). If the bridge
+goes away later, the plugin logs ``the session with the bridge is lost:
+<reason>`` and exits with status 1 at its next hand or sensor push; as with a
+lost local runtime, while it has no glove data to push it keeps running.
 
 4. Load glove calibration files (optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
