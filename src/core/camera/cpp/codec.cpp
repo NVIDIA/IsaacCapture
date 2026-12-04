@@ -27,6 +27,9 @@ static_assert(static_cast<std::uint32_t>(PixelFormat::NV12) == CameraPixelFormat
 static_assert(static_cast<std::uint32_t>(PixelFormat::GRAY8) == CameraPixelFormat_Gray8);
 static_assert(static_cast<std::uint32_t>(MemoryKind::HOST) == CameraMemoryKind_Host);
 static_assert(static_cast<std::uint32_t>(MemoryKind::CUDA) == CameraMemoryKind_Cuda);
+static_assert(static_cast<std::uint32_t>(MemoryKind::DMABUF) == CameraMemoryKind_Dmabuf);
+static_assert(static_cast<std::uint32_t>(DmabufLayout::ROWS) == CameraDmabufLayout_Rows);
+static_assert(static_cast<std::uint32_t>(DmabufLayout::BLOCKS) == CameraDmabufLayout_Blocks);
 static_assert(static_cast<std::uint32_t>(DeliveryOrder::DEFAULT) == CameraDeliveryOrder_Default);
 static_assert(static_cast<std::uint32_t>(DeliveryOrder::NEWEST) == CameraDeliveryOrder_Newest);
 static_assert(static_cast<std::uint32_t>(DeliveryOrder::IN_ORDER) == CameraDeliveryOrder_InOrder);
@@ -90,6 +93,11 @@ flatbuffers::Offset<CameraGroup> build_group(Builder& builder, const GroupDescri
         {
             cuda_device = builder.CreateVector(stream.cuda_device.data(), stream.cuda_device.size());
         }
+        flatbuffers::Offset<flatbuffers::Vector<std::uint32_t>> block_heights;
+        if (stream.memory == MemoryKind::DMABUF && stream.dmabuf_layout == DmabufLayout::BLOCKS)
+        {
+            block_heights = builder.CreateVector(stream.block_height_log2.data(), stream.plane_count);
+        }
         flatbuffers::Offset<CameraIntrinsics> intrinsics;
         if (stream.intrinsics)
         {
@@ -108,7 +116,10 @@ flatbuffers::Offset<CameraGroup> build_group(Builder& builder, const GroupDescri
             builder, id, static_cast<CameraPixelFormat>(stream.pixel_format),
             static_cast<CameraMemoryKind>(stream.memory), stream.width, stream.height, plane_vector, stream.slot_bytes,
             stream.slot_count, stream.frame_rate, cuda_device, intrinsics, pose ? &*pose : nullptr,
-            static_cast<CameraShutter>(stream.shutter), static_cast<CameraCaptureMoment>(stream.capture_moment)));
+            static_cast<CameraShutter>(stream.shutter), static_cast<CameraCaptureMoment>(stream.capture_moment),
+            stream.memory == MemoryKind::DMABUF ? static_cast<CameraDmabufLayout>(stream.dmabuf_layout) :
+                                                  CameraDmabufLayout_Unknown,
+            block_heights));
     }
     flatbuffers::Offset<CameraImu> imu;
     if (group.imu)
@@ -160,9 +171,16 @@ std::optional<DeliveryOrder> order_of(CameraDeliveryOrder order)
 std::string unsupported_by_this_build(const CameraStream& stream, StreamDescription& description)
 {
     const std::string name = "camera stream '" + description.id + "'";
-    if (stream.memory() != CameraMemoryKind_Host && stream.memory() != CameraMemoryKind_Cuda)
+    if (stream.memory() != CameraMemoryKind_Host && stream.memory() != CameraMemoryKind_Cuda &&
+        stream.memory() != CameraMemoryKind_Dmabuf)
     {
         return name + " is in a kind of memory this build does not know (" + std::to_string(stream.memory()) + ")";
+    }
+    const bool in_blocks = stream.dmabuf_layout() == CameraDmabufLayout_Blocks;
+    if (stream.memory() == CameraMemoryKind_Dmabuf && stream.dmabuf_layout() != CameraDmabufLayout_Rows && !in_blocks)
+    {
+        return name + " is in a dmabuf of a layout this build does not know (" +
+               std::to_string(stream.dmabuf_layout()) + ")";
     }
     const auto* cuda_device = stream.cuda_device();
     if (stream.memory() == CameraMemoryKind_Cuda &&
@@ -191,6 +209,16 @@ std::string unsupported_by_this_build(const CameraStream& stream, StreamDescript
     for (std::uint32_t i = 0; i < plane_count; ++i)
     {
         description.planes[i] = { planes->Get(i)->offset_bytes(), planes->Get(i)->stride_bytes() };
+    }
+    if (description.memory == MemoryKind::DMABUF && in_blocks)
+    {
+        const auto* block_heights = stream.block_heights_log2();
+        if (block_heights == nullptr || block_heights->size() != plane_count)
+        {
+            return name + " does not give the block height of each plane of its dmabuf";
+        }
+        description.dmabuf_layout = DmabufLayout::BLOCKS;
+        std::copy(block_heights->begin(), block_heights->end(), description.block_height_log2.begin());
     }
     return {};
 }

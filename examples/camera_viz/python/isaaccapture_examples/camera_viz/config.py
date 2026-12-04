@@ -40,8 +40,8 @@ class SourceEntry:
     # display.placements.<name>.shape: quad | cylinder | equirect.
     shape: str = "quad"
     # Who composites the layer (display.placements.<name>.compositor):
-    # "openxr" (default — the OpenXR runtime) or "televiz" (built-in
-    # compositor; quads only).
+    # "openxr" (default — the OpenXR runtime) or "builtin" (the
+    # visualization module's compositor; quads only).
     compositor: str = "openxr"
     # Cylinder shape parameters (display.placements.<name>).
     cylinder_radius_m: float = 2.0
@@ -55,7 +55,10 @@ class SourceEntry:
 
 VALID_SHAPES = ("quad", "cylinder", "equirect")
 
-_VALID_COMPOSITORS = ("openxr", "televiz")
+_VALID_COMPOSITORS = ("openxr", "builtin")
+#: Also accepted, so a config that names the built-in compositor this way
+#: still loads.
+_COMPOSITOR_ALIASES = {"televiz": "builtin"}
 
 # Every key the placements.<name> block understands (lock-mode strategy
 # knobs + surface-shape keys). Unknown keys warn instead of silently
@@ -103,7 +106,7 @@ def _shape_for(
 ) -> Tuple[str, str, float, float, float]:
     """Per-camera surface config from ``display.placements.<name>``:
     ``shape`` (quad | cylinder | equirect, default quad), ``compositor``
-    (openxr — the default — or televiz; quads only), ``cylinder_radius_m``
+    (openxr — the default — or builtin; quads only), ``cylinder_radius_m``
     / ``cylinder_angle_deg`` (cylinder only), ``equirect_yaw_deg``
     (equirect only)."""
     pspec = placements_cfg.get(cam_name) or {}
@@ -115,14 +118,15 @@ def _shape_for(
             f"{'|'.join(VALID_SHAPES)}, got {shape!r}"
         )
     compositor = str(pspec.get("compositor", "openxr")).lower()
+    compositor = _COMPOSITOR_ALIASES.get(compositor, compositor)
     if compositor not in _VALID_COMPOSITORS:
         raise ValueError(
             f"camera_viz: placements.{cam_name}.compositor must be "
             f"{'|'.join(_VALID_COMPOSITORS)}, got {compositor!r}"
         )
-    if compositor == "televiz" and shape != "quad":
+    if compositor == "builtin" and shape != "quad":
         raise ValueError(
-            f"camera_viz: placements.{cam_name}: compositor: televiz only "
+            f"camera_viz: placements.{cam_name}: compositor: builtin only "
             f"applies to shape: quad — {shape} layers are composited by the "
             "OpenXR runtime always."
         )

@@ -173,6 +173,13 @@ TEST_CASE("the bench finds a camera in another process and reports each step", "
 
     REQUIRE(run_bench(directory, { "--endpoint=" + endpoint, "--instance=other" }).exit_code == 2);
     REQUIRE(run_bench(directory, { "--order=backwards" }).exit_code == 2);
+    // A flag that names something and is given without a value is a mistake, not a flag left out.
+    for (const std::string flag : { "--endpoint", "--instance", "--group" })
+    {
+        const BenchRun unnamed = run_bench(directory, { flag + "=" });
+        REQUIRE(unnamed.exit_code == 2);
+        REQUIRE_THAT(unnamed.output, ContainsSubstring(flag + " is given without a value"));
+    }
     REQUIRE(run_bench(directory, { "--help" }).exit_code == 0);
 
     // With no plugin running there is nothing to list, and a plugin that is named does not answer.

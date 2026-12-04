@@ -94,7 +94,7 @@ void bind_session(py::module_& m)
 
     py::class_<viz::VizSession>(m, "VizSession",
                                 R"doc(
-Top-level Televiz session. Owns the Vulkan context, compositor, and
+Top-level visualization session. Owns the Vulkan context, compositor, and
 layer registry.
 
 Construct via ``VizSession.create(config)``. Add layers with
@@ -232,7 +232,7 @@ Construct via ``VizSession.create(config)``. Add layers with
                                       reinterpret_cast<uint64_t>(h->xrGetInstanceProcAddr));
             },
             "OpenXR (instance, session, space, proc_addr) as raw uint64 tuple, or None outside kXr.")
-        // Raw handle accessors as integers — for callers wiring Televiz into
+        // Raw handle accessors as integers — for callers wiring the module into
         // a foreign Vulkan / OpenXR app. Most users won't touch these.
         .def_property_readonly(
             "vk_device", [](const viz::VizSession& s) { return reinterpret_cast<uintptr_t>(s.get_vk_device()); })
