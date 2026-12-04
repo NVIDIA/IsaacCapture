@@ -7,12 +7,15 @@ SPDX-License-Identifier: Apache-2.0
 # Ego Capture UI
 
 Ego Capture UI is an IsaacCapture example for recording egocentric camera video and headset/
-controller/hand tracking: a headset and OAK-D cameras stream through **CaptureServer** to a
-Python **backend**, which previews the feed, records episodes to disk, and serves two small
+controller/hand tracking: a headset and cameras (SENSING cameras on a Jetson Orin through LiveKit, or OAK-D cameras
+directly) stream through **CaptureServer** to a Python **backend**, which previews the feed, records episodes to disk, and serves two small
 browser pages — a live capture/recording view (React) and an optional recordings browser
 (TypeScript). Camera and tracking timestamps mark each source's own host-sampling step, not a
 hardware exposure time, and are not frame-exact synchronized across sensors. Commands below run
 from this example's own `egocap/` directory inside an IsaacCapture checkout.
+
+**New here? Start with [`QUICKSTART.md`](QUICKSTART.md)**: prerequisites, builds, a no-hardware run and the real rig,
+in order. This file is the reference.
 
 `egocap/` is this example's own Python project (one `pyproject.toml`, one `uv.lock`, one `.venv`)
 plus two independent Vite/TypeScript frontends:
@@ -97,17 +100,18 @@ requests three cameras, so the launcher refuses to start unless each one is give
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
 the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`.
-It is not in this tree (it is added by the camera_streamer mock-sender change, PR #1476), so give its path with
-`--mock-sender` or `EGOCAP_MOCK_SENDER`; it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
+Give its path with `--mock-sender` (or `EGOCAP_MOCK_SENDER`); it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The sender release the profile describes, its deploy tool, the
-timesync tool, the LiveKit server and the bridge are not in this tree's base, so pass their paths (or set
-`EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_TIMESYNC_TOOL`, `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`); `--orin` needs the timesync
-tool and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+cut off; the launcher prints the stop time at startup. The deploy tool (`camera_streamer/argus_sender/deploy/deploy_sender.py`) and the bridge (built from
+`camera_livekit_bridge`) are in this repository but their paths are not defaulted, so pass them (or set
+`EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_BRIDGE`), and pass the `livekit-server` binary (or `EGOCAP_LIVEKIT_SERVER`). The timesync tool
+defaults to `src/core/timesync/tools/timesync_tool.py` (override with `--timesync-tool` or `EGOCAP_TIMESYNC_TOOL`) and
+`--orin` refuses to start without it. The page is served on `--backend-port` (default 8010), not the 8000 of the
+three-terminal quickstart above. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address
