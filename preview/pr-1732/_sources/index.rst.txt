@@ -112,7 +112,6 @@ Table of Contents
    references/retargeting/index
    references/device_provider_monitoring
    references/televiz
-   references/televiz_cameras
    references/mcap_record_replay
    references/cloudxr
    references/oob_teleop_control

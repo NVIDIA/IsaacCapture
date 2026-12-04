@@ -4,11 +4,11 @@
 :orphan:
 
 .. meta::
-   :http-equiv=refresh: 0; url=televiz_cameras.html
+   :http-equiv=refresh: 0; url=televiz.html
 
 Camera Streaming
 ================
 
-This page has moved to :doc:`/references/televiz_cameras`. The ``camera_viz`` example it
-described is now part of the :doc:`Televiz example </references/televiz>`, which runs its
-configs unchanged.
+This page has moved into the :doc:`Televiz guide </references/televiz>`, which now describes the
+cameras and the streaming as well. The ``camera_viz`` example it described is part of
+the Televiz example, which runs its configs unchanged.
