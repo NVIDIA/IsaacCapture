@@ -534,13 +534,13 @@ built from the same effective values. `--bridge-bitrate-mbps` and `--bridge-idr-
 bitrate maximum and keyframe period for each LiveKit track; without them the bridge's defaults stand. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
-**All the station's cameras.** A profile may hold from one to three mono streams, one for each station camera:
-the head camera and the two wrist cameras. The launcher then deploys and starts one sender for all of them, writes
+**All the station's cameras.** A profile may hold from one to eight mono streams, one for each station camera:
+the head camera and the two wrist cameras, and any camera a station has beside them. The launcher then deploys and starts one sender for all of them, writes
 one receiver config that lists each stream with its own size and CUDA IPC name, and starts one bridge with a
-`--stream` for each, every stream under a LiveKit track of its own. Which stream is which camera is the station's
+`--stream` for each, every stream under a LiveKit track of its own, `sensing-<stream id>`. Which stream is which camera is the station's
 saved assignment, made on the page (Settings, Station: by port label, or by identifying one camera at a time) and
 read by the launcher at every start; it takes no role from a stream's name or its place in the profile, and a
-stream without a role is published as received until the page gives it one. When the roles are changed there,
+stream without a role is published and recorded as received until the page gives it one. When the roles are changed there,
 each camera's lens calibration follows it to its new role, and the page says what the change will do to the
 calibration files before it is made. A calibration file that names no camera stays where it is, unless the
 operator answers there that it was made with the camera that had the role:

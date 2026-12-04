@@ -2343,7 +2343,7 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
 ### What the launcher does at start
 
 `tools/start_system.py` starts one camera bridge, with a `--stream` for each stream of its sender profile: from
-one to three mono streams, one for each station camera (see the root [`README.md`](README.md) and
+one to eight mono streams, one for each station camera (see the root [`README.md`](README.md) and
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras)).
 
 **It does not start on a move that stands unfinished.** Before it reads the camera roles or plans anything
@@ -2379,9 +2379,12 @@ With the camera chain running it also:
    [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A profile's only stream is the head camera,
    `ego`, unless the assignment gives it another role or names another camera as the head. Among several streams
    the launcher takes no role from a stream's name or from its place in the profile, because a wrist picture
-   corrected with the head camera's lens still looks like a picture: a stream without a role is published as
-   received, under the track `sensing-camera-<its place in the profile>`, and the page's Station tab is where it
-   is identified, with a station in use and with none. `--stream-role STREAM=ROLE` (`ego`, `wrist_left`,
+   corrected with the head camera's lens still looks like a picture: a stream without a role is published and
+   recorded as received, with no correction and no lens file asked for, and the page's Station tab is where it
+   is identified, with a station in use and with none. A profile may hold more streams than there are roles, up
+   to the eight camera streams CaptureServer offers in one session: a camera beside the three roles stays
+   without one. A role names no track: every stream's LiveKit track is `sensing-<stream id>`, whatever its
+   role. `--stream-role STREAM=ROLE` (`ego`, `wrist_left`,
    `wrist_right`; repeatable) gives this start the roles it names that are still free, and stops the start where
    it contradicts what is saved. It is saved into the assignment only by a start that goes ahead: once every
    check below has passed, before the sender is deployed and before anything is started, so a start that is
@@ -2394,9 +2397,9 @@ With the camera chain running it also:
    script. A malformed value, an unknown role, a stream that is not bridged, and
    a stream or a role given twice are startup errors, and so is a stream id in the sender config that holds `=`,
    which the bridge could not take in a stream's name. Saved roles that cannot be read give no stream a role,
-   with a warning, and stop a start that passes `--stream-role`. With several streams it prints what it took
-   each for, with the port label the station states for it in quotes, to be held against the cabling:
-   `stream 'left_wrist' (port label 'J2'): wrist_left, 1280x960, track sensing-wrist-left`. A start without the
+   with a warning, and stop a start that passes `--stream-role`. It prints what it took each stream for, or
+   that it has no camera role, with the port label the station states for it in quotes, to be held against the
+   cabling: `stream 'left_wrist' (port label 'J2'): wrist_left, 1280x960, track sensing-left_wrist`. A start without the
    camera chain (`--mock` with no bridge) bridges no stream: no role is read or saved, nothing is to be
    identified, and a `--stream-role` is only checked for its form.
 2. **Reads the plan** `rectification/plan.json` in the calibration directory: `EGOCAP_CALIBRATION_DIR` as the
@@ -2416,10 +2419,11 @@ With the camera chain running it also:
    step. With several streams the one bridge is given a `--stream` for each, and a `--gpu-step` for each that is
    corrected, in the profile's order:
    `--stream head=sensing-head:1 --gpu-step head:rectify=<run dir>/rectify_ego.icrmap --stream
-   left_wrist=sensing-wrist-left:2 --stream right_wrist=sensing-wrist-right:1 --gpu-step
-   right_wrist:rectify=<run dir>/rectify_wrist_right.icrmap`. A profile's only stream is published as the track
-   `sensing-head` whatever its role; among several, each stream takes its role's track (`sensing-head`,
-   `sensing-wrist-left`, `sensing-wrist-right`). The stream descriptor CaptureServer offers declares each
+   left_wrist=sensing-left_wrist:2 --stream right_wrist=sensing-right_wrist:1 --gpu-step
+   right_wrist:rectify=<run dir>/rectify_wrist_right.icrmap`. Each stream is published as the track
+   `sensing-<its id in the sender profile>`, one stream or several and whatever its role: the profile's ids
+   `head`, `left_wrist` and `right_wrist` give `sensing-head`, `sensing-left_wrist` and `sensing-right_wrist`,
+   and a lone stream called `cam` gives `sensing-cam`. The table's name is the role's. The stream descriptor CaptureServer offers declares each
    camera's published size, so that is the size shown and recorded.
 5. **Writes `streams_state.json`** into the run directory, always, and names it to the backend in
    `EGOCAP_STREAMS_STATE`. For each bridged camera, under the name CaptureServer offers it by: the stream, the
@@ -2437,17 +2441,17 @@ With the camera chain running it also:
    `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
    source at all, as every file made before the stamp does, is a `note:` line.
 
-It prints what becomes of each stream. The first three lines and the last two are those of a profile with
-several streams: what each stream was taken for, what the streams ask of the link together, and the roles a
-`--stream-role` added to the saved ones. The lines after the first three are those of a start where streams have
-no role yet.
+It prints what becomes of each stream. The first three lines are what each stream of a three-camera profile was
+taken for; a profile's only stream has such a line too. The lines after them are those of a start where streams
+have no role yet, and of one where a fourth camera stands beside the three roles.
 
 ```text
 stream 'head': ego, 2560x1984, track sensing-head
-stream 'left_wrist': wrist_left, 1280x960, track sensing-wrist-left
-stream 'right_wrist': wrist_right, 1280x960, track sensing-wrist-right
-stream 'left_wrist': no camera role, 1280x960, track sensing-camera-2
+stream 'left_wrist': wrist_left, 1280x960, track sensing-left_wrist
+stream 'right_wrist': wrist_right, 1280x960, track sensing-right_wrist
+stream 'left_wrist': no camera role, 1280x960, track sensing-left_wrist
 'left_wrist' and 'right_wrist' have no camera role and are published as received: identify the cameras on the page's Settings, Station tab, then start the stack again to apply the roles
+'chest' has no camera role and is published as received, and recorded so, with no correction: every camera role has its camera
 WARNING: the rectification plan switches on wrist_left and wrist_right, and no bridged stream fills those roles yet; nothing is rectified for them until the cameras are given their roles
 stream 'head': rectified as ego, 2560x1984 to 1920x1440, field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, then shrunk by 3), field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
@@ -2507,12 +2511,12 @@ error: the saved camera roles changed while this start was being checked; start 
 error: --stream-role 'left_wrist=ego': each stream and each role may be given once
 error: --stream-role needs STREAM=ROLE with ROLE one of ego, wrist_left, wrist_right, got 'right_wrist=chest'
 error: --stream-role 'wrist_right=wrist_right' names a stream that is not bridged (head, left_wrist, right_wrist)
-error: <profile> has 4 streams, and the launcher bridges at most 3, one for each station camera role (ego, wrist_left, wrist_right); leave only the station's cameras in it
-error: <profile> must hold a list of streams, from 1 to 3 mono streams
+error: <profile> has 9 streams, and the launcher bridges at most 8, which is as many camera streams as CaptureServer offers in one session; leave fewer streams in it
+error: <profile> must hold a list of streams, from 1 to 8 mono streams
 error: <path>: the launcher supports only a mono stream, got type 'stereo' for streams[1]
-error: the sender config names two streams 'head'; give each stream an id of its own
-error: the sender config's streams run at different rates ('head' 30, 'left_wrist' 30, 'right_wrist' 60 fps) and the camera bridge takes one rate for all of them; set the same output.fps on every stream, or pass --fps
-error: the sender config must set streams[1].output.width and height: with more than one stream each states the size of its own picture; or pass --width and --height when every camera sends the same size
+error: the sender config names two streams 'head'; give each stream its own id
+error: the sender config's streams run at different rates ('head' 30, 'left_wrist' 30, 'right_wrist' 60 fps) and must share one output.fps, which the camera bridge runs them all at; set the same output.fps on every stream, or pass --fps
+error: the sender config must set streams[1].output.width and height: with more than one stream, every stream's output.width and height state the size of its own picture; or pass --width and --height when every camera sends the same size
 error: the sender config's stream id 'wrist=right' holds "=", which the camera bridge cannot take in a stream's name; rename the stream in the sender config
 error: <profile> still holds placeholders (sipl.platform_config_json, streams[0].cameras[0].device, ...); replace each with this station's value, which the comment beside it says where to find
 error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera
@@ -3114,8 +3118,8 @@ start its children with. What that leaves unknown:
   in the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
   in every dialog.
 - **The launcher gives no camera its role by itself: the roles are the station's.** The launcher bridges every
-  stream of its sender profile, up to one for each camera role, and corrects each with its own role's calibration
-  and saved choice; which stream is which camera is the assignment saved on the page (Settings, Station), read at
+  stream of its sender profile, each under the track `sensing-<stream id>`, and corrects each that has a role
+  with its own role's calibration and saved choice; which stream is which camera is the assignment saved on the page (Settings, Station), read at
   every start. The two can differ only between a change on the page and the next start: the Station tab then
   says the capture stack must be started again, no take is recorded, with a station in use and with none, and
   the Rectification tool and the calibration tools say the same in a note. (With no station in use, a Camera
