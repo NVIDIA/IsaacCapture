@@ -863,6 +863,42 @@ def test_on_a_jetson_the_package_is_built_against_its_familys_sdk(
     assert fc.main(args) == 1 and len(built) == 1
 
 
+def test_another_machines_archive_does_not_depend_on_this_ones_c_library():
+    file, _ = fc.select_archive(13, "thor", libc=("glibc", "2.31"), elsewhere=True)
+    assert (
+        file == f"cuvslam-cpp-{fc.CUVSLAM_VERSION}-thor-cuda13.0.1-ubuntu24.04.tar.gz"
+    )
+    with pytest.raises(fc.FetchError) as refused:
+        fc.select_archive(12, "thor", libc=("glibc", "2.31"), elsewhere=True)
+    assert "a Jetson Thor with CUDA 12; for a Jetson Thor it has" in str(refused.value)
+
+
+def test_another_machines_files_are_fetched_from_an_older_system(
+    staged, tmp_path, monkeypatch, capsys
+):
+    built, args = staged
+    pin = (FILE, hashlib.sha256(SDK).hexdigest())
+    monkeypatch.setattr(fc, "SDK_ARCHIVES", {("thor", 13, "24.04"): pin})
+
+    def too_old(libc=None):
+        raise fc.FetchError("this system's C library is too old")
+
+    monkeypatch.setattr(fc, "ubuntu_release", too_old)
+    monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 12)
+    assert fc.main([*args, "--cuda", "13", "--target", "thor", "--download-only"]) == 0
+    assert built == [] and (tmp_path / "cuvslam-cpp-0-test" / "LICENSE").exists()
+    # This machine's CuPy says nothing about that one.
+    assert "the installed CuPy" not in capsys.readouterr().err
+
+
+def test_for_a_named_machine_the_sdk_is_fetched_and_not_a_wheel(wheeled, tmp_path):
+    built, installed, _, args = wheeled
+    assert fc.main([*args, "--target", "x86_64", "--download-only"]) == 0
+    assert built == [] and installed == []
+    assert (tmp_path / "cuvslam-cpp-0-test" / "LICENSE").exists()
+    assert not (tmp_path / WHEEL).exists()
+
+
 def test_another_machines_files_can_be_fetched_but_not_installed(
     staged, tmp_path, capsys
 ):

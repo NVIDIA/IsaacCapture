@@ -244,19 +244,27 @@ def _named(target: str) -> str:
 
 
 def select_archive(
-    cuda: int, target: str, libc: tuple[str, str] | None = None
+    cuda: int,
+    target: str,
+    libc: tuple[str, str] | None = None,
+    elsewhere: bool = False,
 ) -> tuple[str, str]:
-    """The SDK archive and its SHA-256 for this CUDA version and system."""
-    here = ubuntu_release(libc)
+    """The SDK archive and its SHA-256 for this CUDA version and system.
+    ``elsewhere``: the archive is fetched for another machine, about which
+    this one's C library says nothing, so the newest is taken."""
     built = sorted((c, release) for t, c, release in SDK_ARCHIVES if t == target)
-    # An archive also runs on a newer Ubuntu release than it was built on.
-    fits = [release for c, release in built if c == cuda and release <= here]
+    fits = [release for c, release in built if c == cuda]
+    where = f"CUDA {cuda}"
+    if not elsewhere:
+        here = ubuntu_release(libc)
+        # An archive also runs on a newer Ubuntu release than it was built on.
+        fits = [release for release in fits if release <= here]
+        where += f" and the C library of Ubuntu {here}"
     if not fits:
         has = ", ".join(f"CUDA {c} on Ubuntu {release}" for c, release in built)
         raise FetchError(
             f"the cuVSLAM {CUVSLAM_VERSION} release has no SDK archive for "
-            f"{_named(target)} with CUDA {cuda} and the C library of Ubuntu "
-            f"{here}; for {_named(target)} it has: {has}"
+            f"{_named(target)} with {where}; for {_named(target)} it has: {has}"
         )
     return SDK_ARCHIVES[(target, cuda, max(fits))]
 
@@ -589,7 +597,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(TARGET_MACHINE),
         help=(
             "what to install for: x86_64, or the Jetson family orin or thor "
-            "(default: this machine's)"
+            "(default: this machine's). With --download-only, the SDK and the "
+            "source for that machine, whatever this one is"
         ),
     )
     parser.add_argument(
@@ -629,7 +638,10 @@ def main(argv: list[str] | None = None) -> int:
                 "cannot tell the CUDA version from the installed CuPy; pass "
                 "--cuda 12 or --cuda 13"
             )
-        if of_cupy is not None and cuda != of_cupy:
+        # Files fetched for a machine that is named are chosen for that
+        # machine: this one's CuPy, C library and Python say nothing about it.
+        elsewhere = args.download_only and args.target is not None
+        if of_cupy is not None and cuda != of_cupy and not elsewhere:
             print(
                 f"warning: --cuda {cuda}, but the installed CuPy is for CUDA "
                 f"{of_cupy}; the two share one process and must match",
@@ -643,7 +655,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"{machine}, where --download-only can fetch its files"
             )
         prefix = resolve_prefix(args.prefix)
-        wheel = None if args.build else select_wheel(cuda, target)
+        # A wheel is for one Python: for another machine, the SDK and the
+        # source serve whichever it has.
+        build = args.build or elsewhere
+        wheel = None if build else select_wheel(cuda, target)
         if wheel is not None:
             require_tools(source=False, build=False, install=installs)
             with locked(prefix):
@@ -660,9 +675,9 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             if wheel is not None:
                 return 0
-        file, sha256 = select_archive(cuda, target)
+        file, sha256 = select_archive(cuda, target, elsewhere=elsewhere)
         require_tools(build=installs, install=installs)
-        if not args.build:
+        if not build:
             print(
                 f"the cuVSLAM {CUVSLAM_VERSION} release has no wheel that this "
                 "Python and system can use: building its Python package",
