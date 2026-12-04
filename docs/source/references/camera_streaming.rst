@@ -447,11 +447,10 @@ Thor. Its tested settings use independent Argus sessions for sensors ``0`` and `
 stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some SENSING driver
 stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
-The ``swap_uv`` value depends on the camera driver. ``swap_uv: true`` is the layout observed with
-the Jetson AGX Thor JetPack 7 SENSING driver. On Jetson AGX Orin with the JetPack 6.2 SENSING SHW5G
-driver, QA observed correct colors with ``swap_uv: false``; if red and blue look swapped, flip the
-value. For XR on Orin, also select H.264 in the web client and set ``compositor: televiz`` on the
-camera's placement, as described in :ref:`camera-streaming-troubleshooting`.
+The ``swap_uv`` value depends on the camera driver: the Jetson AGX Thor JetPack 7 SENSING driver
+needs ``swap_uv: true``, and the JetPack 6.2 SENSING driver on Jetson AGX Orin needs
+``swap_uv: false``. XR on Orin also needs H.264 in the web client and ``compositor: televiz`` on the
+camera's placement (see :ref:`camera-streaming-troubleshooting`).
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
 ``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
