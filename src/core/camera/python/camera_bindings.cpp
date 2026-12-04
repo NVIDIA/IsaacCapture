@@ -88,6 +88,36 @@ const char* name_of(CaptureMoment moment)
     return "unknown";
 }
 
+const char* name_of(ColorRange range)
+{
+    switch (range)
+    {
+    case ColorRange::LIMITED:
+        return "limited";
+    case ColorRange::FULL:
+        return "full";
+    case ColorRange::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(ColorMatrix matrix)
+{
+    switch (matrix)
+    {
+    case ColorMatrix::BT601:
+        return "bt601";
+    case ColorMatrix::BT709:
+        return "bt709";
+    case ColorMatrix::BT2020:
+        return "bt2020";
+    case ColorMatrix::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
 // The samples of an inertial sensor as a NumPy array of records, which owns its copy of them.
 py::array records_of(const std::vector<ImuSample>& samples)
 {
@@ -620,6 +650,14 @@ PYBIND11_MODULE(_camera, m)
             "capture_moment", [](const StreamDescription& s) { return name_of(s.capture_moment); },
             "The moment of the exposure that a frame set's capture_ns marks: 'exposure_start', "
             "'exposure_middle', 'exposure_end', 'readout_end', or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_range", [](const StreamDescription& s) { return name_of(s.color_range); },
+            "Which values of a luma and chroma image such as 'nv12' are black and white: 'limited' (16 to 235 "
+            "for luma), 'full' (0 to 255), or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_matrix", [](const StreamDescription& s) { return name_of(s.color_matrix); },
+            "The matrix that takes a luma and chroma image's values to RGB: 'bt601', 'bt709', 'bt2020', or "
+            "'unknown' when the camera does not say")
         .def_property_readonly(
             "memory",
             [](const StreamDescription& s) {

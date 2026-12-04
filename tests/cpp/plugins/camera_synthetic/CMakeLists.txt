@@ -12,6 +12,7 @@ add_executable(camera_synthetic_tests
 
 target_link_libraries(camera_synthetic_tests PRIVATE
     camera_synthetic::camera_synthetic_core
+    camera_plugin_test_support
     camera::camera
     teleop_plugin_manager
     Catch2::Catch2WithMain
