@@ -134,9 +134,23 @@ void Publisher::abandon_slot(GroupId group, std::size_t stream, std::uint32_t sl
 
 void Publisher::set_slot_free_callback(GroupId group, SlotFreeCallback callback)
 {
+    std::vector<FreedSlot> free_now;
     Group& target = group_at(group);
-    const std::lock_guard<std::mutex> lock(target.mutex);
-    target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(target.mutex);
+        target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
+        for (std::size_t stream = 0; target.on_free && stream < target.slots.size(); ++stream)
+        {
+            for (std::uint32_t slot = 0; slot < target.slots[stream].size(); ++slot)
+            {
+                if (target.slots[stream][slot].holds == 0 && !target.slots[stream][slot].writing)
+                {
+                    free_now.push_back({ target.on_free, stream, slot });
+                }
+            }
+        }
+    }
+    notify(free_now);
 }
 
 std::uint64_t Publisher::publish(GroupId group,
