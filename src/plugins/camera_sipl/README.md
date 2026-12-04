@@ -184,7 +184,8 @@ SIPL says why it failed only in its own messages, which the plugin puts into its
 debug level (`ISAACCAPTURE_LOG_LEVEL=debug`). At that level the plugin also says, every ten
 seconds, the exposure time and the gain each sensor reports: an image that is too dark or
 too bright is the auto-exposure's doing and the tuning file's, and does not show in the
-frame rate.
+frame rate. A warning or an error that SIPL reports of a sensor and the plugin does not act
+on is logged once, with its number.
 
 Stop the plugin with `SIGINT` or `SIGTERM`, which is what the plugin manager sends.
 
@@ -199,19 +200,23 @@ start of frame, medians of 600 frame sets:
 
 | Camera | The image is complete | Published | With a reader in another process |
 |---|---|---|---|
-| one sensor, rows | 33.91 ms | 33.92 ms | 34.05 ms |
-| pair, rows | 34.59 ms | 34.59 ms | 34.70 ms |
-| pair, blocks | 34.58 ms | 34.58 ms | 34.64 ms |
+| one sensor, rows | 30.85 ms | 30.85 ms | 30.87 ms |
+| pair, rows | 31.62 ms | 31.63 ms | 31.66 ms |
+| pair, blocks | 31.47 ms | 31.48 ms | 31.52 ms |
 
 The time is the sensor's and the image processor's. The sensor takes 30.3 ms from the start
-of a frame to its end, and the image processor has finished the image about 4 ms after that.
-SIPL by itself, brought up in the same way in a program of its own, has its images complete
-at the same times, 33.9 to 34.9 ms after the start of frame. The plugin adds 4 microseconds
-between an image being complete and the frame set being published, and a reader that sleeps
-until a frame set comes is awake 20 to 30 microseconds later. A pair's frame set goes out
-with the later of its two images. No frame set was skipped, and SIPL dropped none.
+of a frame to its end. The image processor works in slices while the frame still arrives,
+and has finished the image about half a millisecond after the frame's end for one sensor,
+and 1.3 ms after it for the later image of a pair. With SIPL's slices turned off the image
+is complete 3 ms later, 34.7 ms after the start of frame for the pair.
+
+The plugin adds 4 to 8 microseconds between an image being complete and the frame set being
+published. A reader that sleeps until a frame set comes is awake 20 to 40 microseconds after
+that at the median, and 0.2 ms after it in one case of a hundred. The worst of the 600 frame
+sets of the pair reached its reader 32.08 ms after the start of frame. A pair's frame set
+goes out with the later of its two images. No frame set was skipped, and SIPL dropped none.
 
 A reader in another process that encodes both images of the pair with the board's encoder
 hands it `dmabuf`, the buffer the image processor wrote. At 2560x1984 the encoder takes 8.3
-to 8.7 ms for an image in rows and 8.1 to 8.5 ms for one in blocks, and both images of a
-frame set are encoded 51.8 ms and 51.4 ms after the start of frame.
+to 8.7 ms for an image in rows and 8.1 to 8.5 ms for one in blocks; a reader that encodes
+the two images one after the other has both about 17 ms after the frame set is complete.

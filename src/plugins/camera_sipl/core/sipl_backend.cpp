@@ -33,6 +33,7 @@
 #include <nvscibuf.h>
 #include <nvscisync.h>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -416,8 +417,7 @@ public:
                 m_pipelines.back()->info.id = sensor;
             }
         }
-        if (nvsipl::INvSIPLTrace* const trace = nvsipl::INvSIPLTrace::GetInstance();
-            trace != nullptr && m_logger->should_log(spdlog::level::debug))
+        if (nvsipl::INvSIPLTrace* const trace = nvsipl::INvSIPLTrace::GetInstance(); trace != nullptr)
         {
             trace->SetLevel(nvsipl::INvSIPLTrace::LevelError);
             trace->SetHook(&log_what_sipl_says, false);
@@ -568,7 +568,11 @@ private:
         std::function<void(const Image&)> deliver;
         // By slot: the image SIPL handed over and has not got back; null while SIPL has the buffer.
         std::vector<INvSIPLClient::INvSIPLBuffer*> with_camera;
-        std::chrono::steady_clock::time_point exposure_logged; // its thread only
+        // Its thread only: what the sensor last reported, when that was last said, and the
+        // notifications that were said once.
+        std::optional<std::pair<double, double>> exposure; // seconds, gain
+        std::chrono::steady_clock::time_point exposure_logged;
+        std::set<int> notifications_said;
         std::thread thread;
     };
 
@@ -687,9 +691,9 @@ private:
                 // The processed image only: the raw one is not read.
                 wanted.captureOutputRequested = false;
                 wanted.isp0OutputRequested = true;
-                // Processing an image in slices is on unless turned off, and then needs a
-                // slice count that is not set here.
-                wanted.disableSubframe = true;
+                // Slices stay on, as SIPL has them by default: the image processor then works
+                // while the frame still arrives, and has the image about 3 ms sooner than when
+                // it starts at the frame's end. The slice count is left to SIPL.
                 wanted.bufferCfg.maxIsp0BufferCount = core::camera::MAX_SLOTS_PER_STREAM;
                 pipeline->queues = {};
                 must(m_camera->SetPipelineCfg(pipeline->info.id, wanted, pipeline->queues),
@@ -1063,6 +1067,15 @@ private:
                     delivered = std::chrono::steady_clock::now();
                     patience = silence;
                     pipeline.deliver(*image);
+                    // After the image has gone out, never before: a log line is a write. What
+                    // the auto-exposure settled on does not show in the frame rate, and an image
+                    // that is too dark or too bright is its doing.
+                    if (pipeline.exposure && delivered - pipeline.exposure_logged > LOG_INTERVAL)
+                    {
+                        pipeline.exposure_logged = delivered;
+                        m_logger->debug("sensor {}: exposure {:.3f} ms, gain {:.2f}", pipeline.info.id,
+                                        pipeline.exposure->first * 1e3, pipeline.exposure->second);
+                    }
                 }
                 else if (std::chrono::steady_clock::now() - delivered > patience)
                 {
@@ -1103,6 +1116,14 @@ private:
                 ++m_dropped_by_sipl;
                 break;
             default:
+                // Warnings and errors that lose nothing by themselves: said once each, so that
+                // what SIPL reports of a camera in trouble is in the log.
+                if (data.eNotifType >= Notifier::NOTIF_WARN_ICP_FRAME_DROP &&
+                    pipeline.notifications_said.insert(static_cast<int>(data.eNotifType)).second)
+                {
+                    m_logger->warn("sensor {}: SIPL sent notification {}, which the plugin does not act on",
+                                   pipeline.info.id, static_cast<int>(data.eNotifType));
+                }
                 break;
             }
         }
@@ -1149,16 +1170,10 @@ private:
             pipeline.with_camera[slot] = buffer.release();
         }
         const INvSIPLClient::ImageMetaData& said = image->GetImageData();
-        // What the auto-exposure settled on does not show in the frame rate, and an image that
-        // is too dark or too bright is its doing: said now and then, to whoever debugs.
-        if (m_logger->should_log(spdlog::level::debug) &&
-            std::chrono::steady_clock::now() - pipeline.exposure_logged > LOG_INTERVAL &&
-            said.sensorExpInfo.expTimeValid && said.sensorExpInfo.gainValid)
+        if (said.sensorExpInfo.expTimeValid && said.sensorExpInfo.gainValid)
         {
-            pipeline.exposure_logged = std::chrono::steady_clock::now();
-            m_logger->debug("sensor {}: exposure {:.3f} ms, gain {:.2f}", pipeline.info.id,
-                            static_cast<double>(said.sensorExpInfo.exposureTime[0]) * 1e3,
-                            static_cast<double>(said.sensorExpInfo.sensorGain[0]));
+            pipeline.exposure = { static_cast<double>(said.sensorExpInfo.exposureTime[0]),
+                                  static_cast<double>(said.sensorExpInfo.sensorGain[0]) };
         }
         Image result;
         result.slot = slot;
@@ -1342,7 +1357,7 @@ private:
                 }
             }
         }
-        // Outside the lock: handing a buffer back is a call into SIPL.
+        // An image without a partner goes straight back to SIPL.
         for (std::size_t sensor = 0; sensor < result.dropped.size(); ++sensor)
         {
             if (result.dropped[sensor])

@@ -403,3 +403,74 @@ TEST_CASE("SIPL cameras that are stopped and started again go on in the buffers 
         REQUIRE(before.contains(buffer));
     }
 }
+
+TEST_CASE("SIPL cameras that are lost come back into their buffers, and leave what a reader holds alone",
+          "[device][camera_sipl]")
+{
+    // In this process, with the plugin's own steps for cameras that are lost: they are let go
+    // of and opened again while the host serves and a reader stays connected. Opening cameras
+    // while SIPL has some open is what loses those, since SIPL opens the plugin's cameras together.
+    TemporaryDirectory directory;
+    const std::string endpoint = directory.socket_path();
+    const Backend backend = sipl_backend();
+    const CameraConfig config = parse_camera_argument(PAIR, backend.name);
+    std::vector<OpenedCamera> opened = backend.open({ &config, 1 });
+    REQUIRE(opened.size() == 1);
+    if (!opened[0].source)
+    {
+        SKIP(opened[0].absent);
+    }
+    CameraHost host(endpoint);
+    host.add_camera(std::move(opened[0].source), 8);
+    host.start();
+    std::optional<CameraReader> reader = open_once_it_delivers(endpoint, { .window = 2 });
+
+    // A frame set the reader keeps from before the loss to the end.
+    std::optional<FrameSet> held = reader->next(5s);
+    REQUIRE(held.has_value());
+    const std::uint32_t generation = held->generation();
+    const std::vector<std::byte> held_left = pixels_of(held->image(0));
+    const std::vector<std::byte> held_right = pixels_of(held->image(1));
+    const std::set<ino_t> held_buffers = { buffer_of(held->image(0).dmabuf), buffer_of(held->image(1).dmabuf) };
+    std::set<ino_t> before;
+    for (int i = 0; i < 60; ++i)
+    {
+        const std::optional<FrameSet> frames = reader->next(5s);
+        REQUIRE(frames.has_value());
+        before.insert(buffer_of(frames->image(0).dmabuf));
+        before.insert(buffer_of(frames->image(1).dmabuf));
+    }
+
+    // Lost, and let go of.
+    opened = backend.open({ &config, 1 });
+    REQUIRE(opened.size() == 1);
+    REQUIRE_FALSE(opened[0].source);
+    REQUIRE(host.release_lost() == std::vector<std::string>{ "head" });
+
+    // Back: a new run of the group, in the buffers the cameras left with, and never in one of
+    // the two the reader still holds.
+    opened = backend.open({ &config, 1 });
+    REQUIRE(opened.size() == 1);
+    REQUIRE(opened[0].source);
+    host.add_camera(std::move(opened[0].source), 8);
+    for (int i = 0; i < 60; ++i)
+    {
+        const std::optional<FrameSet> frames = reader->next(i == 0 ? 30s : 5s);
+        REQUIRE(frames.has_value());
+        REQUIRE(frames->generation() == generation + 1);
+        for (std::size_t image = 0; image < 2; ++image)
+        {
+            const ino_t buffer = buffer_of(frames->image(image).dmabuf);
+            REQUIRE(before.contains(buffer));
+            REQUIRE_FALSE(held_buffers.contains(buffer));
+        }
+    }
+    const bool left_as_it_was = pixels_of(held->image(0)) == held_left;
+    const bool right_as_it_was = pixels_of(held->image(1)) == held_right;
+    REQUIRE(left_as_it_was);
+    REQUIRE(right_as_it_was);
+    REQUIRE(is_a_picture(held_left));
+    held.reset();
+    reader.reset();
+    host.stop();
+}
