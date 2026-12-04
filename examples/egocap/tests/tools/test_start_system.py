@@ -740,12 +740,9 @@ def test_a_child_that_dies_during_time_sync_stops_startup(recorded_main, monkeyp
 
     def start(self, name, command, *args, **kwargs):
         managed = real_start(self, name, command, *args, **kwargs)
-        if name == "timesync-follower":
-            # The bridge dies once time sync is under way. One that had exited before the page is announced is
-            # said in place of the announcement.
-            bridge = next(child for child in self.children if child.name == "bridge")
-            bridge.process.poll = lambda: 3
-            bridge.process.returncode = 3
+        if name == "bridge":
+            managed.process.poll = lambda: 3
+            managed.process.returncode = 3
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)

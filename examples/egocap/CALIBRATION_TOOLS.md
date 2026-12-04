@@ -2048,40 +2048,27 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
 
 ### What the launcher does at start
 
-`tools/start_system.py` starts one camera bridge, with a `--stream` for each stream of its sender profile: from
-one to three mono streams, one for each station camera (see the root [`README.md`](README.md) and
-[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras)). With the camera chain running it also:
+`tools/start_system.py` starts the camera bridge for the stream of its sender profile (see the root
+[`README.md`](README.md)). With the camera chain running it also:
 
-1. **Gives each bridged stream a camera role.** A profile's only stream is the head camera, `ego`, unless
-   `--stream-role STREAM=ROLE` says otherwise (`ego`, `wrist_left`, `wrist_right`; repeatable). A profile with
-   more than one stream needs `--stream-role` for each of them: the launcher takes no role from a stream's name or
-   from its place in the profile, because a wrist picture corrected with the head camera's lens still looks like a
-   picture. A malformed value, an unknown role, a stream that is not bridged, a stream or a role given twice, and
-   a stream left without a role among several are startup errors, and so is a stream id in the sender config that
-   holds `=`, which the bridge could not take in a stream's name. With several streams it prints what it took
-   each for, to be held against the cabling: `stream 'left_wrist': wrist_left, 1280x960, track
-   sensing-wrist-left`.
+1. **Gives each bridged stream a camera role.** The profile's stream is the head camera, `ego`, unless
+   `--stream-role STREAM=ROLE` says otherwise (`ego`, `wrist_left`, `wrist_right`; repeatable). A malformed value,
+   an unknown role, a stream that is not bridged, and a stream or a role given twice are startup errors, and so is
+   a stream id in the sender config that holds `=`, which the bridge could not take in a stream's name.
 2. **Reads the plan** `rectification/plan.json` in the calibration directory: `EGOCAP_CALIBRATION_DIR` as the
    launcher's own environment has it, resolved once. The backend it starts is given that directory by its whole
    path, so the page saves the plan where the launcher reads it. No file means nothing is corrected.
-3. **Plans each stream whose role is switched on**, before any process is started and each by itself: it loads
-   that role's intrinsics, refuses them when they were solved for another camera than the stream's, takes the
-   divisor from the file's `stream` stamp (1 without one), plans the role's saved choice for the size the bridge
-   receives from that stream, writes the table as `rectify_<role>.icrmap` into its run directory (the
-   `egocap-start-*` temporary directory that also holds the logs) and reads it back. No camera's calibration, plan
-   entry or table is used for another camera.
-4. **Starts the bridge with the tables**: `--stream head=sensing-head:1 --gpu-step head:rectify=<table>`. The
+3. **Plans each stream whose role is switched on**, before any process is started: it loads the role's intrinsics,
+   refuses them when they were solved for another camera than the stream's, takes the divisor from the file's
+   `stream` stamp (1 without one), plans the saved choice for the size the bridge receives, writes the table as
+   `rectify_<role>.icrmap` into its run directory (the `egocap-start-*` temporary directory that also holds the
+   logs) and reads it back.
+4. **Starts the bridge with the table**: `--stream head=sensing-head:1 --gpu-step head:rectify=<table>`. The
    stream's own divisor, which the bridge applies after its steps, is the plan's oversample: 1 when the table makes
    the published picture itself, and `--stream head=sensing-head:3` for an oversample of 3, whose table makes a
    picture three times the size. An uncorrected stream is started with `--stream head=sensing-head:2` and no
-   step. With several streams the one bridge is given a `--stream` for each, and a `--gpu-step` for each that is
-   corrected, in the profile's order:
-   `--stream head=sensing-head:1 --gpu-step head:rectify=<run dir>/rectify_ego.icrmap --stream
-   left_wrist=sensing-wrist-left:2 --stream right_wrist=sensing-wrist-right:1 --gpu-step
-   right_wrist:rectify=<run dir>/rectify_wrist_right.icrmap`. A profile's only stream is published as the track
-   `sensing-head` whatever its role; among several, each stream takes its role's track (`sensing-head`,
-   `sensing-wrist-left`, `sensing-wrist-right`). The stream descriptor CaptureServer offers declares each
-   camera's published size, so that is the size shown and recorded.
+   step. The stream descriptor CaptureServer offers declares the published size, so that is the size shown and
+   recorded.
 5. **Writes `streams_state.json`** into the run directory, always, and names it to the backend in
    `EGOCAP_STREAMS_STATE`. For each bridged camera, under the name CaptureServer offers it by: the stream, the
    role, the size the bridge receives (`source_size_wh`), the bridge's divisor (for a corrected stream the
@@ -2096,31 +2083,23 @@ one to three mono streams, one for each station camera (see the root [`README.md
    `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
    source at all, as every file made before the stamp does, is a `note:` line.
 
-It prints what becomes of each stream. The first three lines and the last are those of a profile with several
-streams: what each stream was taken for, and what the streams ask of the link together.
+It prints what becomes of each stream:
 
 ```text
-stream 'head': ego, 2560x1984, track sensing-head
-stream 'left_wrist': wrist_left, 1280x960, track sensing-wrist-left
-stream 'right_wrist': wrist_right, 1280x960, track sensing-wrist-right
 stream 'head': rectified as ego, 2560x1984 to 1920x1440, field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, then shrunk by 3), field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 WARNING: stream 'head': <a warning of the plan>
-WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role (a profile's only stream; among several this is a refusal)
+WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
 note: head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it
 stream 'head': published as received; no rectification is switched on for it
-WARNING: stream 'left_wrist': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
-sender config <path>: 3 streams at 30 fps, 12 Mbit/s in all ('head' 4, 'left_wrist' 4, 'right_wrist' 4), release egocap-start
 ```
 
 **A plan that cannot be built stops the start**, before anything is running, with exit status 1. There is no
 fallback to uncorrected video: starting without the correction would publish, and record, video the operator chose
-to have corrected. That holds for each camera of several: a plan that cannot be built for one wrist camera stops
-the start for all three, so no run has one camera silently left uncorrected beside two that are corrected, and
-the line names the stream and its role. Each refusal is one line that ends with the ways out:
+to have corrected. Each refusal is one line that ends with the ways out:
 
 ```text
 error: cannot rectify stream 'head' (role ego, calibration head_camera_intrinsics.json): <the planner's or the file reader's sentence>; change the plan in the Rectification tool or calibrate the camera again, or pass --no-rectify to publish the video as received
@@ -2128,51 +2107,7 @@ error: cannot rectify stream 'head' (role ego, calibration head_camera_intrinsic
 error: the rectification plan <path> cannot be used: <reason>; save it again from the Rectification tool, or pass --no-rectify to publish the video as received
 error: cannot rectify stream 'head' (role ego): rectify_ego.icrmap could not be written; make sure <run dir> can be written and has room for the table, or pass --no-rectify to publish the video as received
 error: the remap table <path> does not read back as planned for stream 'head': it changed on its way to the disk; start again, or pass --no-rectify to publish the video as received
-error: cannot rectify stream 'left_wrist' (role wrist_left, calibration left_wrist_camera_intrinsics.json): left_wrist_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role, and with more than one camera bridged it could be another camera's lens; solve this camera's lens again from the page so that the file names its camera, or bridge this camera alone, or pass --no-rectify to publish the video as received
-error: cannot rectify streams 'left_wrist' and 'right_wrist' (roles wrist_left and wrist_right): left_wrist_camera_intrinsics.json and right_wrist_camera_intrinsics.json are the same file, and one lens is not two cameras'; calibrate each camera's own lens from the page, or pass --no-rectify to publish the video as received
 ```
-
-The last two are refusals only where more than one stream is bridged. A lens file that names no camera cannot be
-held against the stream it is used for, so among several cameras nothing would notice two streams given each
-other's roles, or a file placed under the wrong role's name: each would be corrected with another camera's lens.
-For a profile's only stream such a file is applied and warned of, as the `WARNING:` line above says. Two bridged
-roles whose calibration files are the same file, byte for byte, are refused whatever the file names.
-
-**A profile or a set of roles the launcher cannot start with** is refused the same way, before the sender is
-deployed and before anything is started:
-
-```text
-error: the sender config has 3 streams and 'left_wrist' and 'right_wrist' have no camera role; pass --stream-role STREAM=ROLE for each, with ROLE one of ego, wrist_left, wrist_right
-error: --stream-role 'left_wrist=ego': each stream and each role may be given once
-error: --stream-role needs STREAM=ROLE with ROLE one of ego, wrist_left, wrist_right, got 'right_wrist=chest'
-error: --stream-role 'wrist_right=wrist_right' names a stream that is not bridged (head, left_wrist, right_wrist)
-error: <profile> has 4 streams, and the launcher bridges at most 3, one for each station camera role (ego, wrist_left, wrist_right); leave only the station's cameras in it
-error: <profile> must hold a list of streams, from 1 to 3 mono streams
-error: <path>: the launcher supports only a mono stream, got type 'stereo' for streams[1]
-error: the sender config names two streams 'head'; give each stream an id of its own
-error: the sender config's streams run at different rates ('head' 30, 'left_wrist' 30, 'right_wrist' 60 fps) and the camera bridge takes one rate for all of them; set the same output.fps on every stream, or pass --fps
-error: the sender config must set streams[1].output.width and height: with more than one stream each states the size of its own picture; or pass --width and --height when every camera sends the same size
-error: the sender config's stream id 'wrist=right' holds "=", which the camera bridge cannot take in a stream's name; rename the stream in the sender config
-error: <profile> still holds placeholders (sipl.platform_config_json, streams[0].cameras[0].device, ...); replace each with this station's value, which the comment beside it says where to find
-error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera
-error: the sender config must give streams[1] exactly one camera: cameras is a list of one entry that names its device, since a mono stream has one camera
-error: the sender config's streams[1].id must be a name, not a list or a mapping
-error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97 (the sender reads a whole number here and refuses a fraction or a word)
-error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M' (the sender reads a whole number here and refuses a fraction or a word)
-error: the sender config's network.port must be a whole number from 1 to 65535, got 70000 (the sender reads a whole number here and refuses a fraction or a word)
-```
-
-The last six are what the sender itself would refuse, but only once it is deployed and started; they hold for a
-one-stream profile too. The launcher repeats no more of the sender's checks than these: a key the sender does not
-know, a codec the backend does not take, the `sipl` section, the config version, a wrong size, pipeline index or
-link mask are the sender's to refuse, on the Orin. A sender that has exited by the time the PC side is up is
-reported (`error: sender exited with <status>; see <log>`) in place of the line that says the page is up.
-
-Streams given each other's roles are not something the launcher can see in the profile. What catches them is the
-camera each calibration was solved for: a lens file stamped for `right_wrist` is refused for the stream
-`left_wrist` (*... was solved for camera 'right_wrist', and 'left_wrist' fills the role now ...*). A lens file that
-names no camera, as another tool's does, cannot be held against anything: among several bridged streams it is
-refused (above), so on a station with several cameras solve each lens from the page, which stamps it.
 
 A plan file cannot be used when it cannot be read, is not valid JSON, is not a version 1 plan with a `cameras`
 object, or holds an entry that does not say whether it is enabled with a real true or false. The Rectification
@@ -2540,9 +2475,6 @@ start its children with. What that leaves unknown:
   the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
   [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
   offline copy follow that rule with OpenCV on the CPU; that the bridge's output equals them has not been seen.
-- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
-  not run, and what a station must still check, is in
-  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 - **No real board was captured.** How far towards the rim of a real wide-angle lens the board is still detected,
   and so whether the reach the guide and the fisheye grade ask for can be had, is not measured; neither is the
   fisheye solve on a real lens. The live guide judges blur by the board's size in the picture, not by where the
@@ -2734,17 +2666,11 @@ start its children with. What that leaves unknown:
   both or neither.
 - **A step cannot be started by voice.** Ready is pressed; the recording shortcuts are suspended while the tool is
   open, like in every dialog.
-- **The launcher gives no camera its role by itself, and the page's roles are set apart from it.** The launcher
-  bridges every stream of its sender profile, up to one for each camera role, and corrects each with its own
-  role's calibration and saved choice; which stream is which camera is said with `--stream-role` at every start of
-  a profile with several streams. The station's own roles (Settings, Station) are a second statement of it, which
-  the calibration tools, the checklist and the camera grid go by: give each role there the camera the launcher
-  bridges as it, by the stream's id. Where the two differ the Rectification tool and the calibration tools say so
-  in a note and nothing is corrected wrongly, but the calibration tools then work on the station's camera. The
-  camera sender is not asked to correct anything: where a sender profile has it remap a wrist picture itself, that
-  has to be taken out first, because a picture corrected twice is bent again.
-- **One rate for every bridged camera.** The bridge takes one frame rate for all its streams, so the launcher
-  refuses a profile whose streams run at different rates.
+- **The launcher corrects the head stream only.** It bridges the one stream of its sender profile. Correcting a
+  wrist camera on the PC needs the launcher to bridge that camera's stream as well; `--stream-role`, the plan's
+  `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
+  not part of this tree: where it corrects a wrist picture itself, that has to be switched off first, because a
+  picture corrected twice is bent again.
 - **Calibration takes are the recorder's takes, exempt from the capture checks.** A calibration take is
   never judged by the capture checks: a board waved at one camera is what those checks
   reject or set aside. It is never rejected for its camera's rate, flagged or quarantined; its record says why
