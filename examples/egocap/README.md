@@ -387,6 +387,33 @@ says at its top when a station runs with the rule off or weakened.
   runs with. The marker's own tests run in real time with shortened times, so one can fail on a machine that stalls
   at the wrong moment. The page was run against the mock stack only.
 
+## Instant take
+
+Record and Stop are answered at the press; what a take needs before and after it is done around the take.
+
+- **Where a take starts and ends.** Both are instants in the backend, when it handles the command, not times
+  read from the samples. At Record the take's ingress opens and holds what capture delivers while the files and
+  encoders are opened; at Stop the video feed and the ingress are closed in one step. What reached the backend
+  between the two is the take. Video from the LiveKit room is also cut by time at the start: a frame captured
+  before the press, on this PC's monotonic clock, is left out. Every sample keeps its own capture time; the
+  page's take timer runs on the backend's monotonic clock between the same two instants.
+- **The recorder stays in the video room.** On a station whose video comes through LiveKit the backend joins
+  the room when the capture session offers streams and leaves only when it offers none or at shutdown, never
+  per take (it rejoins by itself when the room is lost). Between takes the SDK decodes every recorded camera; the frames are counted and let go, none is
+  copied or queued. What that costs the PC in processor and memory is not yet measured on hardware. See
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room).
+- **What the page says.** From the press that stops it a take is `SAVING`, with *Do not unplug anything yet*,
+  until it is safe on disk. Stop is then answered with the outcome `checking` (*Take N is being checked*) and
+  Record is offered again; the checks run in the background, one take at a time, and stand aside while a take
+  is started, recorded or stopped. A verdict that arrives after the page has moved on, and is not simply
+  "kept", is listed in a block of its own (*Take checked afterwards*) until *Seen* is pressed, beside a line
+  counting the earlier takes still being checked. A take a calibration tool records is still answered with its
+  verdict.
+- **Refused while checks are pending.** New batch, and Recover and Discard of a waiting take of the open
+  session, answer *Takes are still being checked. Try again when their outcomes are shown.* A new batch would
+  clear what is shown of takes whose outcome is not in yet, and waiting takes are given their places after the
+  checker. Takes of earlier sessions are not held by this.
+
 ## Time-aligned copies
 
 On a station whose file names an index camera, each kept take is time-aligned in the background after it is
@@ -481,6 +508,14 @@ one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-s
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
+
+At a station with gloves, set `EGOCAP_CAPTURE_PLUGINS=manus` for the launcher. The backend inherits it and asks
+capture for the glove plugin, and the launcher then gives CaptureServer and the backend the folder of the operators'
+glove calibration files (`--glove-calibration-dir`, by default `gloves/` under the calibration directory):
+
+```bash
+EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
+```
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
 the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`,

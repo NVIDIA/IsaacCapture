@@ -216,7 +216,8 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
 - **The stream's id is the camera's name** in the receiver, the bridge, the page, the recordings and the
   calibration solved for it, and it names the stream's LiveKit track, `sensing-<id>`: `head`, `left_wrist` and
   `right_wrist` are published as `sensing-head`, `sensing-left_wrist` and `sensing-right_wrist`. No role names
-  a track. Changing an id after a lens was solved makes that lens another camera's, and the
+  a track. Anything outside this repository that subscribes by an earlier, role-based track name must
+  switch to `sensing-<stream id>` (`stream_track` in `tools/start_system.py`). Changing an id after a lens was solved makes that lens another camera's, and the
   launcher then refuses to correct with it: a lens file follows a camera from role to role, never from one id
   to another.
 - **Roles are the station's saved assignment**, the one the page's Settings, Station tab shows and changes. The
