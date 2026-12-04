@@ -126,6 +126,25 @@ describe("each take's alignment in End of day", () => {
   });
 });
 
+describe("a station file with no tracking latency, in End of day", () => {
+  const LATENCY_NOTE = '2 takes of today read "Not needed" for want of timing evidence, and the station file sets no alignment.tracking_latency_s for pico_controller. Setting it helps only takes recorded after it is set.';
+
+  it("says so once above the sessions, in the backend's sentence, and counts no take as not aligned", async () => {
+    const day = alignedDay([aligned, notNeeded, notNeeded, null, null, null], null);
+    const reply = { ...day, report: { ...day.report, alignment: { not_aligned: 0, note: null, off_note: null, latency_note: LATENCY_NOTE } } };
+    const sessions = await renderDay(fakeBackend(reply));
+    const said = within(sessions).getByRole("note");
+    expect(said.textContent).toBe(LATENCY_NOTE);
+    expect(said.className).toContain("tone-warning");
+    expect(within(sessions).queryByRole("status")).toBeNull();
+  });
+
+  it("says nothing of it when the backend sends no such sentence", async () => {
+    const sessions = await renderDay(fakeBackend(alignedDay([aligned, notNeeded, notNeeded, null, null, null], null)));
+    expect(within(sessions).queryByRole("note")).toBeNull();
+  });
+});
+
 describe("time alignment switched off, in End of day", () => {
   const OFF_NOTE = "Time alignment is switched off in Settings: 2 takes of today have no aligned copy for that reason. Aligned copies are what those who use the recordings usually want; switching it on again aligns the takes kept meanwhile.";
   const off = ALIGNMENT_FIXTURES.switched_off;

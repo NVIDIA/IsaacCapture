@@ -32,6 +32,7 @@ import contextlib
 import datetime
 import json
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -134,6 +135,9 @@ MARKED_BAD = "The capture checks marked this take bad, so it is not aligned."
 #: Why a kept take without the aligner's timing evidence has none: an older recording, or a camera without
 #: a sensor capture time.
 NO_TIMING_EVIDENCE = "This take was recorded without the timing evidence alignment needs."
+#: The station file's setting without which a tracking source has no qualified time, and so no take of the
+#: station that holds it has the timing evidence.
+LATENCY_SETTING = "alignment.tracking_latency_s"
 #: Why a take of a practice batch has none: it is recorded and checked like any other and stays on the station,
 #: so nothing is made of it for those who use the recordings. Not a fault, and never tried.
 PRACTICE = "This take was recorded in a practice batch, and practice takes are not time-aligned."
@@ -365,6 +369,32 @@ def not_aligned_note(number: int) -> str | None:
     if number == 1:
         return "1 take not aligned: its time-aligned copy is missing."
     return f"{number} takes not aligned: their time-aligned copies are missing."
+
+
+def _listed(sources: Collection[str]) -> str:
+    """Source names as a sentence lists them."""
+    return " and ".join(sources)
+
+
+def latency_unset_detail(sources: Collection[str]) -> str:
+    """What the station checklist says while the station aligns its takes and its file sets no latency for
+    ``sources``: which setting is missing and what that does to the takes."""
+    return (
+        f"the station file sets no {LATENCY_SETTING} for {_listed(sources)}: takes are recorded, and none is "
+        f'time-aligned (each reads "{WORDS[NOT_NEEDED]}") until it is set'
+    )
+
+
+def latency_unset_note(number: int, sources: Collection[str]) -> str | None:
+    """The day's sentence for takes left without timing evidence at a station whose file sets no latency for
+    ``sources``; None when no take of the day reads so or the file sets every latency."""
+    if number == 0 or not sources:
+        return None
+    takes = "1 take of today reads" if number == 1 else f"{number} takes of today read"
+    return (
+        f'{takes} "{WORDS[NOT_NEEDED]}" for want of timing evidence, and the station file sets no '
+        f"{LATENCY_SETTING} for {_listed(sources)}. Setting it helps only takes recorded after it is set."
+    )
 
 
 def switched_off_note(number: int) -> str:

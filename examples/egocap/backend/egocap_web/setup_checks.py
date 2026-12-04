@@ -30,6 +30,7 @@ from typing import Any
 from egocap.calibration.files import POSE_SOURCE_KEY, CalibrationFileError, pose_source_problem, read_json_object
 from egocap.calibration.provenance import layout_problem
 
+from .alignment_state import latency_unset_detail
 from .camera_assignment import lens_state
 from .livekit_sightings import NO_TRACK, NOT_CONNECTED, RECEIVING, SILENT
 from .stations import TRACKING_DEVICES
@@ -423,6 +424,16 @@ def _glove_item(gloves: GloveFact, required: bool) -> CheckItem:
     return CheckItem(GLOVE_ITEM, SYSTEM, "Glove calibration", FAIL if required else WARN, gloves.problem)
 
 
+#: The id of the item that says the station's takes cannot be time-aligned as its file stands.
+ALIGNMENT_ITEM = "alignment_latency"
+
+
+def _alignment_item(unaligned_tracking: Collection[str]) -> CheckItem:
+    """That the station aligns its takes and its file sets no latency for these tracking sources. Advisory:
+    the takes are recorded and kept all the same, so it never holds one."""
+    return CheckItem(ALIGNMENT_ITEM, SYSTEM, "Time alignment", WARN, latency_unset_detail(unaligned_tracking))
+
+
 def _free_words(free: int) -> str:
     """Free disk space as it is stated wherever it is: in gigabytes, to one decimal."""
     return f"{free / _GIB:.1f} GB free"
@@ -466,6 +477,7 @@ def checklist(
     required_devices: Collection[str] = (),
     gloves: GloveFact | None = None,
     setup_roles: Mapping[str, str | None] | None = None,
+    unaligned_tracking: Collection[str] = (),
 ) -> list[CheckItem]:
     """Every item of the station checklist, in display order.
 
@@ -478,6 +490,8 @@ def checklist(
     ``setup_roles`` is the camera setup's camera per role, read only while no station is in use: their
     calibration files are then held to what always fails and warned of what always warns (see
     ``_calibration_item``).
+    ``unaligned_tracking`` names the tracking sources whose missing latency keeps the station's takes from
+    being time-aligned while alignment is on; the item is listed only then, and only warns.
     Reads the calibration directory and the disk, so it is called from a worker thread.
     """
     system = [
@@ -485,6 +499,7 @@ def checklist(
         # The operator's own calibration, beside the station's: both are what a take is calibrated by.
         *([_glove_item(gloves, require_calibration)] if gloves is not None else []),
         _disk_item(output_root, free_bytes, min_free_bytes),
+        *([_alignment_item(unaligned_tracking)] if unaligned_tracking else []),
     ]
     if not facts.running:
         # Nothing can be judged device by device without a running session; say that once.
