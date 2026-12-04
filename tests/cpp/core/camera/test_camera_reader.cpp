@@ -425,6 +425,30 @@ TEST_CASE("an in-order reader gets every frame set", "[unit][camera]")
     REQUIRE(reader.next(2s)->sequence() == 4);
 }
 
+TEST_CASE("a reader may wait for as long as there is", "[unit][camera]")
+{
+    for (const DeliveryOrder order : { DeliveryOrder::NEWEST, DeliveryOrder::IN_ORDER })
+    {
+        Served served;
+        CameraReader reader = CameraReader::open("head", { .order = order }, { .endpoint = served.endpoint_path });
+
+        // The longest timeout would end later than the clock can say. The reader then waits
+        // until that last moment, here for a frame set that comes a little later.
+        std::optional<FrameSet> frames;
+        {
+            const std::jthread camera(
+                [&served]
+                {
+                    std::this_thread::sleep_for(100ms);
+                    served.publish(7);
+                });
+            frames = reader.next(std::chrono::milliseconds::max());
+        }
+        REQUIRE(frames.has_value());
+        REQUIRE(first_pixel(*frames, 0) == std::byte{ 7 });
+    }
+}
+
 TEST_CASE("a newest-order reader with a larger window holds several frame sets at once", "[unit][camera]")
 {
     Served served;

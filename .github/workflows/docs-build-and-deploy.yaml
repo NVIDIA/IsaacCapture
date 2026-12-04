@@ -86,8 +86,8 @@ jobs:
         run: |
           set -euo pipefail
           # client/<slug>/ directories this push publishes. Main also fills client/release-<VERSION>/
-          # until release/<VERSION> has commits main lacks; a release push (e.g. a sync
-          # fast-forward) that has none publishes nothing.
+          # until release/<VERSION> has commits main lacks; a release push that has none
+          # publishes nothing.
           diverged() { ! git merge-base --is-ancestor "$1" refs/remotes/origin/main; }
           client_targets=""
           if [[ "$GITHUB_REF_TYPE" == 'tag' ]]; then
