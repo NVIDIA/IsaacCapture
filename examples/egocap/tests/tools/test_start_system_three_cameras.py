@@ -1598,9 +1598,16 @@ def test_the_argus_example_with_a_stations_values_in_place_starts_three_cameras_
         "wrist_right",
     ]
     # An Argus sender: nvargus-daemon is left running, the deploy builds no SIPL backend, and the pictures are
-    # not signalled as full range.
+    # not signalled as full range. The bridge takes no flag for that from any backend; what says it is the
+    # receiver's config, for each of the three streams: limited range, BT.601.
     assert not any("stop-daemon" in deploy or "--with-sipl" in deploy for deploy in recorded_main.deploys)
     assert "--source-full-range" not in bridge
+    received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
+    assert [(one["name"], one["full_range"], one["color_matrix"]) for one in received] == [
+        ("head", False, "bt601"),
+        ("left_wrist", False, "bt601"),
+        ("right_wrist", False, "bt601"),
+    ]
     # The profile reaches the sender as the station filled it in, capture modes included.
     sent = yaml.safe_load((recorded_main.workdir / "sender.yaml").read_text())
     assert [stream["capture"] for stream in sent["streams"]] == [
