@@ -19,10 +19,12 @@ from synthetic import CAPTURE, changed, make_config, record, take_samples, tree
 
 import recording_service.recording_service as impl
 from egocap.analytics.count_daily_trajectories import count_trajectories
+from egocap.recording.capture_qc import policy_to_dict
 from egocap.recording.episode_layout import ROUTE_ATTR, read_manifest, route_id
 from recording_service import (
     CalibrationAsset,
     Disposition,
+    QcConfig,
     QcDecision,
     RecordingPhase,
     RecordingService,
@@ -285,7 +287,7 @@ def test_the_switch_is_part_of_the_full_digest_only_when_it_is_on():
     assert impl._digest(without_capture) == impl._layout_digest(off)
 
 
-async def test_a_sealed_take_recorded_under_the_other_switch_setting_cannot_be_recovered(
+async def test_a_sealed_take_recorded_under_the_other_switch_setting_is_finished_by_the_switch_in_force(
     tmp_path, own, monkeypatch
 ):
     root = tmp_path / "out"
@@ -300,9 +302,34 @@ async def test_a_sealed_take_recorded_under_the_other_switch_setting_cannot_be_r
     switched = own(RecordingService(make_config(root, quarantine=True, capture=unreadable)))
     await switched.open_session(session.session_id)
     (pending,) = switched.pending_episodes()
-    assert pending.storage_phase == "SEALED" and not pending.recoverable
+    assert pending.storage_phase == "SEALED" and pending.recoverable and pending.settings_changed
+    recovered = await switched.recover_episode(result.episode_id)
+    # Judged now, so by the policy and the switch in force now: the frozen take is set aside, and its record
+    # names the policy that judged it and says that it is not the one the take was recorded under.
+    assert recovered.disposition is Disposition.QUARANTINED and impl.JUDGED_LATER_NOTE in recovered.issues
+    finished = _manifest(session.session_path)
+    assert finished.capture_policy == json.loads(json.dumps(policy_to_dict(switched._config.qc.capture)))
+    assert finished.config_digest == impl._digest(switched._config)
+    assert _attrs(recovered.quarantine_path)["capture_qc_policy"] == finished.capture_policy
+
+
+async def test_a_sealed_take_recorded_under_another_layout_is_still_refused(tmp_path, own, monkeypatch):
+    root = tmp_path / "out"
+    service, session = await _open(make_config(root), own)
+    monkeypatch.setattr(impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
+    result = await record(service, take_samples())
+    assert result.disposition is Disposition.RECOVERY_REQUIRED
+    await service.close()
+    monkeypatch.undo()
+    other_layout = dataclasses.replace(make_config(root), qc=QcConfig(required_sources=()))
+    again = own(RecordingService(other_layout))
+    await again.open_session(session.session_id)
+    (pending,) = again.pending_episodes()
+    assert pending.storage_phase == "SEALED" and not pending.recoverable and not pending.settings_changed
+    assert pending.issues == ("recorded with a different configuration",)
     with pytest.raises(StateError, match="different configuration"):
-        await switched.recover_episode(result.episode_id)
+        await again.recover_episode(result.episode_id)
+    assert _manifest(session.session_path).storage_phase == "SEALED"
 
 
 # --- a quarantined take is never counted as valid ---------------------------------------------

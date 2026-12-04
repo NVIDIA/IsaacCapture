@@ -172,8 +172,9 @@ that a recorder still has open is not listed: the recorder marks it about once a
 backend on another machine sharing the recordings folder can see without a shared lock, and when the
 recorder cannot write that marker it refuses a new take and says so, without interrupting one that
 is being recorded. Recover finishes the take and runs its checks, and is
-offered only for a take that was completely written, while the station is set up as when it was
-recorded. Discard removes the take's recorded media for good, so the page asks once before sending
+offered only for a take that was completely written, while the station records the same sources
+as when it was recorded; a take not yet checked is checked by the settings in force when it is
+recovered, and its record says which those were. Discard removes the take's recorded media for good, so the page asks once before sending
 it. A take the integrity check rejected is listed with Discard only while its session is the one
 open for recording; afterwards its data stays on disk and is removed there.
 
