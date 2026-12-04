@@ -84,11 +84,11 @@ def test_publisher_token_is_a_verifiable_hs256_jwt():
 
 
 def test_generated_configs_parse_and_carry_parameters():
-    streams = yaml.safe_load(ss.streams_yaml("ws://h:1", "r", "p", "trk", 640, 480, 30, "b", "head"))
+    streams = yaml.safe_load(ss.descriptor_yaml("ws://h:1", "r", "p", "b", 30, [("head", "trk", (640, 480))]))
     stream = streams["livekit"]["streams"][0]
     assert (stream["track"], stream["width"], stream["height"]) == ("trk", 640, 480)
 
-    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, "/tmp/s.sock", 640, 480, "head"))
+    receiver = yaml.safe_load(ss.receiver_config_yaml("h", 5555, "/tmp/s.sock", [("head", (640, 480))]))
     assert receiver["receiver"]["port"] == 5555
     assert (receiver["streams"][0]["width"], receiver["streams"][0]["height"]) == (640, 480)
 
@@ -98,7 +98,9 @@ def test_generated_configs_parse_and_carry_parameters():
     assert receiver["streams"][0]["ipc"]["mono"] == "head"
     assert (receiver["streams"][0]["full_range"], receiver["streams"][0]["color_matrix"]) == (False, "bt601")
     sipl = yaml.safe_load(
-        ss.receiver_yaml("h", 5555, "/tmp/s.sock", 640, 480, "head", full_range=True, color_matrix="bt709")
+        ss.receiver_config_yaml(
+            "h", 5555, "/tmp/s.sock", [("head", (640, 480))], full_range=True, color_matrix="bt709"
+        )
     )
     assert (sipl["streams"][0]["full_range"], sipl["streams"][0]["color_matrix"]) == (True, "bt709")
 
@@ -478,7 +480,7 @@ def test_second_ctrl_c_kills_the_child_and_the_rest_at_once(stack, tmp_path: Pat
 
 def test_mock_sender_command_follows_the_profile():
     settings = ss.sender_settings(ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG))
-    command = ss.mock_sender_command("python", Path("mock.py"), settings, 2560, 1984)
+    command = ss.mock_sender_streams_command("python", Path("mock.py"), [settings], [(2560, 1984)])
     assert command == ["python", "mock.py", "--port", "5000", "--stream", "head:2560x1984@60"]
 
 

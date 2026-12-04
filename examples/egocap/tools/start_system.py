@@ -297,13 +297,6 @@ def descriptor_yaml(
     return yaml.safe_dump(descriptor, sort_keys=False)
 
 
-def streams_yaml(
-    url: str, room: str, publisher: str, track: str, width: int, height: int, fps: int, basis: str, name: str
-) -> str:
-    """The CaptureServer ``--livekit-streams`` file for one camera published by the bridge."""
-    return descriptor_yaml(url, room, publisher, basis, fps, [(name, track, (width, height))])
-
-
 def receiver_config_yaml(
     host: str,
     port: int,
@@ -346,20 +339,6 @@ def receiver_config_yaml(
         ],
     }
     return yaml.safe_dump(config, sort_keys=False)
-
-
-def receiver_yaml(
-    host: str,
-    port: int,
-    socket_path: str,
-    width: int,
-    height: int,
-    name: str,
-    full_range: bool = False,
-    color_matrix: str = "bt601",
-) -> str:
-    """The camera receiver's config: connect to the sender and expose one mono stream over CUDA IPC."""
-    return receiver_config_yaml(host, port, socket_path, [(name, (width, height))], full_range, color_matrix)
 
 
 #: The bitrate the sender gives a stream whose profile states none (``bitrateMbps`` in the sender's Config.h).
@@ -644,11 +623,6 @@ def mock_sender_streams_command(
     for settings, (width, height) in zip(streams, sizes, strict=True):
         command += ["--stream", f"{settings.stream_id}:{width}x{height}@{settings.fps}"]
     return command
-
-
-def mock_sender_command(python: str, script: Path, settings: SenderSettings, width: int, height: int) -> list[str]:
-    """The local mock sender that stands in for the Orin: one HEVC stream shaped like the real one."""
-    return mock_sender_streams_command(python, script, [settings], [(width, height)])
 
 
 def bridge_timing_arguments(
