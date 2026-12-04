@@ -6,6 +6,7 @@ and the command line take from it."""
 from __future__ import annotations
 
 import dataclasses
+import textwrap
 import re
 import shutil
 
@@ -216,7 +217,13 @@ def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
 
 def test_the_guide_lists_every_key_with_its_default():
     text = GUIDE.read_text(encoding="utf-8")
-    block = text[text.index("   display:\n") : text.index("A camera that is shown as")]
+    # The block under the guide's Configuration heading, wherever the page
+    # puts it and however far it is indented there.
+    start = text.index("display:\n", text.index(".. _televiz-configuration:"))
+    start = text.rindex("\n", 0, start) + 1
+    block = textwrap.dedent(
+        text[start : text.index("A camera that is shown as", start)]
+    )
     listed = yaml.safe_load(block.replace("{...}", "null"))
     defaults = {
         section.name: dataclasses.asdict(getattr(AppConfig(), section.name))
