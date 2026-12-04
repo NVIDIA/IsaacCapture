@@ -927,3 +927,76 @@ def test_off_the_main_thread_the_app_touches_no_signal_handler(app, send_later):
     runner.join(5.0)
     assert result == [0]
     assert signal.getsignal(signal.SIGTERM) is send_later.guard
+
+
+# --- the desktop window, through main() ---------------------------------------
+
+
+class Window:
+    """Stands in for the desktop window. It stays open for ``ticks`` rounds
+    of the main thread, and what happens to it is on the app's log."""
+
+    def __init__(self, log, *, opens=True, ticks=10**6) -> None:
+        self._log, self._opens, self._ticks = log, opens, ticks
+
+    def open(self) -> None:
+        self._log.append("window opened")
+        if not self._opens:
+            raise RuntimeError("display.mode window needs a desktop session")
+
+    def tick(self) -> bool:
+        time.sleep(0.002)
+        self._ticks -= 1
+        return self._ticks > 0
+
+    def close(self) -> None:
+        self._log.append("window closed")
+
+
+@pytest.fixture()
+def windowed(app, monkeypatch):
+    """``app`` in window mode: ``windowed(stages, **window)`` -> exit code."""
+
+    def run(stages, **window):
+        monkeypatch.setattr(
+            televiz, "_make_window", lambda config: Window(app.log, **window)
+        )
+        return app.run(stages, "--mode", "window")
+
+    return run
+
+
+def test_a_window_that_cannot_open_ends_the_app_with_its_message(app, windowed, caplog):
+    stages = [Worker("camera"), Worker("view")]
+    with caplog.at_level("ERROR"):
+        assert windowed(stages, opens=False) == 1
+    assert "display.mode window needs a desktop session" in caplog.text
+    assert not any(stage.stepping.is_set() for stage in stages)  # nothing started
+    assert app.log == ["window opened", "window closed"]
+
+
+def test_closing_the_window_ends_the_app_cleanly(app, windowed):
+    stages = [Worker("camera"), Worker("view")]
+    assert windowed(stages, ticks=5) == 0
+    assert all(stage.torn_down for stage in stages)
+    # Closed once, after every stage has stopped drawing into it.
+    assert app.log.count("window closed") == 1
+    assert app.log.index("window closed") > max(
+        app.log.index(("down", stage.name)) for stage in stages
+    )
+
+
+class FailsWhileRunning(Worker):
+    def step(self) -> bool:
+        self.stepping.set()
+        raise RuntimeError("the camera stopped delivering")
+
+
+def test_a_stage_that_fails_under_an_open_window_ends_the_app_with_an_error(
+    app, windowed
+):
+    stages = [FailsWhileRunning("camera"), Worker("view")]
+    assert windowed(stages) == 1
+    assert all(stage.torn_down for stage in stages)
+    assert app.log.count("window closed") == 1
+    assert app.log[-1] == "window closed"
