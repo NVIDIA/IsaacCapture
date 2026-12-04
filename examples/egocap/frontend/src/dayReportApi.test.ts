@@ -151,6 +151,10 @@ describe("the day report", () => {
     // While the station has alignment switched off the backend says so in a sentence of its own.
     const off = { not_aligned: 0, note: null, on: false, switched_off: 2, off_note: "Time alignment is switched off in Settings: 2 takes of today have no aligned copy for that reason." };
     expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: off } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: off.off_note });
+    // The sentence for a station file with no tracking latency is passed on when the backend says one.
+    const unset = { not_aligned: 0, note: null, off_note: null, latency_note: "The station file sets no alignment.tracking_latency_s." };
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: unset } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null, latency_note: unset.latency_note });
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { ...unset, latency_note: null } } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null });
     // A station that aligns nothing sends no count, and an empty sentence is no sentence.
     expect(parseReply(DAY_REPORT_FIXTURE).report.alignment).toBeNull();
     expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { not_aligned: 0, note: "" } } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null });

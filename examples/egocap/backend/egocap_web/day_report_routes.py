@@ -190,10 +190,13 @@ def _described(aligner: Any) -> Callable[[EpisodeManifest], dict[str, Any]]:
     return with_alignment
 
 
-def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = None) -> dict[str, Any]:
+def _gather(
+    state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = None, latency_unset: Collection[str] = ()
+) -> dict[str, Any]:
     """Today's report for the station in use, with its time; runs in a worker thread, since it walks the disk.
-    ``snapshot`` is the recording coordinator's, taken on the event loop that owns its state, and ``aligner``
-    the background aligner of a station that has one."""
+    ``snapshot`` is the recording coordinator's, taken on the event loop that owns its state, ``aligner``
+    the background aligner of a station that has one, and ``latency_unset`` the tracking sources the station
+    file sets no latency for."""
     _context, stations, uptime, root = state
     today = datetime.date.fromtimestamp(time.time()).isoformat()
     station = stations.label()
@@ -221,6 +224,13 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = Non
         report["alignment"].update(
             on=on, switched_off=off, off_note=None if on else alignment_state.switched_off_note(off)
         )
+        # Said once for the day: why takes read "Not needed", and that the setting does nothing for them.
+        without_evidence = sum(
+            (episode.get("alignment") or {}).get("reason") == alignment_state.NO_TIMING_EVIDENCE
+            for session in report["sessions"]
+            for episode in session["episodes"]
+        )
+        report["alignment"]["latency_note"] = alignment_state.latency_unset_note(without_evidence, latency_unset)
     return {
         "report": {**report, "station": station},
         "uptime": uptime.report(station),
@@ -262,15 +272,27 @@ async def read_day_report(request: Request) -> JSONResponse:
         return _reply({"detail": "control token rejected"}, 403)
     upload, snapshot = getattr(request.app.state, "upload", None), state[0].coordinator.snapshot()
     aligner = getattr(request.app.state, "aligner", None)
-    return _reply(await asyncio.to_thread(lambda: _with_upload(_gather(state, snapshot, aligner), upload)))
+    unset = _latency_unset(request)
+    return _reply(await asyncio.to_thread(lambda: _with_upload(_gather(state, snapshot, aligner, unset), upload)))
+
+
+def _latency_unset(request: Request) -> tuple[str, ...]:
+    """The tracking sources the station file sets no latency for, as the application says it now; read on the
+    event loop. None on an application that does not say."""
+    unset = getattr(request.app.state, "tracking_latency_unset", None)
+    return tuple(unset()) if unset is not None else ()
 
 
 def _save(
-    state: tuple[Any, Any, Any, Path], snapshot: Any, upload: Any = None, aligner: Any = None
+    state: tuple[Any, Any, Any, Path],
+    snapshot: Any,
+    upload: Any = None,
+    aligner: Any = None,
+    latency_unset: Collection[str] = (),
 ) -> dict[str, Any]:
     """Write the report beside the daily log and refresh that log's recorded time; in a worker thread."""
     _context, _stations, uptime, _root = state
-    gathered = _with_upload(_gather(state, snapshot, aligner), upload)
+    gathered = _with_upload(_gather(state, snapshot, aligner, latency_unset), upload)
     station = gathered["station_in_use"]
     saved = {**gathered, "generated_at": datetime.datetime.now().isoformat(timespec="seconds")}
     name = uptime.save_report(station, saved)
@@ -292,7 +314,10 @@ async def save_day_report(request: Request) -> JSONResponse:
     try:
         upload = getattr(request.app.state, "upload", None)
         aligner = getattr(request.app.state, "aligner", None)
-        return _reply(await asyncio.to_thread(_save, state, state[0].coordinator.snapshot(), upload, aligner))
+        unset = _latency_unset(request)
+        return _reply(
+            await asyncio.to_thread(_save, state, state[0].coordinator.snapshot(), upload, aligner, unset)
+        )
     except OSError:
         logger.exception("Could not save the day report")
         return _reply({"detail": "could not save the report"}, 503)

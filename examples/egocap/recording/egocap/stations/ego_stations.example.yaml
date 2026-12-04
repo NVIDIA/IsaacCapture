@@ -54,7 +54,8 @@ stations:
       index_source: head_human_camera
       # Estimated device-to-host delay in seconds for each tracking source; it is taken off that source's host
       # poll time when recorded, and a source not listed is not time-aligned. Measure it on the station and
-      # uncomment; no value is assumed.
+      # uncomment; no value is assumed. While a source the station records is not listed, no data take is
+      # aligned (each reads "Not needed"): the Devices checklist, the backend's start and End of day say so.
       # tracking_latency_s: {pico_controller: <measured>, manus_glove: <measured>}
     # This station's changes to the capture-QC thresholds: any subset of the keys documented in
     # recording/egocap/config/data_check/data_check_config.yaml, in the same shape. A key that is unknown, of the

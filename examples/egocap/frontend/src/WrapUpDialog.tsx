@@ -356,6 +356,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                       sessions={reply.report.sessions}
                       notAligned={reply.report.alignment?.note ?? null}
                       alignmentOff={reply.report.alignment?.off_note ?? null}
+                      latencyUnset={reply.report.alignment?.latency_note ?? null}
                       controlToken={controlToken}
                       correct={backend.correct}
                       correctStudio={backend.correctStudio}
@@ -616,6 +617,7 @@ function Sessions({
   sessions,
   notAligned,
   alignmentOff,
+  latencyUnset,
   controlToken,
   correct,
   correctStudio,
@@ -628,6 +630,9 @@ function Sessions({
   notAligned: string | null;
   /** The backend's sentence while the station has time alignment switched off; null while it is on. */
   alignmentOff: string | null;
+  /** The backend's sentence when takes of the day have no timing evidence and the station file sets no tracking
+   * latency; null otherwise. */
+  latencyUnset: string | null;
   controlToken: string;
   correct: WrapUpBackend["correct"];
   correctStudio: WrapUpBackend["correctStudio"];
@@ -648,6 +653,12 @@ function Sessions({
       {alignmentOff !== null && (
         <p className="settings-note" role="note">
           {alignmentOff}
+        </p>
+      )}
+      {/* A setting missing from the station file: nothing failed, and someone has to add it. */}
+      {latencyUnset !== null && (
+        <p className="settings-note tone-warning" role="note">
+          {latencyUnset}
         </p>
       )}
       {sessions.length === 0 ? (
