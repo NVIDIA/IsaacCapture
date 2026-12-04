@@ -84,13 +84,27 @@ def _wrong_type(cls, data: dict, context: str) -> str:
 
 @dataclass(frozen=True)
 class DisplayConfig:
-    # xr: the stabilized stereo view in a headset. none: no display, to
+    # xr: the stabilized stereo view in a headset. window: the same plane
+    # in a desktop window, looked at with the mouse. none: no display, to
     # read the stages' rates.
     mode: str = "xr"
+    window_width: int = 1280
+    window_height: int = 720
+    window_fov_deg: float = 70.0  # vertical, of the window's camera
 
     def __post_init__(self) -> None:
-        if self.mode not in ("xr", "none"):
-            raise ConfigError(f"display.mode must be xr|none, got {self.mode!r}")
+        if self.mode not in ("xr", "window", "none"):
+            raise ConfigError(f"display.mode must be xr|window|none, got {self.mode!r}")
+        if self.window_width <= 0 or self.window_height <= 0:
+            raise ConfigError(
+                "display.window_width and window_height must be positive, got "
+                f"{self.window_width}x{self.window_height}"
+            )
+        if not 20.0 <= self.window_fov_deg <= 120.0:
+            raise ConfigError(
+                "display.window_fov_deg must be within 20..120, got "
+                f"{self.window_fov_deg}"
+            )
 
 
 @dataclass(frozen=True)

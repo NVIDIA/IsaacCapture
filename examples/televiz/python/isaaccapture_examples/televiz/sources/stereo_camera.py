@@ -80,7 +80,7 @@ _SIGNATURE_GRID = 16
 #: The lens model this example rectifies: OpenCV's standard one.
 _LENS_MODEL = "brown_conrady"
 
-_INSTALL = "uv pip install -e ./examples/camera_viz --no-sources"
+_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
 
 
 def _camera_viz():

@@ -3,7 +3,7 @@
 """televiz entry point.
 
 Usage:
-    python -m isaaccapture_examples.televiz CONFIG [--mode xr|none] [--check]
+    python -m isaaccapture_examples.televiz CONFIG [--mode xr|window|none] [--check]
 
 ``--check`` resolves the config and builds the pipeline without starting
 it, which needs neither a camera nor a headset. In xr mode the app starts
@@ -129,9 +129,23 @@ def _require_same_gpu(session) -> None:
         )
 
 
-def build_pipeline(config: AppConfig, session=None) -> Pipeline:
+def _make_window(config: AppConfig):
+    """The desktop window and the camera its mouse moves."""
+    from .render.window_view import DesktopWindow, OrbitCamera
+
+    display = config.display
+    camera = OrbitCamera(
+        display.window_width, display.window_height, display.window_fov_deg
+    )
+    # A drawn camera's renderer takes an EGL context of its own.
+    entry = config.source.camera
+    drawn = entry.get("type") == "synthetic" and entry.get("scene") is not None
+    return DesktopWindow(camera, Mailbox("window_images"), egl_only=drawn)
+
+
+def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
     """Wire the mailboxes and stages: camera -> tracker -> view. The view
-    is the headset's with a ``session``."""
+    is the headset's with a ``session``, the desktop's with a ``window``."""
     frames = Mailbox("stereo_frames")
     # The IMU is read for the gravity alignment only.
     imu = config.pose.type != "none" and config.corrections.gravity_align_s > 0
@@ -177,6 +191,21 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
                 composition=config.render.composition,
                 # The head latch uses the same key, so both agree on the
                 # anchor by construction.
+                anchor_eye=config.viewpoint.anchor_eye,
+            )
+        )
+    elif window is not None:
+        from .render.viewpoint import Viewpoint
+        from .render.window_view import WindowQuadStage
+
+        stages.append(
+            WindowQuadStage(
+                frames,
+                pose,
+                Viewpoint(config.viewpoint, pose_in=pose),
+                window.camera,
+                window.images,
+                distance_m=config.render.distance_m,
                 anchor_eye=config.viewpoint.anchor_eye,
             )
         )
@@ -291,7 +320,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("config", type=Path, help="YAML config file")
     parser.add_argument(
         "--mode",
-        choices=("xr", "none"),
+        choices=("xr", "window", "none"),
         default=None,
         help="Override display.mode from the config.",
     )
@@ -345,7 +374,7 @@ def main(argv: Optional[list] = None) -> int:
         print("check ok")
         return 0
 
-    session = None
+    session = window = None
     # Left after the session is destroyed: the session lives in the runtime.
     runtime = contextlib.ExitStack()
     if config.display.mode == "xr":
@@ -371,10 +400,20 @@ def main(argv: Optional[list] = None) -> int:
         except BaseException:
             runtime.close()
             raise
+    elif config.display.mode == "window":
+        window = _make_window(config)
+        try:
+            window.open()
+        except RuntimeError as exc:
+            log.error("%s", exc)
+            window.close()  # what a failed open had begun
+            return 1
 
     try:
-        return _run(config, args, session)
+        return _run(config, args, session, window)
     finally:
+        if window is not None:
+            window.close()
         # Not reached after an unclean stop, which exits inside _run: the
         # runtime is then left up, like the session, under the stuck stage.
         runtime.close()
@@ -401,12 +440,12 @@ def _put_back(restore_terminal) -> None:
             pass
 
 
-def _run(config: AppConfig, args, session) -> int:
+def _run(config: AppConfig, args, session, window) -> int:
     """Run the pipeline, and destroy the session once no stage can be
     inside it."""
     pipeline = None
     try:
-        pipeline = build_pipeline(config, session=session)
+        pipeline = build_pipeline(config, session=session, window=window)
         restore_terminal = None
         if config.display.mode != "none":
             restore_terminal = _install_recenter_inputs()
@@ -461,6 +500,7 @@ def _run(config: AppConfig, args, session) -> int:
                 ),
                 stop_event=stop,
                 on_shutdown=begin_shutdown,
+                main_thread_work=window.tick if window is not None else None,
             )
         except Exception as exc:  # noqa: BLE001
             if pipeline.last_stop_clean is not False:

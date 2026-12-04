@@ -51,7 +51,7 @@ def app(monkeypatch, tmp_path):
         events.append(("session", wait_s))
         return SimpleNamespace()
 
-    def run(config, args, session):
+    def run(config, args, session, window):
         events.append("run")
         return 0
 
@@ -88,6 +88,14 @@ def test_told_not_to_launch_the_launcher_starts_nothing():
     args = argparse.Namespace(launch_cloudxr_runtime=False)
     with televiz._cloudxr_runtime(args) as runtime:
         assert not runtime.owns_runtime
+
+
+@pytest.mark.parametrize("mode", ["window", "none"])
+def test_the_other_modes_start_no_runtime(app, monkeypatch, mode):
+    window = SimpleNamespace(open=lambda: None, close=lambda: None)
+    monkeypatch.setattr(televiz, "_make_window", lambda config: window)
+    assert app.run("--mode", mode) == 0
+    assert app.events == ["run"]
 
 
 def test_the_wait_for_the_headset_can_be_bounded(app):

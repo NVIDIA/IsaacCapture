@@ -34,7 +34,10 @@ from _app import PACKAGE_DIR, ZED_SOURCE, no_runtime
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import lifecycle
-from isaaccapture_examples.televiz.pipeline.lifecycle import ShutdownWatchdog
+from isaaccapture_examples.televiz.pipeline.lifecycle import (
+    ShutdownWatchdog,
+    StopFlag,
+)
 from isaaccapture_examples.televiz.pipeline.pipeline import Pipeline
 from isaaccapture_examples.televiz.pipeline.stage import Stage
 
@@ -575,7 +578,7 @@ def app(monkeypatch, tmp_path, send_later):
         monkeypatch.setattr(
             televiz,
             "build_pipeline",
-            lambda config, session: Pipeline(stages, stop_timeout_s=0.5),
+            lambda config, session, window: Pipeline(stages, stop_timeout_s=0.5),
         )
         try:
             return televiz.main([str(config), *args])
@@ -787,22 +790,108 @@ def test_a_start_that_fails_destroys_the_session_before_its_runtime_is_closed(
     assert app.log[-3:] == ["session destroyed", "cancelled", "runtime closed"]
 
 
+# A session destroyed before any stage started: under a deadline of its own.
+UNDER_A_DEADLINE = [("watchdog", televiz.SESSION_DESTROY_ALLOWANCE_S), "armed"]
+DESTROYED = ["session destroy begins", "session destroyed", "cancelled"]
+
+
+class View(Worker):
+    """A stage with inputs that ride on the session, as the view's do."""
+
+    def release_inputs(self) -> None:
+        self._events.append("inputs released")
+
+
+class ViewCannotStart(View, CannotStart):
+    pass
+
+
+def test_a_view_that_never_started_has_its_inputs_released_before_the_session(
+    app, monkeypatch
+):
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    with pytest.raises(RuntimeError, match="cannot start"):
+        app.run([Worker("camera"), ViewCannotStart("view")], "--max-runtime", "1")
+    assert app.log.index("inputs released") < app.log.index("session destroy begins")
+    assert app.log[-3:] == ["session destroyed", "cancelled", "runtime closed"]
+
+
+def test_inputs_that_cannot_be_installed_release_the_view_s_before_the_session(
+    app, monkeypatch
+):
+    def no_terminal():
+        raise OSError("no terminal")
+
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    monkeypatch.setattr(televiz, "_install_recenter_inputs", no_terminal)
+    with pytest.raises(OSError, match="no terminal"):
+        app.run([Worker("camera"), View("view")])
+    assert app.log == [
+        *UNDER_A_DEADLINE,
+        "inputs released",
+        "session destroy begins",
+        "session destroyed",
+        "cancelled",
+        "runtime closed",
+    ]
+
+
+def test_a_run_time_of_zero_on_the_command_line_ends_the_run_at_once(app):
+    """The config sets no run time: a 0 taken for an option left out would
+    run until stopped."""
+    began = time.monotonic()
+    assert app.run([Worker("camera")], "--max-runtime", "0") == 0
+    assert time.monotonic() - began < GIVE_UP_S
+
+
+def test_the_stop_request_the_app_waits_on_is_one_a_signal_handler_may_set(
+    app, monkeypatch
+):
+    seen = []
+    run_until_interrupt = Pipeline.run_until_interrupt
+
+    def spy(self, *args, **kwargs):
+        seen.append(kwargs["stop_event"])
+        return run_until_interrupt(self, *args, **kwargs)
+
+    monkeypatch.setattr(Pipeline, "run_until_interrupt", spy)
+    assert app.run([Worker("camera")], "--max-runtime", "0.1") == 0
+    assert [type(flag) for flag in seen] == [StopFlag]
+
+
+def test_a_pipeline_that_cannot_be_built_still_destroys_the_session_first(
+    app, monkeypatch
+):
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    # Two stages of one name: the pipeline refuses to be built.
+    with pytest.raises(ValueError, match="duplicate stage names"):
+        app.run([Worker("view"), Worker("view")])
+    assert app.log == [*UNDER_A_DEADLINE, *DESTROYED, "runtime closed"]
+
+
+def test_inputs_that_cannot_be_installed_still_destroy_the_session_first(
+    app, monkeypatch
+):
+    def no_terminal():
+        raise OSError("no terminal")
+
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: app.runtime())
+    monkeypatch.setattr(televiz, "_install_recenter_inputs", no_terminal)
+    with pytest.raises(OSError, match="no terminal"):
+        app.run([Worker("camera")])
+    assert app.log == [*UNDER_A_DEADLINE, *DESTROYED, "runtime closed"]
+
+
 def test_a_pipeline_that_cannot_be_built_destroys_the_session_under_a_deadline(
     app, monkeypatch
 ):
-    def cannot_build(config, session):
+    def cannot_build(config, session, window):
         raise RuntimeError("cannot build")
 
     monkeypatch.setattr(televiz, "build_pipeline", cannot_build)
     with pytest.raises(RuntimeError, match="cannot build"):
         televiz.main([str(app.config)])
-    assert app.log == [
-        ("watchdog", televiz.SESSION_DESTROY_ALLOWANCE_S),
-        "armed",
-        "session destroy begins",
-        "session destroyed",
-        "cancelled",
-    ]
+    assert app.log == [*UNDER_A_DEADLINE, *DESTROYED]
 
 
 def test_the_terminal_is_put_back_when_shutdown_begins(app, monkeypatch):
@@ -831,3 +920,76 @@ def test_off_the_main_thread_the_app_touches_no_signal_handler(app, send_later):
     runner.join(5.0)
     assert result == [0]
     assert signal.getsignal(signal.SIGTERM) is send_later.guard
+
+
+# --- the desktop window, through main() ---------------------------------------
+
+
+class Window:
+    """Stands in for the desktop window. It stays open for ``ticks`` rounds
+    of the main thread, and what happens to it is on the app's log."""
+
+    def __init__(self, log, *, opens=True, ticks=10**6) -> None:
+        self._log, self._opens, self._ticks = log, opens, ticks
+
+    def open(self) -> None:
+        self._log.append("window opened")
+        if not self._opens:
+            raise RuntimeError("display.mode window needs a desktop session")
+
+    def tick(self) -> bool:
+        time.sleep(0.002)
+        self._ticks -= 1
+        return self._ticks > 0
+
+    def close(self) -> None:
+        self._log.append("window closed")
+
+
+@pytest.fixture()
+def windowed(app, monkeypatch):
+    """``app`` in window mode: ``windowed(stages, **window)`` -> exit code."""
+
+    def run(stages, **window):
+        monkeypatch.setattr(
+            televiz, "_make_window", lambda config: Window(app.log, **window)
+        )
+        return app.run(stages, "--mode", "window")
+
+    return run
+
+
+def test_a_window_that_cannot_open_ends_the_app_with_its_message(app, windowed, caplog):
+    stages = [Worker("camera"), Worker("view")]
+    with caplog.at_level("ERROR"):
+        assert windowed(stages, opens=False) == 1
+    assert "display.mode window needs a desktop session" in caplog.text
+    assert not any(stage.stepping.is_set() for stage in stages)  # nothing started
+    assert app.log == ["window opened", "window closed"]
+
+
+def test_closing_the_window_ends_the_app_cleanly(app, windowed):
+    stages = [Worker("camera"), Worker("view")]
+    assert windowed(stages, ticks=5) == 0
+    assert all(stage.torn_down for stage in stages)
+    # Closed once, after every stage has stopped drawing into it.
+    assert app.log.count("window closed") == 1
+    assert app.log.index("window closed") > max(
+        app.log.index(("down", stage.name)) for stage in stages
+    )
+
+
+class FailsWhileRunning(Worker):
+    def step(self) -> bool:
+        self.stepping.set()
+        raise RuntimeError("the camera stopped delivering")
+
+
+def test_a_stage_that_fails_under_an_open_window_ends_the_app_with_an_error(
+    app, windowed
+):
+    stages = [FailsWhileRunning("camera"), Worker("view")]
+    assert windowed(stages) == 1
+    assert all(stage.torn_down for stage in stages)
+    assert app.log.count("window closed") == 1
+    assert app.log[-1] == "window closed"
