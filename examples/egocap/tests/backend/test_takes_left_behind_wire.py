@@ -65,6 +65,11 @@ HEAD_FROZEN = (
 )
 
 
+def _no_hand_tracked(tracking):
+    """The adapter's glove row when neither wrist is tracked: no row, and the reason for each side."""
+    return None, (recording_adapter.SKIP_WRIST_INVALID, recording_adapter.SKIP_WRIST_INVALID)
+
+
 def _context(coordinator) -> RecordingContext:
     coordinator.set_task("pour water")
     return RecordingContext(coordinator=coordinator, control_token=TOKEN)
@@ -1052,7 +1057,7 @@ async def _an_integrity_rejection(root: Path, monkeypatch) -> tuple[RecordingCon
     policy = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
     context = _context(make_coordinator(root, policy))
     with monkeypatch.context() as patched:
-        patched.setattr(recording_adapter, "build_manus_glove_fields", lambda tracking: None)
+        patched.setattr(recording_adapter, "build_manus_glove_row", _no_hand_tracked)
         snapshot = await _take(context)
     assert snapshot["last_result"]["outcome"] == "rejected_data_kept"
     return context, snapshot

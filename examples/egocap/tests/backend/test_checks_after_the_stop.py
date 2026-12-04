@@ -515,3 +515,25 @@ async def test_a_take_kept_at_its_verdict_on_a_station_with_no_tracking_delay_is
     # As the scan at a start reads the same take: nothing to align.
     assert not aligner._queued and aligner.scan() == []
     await station.coordinator.close()
+
+
+async def test_a_take_being_checked_already_holds_its_evidence_in_its_record(tmp_path, monkeypatch):
+    # The stop is answered once the take is sealed. What the take knows of its timing and of its pipeline is
+    # in its record from then, so a take whose check never finishes still describes itself when recovered.
+    station = Station(tmp_path, monkeypatch, tracking_latency=QUALIFIED)
+    station.may_check.clear()
+    episode_id = await station.take()
+    session_id, index = episode_id.split("/episode_")
+    sealed = read_manifest(manifest_path(station.root / session_id, int(index)))
+    assert sealed.storage_phase == "SEALED"
+    assert set(sealed.evidence) == {"timing", "capture_session"}
+    assert {name for name, said in sealed.evidence["timing"]["event_time"].items() if said["qualified"]} == set(
+        QUALIFIED
+    )
+    # Counted from the press: the one tracking frame the take was given is in its counts.
+    pipeline = sealed.evidence["capture_session"]["pipeline"]
+    assert pipeline["status"] == "complete" and pipeline["ingress"]["offered"] == 1
+    await station.verdicts()
+    kept = read_manifest(manifest_path(station.root / session_id, int(index)))
+    assert kept.storage_phase == "FINALIZED" and kept.evidence == sealed.evidence
+    await station.coordinator.close()
