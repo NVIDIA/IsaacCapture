@@ -101,7 +101,8 @@ Every stream is an ideal pinhole with a focal length of the image's width in pix
 centre in the middle of the image and no distortion. The reference frame is the first
 stream's sensor, and stream s is 0.06 m times s to its right. An image is drawn whole for
 one instant, so a stream states a global shutter and `capture_ns` as the end of its
-exposure. With `imu` the camera has an
+exposure. An image's `device_time_ns` is its frame number times the frame period, the clock
+of a sensor that started with its first capture. With `imu` the camera has an
 inertial sensor at the first stream's sensor, and sample n is known from n as a frame is
 from its number (`synthetic_imu_sample`): the sensor's time is n sample periods, the
 acceleration is gravity along y, and the angular velocity about z counts up with n.

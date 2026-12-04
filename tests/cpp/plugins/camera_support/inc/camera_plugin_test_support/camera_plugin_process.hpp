@@ -190,7 +190,7 @@ inline void require_frames_of_a_camera(core::camera::CameraReader& reader)
     using namespace std::chrono_literals;
     const std::size_t streams = reader.group().streams.size();
     std::uint64_t sequence = 0;
-    std::uint64_t device_frame = 0;
+    std::optional<std::uint64_t> device_frame; // an SDK may count from 0
     for (int i = 0; i < 30; ++i)
     {
         const std::optional<core::camera::FrameSet> frames = reader.next(5s);
@@ -203,7 +203,7 @@ inline void require_frames_of_a_camera(core::camera::CameraReader& reader)
         REQUIRE(timeline.capture_ns <= timeline.sdk_ready_ns);
         REQUIRE(timeline.sdk_ready_ns <= timeline.published_ns);
         const core::camera::ImageInfo& first = frames->image(0).info;
-        REQUIRE(first.device_frame_id > device_frame);
+        REQUIRE((!device_frame || first.device_frame_id > *device_frame));
         device_frame = first.device_frame_id;
         REQUIRE(first.device_time_ns > 0);
         for (std::size_t stream = 1; stream < streams; ++stream)

@@ -20,11 +20,15 @@ namespace core::camera
 // The newest and the oldest protocol version this build speaks. A version is added when an
 // operation one side depends on is added; a field or a message that only informs needs none.
 // The handshake settles which version a connection uses.
-inline constexpr std::uint32_t PROTOCOL_VERSION = 2;
+inline constexpr std::uint32_t PROTOCOL_VERSION = 3;
 inline constexpr std::uint32_t OLDEST_PROTOCOL_VERSION = 1;
 
 // The version from which a reader is sent the descriptor of a group's inertial sample ring.
 inline constexpr std::uint32_t IMU_PROTOCOL_VERSION = 2;
+
+// The version from which a reader can be sent a stream in dmabuf memory, which comes with a
+// descriptor per slot.
+inline constexpr std::uint32_t DMABUF_PROTOCOL_VERSION = 3;
 
 // No message is larger than this, so a receive buffer of this size always fits one.
 inline constexpr std::size_t MAX_MESSAGE_BYTES = 64 * 1024;
@@ -61,10 +65,11 @@ struct HandshakeResponse
     std::uint32_t protocol_version = PROTOCOL_VERSION;
     std::string error; // why the plugin refuses the reader, if it does; the connection then ends
 
-    // The group that was asked for, with one file descriptor per stream travelling with the
-    // message, in stream order, for the stream's pool, and after them one for the ring of the
-    // group's inertial sensor, if it has one and the connection is of IMU_PROTOCOL_VERSION or
-    // newer. Or every group the plugin publishes, when the request named none.
+    // The group that was asked for, with the file descriptors of each stream's memory
+    // travelling with the message, in stream order (StreamDescription::descriptor_count()),
+    // and after them one for the ring of the group's inertial sensor, if it has one and the
+    // connection is of IMU_PROTOCOL_VERSION or newer. Or every group the plugin publishes,
+    // when the request named none.
     std::vector<GroupEntry> groups;
 };
 
