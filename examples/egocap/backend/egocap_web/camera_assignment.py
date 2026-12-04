@@ -40,11 +40,12 @@ from egocap.core.data_root import calibration_dir
 from .calibration_moves import (
     ODD_STAMP,
     ROLE_WORDS,
+    directory_held,
     file_words,
     head_position_words,
     move_in_progress,
     odd_stamp,
-    plan_moves,
+    plan_moves_in_hold,
     quoted,
 )
 from .operator_settings import (
@@ -154,17 +155,19 @@ def write_assignment(
         raise AssignmentUnreadable(f"the camera roles cannot be saved ({half_done})")
     try:
         store, settings = StationStore(station_store_path(settings_file)), OperatorSettingsStore(settings_file)
-        selected = store.load().selected
-        saved = selected.camera_roles if selected is not None else settings.current().camera_roles
-        # The same question the page asks before a save; here any answer but "no file changes" is a refusal.
-        # Asked with no answer for a file that names no camera: a start never says that one follows.
-        plan = plan_moves(directory, saved, parse_camera_roles(whole))
-        if plan.steps or plan.refusal is not None:
-            raise AssignmentUnreadable(SEED_WOULD_MOVE)
-        if selected is not None:
-            store.change(lambda registry: registry.updated(selected.station_id, {"camera_roles": whole}))
-        else:
-            settings.update({"camera_roles": whole}, None, None)
+        # The directory is held from the question to the save, as it is for an install: none comes in between.
+        with directory_held(directory):
+            selected = store.load().selected
+            saved = selected.camera_roles if selected is not None else settings.current().camera_roles
+            # The same question the page asks before a save; here any answer but "no file changes" is a
+            # refusal. Asked with no answer for a file that names no camera: a start never says that one follows.
+            plan = plan_moves_in_hold(directory, saved, parse_camera_roles(whole))
+            if plan.steps or plan.refusal is not None:
+                raise AssignmentUnreadable(SEED_WOULD_MOVE)
+            if selected is not None:
+                store.change(lambda registry: registry.updated(selected.station_id, {"camera_roles": whole}))
+            else:
+                settings.update({"camera_roles": whole}, None, None)
     except OperatorSettingsError as refused:
         raise AssignmentUnreadable(f"the camera roles cannot be saved ({refused.public_message})") from None
     except OSError as failed:

@@ -18,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from egocap.calibration import station_store
 from egocap.calibration.files import HEAD_EXTRINSICS, ROLE_INTRINSICS
 from egocap.calibration.rectification_files import CameraStream, StreamsState
 from egocap_web import calibration_moves as cm
@@ -1380,3 +1381,63 @@ def test_a_seed_is_held_against_the_stations_calibration_directory_when_none_is_
     station.save(station.load().selecting(None))
     rig.settings.update({"camera_labels": {"cam_a": "J1"}}, None, None)
     assert camera_assignment.read_assignment(rig.settings.path).labels == {"cam_a": "J1"}
+
+
+# --- the directory is held from the plan to the save -------------------------------------------------------------
+
+
+def _arriving(rig: Rig, name: str, camera: str) -> list[bool]:
+    """Make a lens file arrive while the batch ends, between a change's plan and its save, whenever the
+    returned list holds True. For a rig whose service is not made yet."""
+    armed: list[bool] = [False]
+    rotate = rig._rotate
+
+    async def install_meanwhile() -> None:
+        await rotate()
+        if armed[0]:
+            rig.lens(name, camera)
+
+    rig._rotate = install_meanwhile
+    return armed
+
+
+def test_a_lens_installed_between_the_plan_and_the_save_refuses_the_change_with_nothing_saved(tmp_path):
+    rig = Rig(tmp_path)
+    (rig.calibration / LEFT).unlink()
+    # A lens of the left wrist's camera arrives just as the batch ends.
+    armed = _arriving(rig, LEFT, "cam_b")
+    client = rig.client()
+    station_id = _station_in_use(client)
+    armed[0] = True
+    refused = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
+    assert (refused.status_code, refused.json()["detail"]) == (400, cm.CHANGED_SINCE_PLAN)
+    # Nothing was moved over the file that arrived, and the roles are the ones the files still go by.
+    assert rig.stamps() == THREE and rig.saved_roles() == THREE and cm.move_in_progress(rig.calibration) is None
+    # Asked again, the change is planned with the file there and goes through.
+    armed[0] = False
+    assert client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH).status_code == 200
+    assert rig.stamps() == SWAP and rig.saved_roles() == SWAP
+
+
+def test_a_change_that_moves_no_file_is_checked_and_saved_with_the_directory_held(tmp_path, monkeypatch):
+    rig = Rig(tmp_path, stamped={})
+    armed = _arriving(rig, LEFT, "cam_c")
+    client = rig.client()
+    station_id = _station_in_use(client)
+    held: list[bool] = []
+    change = StationStore.change
+
+    def watched(store, apply):
+        held.append(station_store._INSTALL_LOCK.locked())
+        return change(store, apply)
+
+    monkeypatch.setattr(StationStore, "change", watched)
+    # No lens file at all: the swap has no step, and its roles are still saved inside the hold an install takes.
+    assert client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH).status_code == 200
+    assert held == [True] and rig.saved_roles() == SWAP
+
+    # And a file that arrives while such a change is prepared refuses it too.
+    armed[0] = True
+    refused = client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE}, headers=AUTH)
+    assert (refused.status_code, refused.json()["detail"]) == (400, cm.CHANGED_SINCE_PLAN)
+    assert rig.saved_roles() == SWAP and rig.stamp(LEFT) == "cam_c"

@@ -32,6 +32,7 @@ import contextlib
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -45,6 +46,7 @@ from .calibration_moves import (
     apply_moves,
     confirm_lenses,
     move_in_progress,
+    plan_moves_in_hold,
     refuse_answers,
 )
 from .calibration_moves import plan_moves as plan_lens_moves
@@ -253,6 +255,8 @@ class StationService:
         self._finished = tuple(finished)
         # One change at a time: a rotation awaits, and a second change must not interleave with it.
         self._changing = asyncio.Lock()
+        #: The plan of the change being saved, to be made once more where its roles are saved; under the lock.
+        self._plan_again: Callable[[], MovePlan] | None = None
         # True while a change to the station in use is being applied; no take is admitted meanwhile.
         self._applying = False
         self._warning: str | None = None
@@ -523,7 +527,7 @@ class StationService:
             setup = {key: changes[key] for key in ("camera_roles", "camera_labels") if key in changes}
             candidate = self._setup.updated(setup)
             before, after = dict(self._setup.camera_roles), dict(candidate.camera_roles)
-            plan = await self._planned(before, after, candidate.camera_labels, unnamed)
+            plan = await self._planned(before, after, candidate.camera_labels, unnamed, saving=True)
             if plan.refusal is not None:
                 raise StationError(plan.refusal)
 
@@ -626,12 +630,16 @@ class StationService:
         after: Mapping[str, str | None],
         labels: Mapping[str, str],
         unnamed: Any = None,
+        *,
+        saving: bool = False,
     ) -> MovePlan:
         """What changing the roles in effect from ``before`` to ``after`` does to the lens files, with the
         answers ``unnamed`` gives for the files that name no camera; the files are read in a thread. A change
         that leaves the roles as they are plans nothing, and neither does a service with no calibration
         directory; while a move is half-done every other one is refused. ``StationError`` for answers of a
         wrong shape, and for an answer to a file the change does not ask about."""
+        if saving:
+            self._plan_again = None
         try:
             if self._calibration_dir is None or dict(before) == dict(after):
                 # No file is read, so none is asked about: an answer was given to another change.
@@ -640,7 +648,11 @@ class StationService:
             if self._half_done is not None:
                 return MovePlan(refusal=self._half_done)
             directory = self._calibration_dir()
-            return await asyncio.to_thread(plan_lens_moves, directory, before, after, labels, unnamed)
+            plan = await asyncio.to_thread(plan_lens_moves, directory, before, after, labels, unnamed)
+            if saving:
+                # For the save of this change: the same plan, made again in the save's hold of the directory.
+                self._plan_again = partial(plan_moves_in_hold, directory, before, after, labels, unnamed)
+            return plan
         except MoveRefused as refused:
             raise StationError(str(refused)) from None
 
@@ -649,11 +661,13 @@ class StationService:
         the roles as the last step of it, or only save where the plan has no step; file work, for a worker
         thread. A move that fails before its commit point is a refusal with nothing changed; one that stops
         after it holds recording until a start ends it."""
-        if not plan.steps:
+        again, self._plan_again = self._plan_again, None
+        if again is None and not plan.steps:
             save()
             return
         try:
-            apply_moves(self._calibration_dir(), plan, save, journal)
+            # With the directory held from the plan's second making to the save: nothing comes in between.
+            apply_moves(self._calibration_dir(), plan, save, journal, again=again)
         except MoveRefused as refused:
             raise StationError(str(refused)) from None
         except MoveUnfinished as unfinished:
@@ -683,7 +697,7 @@ class StationService:
         # files follow them, and a change they cannot follow is refused here, before anything is touched.
         before, after = self.roles_in_effect(), _effective_roles(candidate, self._setup)
         follows = before != after
-        plan = await self._planned(before, after, _effective_labels(candidate, self._setup), unnamed)
+        plan = await self._planned(before, after, _effective_labels(candidate, self._setup), unnamed, saving=True)
         if plan.refusal is not None:
             raise StationError(plan.refusal)
         # A station that keeps its place in the registry under another name was renamed, whether or not it is

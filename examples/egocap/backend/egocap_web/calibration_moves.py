@@ -39,7 +39,8 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -637,7 +638,36 @@ def _move_steps(
     return steps
 
 
+#: Why a change of the roles is refused when the files it was planned for are no longer what it would meet.
+CHANGED_SINCE_PLAN = "the calibration files changed while the change was prepared; nothing was changed"
+
+
+@contextmanager
+def directory_held(directory: Path) -> Iterator[None]:
+    """Hold the calibration directory, as an install does, while its files are read for a plan or the roles
+    are saved by one: no install and no other change of the roles comes in between. A directory that is not
+    there holds no file to protect."""
+    if Path(directory).is_dir():
+        with station_store.holding(Path(directory)):
+            yield
+    else:
+        yield
+
+
 def plan_moves(
+    directory: Path,
+    before: Mapping[str, str | None],
+    after: Mapping[str, str | None],
+    labels: Mapping[str, str] | None = None,
+    unnamed: Any = None,
+) -> MovePlan:
+    """``plan_moves_in_hold`` with the directory held while its files are read, so that the plan is of one
+    state of them and never of an install half made."""
+    with directory_held(directory):
+        return plan_moves_in_hold(directory, before, after, labels, unnamed)
+
+
+def plan_moves_in_hold(
     directory: Path,
     before: Mapping[str, str | None],
     after: Mapping[str, str | None],
@@ -895,8 +925,13 @@ def apply_moves(
     journal_roles: Mapping,
     *,
     now: datetime | None = None,
+    again: Callable[[], MovePlan] | None = None,
 ) -> None:
     """Carry out ``plan`` all or nothing, saving the roles through ``save_roles`` once the files are in place.
+
+    The directory is held from before the roles are saved, with or without a step. ``again`` makes the plan
+    once more inside that hold (``plan_moves_in_hold``): a plan that no longer comes out the same is refused
+    with nothing changed, so nothing written between the plan and the save is worked past.
 
     ``journal_roles`` is what the journal states of the new roles and who holds them, as JSON: it is handed
     back to the callable ``recover`` is given, should a later start have to save the roles itself.
@@ -907,15 +942,18 @@ def apply_moves(
     """
     if plan.refusal is not None:
         raise MoveRefused(plan.refusal)
-    if not plan.steps:
-        save_roles()
-        return
     directory = Path(directory)
-    standing = standing_move(directory)
-    if standing is not None:
-        raise MoveUnfinished(standing.sentence)
+    if plan.steps:
+        standing = standing_move(directory)
+        if standing is not None:
+            raise MoveUnfinished(standing.sentence)
     # Held for the whole move: an install in between would archive or replace half of it.
-    with station_store.holding(directory):
+    with directory_held(directory):
+        if again is not None and again() != plan:
+            raise MoveRefused(CHANGED_SINCE_PLAN)
+        if not plan.steps:
+            save_roles()
+            return
         entries = _stage(directory, plan.steps)
         journal = {
             "version": JOURNAL_VERSION,
