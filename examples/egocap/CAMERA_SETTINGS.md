@@ -31,13 +31,12 @@ camera on the SIPL backend: HEVC at 60 fps and 4 Mbit/s.
 The file is specific to that rig. A different SIPL platform or camera changes the `sipl` block (platform file, config
 name, link masks, tuning directory) and possibly the stream id and size. The Argus backend has no `sipl` block: it
 selects a sensor mode with `cameras[].mode`, can set `capture.mode` and `alignment`, enforces `output.fps` with a rate
-limiter and can set output dimensions. Keep one file per rig and pass the right one with `--sender-config`. The
-launcher takes a profile of one to three mono streams, one for each station camera (see
-"A profile for three cameras"), and requires an explicit `output.fps`, the same for every stream.
+limiter and can set output dimensions. Keep one file per rig and pass the right one with `--sender-config`. The launcher itself supports one stream per
+file and requires an explicit `output.fps`.
 
 `tools/start_system.py` loads this file by default. Command-line overrides (`--fps`, `--bitrate-mbps`,
-`--sender-port`) are applied to the loaded mapping, the first two to every stream of it, and the result is what is
-uploaded. The same values feed the bridge and the CaptureServer descriptor, so they cannot disagree.
+`--sender-port`) are applied to the loaded mapping, and the result is what is uploaded. The same
+values feed the bridge and the CaptureServer descriptor, so they cannot disagree.
 
 ### How the file reaches the sender
 
@@ -115,7 +114,7 @@ Two more are always the launcher's own choice:
 | `--bridge-scale-div 1\|2` | the divisor in `--stream NAME=TRACK:DIV` | 2 | How much the bridge shrinks a stream it publishes as received; 1 keeps the source size. A stream the bridge rectifies is published at the size its rectification plan sets, whatever this says. |
 
 The bridge takes no flag for the picture's range or matrix: it reads `full_range` and `color_matrix` of each
-stream from the receiver, and the launcher writes both into the receiver config it generates, for every stream
+stream from the receiver, and the launcher writes both into the receiver config it generates
 (SIPL: full range, BT.709; the mock sender: limited range, BT.601). A receiver config without them stops the
 bridge at start.
 
@@ -131,125 +130,6 @@ period is the remedy: give `--bridge-idr-period` more frames than the default. T
 viewer who joins, or who lost a frame, waits longer for the next keyframe unless one is asked for. Raising the
 maximum does not by itself raise the rate: the encoder follows LiveKit's target, which the `[stats]` line prints
 beside the rate in use.
-
-## A profile for three cameras
-
-A station with a head camera and two wrist cameras on one Orin runs them as three mono streams of one profile.
-There is an example for each capture backend of the sender; [Which example a station uses](#which-example-a-station-uses)
-says how to tell. [`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) shows
-the structure for the SIPL backend and
-[`configs/three-camera-settings.argus.example.yaml`](configs/three-camera-settings.argus.example.yaml) for Argus. Each
-is an example, not a station's file: every value that belongs to one station is written `PLACEHOLDER_...` with a
-comment that says where the station finds it, and the launcher refuses the file while one is left (*... still
-holds placeholders (...); replace each with this station's value, which the comment beside it says where to
-find*). An override on the command line does not stand in for a placeholder. Copy the file, fill the copy in and
-keep it outside the repository.
-
-```bash
-uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
-  --sender-config YOUR_COPY --station-config YOUR_STATION_FILE \
-  --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
-```
-
-The station file is needed as well: the launcher's default one asks CaptureServer for cameras of its own, and the
-launcher refuses to start without them.
-[`recording/egocap/stations/ego_stations.bridged.example.yaml`](recording/egocap/stations/ego_stations.bridged.example.yaml)
-is a template for a station whose cameras all arrive through the bridge; with it, and a filled-in profile, the
-command above starts as written.
-
-### Which example a station uses
-
-The sender captures through one of two backends, and a profile names the one it is written for
-(`capture_backend`). Which a station can use is a property of its Orin:
-
-| The Orin | Backend | Example |
-|---|---|---|
-| has the SIPL API installed (`/usr/src/jetson_sipl_api`) | `sipl` | `configs/three-camera-settings.example.yaml` |
-| has no SIPL API | `argus` | `configs/three-camera-settings.argus.example.yaml` |
-
-`deploy_sender.py user@orin check` tells: under *SIPL and multimedia packages* it prints `present:
-/usr/src/jetson_sipl_api` or `missing: /usr/src/jetson_sipl_api`. It only reads; nothing on the Orin is changed.
-Without the SIPL API the SIPL backend cannot be built there, so a SIPL profile's deploy fails; with it, either
-backend can be chosen.
-
-What differs between the two examples:
-
-| | SIPL example | Argus example |
-|---|---|---|
-| What names the cameras | A platform file, a platform name and link masks (`sipl.*`), then each stream's SIPL pipeline index | Each stream's Argus device index and sensor-mode index (`cameras[].device`, `cameras[].mode`), read from `build/argus_sender --list-modes` in a deployed release on the Orin |
-| `cameras[].device` is not | the GMSL link number | the number of the port the camera is cabled to |
-| Picture size | The sensor's own; the backend does not scale | The sensor mode's own. The backend would scale to a smaller one, which this chain is designed to avoid: see below |
-| `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Left running: Argus capture goes through it |
-| Colour range and matrix the launcher writes for the receiver | `full_range: true`, `color_matrix: bt709` | `full_range: false`, `color_matrix: bt601` |
-| Capture mode of each stream | Not used | `capture.mode`, below |
-
-**Picture size on Argus.** State each stream's sensor mode's own size in `output.width` and `output.height`. This
-chain does no resizing on the Orin: the PC corrects and resizes the picture on its GPU. The Argus backend accepts a
-smaller size and then scales the picture on the Orin, which is what the chain is designed to avoid, and correction
-on the PC then starts from a scaled picture.
-
-**Capture modes on Argus.** The sender takes one stream for its priority stream: a stereo HEVC stream at the
-highest rate when there is one, otherwise the first stream at the highest rate. In the example that is `head`,
-which is listed first and runs at the rate all three share. The other streams' frames are matched to the priority
-stream's. A priority stream is captured in the default mode, `mailbox`; the sender refuses one in `fifo`. The two
-wrist streams are `fifo`: the sender keeps each one's last two frames and sends the one closest in time to the
-head's frame, where a `mailbox` stream is asked for one frame at each tick and has no second one to choose from.
-To make another camera the priority stream, list it first. `capture.fifo_length` belongs to a raw stream's own
-queue and is not applied to an HEVC stream; left out, it is 3, the least the sender accepts with `fifo`.
-
-**What the three streams share, and what each has of its own.**
-
-| Shared by all streams | Each stream's own |
-|---|---|
-| One sender process and one deployment on the Orin, from one uploaded file | Its SIPL pipeline index or Argus device index (`cameras[].device`), which is neither the GMSL link number nor a port's number |
-| One TCP connection to the PC (`network.port`), so one link carries all of them | Its picture size, which on the SIPL backend is the sensor's own |
-| One receiver process and one bridge process on the PC | Its HEVC bitrate (`output.bitrate_mbps`) |
-| One frame rate: the bridge's `--fps` is one value for every stream, so the launcher refuses streams at different rates | Its receiver output and CUDA IPC name, which is the stream's id |
-| One LiveKit room and publisher | Its LiveKit track, its camera role, its calibration, its saved correction and its remap table |
-
-- **The streams' order is the sender's numbering.** The sender's wire format carries no stream ids: the receiver
-  knows a stream by its place in the profile's list, and the launcher writes the receiver config in that order.
-- **The stream's id is the camera's name** in the receiver, the bridge, the page, the recordings and the
-  calibration solved for it. Changing an id after a lens was solved makes that lens another camera's, and the
-  launcher then refuses to correct with it.
-- **Roles are said at every start**, with `--stream-role STREAM=ROLE` for each stream. The launcher takes no role
-  from a stream's id or from its place in the list, and refuses a profile of several streams while one has no
-  role. See [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
-- **Each stream states its size.** The sensor size the launcher assumes for a one-stream profile is the head
-  camera's; among several streams none is assumed, so set `output.width` and `output.height` on each (the SIPL
-  backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height` when all three
-  cameras send the same size.
-- **The station's roles on the page** (Settings, Station) are set to the same cameras by their stream ids; the
-  calibration tools, the Devices checklist and the camera grid go by them.
-- **The station file** names no CaptureServer camera in `video_sources` when all the video comes from the Orin,
-  and what it says about a camera says it by the stream's id: `alignment.index_source` is the head stream's id
-  (with another name no take is time-aligned, and only the backend's log says so), and a
-  `data_check.guardrails.camera_expected_fps` entry is keyed by a stream's id. The template named above is laid
-  out so.
-- **A profile cut down to one stream is the head camera again.** A profile's only stream is taken for `ego`
-  whatever its id, so the example with only `left_wrist` left in it would be corrected as the head camera. To run
-  one wrist camera alone, say so: `--stream-role left_wrist=wrist_left`.
-- **Lens files name their camera.** Among several bridged streams the launcher refuses a lens file that names no
-  camera, and two roles whose lens files are one file; solve each camera's lens from the page, which stamps it.
-
-**Bitrate.** The shipped one-camera profile's 4 Mbit/s is sized for a wireless link between the Orin and the PC.
-Three streams share that link, so what it has to carry is the sum of the three `bitrate_mbps` values. The launcher
-adds them up and prints the sum at start (`3 streams at 30 fps, 12 Mbit/s in all ('head' 4, 'left_wrist' 4,
-'right_wrist' 4)`), and that is all it does with it: there is no limit in the code, and no warning, however large
-the sum. Whether the sum fits the link is the station's to make sure of: measure the link with
-`deploy_sender.py user@orin linktest` and leave headroom. `--bitrate-mbps` sets every stream to the same figure. The bridge's own
-bitrate is a separate setting on the other leg, from the PC into LiveKit: its `--bitrate-mbps` is a maximum for
-each track, 8 Mbit/s unless given, which the launcher passes only when started with `--bridge-bitrate-mbps` (see
-[The bridge's bitrate maximum and keyframe period](#the-bridges-bitrate-maximum-and-keyframe-period)). The bridge's README says the encoder starts
-at 2 Mbps and follows LiveKit's congestion control up to that maximum, that a 20 Mbps maximum on the head built a
-standing backlog of about 1.2 s, and to keep the maximum near 8 Mbps; with three tracks the room can therefore
-carry up to three times that.
-
-**On the PC's GPU** each stream has a decoder in the receiver, a ring of six decoded pictures there
-(`ring_depth`), and in the bridge a thread, a GPU pipeline and an encoder of its own. A corrected stream also holds
-its remap table on the GPU: the file is 48 bytes plus 8 bytes for each pixel of the picture the table makes, and
-the bridge uploads it with a half-size chroma table once, when the stream starts. Neither the receiver's nor the
-bridge's guide states what a stream takes in all, and it was not measured.
 
 ## Sender profile keys
 
@@ -300,8 +180,7 @@ can differ from the shipped profile.
 
 ## Receiver keys
 
-The receiver reads its own file once at start; the launcher generates it from the sender profile and each stream's
-size, with one entry for each stream in the profile's order.
+The receiver reads its own file once at start; the launcher generates it from the sender profile and the stream size.
 
 | Key | Default / requirement | Meaning |
 |---|---|---|
@@ -350,33 +229,3 @@ timestamps; it does not configure the Orin or join LiveKit for anyone.
 | `livekit.streams[].width` | Required valid descriptor value | Advertised image width; match processed output. |
 | `livekit.streams[].height` | Required valid descriptor value | Advertised image height. |
 | `livekit.streams[].fps` | Required valid descriptor value | Advertised nominal FPS; the launcher sets it to the sender's effective `output.fps`, and it does not command the sender. |
-
-## Not yet verified on hardware
-
-- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
-  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page. That is
-  all that was run on hardware. The rest of the three-stream start was run against stand-ins for every program it
-  starts; the receiver config, the mock sender's command, the deploy commands and the stream descriptor it writes
-  were read by those programs' own parsers; the bridge's command line was held only to the rules its guide states.
-  Neither example profile was deployed as it is shipped: each holds a placeholder for every station value, and
-  what the Argus one says of capture modes is the sender's guide's, not a measurement.
-
-  Not yet run on hardware:
-  - **three cameras corrected live:** that each corrected picture is corrected with its own camera's calibration
-    (straight edges come out straight in all three, and a take's `rectification.json` names each role's own
-    intrinsics file), and the GPU's memory and load with a remap step in each of the three pipelines; neither
-    guide of the receiver or the bridge states a figure;
-  - **the SIPL backend with three cameras:** the SIPL example profile, the daemon stop before the sender starts,
-    and full-range pictures through the bridge;
-  - **a recording of three cameras:** that a take holds all three, and that time sync leaves all three streams
-    with capture times, so that takes are aligned;
-  - **what happens when one camera drops:** whether the sender keeps sending the other two, what the receiver and
-    the bridge report for the missing one, and that a bridge that exits stops the whole stack, as the launcher
-    means it to. A take is given up when any one of its cameras sends no frame.
-
-  What a station checks for itself, whatever was run elsewhere:
-  - that each stream arrives as the camera its role says: cover one lens at a time and see which tile goes dark,
-    against the `stream '<id>': <role>, ...` lines the launcher prints;
-  - that its GPU allows three decoder and three encoder sessions at once, and what they take;
-  - the bitrate its link between the Orin and the PC carries with three streams, against the sum the profile asks
-    for (`deploy_sender.py user@orin linktest`), and the receiver's measured rate for each stream.
