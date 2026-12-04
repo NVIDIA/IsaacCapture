@@ -78,6 +78,7 @@ option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interf
 option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge wire codec library (Teleop::remote_plugin_session)" ON)
 option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)
 option(BUILD_EXAMPLES "Build examples" ON)
+option(BUILD_EXAMPLE_MEDIA_BRIDGE "Build native media bridge examples" OFF)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
 option(BUILD_OVXR_CAMERA_QUADS "Build optional application-owned OVXR camera quad support" OFF)
@@ -173,7 +174,7 @@ add_subdirectory(deps/cloudxr/openxr_extensions)
 add_subdirectory(src)
 
 # Build examples if requested (examples/CMakeLists.txt honours both options).
-if(BUILD_EXAMPLES OR BUILD_EXAMPLE_TELEOP_ROS2)
+if(BUILD_EXAMPLES OR BUILD_EXAMPLE_TELEOP_ROS2 OR BUILD_EXAMPLE_MEDIA_BRIDGE)
     add_subdirectory(examples)
 endif()
 

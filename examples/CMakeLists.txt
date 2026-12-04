@@ -27,3 +27,7 @@ elseif(BUILD_EXAMPLE_TELEOP_ROS2)
     # Only the ROS 2 reference integration (e.g. for Docker).
     add_subdirectory(teleop_ros2)
 endif()
+
+if(BUILD_EXAMPLE_MEDIA_BRIDGE)
+    add_subdirectory(media_bridge)
+endif()
