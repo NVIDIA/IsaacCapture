@@ -1267,3 +1267,14 @@ def test_a_group_file_rewritten_by_the_relabel_has_the_bytes_zarr_itself_writes(
     (tmp_path / "by_module").mkdir()
     relabel._replace_json(tmp_path / "by_module" / "zarr.json", json.loads(written))
     assert (tmp_path / "by_module" / "zarr.json").read_bytes() == written
+
+
+def test_a_format_2_attributes_file_rewritten_by_the_relabel_has_the_bytes_zarr_itself_writes(tmp_path):
+    # The older layout keeps a group's attributes in a file of their own, which the relabel rewrites the same way.
+    attributes = {"task_description": "pour", "studio": "Kitchen", "scale": float("nan"), "counts": [1, 2]}
+    zarr.open_group(str(tmp_path / "by_zarr"), mode="w", zarr_format=2, attributes=attributes)
+    written = (tmp_path / "by_zarr" / ".zattrs").read_bytes()
+    assert not (tmp_path / "by_zarr" / "zarr.json").exists()
+    (tmp_path / "by_module").mkdir()
+    relabel._replace_json(tmp_path / "by_module" / ".zattrs", json.loads(written))
+    assert (tmp_path / "by_module" / ".zattrs").read_bytes() == written
