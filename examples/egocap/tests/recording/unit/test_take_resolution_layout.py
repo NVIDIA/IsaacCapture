@@ -550,6 +550,56 @@ def test_a_look_at_a_lock_that_is_no_file_of_the_sessions_own_does_not_wait_and_
     assert episode_layout.session_lock_is_free(session)
 
 
+@pytest.mark.parametrize("kind", ["link", "folder", "pipe", "second name"])
+def test_a_recorder_does_not_hold_a_session_through_a_lock_that_is_no_file_of_its_own(tmp_path, kind):
+    # What a look takes for no lock, a recorder must not hold: the two would disagree about the session.
+    session = _session(tmp_path)
+    place = session / ".recording" / "session.lock"
+    if kind == "second name":
+        elsewhere = session.parent / "elsewhere.lock"
+        elsewhere.write_bytes(b"another session's beat")
+        os.link(elsewhere, place)
+    else:
+        _put_under_the_lock_name(session, kind)
+    with pytest.raises(episode_layout.LockFileNotPlain, match="not an ordinary file"):
+        SessionLock(session)
+    # Nothing was written through it, no beat was started, and a look still finds nobody.
+    if kind in ("link", "second name"):
+        assert (session.parent / "elsewhere.lock").read_bytes() == b"another session's beat"
+    if kind != "second name":
+        assert episode_layout.session_beat(session) is None and episode_layout.session_lock_is_free(session)
+    assert not [thread for thread in threading.enumerate() if thread.name == "session-beat"]
+
+
+def test_a_session_folder_reached_through_a_link_is_held_and_seen_held_like_any_other(tmp_path):
+    session = _session(tmp_path)
+    (tmp_path / "linked_output").symlink_to(session.parent, target_is_directory=True)
+    through_the_link = tmp_path / "linked_output" / session.name
+    lock = SessionLock(through_the_link)
+    try:
+        # Only the lock file must be the session's own: a folder above it may be a link, from either side.
+        for way in (session, through_the_link):
+            assert episode_layout.session_beat(way) is not None
+            assert not episode_layout.session_lock_is_free(way)
+        with pytest.raises(BlockingIOError):
+            SessionLock(session)
+    finally:
+        lock.release()
+    assert episode_layout.session_lock_is_free(through_the_link)
+
+
+def test_a_lock_file_the_recorder_cannot_open_fails_as_the_system_said(tmp_path, monkeypatch):
+    session = _session(tmp_path)
+
+    def denied(path, flags, *args, **kwargs):
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    monkeypatch.setattr(episode_layout.os, "open", denied)
+    with pytest.raises(PermissionError) as raised:
+        SessionLock(session)
+    assert not isinstance(raised.value, episode_layout.LockFileNotPlain)
+
+
 def test_a_look_at_a_lock_file_that_cannot_be_reached_says_why(tmp_path):
     session = _session(tmp_path)
     (session / ".recording").rmdir()

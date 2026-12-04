@@ -865,11 +865,32 @@ class SessionLock:
     """
 
     def __init__(self, session_path: Path) -> None:
-        """Take a non-blocking exclusive lock; raises BlockingIOError if another owner holds the session."""
+        """Take a non-blocking exclusive lock, creating the lock file of a session that has none.
+
+        ``BlockingIOError`` if another owner holds the session. :class:`LockFileNotPlain` when what stands under
+        the lock file's name is a link, a folder, a pipe or a file with a second name: a reader does not look
+        through such a one (see :func:`session_beat`), so a recorder that held the session through it would be
+        holding a session every reader takes for free, and would write its beat somewhere else. The session
+        directory itself may be reached through a link; only the lock file must be the session's own.
+        """
         directory = session_path / MANIFEST_DIR
         directory.mkdir(parents=True, exist_ok=True)
-        # Opened without truncating: an opener that is then refused must not wipe the owner's beat.
-        descriptor = os.open(directory / SESSION_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            # Opened without truncating: an opener that is then refused must not wipe the owner's beat. A link
+            # is not followed, and a name that is no file must not make the open wait.
+            descriptor = os.open(
+                directory / SESSION_LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644
+            )
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.EISDIR):
+                raise LockFileNotPlain("the session's lock is not an ordinary file") from None
+            raise
+        try:
+            # Judged on what was opened, so nothing can be put under the name between a look and the open.
+            _require_plain(os.fstat(descriptor))
+        except BaseException:
+            os.close(descriptor)
+            raise
         self._handle = os.fdopen(descriptor, "r+")  # held for the session's lifetime
         try:
             try:
