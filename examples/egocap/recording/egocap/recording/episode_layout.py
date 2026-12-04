@@ -36,10 +36,10 @@ from egocap.studio.studio_path_names import sanitize_studio_dir_name
 from .constants import PENDING_SUFFIX
 
 MANIFEST_DIR = ".recording"
-MANIFEST_SCHEMA_VERSION = 4
+MANIFEST_SCHEMA_VERSION = 5
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
-READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4)
+READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -88,6 +88,10 @@ class EpisodeManifest:
     duration_seconds: float = 0.0
     # Optional free-text context the operator attached to the task; "" on manifests written before it existed.
     task_details: str = ""
+    # Diagnostic evidence {"timing": ..., "capture_session": ...} kept so a take retained after an interruption
+    # still describes itself when it is recovered, even by another process. None on manifests written before it
+    # existed, which says nothing about the take's pipeline; it never means "nothing was lost".
+    evidence: dict[str, Any] | None = None
     schema_version: int = MANIFEST_SCHEMA_VERSION
 
 
@@ -216,6 +220,19 @@ def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+_EVIDENCE_BLOCKS = ("timing", "capture_session")
+
+
+def _readable_evidence(evidence: Any) -> dict[str, Any] | None:
+    """The evidence blocks that are objects, or None; a damaged block counts as absent, never as an error."""
+    if not isinstance(evidence, dict):
+        return None
+    kept = {
+        name: value for name, value in evidence.items() if name in _EVIDENCE_BLOCKS and isinstance(value, dict)
+    }
+    return kept or None
+
+
 def read_manifest(path: Path) -> EpisodeManifest:
     """Load a manifest; unsupported schema versions raise so they are retained and reported, never guessed."""
     data = json.loads(path.read_text())
@@ -223,6 +240,7 @@ def read_manifest(path: Path) -> EpisodeManifest:
     if version not in READABLE_SCHEMA_VERSIONS:
         raise ValueError(f"{path}: unsupported manifest schema_version {version!r}")
     manifest = EpisodeManifest(**{**_decode_older(data), "schema_version": MANIFEST_SCHEMA_VERSION})
+    manifest.evidence = _readable_evidence(manifest.evidence)
     # Paths are not caller data: they must be exactly the canonical names for the episode index.
     if not isinstance(manifest.episode_index, int) or manifest.episode_index < 0:
         raise ValueError(f"{path}: invalid episode_index {manifest.episode_index!r}")

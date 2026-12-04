@@ -80,6 +80,14 @@ enum class MemoryKind : std::uint32_t
 {
     HOST = 1, // shared host memory
     CUDA = 2, // memory of one CUDA device (cuda_pool.hpp)
+    DMABUF = 3, // a hardware buffer per slot, shared as a DMA-BUF: a Jetson's (dmabuf_pool.hpp)
+};
+
+// How a dmabuf stores an image: the two ways a Jetson's hardware buffers do.
+enum class DmabufLayout : std::uint32_t
+{
+    ROWS = 1, // row after row, which CUDA has an address for ("pitch linear")
+    BLOCKS = 2, // in blocks, which the board's encoder and image hardware read and nothing else ("block linear")
 };
 
 // Names a CUDA device in every process: the driver's UUID for it. All zero names none.
@@ -157,6 +165,12 @@ struct StreamDescription
     // CUDA memory only: the device the stream's pool is on.
     CudaDeviceUuid cuda_device = {};
 
+    // Dmabuf memory only: how a slot's buffer stores the image, and for one in blocks the
+    // height of a block in each plane, as a power of two. The board's allocator decides the
+    // planes, the slot size and these heights (describe_dmabuf_stream() in dmabuf_pool.hpp).
+    DmabufLayout dmabuf_layout = DmabufLayout::ROWS;
+    std::array<std::uint32_t, MAX_PLANES_PER_IMAGE> block_height_log2 = {};
+
     // What the camera says of its lens, and where the sensor is in the camera's reference
     // frame. Each is empty when the camera says nothing.
     std::optional<Intrinsics> intrinsics;
@@ -168,10 +182,19 @@ struct StreamDescription
     CaptureMoment capture_moment = CaptureMoment::UNKNOWN;
 
     // Whether the images are on a GPU, whichever kind of memory carries them there: a reader
-    // then has device addresses for them (ImageView::cuda_plane), not host bytes.
+    // then has device addresses for them (ImageView::cuda_plane), not host bytes. A Jetson
+    // buffer in blocks is the exception: it has neither, and goes to the board's hardware as
+    // it is (ImageView::dmabuf).
     constexpr bool on_gpu() const
     {
         return memory != MemoryKind::HOST;
+    }
+
+    // File descriptors a reader is sent for the stream's memory: one for a pool, one per slot
+    // for memory that has a buffer per slot.
+    constexpr std::uint32_t descriptor_count() const
+    {
+        return memory == MemoryKind::DMABUF ? slot_count : 1;
     }
 };
 
