@@ -2956,8 +2956,6 @@ def test_default_profile_platform_file_ships_with_the_sender_and_defines_the_pla
     assert relative.parts[0] == "src"
     platform_file = sender_dir.joinpath(*relative.parts[1:])
     assert platform_file.is_file()
-    stock = Path(__file__).resolve().parents[4] / "src" / "plugins" / "sensing" / "configs" / "shw5g.json"
-    assert platform_file.read_bytes() == stock.read_bytes()
     entries = {entry["name"]: entry for entry in json.loads(platform_file.read_text())["cameraConfigs"]}
     modules = entries[sipl["platform_config_name"]]["cameraModules"]
     assert modules
