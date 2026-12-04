@@ -77,6 +77,7 @@ SPDX-License-Identifier: Apache-2.0
   reserve timestamps for trial results. Stop services before rotating credentials.
 
 - Keep operator setup in the example README and interface contracts beside their C++ declarations;
-  do not create parallel interface manuals or camera-specific startup guides.
+  keep provider-author workflow in the core README, linking to those declarations.
+  Do not duplicate API reference manuals or camera-specific startup guides.
 - Desktop configure commands must reset optional XR display flags when reusing a build tree.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.

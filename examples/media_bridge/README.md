@@ -392,6 +392,8 @@ acknowledgement or actuator safety; applications own freshness and validation.
 
 ## Extending the bridge
 
+For the provider implementation workflow and validation checklist, start with the
+[media transport guide](../../src/core/media_transport/README.md).
 Contracts, ownership and error behavior are documented beside their declarations:
 [transport.hpp](../../src/core/media_transport/cpp/inc/media_transport/transport.hpp)
 and [messages.hpp](../../src/core/media_transport/cpp/inc/media_transport/messages.hpp).
