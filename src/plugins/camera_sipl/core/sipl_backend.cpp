@@ -362,6 +362,16 @@ struct Kept
     }
 };
 
+// What SIPL handed over goes back to it, unless the camera has taken it to keep.
+struct GiveBack
+{
+    void operator()(INvSIPLClient::INvSIPLBuffer* buffer) const
+    {
+        buffer->Release();
+    }
+};
+using HandedOver = std::unique_ptr<INvSIPLClient::INvSIPLBuffer, GiveBack>;
+
 // An image SIPL handed over, complete.
 struct Image
 {
@@ -954,9 +964,15 @@ private:
             }
         }
         m_capturing = false;
+        // SIPL stops before it gets its images back: it writes into a buffer from the moment
+        // it has it again, and a reader may still hold the image that is in it.
+        if (m_camera && std::exchange(m_started, false))
         {
-            // SIPL gets its images back before it stops; a reader that still holds one goes
-            // on reading the buffer, which nothing writes any more.
+            m_camera->Stop();
+        }
+        {
+            // A reader that still holds one goes on reading the buffer, which nothing writes
+            // any more.
             const std::lock_guard<std::mutex> images(m_images_mutex);
             for (const std::unique_ptr<Pipeline>& pipeline : m_pipelines)
             {
@@ -972,10 +988,6 @@ private:
         }
         if (m_camera)
         {
-            if (std::exchange(m_started, false))
-            {
-                m_camera->Stop();
-            }
             if (std::exchange(m_initialised, false))
             {
                 m_camera->Deinit();
@@ -1016,11 +1028,11 @@ private:
             std::uint64_t handed_over = 0;
             while (!m_stopping)
             {
-                // Before an image is taken: a failure that is told here ends the loop, and an
-                // image in hand would then not go back to SIPL.
+                // Before an image is taken: a failure that is told here ends the loop.
                 read_notifications(pipeline);
-                INvSIPLClient::INvSIPLBuffer* buffer = nullptr;
-                const SIPLStatus status = pipeline.queues.isp0CompletionQueue->Get(buffer, IMAGE_WAIT_US);
+                INvSIPLClient::INvSIPLBuffer* taken = nullptr;
+                const SIPLStatus status = pipeline.queues.isp0CompletionQueue->Get(taken, IMAGE_WAIT_US);
+                HandedOver buffer(taken);
                 if (status == nvsipl::NVSIPL_STATUS_EOF)
                 {
                     if (m_stopping)
@@ -1034,7 +1046,7 @@ private:
                     throw std::runtime_error("SIPL hands over no image (status " +
                                              std::to_string(static_cast<int>(status)) + ")");
                 }
-                if (buffer == nullptr)
+                if (!buffer)
                 {
                     if (std::chrono::steady_clock::now() - delivered > patience)
                     {
@@ -1046,7 +1058,7 @@ private:
                     continue;
                 }
                 // What counts is an image: SIPL also hands over a buffer for a frame it dropped.
-                if (const std::optional<Image> image = complete(pipeline, buffer, ++handed_over))
+                if (const std::optional<Image> image = complete(pipeline, std::move(buffer), ++handed_over))
                 {
                     delivered = std::chrono::steady_clock::now();
                     patience = silence;
@@ -1098,11 +1110,11 @@ private:
 
     // Waits for the image processor to finish an image it handed over, and reads what SIPL
     // says of the image. The image is the camera's from here, until it is given back. Nothing
-    // for a frame SIPL dropped: its buffer goes straight back, and the gap in the sensor's
-    // frame numbers says so to readers.
-    std::optional<Image> complete(Pipeline& pipeline, INvSIPLClient::INvSIPLBuffer* buffer, std::uint64_t handed_over)
+    // for a frame SIPL dropped: its buffer goes straight back, as does one this throws for,
+    // and the gap in the sensor's frame numbers says so to readers.
+    std::optional<Image> complete(Pipeline& pipeline, HandedOver buffer, std::uint64_t handed_over)
     {
-        auto* const image = dynamic_cast<INvSIPLClient::INvSIPLNvMBuffer*>(buffer);
+        auto* const image = dynamic_cast<INvSIPLClient::INvSIPLNvMBuffer*>(buffer.get());
         NvSciSyncFence fence = NvSciSyncFenceInitializer;
         const SIPLStatus fenced =
             image != nullptr ? image->GetEOFNvSciSyncFence(&fence) : nvsipl::NVSIPL_STATUS_BAD_ARGUMENT;
@@ -1118,7 +1130,6 @@ private:
             const NvSciBufObj object = image->GetNvSciBufImage();
             if (object == nullptr || image->GetImageData().wasFrameDropped)
             {
-                buffer->Release();
                 ++m_dropped_by_sipl;
                 return std::nullopt;
             }
@@ -1129,14 +1140,13 @@ private:
         }
         if (fenced != NVSIPL_STATUS_OK || waited != NvSciError_Success || slot == buffers.size())
         {
-            buffer->Release();
             must(fenced, "asking when an image is complete");
             must(waited, "waiting for an image to be complete");
             throw std::runtime_error("SIPL handed over a buffer that is not one of the camera's");
         }
         {
             const std::lock_guard<std::mutex> lock(m_images_mutex);
-            pipeline.with_camera[slot] = buffer;
+            pipeline.with_camera[slot] = buffer.release();
         }
         const INvSIPLClient::ImageMetaData& said = image->GetImageData();
         // What the auto-exposure settled on does not show in the frame rate, and an image that

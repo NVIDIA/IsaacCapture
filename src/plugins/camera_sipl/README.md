@@ -53,6 +53,9 @@ skipped with a warning. The camera library is then built with dmabuf memory, the
 hardware buffers ([A camera on a GPU](../../core/camera/README.md#a-camera-on-a-gpu)), which
 this plugin needs, and for which it also needs the CUDA Toolkit.
 
+The plugin has run on a Jetson AGX Thor with JetPack 7.2, with sensors at 30 frames a
+second, and on no other board yet.
+
 What SIPL itself needs is the board's and the camera vendor's: the drivers of the camera
 modules and of the adapter they are plugged into, the platform file that describes them, and
 a tuning file for each camera module.
@@ -73,6 +76,10 @@ camera_sipl_plugin --camera=head:platform_config_json=/etc/cameras/platform.json
 ```
 
 SIPL has the cameras for one process: no other program that uses SIPL runs beside the plugin.
+
+The plugin needs no root. Its user is in the groups that own the devices SIPL opens, which
+on JetPack 7.2 are `video` for the capture and image processor devices, `i2c` for the
+deserializers' buses and `gpio`.
 
 ## Options of a SIPL camera
 

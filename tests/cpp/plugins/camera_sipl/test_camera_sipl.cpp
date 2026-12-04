@@ -362,6 +362,8 @@ TEST_CASE("SIPL cameras that are stopped and started again go on in the buffers 
     // A frame set of the first run stays with the test over the second: its reader's view of
     // the buffers, which CUDA has, is there while SIPL is given the same buffers again.
     std::optional<FrameSet> kept;
+    std::vector<std::byte> kept_left;
+    std::vector<std::byte> kept_right;
     for (std::set<ino_t>* buffers : { &before, &after })
     {
         host.start();
@@ -376,13 +378,25 @@ TEST_CASE("SIPL cameras that are stopped and started again go on in the buffers 
             if (i == 59 && !kept)
             {
                 kept = std::move(frames);
+                kept_left = pixels_of(kept->image(0));
+                kept_right = pixels_of(kept->image(1));
             }
         }
         reader.reset();
         host.stop();
+        if (buffers == &before)
+        {
+            // The frame set was held while SIPL stopped, and SIPL wrote neither of its images
+            // in that time. A host that has stopped serves no reader, so from here on the
+            // frame set holds nothing, and the second run may write these buffers.
+            REQUIRE(kept.has_value());
+            const bool left_as_it_was = pixels_of(kept->image(0)) == kept_left;
+            const bool right_as_it_was = pixels_of(kept->image(1)) == kept_right;
+            REQUIRE(left_as_it_was);
+            REQUIRE(right_as_it_was);
+        }
     }
-    REQUIRE(kept.has_value());
-    REQUIRE(kept->image(0).cuda_plane(0) != 0);
+    REQUIRE(is_a_picture(kept_left));
     REQUIRE(before.size() > 2);
     for (const ino_t buffer : after)
     {
