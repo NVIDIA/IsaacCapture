@@ -610,17 +610,28 @@ def stream_sizes(
 
     The sensor size the launcher assumes for a profile's only stream is one camera's. Among several streams
     none is assumed: each states its size, or --width and --height together give the size of all that do not.
+    A stream that states its size keeps it beside one the flags size; only where every stream states one do
+    the flags have nothing to size, and one that contradicts a stream is refused as for a single stream.
     """
+    several_with_one_unsized = len(streams) > 1 and any(
+        one.width is None and one.height is None for one in streams
+    )
     for settings in streams:
         # One flag alone would leave the other dimension to the head camera's default.
         unsized = settings.width is None and settings.height is None
         if len(streams) > 1 and unsized and (width is None or height is None):
             raise StartupError(
                 f"the sender config must set streams[{settings.index}].output.width and height: with more than "
-                "one stream each states the size of its own picture; or pass --width and --height when every "
-                "camera sends the same size"
+                "one stream each states the size of its own picture; or pass --width and --height, the size of "
+                "every stream that states none"
             )
-    return [frame_size(settings, width, height, scale_div) for settings in streams]
+    sizes = []
+    for settings in streams:
+        sized = settings.width is not None or settings.height is not None
+        # The flags are the size of the streams that state none: they are not held against one that does.
+        flags = (None, None) if several_with_one_unsized and sized else (width, height)
+        sizes.append(frame_size(settings, *flags, scale_div))
+    return sizes
 
 
 def mock_sender_streams_command(
@@ -2064,15 +2075,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--width",
         type=int,
         help="sensor width when the profile sets no output size (default 2560 for a profile's only stream; among "
-        "several, of every stream that sets none); the receiver expects it and the descriptor declares it divided "
-        "by the bridge shrink, or the rectified width",
+        "several, of every stream that sets none, and a stream that sets its size keeps it); the receiver expects "
+        "it and the descriptor declares it divided by the bridge shrink, or the rectified width",
     )
     parser.add_argument(
         "--height",
         type=int,
         help="sensor height when the profile sets no output size (default 1984 for a profile's only stream; "
-        "among several, of every stream that sets none); the receiver expects it and the descriptor declares it "
-        "divided by the bridge shrink, or the rectified height",
+        "among several, of every stream that sets none, and a stream that sets its size keeps it); the receiver "
+        "expects it and the descriptor declares it divided by the bridge shrink, or the rectified height",
     )
     parser.add_argument(
         "--stream-role",

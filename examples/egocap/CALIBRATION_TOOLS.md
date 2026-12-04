@@ -2512,7 +2512,7 @@ error: <profile> must hold a list of streams, from 1 to 3 mono streams
 error: <path>: the launcher supports only a mono stream, got type 'stereo' for streams[1]
 error: the sender config names two streams 'head'; give each stream an id of its own
 error: the sender config's streams run at different rates ('head' 30, 'left_wrist' 30, 'right_wrist' 60 fps) and the camera bridge takes one rate for all of them; set the same output.fps on every stream, or pass --fps
-error: the sender config must set streams[1].output.width and height: with more than one stream each states the size of its own picture; or pass --width and --height when every camera sends the same size
+error: the sender config must set streams[1].output.width and height: with more than one stream each states the size of its own picture; or pass --width and --height, the size of every stream that states none
 error: the sender config's stream id 'wrist=right' holds "=", which the camera bridge cannot take in a stream's name; rename the stream in the sender config
 error: <profile> still holds placeholders (sipl.platform_config_json, streams[0].cameras[0].device, ...); replace each with this station's value, which the comment beside it says where to find
 error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera

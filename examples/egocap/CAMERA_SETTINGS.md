@@ -221,8 +221,8 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
 - **Each stream states its size.** The sensor size the launcher assumes for a one-stream profile is the head
   camera's; among several streams none is assumed, so set `output.width` and `output.height` on each (the SIPL
-  backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height` when all three
-  cameras send the same size.
+  backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height`, which give
+  the size of every stream that states none; a stream that states its size keeps it.
 - **The station's roles on the page** (Settings, Station) name cameras by their stream ids; the launcher, the
   calibration tools, the Devices checklist and the camera grid all go by them.
 - **The station file** names no CaptureServer camera in `video_sources` when all the video comes from the Orin,

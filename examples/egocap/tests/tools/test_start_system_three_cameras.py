@@ -830,7 +830,8 @@ def test_a_stream_that_states_no_size_among_several_is_refused_and_no_cameras_si
 ):
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, _unsized_wrist))) == (
         "error: the sender config must set streams[1].output.width and height: with more than one stream each "
-        "states the size of its own picture; or pass --width and --height when every camera sends the same size\n"
+        "states the size of its own picture; or pass --width and --height, the size of every stream that states "
+        "none\n"
     )
     # One of the two flags leaves the other dimension to be assumed.
     assert "must set streams[1].output.width and height" in _refused(
@@ -848,6 +849,26 @@ def test_a_size_given_on_the_command_line_is_the_size_of_every_stream_that_state
     assert ss.main(_argv(_profile(tmp_path, unsized), "--width", "1280", "--height", "992")) == 0
     received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
     assert [(stream["width"], stream["height"]) for stream in received] == [(1280, 992)] * 3
+
+
+def test_a_size_given_on_the_command_line_sizes_the_stream_that_states_none_and_leaves_the_others_theirs(
+    recorded_main, tmp_path: Path, capsys
+):
+    # A flag that is not a size is still refused, and where every stream states its size a flag that
+    # contradicts one still is: there it has nothing to size.
+    assert _refused(
+        recorded_main, capsys, _argv(_profile(tmp_path, _unsized_wrist), "--width", "0", "--height", "992")
+    ) == ("error: --width must be positive, got 0\n")
+    assert "contradicts the sender config's output size" in _refused(
+        recorded_main, capsys, _argv(_profile(tmp_path), "--width", "1280", "--height", "992")
+    )
+
+    sizes = [size for _name, size, _role in STREAMS]
+    assert ss.main(_argv(_profile(tmp_path, _unsized_wrist), "--width", "1280", "--height", "992")) == 0
+    received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
+    # The flags differ from the size the head and the right wrist state, and neither is refused for it.
+    assert (1280, 992) not in (sizes[0], sizes[2])
+    assert [(stream["width"], stream["height"]) for stream in received] == [sizes[0], (1280, 992), sizes[2]]
 
 
 def test_a_stream_name_the_bridge_cannot_take_is_refused_for_any_of_the_streams(
