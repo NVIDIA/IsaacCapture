@@ -267,7 +267,11 @@ async def test_an_interrupted_takes_evidence_does_not_describe_the_next_take(tmp
     two = await coordinator.start_episode()
     await coordinator.stop_episode(two.episode_id)
 
-    assert calls == [(two.episode_id, {"event_time": tracking})]
+    # The interrupted take keeps its own evidence; the next take gets only its own, never the earlier mapping.
+    assert calls == [
+        (one.episode_id, {**interrupted, "event_time": tracking}),
+        (two.episode_id, {"event_time": tracking}),
+    ]
     await coordinator.close()
 
 

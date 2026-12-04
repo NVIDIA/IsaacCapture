@@ -19,7 +19,7 @@ add_subdirectory(python)
 # The isaacteleop compatibility shim, staged into the tree above. Must follow python.
 add_subdirectory(compat)
 
-# Televiz visualization module, a sibling of core.
+# The visualization module, a sibling of core.
 # viz/CMakeLists.txt orchestrates its own sub-modules and tests.
 if(BUILD_VIZ)
     add_subdirectory(viz)

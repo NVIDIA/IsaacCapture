@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A MuJoCo scene drawn into a Televiz XR session.
+"""A MuJoCo scene drawn into an XR VizSession.
 
 TeleopSession owns both halves: it creates the OpenXR session the trackers and the
 compositor share, and runs the twin's frame loop on its own thread. This module holds no

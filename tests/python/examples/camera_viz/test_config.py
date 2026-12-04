@@ -27,3 +27,15 @@ def test_a_curved_shape_is_refused_before_the_runtime_starts():
     config.check_shapes_are_displayable(cfg, "xr")
     with pytest.raises(SystemExit, match="requires XR mode"):
         config.check_shapes_are_displayable(cfg, "window")
+
+
+@pytest.mark.parametrize("value", ["builtin", "televiz"])
+def test_the_built_in_compositor_goes_by_either_name(value):
+    assert config._shape_for("cam", {"cam": {"compositor": value}})[1] == "builtin"
+    with pytest.raises(ValueError, match="compositor: builtin only applies to"):
+        config._shape_for("cam", {"cam": {"compositor": value, "shape": "cylinder"}})
+
+
+def test_an_unknown_compositor_is_refused_with_the_names_that_work():
+    with pytest.raises(ValueError, match=r"must be openxr\|builtin, got 'vulkan'"):
+        config._shape_for("cam", {"cam": {"compositor": "vulkan"}})

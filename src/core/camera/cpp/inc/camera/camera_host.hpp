@@ -52,7 +52,9 @@ public:
     /**
      * @brief Stop and let go of every camera whose source says its camera is lost, and return
      * their ids. Their groups stay, with what readers hold, and add_camera() takes a camera
-     * back. Called from the thread that adds cameras.
+     * back. Each group restarts here, so that a reader which comes while its camera is away
+     * is not shown what the camera saw before it left. Called from the thread that adds
+     * cameras.
      */
     std::vector<std::string> release_lost();
 

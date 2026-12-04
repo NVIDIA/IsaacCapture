@@ -288,6 +288,8 @@ private:
             images[stream] = {};
             images[stream].slot = image->slot;
             images[stream].device_frame_id = frame;
+            // The sensor's own clock starts with its first capture and counts frame periods.
+            images[stream].device_time_ns = static_cast<std::int64_t>(frame) * m_period.count();
         }
         return true;
     }

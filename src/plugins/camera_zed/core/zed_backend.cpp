@@ -375,9 +375,9 @@ private:
         }
     }
 
-    // Hands over the samples of the inertial sensor. The SDK gives out its newest sample and
-    // no queue of them, so it is asked twice in a sample's time; a sample is new when its time
-    // is.
+    // Hands over the samples of the inertial sensor as they come. The SDK is asked for its
+    // newest sample twice in a sample's time; a sample is new when its time is. Its batch of
+    // a frame's samples has the same ones, a frame or two later.
     void measure(FrameOutput& output)
     {
         const std::chrono::duration<double> period(1.0 / m_group.imu->rate);
@@ -450,8 +450,9 @@ private:
             failures = 0;
             if (!delivering)
             {
+                // The camera was not opened again, so this is no restart: readers see the gap
+                // in the capture times, in the generation they were in.
                 delivering = true;
-                output.restart();
                 m_logger->info("camera '{}' delivers frames again", m_id);
             }
             if (grabbed != flagged)

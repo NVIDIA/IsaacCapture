@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """In-headset readout for the controller bindings.
 
-Televiz has no screen-space overlay layer yet, so this is an ordinary
+The viz module has no screen-space overlay layer yet, so this is an ordinary
 ``QuadLayer`` head-locked below the operator's eyeline, fed a text bitmap.
 Opaque on purpose: an alpha-blended layer drops the frame out of CloudXR's
 colour-only reconstructed streaming path, which costs bandwidth all session

@@ -9,9 +9,9 @@ import time
 
 import numpy as np
 
-# Televiz currently requires ProjectionLayer to be the session's only layer.
+# A VizSession currently requires ProjectionLayer to be the session's only layer.
 # Composite panel depth too, so CloudXR reprojects the guide at its own distance.
-# TODO(1.7): Use a native quad layer once Televiz supports and tests combining
+# TODO(1.7): Use a native quad layer once the viz module supports and tests combining
 # projection and quad layers.
 _OVERLAY = r"""
 extern "C" __global__ void overlay(
