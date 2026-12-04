@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -143,6 +144,27 @@ class Rig:
     def saved_roles(self) -> dict[str, str | None]:
         selected = self.stations.load().selected
         return dict(selected.camera_roles if selected is not None else self.settings.load().camera_roles)
+
+
+CHOOSE_WRISTS = (
+    "left_wrist_camera_intrinsics.json and right_wrist_camera_intrinsics.json name no camera, so it cannot be "
+    "told which camera each belongs to. Choose for each whether it moves with the camera that had its role or "
+    "stays where it is; the change is saved once that is chosen"
+)
+
+
+def _answered_to_stay(send):
+    """Make a change that asks about files that name no camera: sent with no answer it is refused, naming the
+    files, with nothing changed; the answer to the same change sent with "stay" for each of them."""
+    refused = send(None)
+    assert refused.status_code == 400, refused.json()
+    detail = refused.json()["detail"]
+    assert "no camera, so it cannot be told which camera each belongs to. Choose for each" in detail
+    return send({name: "stay" for name in re.findall(r"[a-z_]+\.json", detail)})
+
+
+def _said(body: dict, unnamed: dict | None) -> dict:
+    return body if unnamed is None else {**body, "unnamed": unnamed}
 
 
 def _station_in_use(client: TestClient, roles: dict | None = None, name: str = "Bench A") -> str:
@@ -1075,9 +1097,21 @@ def test_a_wrong_first_assignment_put_right_over_unnamed_files_stamps_nothing_an
     # The first assignment, with the wrists crossed by mistake: no role changes hands, nothing is asked.
     station_id = _station_in_use(client, CROSSED)
     assert _hashes(rig.calibration) == before
-    # The operator sees it and exchanges the wrists. The forecast asks, and unanswered leaves each file.
+    # The operator sees it and exchanges the wrists. The forecast asks, and nothing is assumed for a file: with
+    # no answer the forecast and the save both refuse, in the same sentence, and nothing is changed.
     right = {"station": station_id, "camera_roles": THREE}
-    asked = client.post("/api/camera-roles/preview", json=right, headers=AUTH).json()
+    unanswered = client.post("/api/camera-roles/preview", json=right, headers=AUTH).json()
+    assert (unanswered["refusal"], unanswered["will"]) == (CHOOSE_WRISTS, [])
+    assert [ask["file"] for ask in unanswered["asks"]] == [LEFT, RIGHT]
+    refused = client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE}, headers=AUTH)
+    assert (refused.status_code, refused.json()["detail"]) == (400, CHOOSE_WRISTS)
+    assert _hashes(rig.calibration) == before and rig.saved_roles() == CROSSED and rig.rotations == 1
+    # One answer is not both: the file left unanswered still holds the change.
+    half = client.post("/api/camera-roles/preview", json={**right, "unnamed": {LEFT: "stay"}}, headers=AUTH)
+    assert half.json()["refusal"].startswith("right_wrist_camera_intrinsics.json names no camera, so it cannot")
+    # Answered to stay, each file is left as it is.
+    stays = {LEFT: "stay", RIGHT: "stay"}
+    asked = client.post("/api/camera-roles/preview", json={**right, "unnamed": stays}, headers=AUTH).json()
     assert asked["refusal"] is None and asked["will"] == [
         line.replace("named", "names").replace("stayed", "stays") for line in STAYED
     ]
@@ -1088,7 +1122,7 @@ def test_a_wrong_first_assignment_put_right_over_unnamed_files_stamps_nothing_an
     assert asked["asks"][0]["question"].startswith(
         "Was left_wrist_camera_intrinsics.json made with 'cam_c', the camera in the left wrist role until now?"
     )
-    saved = client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE}, headers=AUTH)
+    saved = client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE, "unnamed": stays}, headers=AUTH)
     assignment = saved.json()["assignment"]
     assert saved.status_code == 200 and assignment["moved"] == STAYED and rig.saved_roles() == THREE
     # Not a byte of the calibration directory differs: no stamp, no move, no history, no journal.
@@ -1105,7 +1139,7 @@ def test_a_wrong_first_assignment_put_right_over_unnamed_files_stamps_nothing_an
     assert rig.rotations == 2
 
 
-def test_every_way_of_changing_the_roles_in_effect_leaves_unnamed_files_as_they_are_when_nothing_is_answered(
+def test_every_way_of_changing_the_roles_in_effect_is_refused_unanswered_and_leaves_unnamed_files_when_told_to(
     tmp_path,
 ):
     rig = _unnamed_rig(tmp_path)
@@ -1114,23 +1148,37 @@ def test_every_way_of_changing_the_roles_in_effect_leaves_unnamed_files_as_they_
     bench = _station_in_use(client, THREE)
     added = client.post("/api/stations", json={"name": "Cart", "camera_roles": ROTATION}, headers=AUTH)
     cart = added.json()["stations"][-1]["id"]
+
     ways = [
-        lambda: client.put(f"/api/stations/{bench}", json={"camera_roles": SWAP}, headers=AUTH),
-        lambda: client.post("/api/stations/select", json={"id": cart}, headers=AUTH),
-        lambda: client.post("/api/stations/select", json={"id": None}, headers=AUTH),
-        lambda: client.put("/api/operator-settings", json={"camera_roles": THREE}, headers=AUTH),
-        lambda: client.put("/api/operator-settings", json={"camera_roles": ROTATION}, headers=AUTH),
-        lambda: client.post("/api/stations/select", json={"id": bench}, headers=AUTH),
-        lambda: client.delete(f"/api/stations/{bench}", headers=AUTH),
+        lambda u: client.put(f"/api/stations/{bench}", json=_said({"camera_roles": SWAP}, u), headers=AUTH),
+        lambda u: client.post("/api/stations/select", json=_said({"id": cart}, u), headers=AUTH),
+        lambda u: client.post("/api/stations/select", json=_said({"id": None}, u), headers=AUTH),
+        # With no station in use and no roles in the camera setup yet, no role changes hands: nothing is asked.
+        lambda u: client.put("/api/operator-settings", json=_said({"camera_roles": THREE}, u), headers=AUTH),
+        lambda u: client.put("/api/operator-settings", json=_said({"camera_roles": ROTATION}, u), headers=AUTH),
+        lambda u: client.post("/api/stations/select", json=_said({"id": bench}, u), headers=AUTH),
     ]
-    for change in ways:
-        answer = change()
+    for number, change in enumerate(ways):
+        answer = change(None) if number == 3 else _answered_to_stay(change)
         assert answer.status_code == 200, answer.json()
         assert _hashes(rig.calibration) == before
-    # Deleting the station in use left the camera setup's roles in effect, and said what stayed: the files
-    # of the head and the left wrist, which changed hands, and the head camera's position.
+    # A delete carries no answer, so deleting the station in use over such files is refused, saying where the
+    # choice is made; taken out of use first, with the files told to stay, it is deleted.
+    refused = client.delete(f"/api/stations/{bench}", headers=AUTH)
+    assert refused.status_code == 400 and refused.json()["detail"].endswith(
+        "the change is saved once that is chosen; a delete cannot carry that choice, so put another station or "
+        "none in use first and choose there"
+    )
+    assert _hashes(rig.calibration) == before and client.get("/api/stations").json()["selected"] == bench
+    answer = _answered_to_stay(
+        lambda u: client.post("/api/stations/select", json=_said({"id": None}, u), headers=AUTH)
+    )
+    # That left the camera setup's roles in effect, and said what stayed: the files of the head and the left
+    # wrist, which changed hands, and the head camera's position.
     assert rig.saved_roles() == ROTATION and len(answer.json()["assignment"]["moved"]) == 3
     assert all(" stayed " in line for line in answer.json()["assignment"]["moved"])
+    assert client.delete(f"/api/stations/{bench}", headers=AUTH).status_code == 200
+    assert _hashes(rig.calibration) == before
 
 
 def test_putting_a_station_in_use_and_saving_the_camera_setup_carry_the_answers_too(tmp_path):
@@ -1150,7 +1198,12 @@ def test_putting_a_station_in_use_and_saving_the_camera_setup_carry_the_answers_
     # Each wrist's file was recorded for the camera that had the role and followed it; the head's is as it was.
     assert rig.stamps() == {"ego": None, "wrist_left": "cam_c", "wrist_right": "cam_b"}
     # With no station in use the camera setup's save carries them the same way, and stores none of them.
-    assert client.post("/api/stations/select", json={"id": None}, headers=AUTH).status_code == 200
+    none = _answered_to_stay(
+        lambda u: client.post(
+            "/api/stations/select", json={"id": None, **({"unnamed": u} if u else {})}, headers=AUTH
+        )
+    )
+    assert none.status_code == 200
     client.put("/api/operator-settings", json={"camera_roles": {"ego": "cam_a"}}, headers=AUTH)
     setup = client.put(
         "/api/operator-settings",
@@ -1245,7 +1298,7 @@ def test_an_answer_for_a_file_that_is_not_asked_about_or_of_another_shape_refuse
         )
         assert asked.status_code == 200 and [ask["file"] for ask in asked.json()["asks"]] == [LEFT]
     # The camera setup's save refuses the same, with no station in use.
-    client.post("/api/stations/select", json={"id": None}, headers=AUTH)
+    _answered_to_stay(lambda u: client.post("/api/stations/select", json=_said({"id": None}, u), headers=AUTH))
     client.put("/api/operator-settings", json={"camera_roles": THREE}, headers=AUTH)
     settings = rig.settings.path.read_bytes()
     for body, said in (

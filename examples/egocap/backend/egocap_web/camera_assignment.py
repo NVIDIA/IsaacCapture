@@ -145,8 +145,8 @@ def write_assignment(
 
     A start never changes a calibration file: roles that a file in ``calibration`` (the station's
     calibration directory when none is given) would have to follow are refused, as is any save while a move
-    is half-done. A file that names no camera is no reason to refuse: no answer is given for it here, so it
-    stays as it is, with its warning.
+    is half-done. A file that names no camera is no reason to refuse: a start fills only roles nobody
+    holds, so it is not asked about and stays as it is, with its warning.
     """
     whole = {role: roles.get(role) for role in CAMERA_ROLES}
     directory = Path(calibration) if calibration is not None else calibration_dir()
