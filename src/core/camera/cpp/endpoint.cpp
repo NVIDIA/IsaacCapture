@@ -375,7 +375,12 @@ private:
             const std::size_t group_count = m_publisher.group_count();
             for (std::size_t i = 0; i < group_count; ++i)
             {
-                response.groups.push_back({ m_publisher.group_description(static_cast<GroupId>(i)), {} });
+                const auto listed = static_cast<GroupId>(i);
+                // A listed group can be subscribed to, so a camera that is being added is left out.
+                if (!memory_of(listed).empty())
+                {
+                    response.groups.push_back({ m_publisher.group_description(listed), {} });
+                }
             }
             // At debug: a reader that looks for its camera asks this of every plugin of its user.
             m_logger->debug("camera reader '{}' asked what is published", connection.name);
