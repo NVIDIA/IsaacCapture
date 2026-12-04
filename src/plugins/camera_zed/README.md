@@ -102,9 +102,12 @@ to what was asked for.
   acceleration and angular velocity in the sensor's frame, whose place in the left eye's
   frame is in the description (`group.imu.pose`). A sample's `device_time_ns` is the SDK's
   time for it, on the wall clock, and `time_ns` the same moment on the monotonic clock. The
-  SDK hands out its newest sample and no queue of them, so the plugin asks twice in a
-  sample's time. The rate in the description is the sensor's nominal one; what arrives can
-  be less (about 510 a second from a ZED Mini whose sensor is described with 800).
+  plugin asks the SDK for its newest sample twice in a sample's time, so a reader has a
+  sample within a few milliseconds of its time. The rate in the description is the sensor's
+  nominal one; what arrives is what the SDK delivers, about 508 a second from a ZED Mini
+  whose sensor is described with 800. The SDK's batch of a frame's samples
+  (`getSensorsDataBatch`) holds them a frame or two later, and with them the rare one that
+  asking missed, fewer than one in ten thousand: see [Measuring](#measuring).
 
 ## A camera that is not there, or stops
 
@@ -118,8 +121,9 @@ As for every camera plugin
   back; its readers stay connected and see a new generation, and its inertial samples go on
   in the numbering they had. It counts as gone when the SDK
   says so (the camera is not detected, is rebooting, or the grab fails outright), or when ten
-  grabs in a row give no frame. A grab that fails less often is waited out, and the frames
-  after it are a new generation too.
+  grabs in a row give no frame. A grab that fails less often is waited out: the camera is
+  not opened again, so the frames after it stay in the generation the camera had, and the
+  gap shows in their capture times.
 - A camera that names no `serial` is opened again by the serial it was first opened with.
   Another camera that is free meanwhile is not taken for it: its readers have the first
   one's parameters. To put another camera in its place, start the plugin again.
@@ -140,6 +144,15 @@ another process on a workstation with a discrete NVIDIA GPU (November 2026, medi
 
 Nearly all of `capture -> reader` is the time the camera and the SDK take before the plugin
 has the frame.
+
+Inertial samples: asking the SDK for its newest sample, as the plugin does, against the
+SDK's batch of the samples since the grab before (`getSensorsDataBatch`), both in one run (a
+ZED Mini at `hd720` and 60 fps, SDK 5.1.2, December 2026). In ten runs of 10 to 60 seconds
+the batches held 167,712 samples, 508 a second. Asking had all of them but 11, with the same
+values, and none the batches did not have. By its own time a sample was 0.2 to 2.3 ms old
+when asking had it (the medians of three runs; 5.7 ms at most) and 24 ms old when the batch
+had it (34 ms at most). With every processor of the machine busy, asking missed 59 of 9534
+samples, and 153 of 9238 with twice as many busy loops as processors.
 
 ## Tests
 

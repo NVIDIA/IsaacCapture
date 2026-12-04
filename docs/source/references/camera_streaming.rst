@@ -4,8 +4,8 @@
 Camera Streaming
 ================
 
-``camera_viz`` is the reference camera-streaming sample built on :doc:`Televiz
-</development/televiz>` (``isaaccapture.viz``). It captures frames from one or more cameras
+``camera_viz`` is the reference camera-streaming sample built on the :doc:`visualization
+module </development/visualization>` (``isaaccapture.viz``). It captures frames from one or more cameras
 and streams them to an XR headset — one plane per camera, aspect-fit — either directly or from a
 robot to a workstation over the network (split mode). It can also stream :ref:`recorded camera
 data <recorded-camera-streaming>` — a video file replayed in place of a live camera — and render
@@ -20,7 +20,7 @@ from setup and a camera-free first run to real cameras and the robot → worksta
 It is the primary user guide for the sample, including commands, configuration, controller
 bindings, and troubleshooting.
 
-.. figure:: ../_static/televiz_2d.gif
+.. figure:: ../_static/camera_viz_2d.gif
    :alt: camera_viz in window mode with synthetic multi-camera feeds
    :width: 420px
    :class: no-image-zoom
@@ -82,7 +82,8 @@ checkout (see :code-file:`scripts/_install_deps.sh
 the choice). It also installs the sample itself there as an editable package, which is what
 ``python -m isaaccapture_examples.camera_viz`` imports. When required system packages are
 missing, it prints the exact ``apt-get`` line to approve — declining, or a non-interactive run,
-aborts.
+aborts. When a source build is selected, this includes the visualization module's development
+headers and build tools; setup offers to install them before starting the build.
 
 Setup selects CuPy for the toolkit at ``CUDA_PATH``, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each ``nvcc`` on ``PATH`` and ``/usr/local/cuda``: first one
@@ -134,8 +135,8 @@ dependencies or vendor SDKs. Flags trim or extend that:
        Python.
    * - ``--build-from-source``
      - Skip the package index and build ``isaaccapture`` from the surrounding checkout without
-       prompting — a full C++ / CUDA / Vulkan build (see
-       :doc:`/development/build_from_source/index`).
+       confirming the build choice — a full C++ / CUDA / Vulkan build (see
+       :doc:`/development/build_from_source/index`). Missing system packages still require approval.
 
 For example, to use a wheel built from this checkout, run from the repository root. Name one
 wheel: ``install/wheels/`` keeps earlier builds, and ``--wheel`` takes a single path. ``X.Y`` is as
@@ -255,7 +256,7 @@ First run — a recording, no camera required
 -------------------------------------------
 
 The recorded-camera source (``type: video``) replays a video file through exactly the same
-source → layer → Televiz path a live camera uses. It is the supported way to stream recorded
+source → layer → compositor path a live camera uses. It is the supported way to stream recorded
 camera data, it needs no extra setup, and it is the quickest end-to-end check. A test clip ships
 with the repo, and :code-file:`configs/replay.yaml <examples/camera_viz/configs/replay.yaml>`
 already points at it. Fetch the clip with Git LFS if your checkout contains only its pointer:
@@ -277,15 +278,16 @@ pass ``--accept-eula``). Open the printed client URL in your headset browser, ac
 certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
 **H.264** in the client's **Video Codec** setting before connecting.
 
-**You should see** the terminal report the session and the source coming up::
+**You should see** the terminal report the source coming up, followed by a live status panel
+headed with the display mode, source, and camera count::
 
-   camera_viz: source=local, mode=xr, xr=True, shapes=quad, 1 layer(s)
    [video] opening...
    [video] connected
    [video] streaming
+   camera_viz  xr · local · 1 camera
 
 and the clip looping on a plane in the headset once it connects — or in a desktop window
-(``mode=window, xr=False``) with the ``--mode window`` override, which starts no runtime.
+(``window · local · 1 camera``) with the ``--mode window`` override, which starts no runtime.
 
 .. _camera-streaming-first-session:
 
@@ -386,7 +388,21 @@ Running with a real camera
 Attach the camera to the machine that runs the viewer, keep ``source: local`` in the config, and
 run with the matching config. First edit its device, resolution, and frame rate to match your
 camera. In particular, ``v4l2.yaml`` defaults to a ZED Mini's 2560×720 UVC mode; a regular webcam
-needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``):
+needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``).
+
+``/dev/videoN`` numbering depends on what else is attached, and one camera can expose several
+nodes (a RealSense has separate depth, infrared, and color nodes), so check the ``device:`` in
+``v4l2.yaml`` or ``realsense.yaml`` before running. List the nodes each camera owns, then
+pick the one that offers the configured resolution and frame rate:
+
+.. code-block:: bash
+
+   v4l2-ctl --list-devices
+   v4l2-ctl --device=/dev/videoN --list-formats-ext   # repeat for each node of the camera
+
+A node without that resolution fails to open, and the viewer logs
+``requested 1920x1080, got 1280x720`` (or similar) every few seconds with ``0.0 submit/s``.
+The viewer does not check the frame rate, so confirm it in the ``--list-formats-ext`` output.
 
 .. code-block:: bash
 
@@ -478,7 +494,7 @@ In XR the controllers retune the view live, without editing the YAML and restart
 Pico report these bindings identically. The right hand changes how the feed looks; the left,
 what surface it is mapped onto:
 
-.. Use concise titles and Televiz branding; name camera_viz in the prose.
+.. Use concise titles; name camera_viz in the prose.
 
 .. figure:: ../_static/camera-viz-controls.png
    :alt: camera_viz XR controller bindings: left controller adjusts surface and shape;
@@ -572,10 +588,11 @@ beyond it they would have to splay outward. ``B`` sets the gap to zero in mono m
 restores it when switching back to stereo.
 
 The gap has no effect on the equirect sphere at its default infinite radius, so the right
-stick pans that shape instead. Televiz also offers ``stereo_convergence_deg``, a rotation-based
-equivalent for curved layers that works at any radius. Live gap adjustment requires
-``Layer.set_stereo_baseline_mm``; when using an older wheel without that method, the binding
-disables itself with a notice while ``A``, ``B``, ``X``, and ``Y`` remain available.
+stick pans that shape instead. The visualization module also offers
+``stereo_convergence_deg``, a rotation-based equivalent for curved layers that works at any
+radius. Live gap adjustment requires ``Layer.set_stereo_baseline_mm``; when using an older wheel
+without that method, the binding disables itself with a notice while ``A``, ``B``, ``X``, and
+``Y`` remain available.
 
 Display surfaces
 ----------------
@@ -611,10 +628,11 @@ pose shift (no effect on the equirect sphere at its default infinite radius).
 Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
 :ref:`OpenXR composition layers <openxr-composition-layers>`). For flat planes only,
-``compositor: televiz`` opts a camera back into Televiz's built-in compositor. On Jetson Orin
-(CloudXR experimental runtime), set ``compositor: televiz`` so the plane is not left black; see
-Troubleshooting below. On the Televiz 2D API the same switch is
-``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`).
+``compositor: builtin`` opts a camera back into the visualization module's built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set ``compositor: builtin`` so the plane is not
+left black; see Troubleshooting below. On the module's own API the same switch is
+``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`). The
+earlier value ``televiz`` is still accepted.
 
 Aiming an equirect
 ^^^^^^^^^^^^^^^^^^
@@ -771,7 +789,8 @@ Two things to know when running it:
 
 - Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
   (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
-  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml``.
+  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
+  to the color node (see :ref:`camera-streaming-live-camera`).
 - ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
   default). Set ``display.mode: window`` in the YAML for a desktop window.
 
@@ -835,7 +854,7 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:
          # stereo_plane_distance_cm: 0   # gap between the eyes' planes
          # shape: quad           # quad | cylinder | equirect (cylinder/equirect are XR-only)
          # equirect_yaw_deg: 0.0  # equirect: heading the middle of the feed points at
-         # compositor: openxr    # openxr (default) | televiz — quads only
+         # compositor: openxr    # openxr (default) | builtin — quads only
          # cylinder_radius_m: 2.0
          # cylinder_angle_deg: 90
 
@@ -903,7 +922,7 @@ Troubleshooting
   :ref:`connect-xr-headset`.
 - **Black camera plane on Orin** — with the CloudXR experimental runtime on Orin, the default
   OpenXR compositor shows the camera plane but leaves its contents black. Under the camera's
-  ``display.placements`` entry, set ``compositor: televiz`` (quads only). The same feed displays
+  ``display.placements`` entry, set ``compositor: builtin`` (quads only). The same feed displays
   correctly with this workaround:
 
   .. code-block:: yaml
@@ -911,7 +930,7 @@ Troubleshooting
      display:
        placements:
          cam:
-           compositor: televiz
+           compositor: builtin
 
 - **``type: argus`` is unavailable** — rerun setup on the Jetson with ``--with-argus`` and confirm
   the Jetson Multimedia API Argus headers exist under ``/usr/src/jetson_multimedia_api/argus``.
@@ -947,7 +966,7 @@ How it works
 ------------
 
 The sample is organized so that capture, transport, and visualization are cleanly separated, with
-Televiz as the compositor at the end of the chain:
+the visualization module as the compositor at the end of the chain:
 
 .. code-block:: text
    :class: code-100col
@@ -957,7 +976,7 @@ Televiz as the compositor at the end of the chain:
    ├── configs/               — one YAML per source kind
    ├── test_data/             — sample replay clip (Git LFS)
    ├── python/isaaccapture_examples/camera_viz/
-   │   ├── camera_viz.py      — receiver / viewer (drives a Televiz VizSession)
+   │   ├── camera_viz.py      — receiver / viewer (drives a VizSession)
    │   ├── camera_streamer.py — robot-side RTP sender (per-camera supervisor)
    │   ├── config.py          — YAML parsing and validation
    │   ├── display.py         — VizSession + one layer per surface
@@ -996,7 +1015,7 @@ Televiz as the compositor at the end of the chain:
   an RTP H.264 sender on the robot and a receiver on the workstation, with a native NVENC/NVDEC codec
   module (:code-dir:`codec/ <examples/camera_viz/python/isaaccapture_examples/camera_viz/codec>`) or a GStreamer fallback.
 - **Placement** (:code-dir:`placements/ <examples/camera_viz/python/isaaccapture_examples/camera_viz/placements>`) holds the XR lock-mode
-  strategies. Placement is application policy — Televiz only renders a layer at whatever pose the app
+  strategies. Placement is application policy — the visualization module only renders a layer at whatever pose the app
   sets each frame.
 
 Sharing the XR session with TeleopSession
@@ -1010,7 +1029,7 @@ extensions and forwards the handles through ``TeleopSessionConfig.oxr_handles``:
 .. code-block:: python
 
    cfg.required_extensions = DeviceIOSession.get_required_extensions(trackers)
-   viz_session = televiz.VizSession.create(cfg)
+   viz_session = viz.VizSession.create(cfg)
 
    config = TeleopSessionConfig(
        app_name="MyApp",
@@ -1018,7 +1037,7 @@ extensions and forwards the handles through ``TeleopSessionConfig.oxr_handles``:
        oxr_handles=OpenXRSessionHandles(*viz_session.get_oxr_handles()),
    )
 
-See the *Sharing the XR session* section of :doc:`/development/televiz` for the full pattern
+See the *Sharing the XR session* section of :doc:`/development/visualization` for the full pattern
 (imports, frame loop, and how the two sessions' lifecycles relate), and
 :doc:`/teleop/teleop_session` for the ``TeleopSession`` side.
 

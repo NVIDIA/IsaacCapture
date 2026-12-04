@@ -1,0 +1,223 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Pose Provider
+
+Pose Provider turns stereo camera images, and optionally IMU samples, into a 6-DoF pose
+stream through an interchangeable pose estimation engine.
+
+- **Engine:** the pose estimation software, for example a SLAM or VIO system.
+- **Engine library:** the library built and linked for an engine. Its license governs
+  distribution.
+- **Engine adapter:** the `IPoseEngine` implementation for one engine library.
+  `make_pose_engine()` creates it.
+
+| Path | Target | Contents |
+| --- | --- | --- |
+| `engine_api/` | `pose_provider::pose_engine_api` | Header-only engine interface: `IPoseEngine`, its records and `ResolvedPoseSetup`; standard library only |
+| `camera_input/` | `pose_provider::pose_camera_input` | Header-only camera input interface: `ICameraInput`, its events and `StereoFrame`, for one stereo camera source read without blocking |
+| `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
+| `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
+| `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
+| `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names. Its manifest is [`plugin.yaml`](plugin.yaml) |
+
+## Build
+
+The `BUILD_PLUGIN_POSE_PROVIDER` option is off by default and needs `BUILD_PLUGINS`:
+
+```bash
+cmake -B build -DBUILD_PLUGIN_POSE_PROVIDER=ON
+cmake --build build --target pose_provider_plugin pose_provider_tests
+ctest --test-dir build -L pose_provider
+```
+
+To use an engine adapter instead of the stub, also pass
+`-DPOSE_ENGINE_<NAME>=ON -D<NAME>_ROOT=<engine library directory>`.
+
+`POSE_ENGINE_TARGET` names the adapter that `pose_provider_plugin` links: the one enabled
+adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
+scripted camera input against the camera input contract and the undistortion on synthetic
+lenses, and runs `PoseProvider` on a scripted camera input with the stub and with a scripted
+engine, with an output that records what it would publish and a run log it reads back; the
+`pose_engine_*` tests check adapter registration. The build places `pose_provider_plugin`
+beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`, so `build/src/plugins`
+works as a `PluginManager` search path. No target here has install rules, and a pip build
+with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
+
+## Run
+
+`pose_provider_plugin` runs the linked engine adapter through one run: Preparing, Ready,
+Running, Draining and Finished. It issues its own start request at launch, so the run starts
+as soon as the engine is ready; an application cannot start it separately.
+
+| Option | Meaning |
+| --- | --- |
+| `--output-collection=<id>` | Required. The `se3_tracker` collection that receives the poses, 1 to 255 bytes; use a new one for each run. See [Output](#output) |
+| `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
+| `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
+| `--drain-timeout=<seconds>` | Time allowed from a finish request until the camera input has ended and the engine has processed its accepted input |
+| `--plugin-root-id=<id>` | Set by the plugin launcher; the plugin's device status is published under it |
+
+`--help` prints the defaults. SIGINT or SIGTERM finishes the run: a running engine drains,
+and a run that has not started ends at once. The exit status is 0 when the run finished, 1
+when it failed (the log gives the reason) and 2 for a usage error. Nothing restarts a run
+that fails: the plugin exits, and the application that launched it starts a new run.
+
+After its SIGINT, `PluginManager` waits `shutdown_timeout_seconds` from
+[`plugin.yaml`](plugin.yaml) and then sends SIGKILL. Keep that value above the longest
+finish: `--drain-timeout` plus the engine's stop time, the camera input's release, the
+output's close and the run log's close, plus the rest of engine initialization and start if
+a stop can arrive while the engine initializes. When `PluginManager` stops the plugin
+itself, it reports the plugin as stopped and drops its exit status; the plugin's last log
+line still gives the outcome.
+
+The plugin executable creates no camera input, so it waits in Preparing until it is stopped
+or the startup timeout fails it.
+
+The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
+rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
+stated timed event is kept.
+
+### Camera events
+
+A camera input delivers its source description first, then frames and loss reports in
+delivery order, and ends with exactly one `InputEnded` or `InputFailed`, which may also come
+first:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Subscribing
+    Subscribing --> Described: SourceDescription
+    Subscribing --> Ended: InputEnded or InputFailed
+    Described --> Described: StereoFrame or FrameLoss
+    Described --> Ended: InputEnded or InputFailed
+    Ended --> [*]
+```
+
+| Event | Preparing or Ready | Running | Draining |
+| --- | --- | --- | --- |
+| First `SourceDescription` | Kept as the source; Preparing resolves the setup from it, or, once the startup timeout has passed, the run fails with `CameraInput` | — | — |
+| Later `SourceDescription` | The run fails with `CameraInput` | The run fails with `CameraInput` | Ignored |
+| `StereoFrame` | Released unread | Prepared and offered to the engine; dropped when prepared storage is full | Released unread, and counted among the frames released after the finish request |
+| `FrameLoss` | Ignored | Counted as lost; none before the first frame | Ignored |
+| `InputEnded` or `InputFailed` | The run fails with `CameraInput` | The run fails with `CameraInput` | The engine's input is finished, unless the drain timeout has passed, which fails the run with `CameraInput`; its reason is logged unless it is the requested end |
+
+Each update takes at most 16 events and leaves the rest to the next one; Draining begins
+with `detach()`, so the input's last event is normally the requested `InputEnded`.
+
+## Output
+
+The plugin opens an OpenXR session at launch, so the runtime must already have an OpenXR
+system (see below). Once the engine is initialized, it publishes each estimate as an
+`se3_tracker` sample on the `--output-collection` collection; read it with an `Se3Tracker`
+on the same collection ID. A sample is valid only while the engine is tracking; any other
+sample carries an identity pose. The pose is the camera's `Body` frame, its left optical
+frame (+X right, +Y down, +Z forward), in the run's map frame, whose origin and axes the
+engine adapter documents; it is not the OpenXR session space. Sample times are the left
+image's capture times.
+
+With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
+[`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
+while it prepares and once it has finished, `CONNECTED` from Ready until the run ends, and
+`FAILED` (`DEVICE_ERROR`) with the failing component and reason. Over OpenXR, an application
+receives only the poses and this device status. The process exits right after its last
+report, so a reader may see the exit first; the log and the exit status keep the outcome.
+
+Configure the OpenXR runtime as for the other OpenXR plugins, and start the plugin once the
+runtime has a system, as `TeleopSession` does by creating its own session first. A system
+needs no connected headset: with CloudXR, a fixed device profile such as the default
+`Quest3` has one before any headset connects, while an `auto-*` profile has none until one
+does. If the session or a collection cannot open, which includes a missing runtime or one
+without a system, or if a pose cannot be published, the run fails with `Output`. A device
+status that cannot be published is logged once and no longer sent, without failing the run.
+
+## Run log
+
+With `--episode-dir=<dir>`, the plugin creates the run log `pose_metadata.mcap` in that
+directory as it starts, before it opens its OpenXR session. The directory must exist and
+must not hold a run log already. The path must be absolute, because the plugin launcher
+starts the plugin in its own directory. Without the option, no file is written.
+
+The run log is an MCAP file of JSON messages, one topic per kind of record. It holds
+metadata only, no images or poses: a recorded pose matches its `estimate` record by the
+output collection and its device-clock time.
+
+| Topic | Written | Contents |
+| --- | --- | --- |
+| `setup` | Once, when the run becomes Ready | The camera's description as delivered: device, session, and each stream's size, rate, shutter, timed event, lens and pose in the rig. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
+| `admission` | After each image group is offered | The group and the engine's answer |
+| `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
+| `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time |
+| `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates and the last one's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
+
+A frame or loss report that fails its checks gets no record; the run fails with
+`InputPreparation`, and the `summary` gives the reason. Each message's sequence number
+orders the records across topics, and its log time is the common clock when it was written.
+A topic without records does not appear. Any MCAP reader opens the file, for example the
+`mcap` Python package with `json.loads` on each message.
+
+If the run log cannot be created, written or closed, the run fails with `RunLog`; poses
+already published stand. A failure at the close comes after the summary is written, so the
+summary cannot report it; the log and the exit status do. A file without its `summary`
+record is from a run that did not finish writing it, such as one that was killed, and holds
+no records if the run was killed before its first chunk of records was written.
+
+## Write an adapter
+
+1. Copy `engines/stub/` to `engines/<name>/`. It defines `make_pose_engine()`. Rename its
+   targets, and create them only when the adapter's option is on.
+2. Register the adapter in its `CMakeLists.txt`. `DISTRIBUTION` is `redistributable` when
+   the adapter and its engine library may be installed and packaged, and
+   `user-built-only` when they are built only locally: such an adapter adds no install
+   rules, and a pip build with it fails. With
+   [`PoseEngine.cmake`](../../../cmake/PoseEngine.cmake), paths are relative to
+   `<NAME>_ROOT`:
+
+   ```cmake
+   pose_engine_add(FOO
+       TARGET pose_provider::pose_engine_foo
+       DISTRIBUTION user-built-only
+       SCRIPT build_foo.sh
+       INCLUDE_DIRS include
+       LIBRARIES lib/libfoo.so
+   )
+   if(POSE_ENGINE_FOO)
+       add_library(pose_engine_foo STATIC foo_engine.cpp)
+       target_include_directories(pose_engine_foo PRIVATE ${POSE_ENGINE_FOO_INCLUDE_DIRS})
+       target_link_libraries(pose_engine_foo
+           PUBLIC pose_provider::pose_engine_api
+           PRIVATE ${POSE_ENGINE_FOO_LIBRARIES})
+       add_library(pose_provider::pose_engine_foo ALIAS pose_engine_foo)
+   endif()
+   ```
+
+   Without the helper, register the target yourself so that the one-adapter check sees it:
+
+   ```cmake
+   option(POSE_ENGINE_FOO "Build the FOO engine adapter" OFF)
+   set(FOO_ROOT "" CACHE PATH "Directory of the FOO engine library")
+   if(POSE_ENGINE_FOO)
+       add_library(pose_engine_foo STATIC foo_engine.cpp)
+       # Find and link the engine library under ${FOO_ROOT} here.
+       add_library(pose_provider::pose_engine_foo ALIAS pose_engine_foo)
+       pose_engine_register(pose_provider::pose_engine_foo DISTRIBUTION user-built-only)
+   endif()
+   ```
+
+   In this directory's `CMakeLists.txt`, add the adapter directory before
+   `pose_engine_select()`.
+3. Implement the obligations documented on each declaration in the
+   [`engine_api` headers](engine_api/inc/pose_engine_api/), starting with
+   [`pose_engine.hpp`](engine_api/inc/pose_engine_api/pose_engine.hpp).
+   Geometry and calibration come from `ResolvedPoseSetup`; engine-specific settings come
+   from its opaque `engine_settings`. Prepared image storage is a fixed set
+   (`ProviderStatus::prepared_image_groups`): release each hold after the image's last
+   read, and copy any image kept longer. While the engine holds every group, the provider
+   drops new frames and counts them in `frames_dropped`.
+4. Start the adapter's tests from the stub's test,
+   [`test_stub_contract.cpp`](../../../tests/cpp/plugins/pose_provider/test_stub_contract.cpp).
+   Keep the cases that apply to the engine, and add cases for its own settings and modes.
+5. Confirm that the engine library's license permits the intended distribution.
