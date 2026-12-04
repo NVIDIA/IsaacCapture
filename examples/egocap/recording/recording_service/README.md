@@ -169,7 +169,7 @@ differs, and the manifest records it (`finalization: QUARANTINE`, then phase `QU
   unfinished data wherever it was going, so it can be discarded whatever the quarantine folder looks like
   (a link, a file, a slot something else holds).
 - The switch is part of the configuration digest only when it is on, and never of the layout digest: a take
-  still to be judged must be finished under the setting it was recorded with, while a checked take finishes by
+  still to be judged is finished by the switch in force when it is judged, while a checked take finishes by
   its recorded intent whatever the switch says later.
 - No studio folder can be named `_quarantine`: a studio name loses its leading underscores when it becomes a
   directory name.
@@ -187,12 +187,19 @@ In every other respect an exempt take is an ordinary saved take: it ends `KEPT`,
 counts it, and the backend hands it to time alignment like any other. A caller that must tell them apart reads
 the attribute.
 
-The configuration a pending take must match depends on how far it got: a SEALED take is still to be judged, so the whole
-configuration (including the capture policy and `ALGORITHM_VERSION`) must match; a CHECKED take already carries its
-decision and the policy that made it, so only the layout-affecting parts (sources, required sources, latency,
-calibration) must match, and a new capture policy or algorithm cannot strand it.
+A pending take that was completely written (SEALED or CHECKED) must match the configuration only in its
+layout-affecting parts (sources, required sources, latency, calibration, whether output is routed): a new capture
+policy, a changed quarantine switch or a newer `ALGORITHM_VERSION` cannot strand it. A CHECKED take already carries its
+decision and the policy that made it, and is finished by them. A SEALED take is still to be judged, and `recover_episode`
+judges it by the policy, the switch and the algorithm in force at that moment, exactly as it would have been judged had
+nothing stopped the recorder. When those differ from the ones the take was recorded under (`PendingEpisode.settings_changed`
+says so beforehand), the checkpoint that holds the verdict also rewrites the manifest's `capture_policy`, `config_digest`
+and `layout_digest` to the current ones and adds the note `judged by later settings: ...` to the take's issues, so the
+record and the episode's `capture_qc_policy` name the rules that made the verdict and never the ones in force while the
+take was recorded. Nothing is rewritten when the checks fail to run: the take stays SEALED with the policy it was
+created with. Nothing here happens on its own: a pending take is finished only by `recover_episode`.
 
-The decision is made durable (with the exact policy and algorithm version, frozen when the take starts) before any
+The decision is made durable (with the exact policy and algorithm version that made it) before any
 cleanup, together with one *finalization intent* for the checked take: `KEEP` publishes it, `QUARANTINE` publishes it
 in the quarantine folder, `REMOVE` deletes its own data (a camera rejection), `RETAIN` leaves its data for explicit
 resolution (an integrity failure). Recovery follows the
@@ -314,8 +321,8 @@ ServiceConfig(
   mapping itself is not part of it: each take's studio is frozen in its manifest when it starts, so changing the mapping
   later does not strand a pending take.
 - The configuration digest also covers `calibration_assets` (the set of station files this deployment copies in) --
-  **enabling or changing that set changes the digest for every new session going forward.** A SEALED/CHECKED take left
-  pending from before such a deployment change will fail its config-digest check and `recover_episode` will refuse it
+  **enabling or changing that set changes both digests for every new session going forward.** A SEALED/CHECKED take left
+  pending from before such a deployment change will fail its layout-digest check and `recover_episode` will refuse it
   outright (`StateError: ... recorded with a different configuration`); there is no override, only `discard_pending`.
   Resolve every pending take under the prior deployment before rolling out a calibration_assets change -- this is
   explicit deployment sequencing the operator performs; the service leaves existing manifests exactly as written
