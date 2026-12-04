@@ -29,6 +29,7 @@ import yaml
 
 from isaaccapture import logging_config
 from isaaccapture.cloudxr import CloudXRLauncher
+from isaaccapture.cloudxr.runtime import _is_tegra_t234
 
 from . import cloudxr_env, config, cuda_env, display
 from .controls import (
@@ -186,7 +187,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         raise ValueError(f"camera_viz: source must be local|rtp, got {source_mode!r}")
 
     effective_mode = (args.mode or cfg.get("display", {}).get("mode", "xr")).lower()
-    config.check_shapes_are_displayable(cfg, effective_mode)
+    is_orin = effective_mode == "xr" and _is_tegra_t234()
+    config.check_shapes_are_displayable(cfg, effective_mode, is_orin=is_orin)
 
     # CloudXR runtime settings (display.cloudxr) go through a generated
     # --cloudxr-env-config file rather than os.environ: an env file is the one
@@ -280,7 +282,10 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         # Shape switching needs every shape resident, and the shaped layers
         # are XR-only, so it is off outside XR regardless of the config.
-        switch_shapes = want_controls and is_xr and controls_cfg.shape_switching
+        # Curved layers always use OpenXR composition, including preloaded ones.
+        switch_shapes = (
+            want_controls and is_xr and controls_cfg.shape_switching and not is_orin
+        )
 
         sources, layers, strategies, shape_layers = _build_display(
             session, entries, switch_shapes

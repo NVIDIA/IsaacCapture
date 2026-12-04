@@ -44,6 +44,13 @@ public:
     using CameraReaderError::CameraReaderError;
 };
 
+/** @brief The group is not published yet, or the plugin that was named is not running; see open(). */
+class CameraGroupNotPublished : public CameraReaderError
+{
+public:
+    using CameraReaderError::CameraReaderError;
+};
+
 /**
  * @brief next() was called by a reader that already holds as many frame sets as its window.
  * Give one back first, or open the reader with a larger window.
@@ -232,11 +239,13 @@ public:
      * With an empty location the reader finds the plugin: it asks each camera plugin of this
      * user what it publishes and reads the group from the one that publishes it. A plugin that
      * is still starting is passed over at once, and one that does not say what it publishes
-     * after a short wait at most.
+     * after a short wait at most. A plugin that was named is asked what it publishes first.
      *
-     * @throws CameraReaderError if no plugin answers, none or more than one publishes the group,
-     * the plugin refuses the subscription, or what it answers is not the group that was asked
-     * for in a form this build can read; the message says why.
+     * @throws CameraGroupNotPublished if no plugin that answers publishes the group, or the plugin
+     * that was named is not running or does not publish it. Opening again is how to wait for it.
+     * @throws CameraReaderError if the plugin that was named does not answer, more than one
+     * publishes the group, the plugin refuses the subscription, or what it answers is not the
+     * group that was asked for in a form this build can read; the message says why.
      */
     static CameraReader open(const std::string& group,
                              const ReaderOptions& options = {},

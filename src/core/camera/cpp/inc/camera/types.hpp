@@ -121,6 +121,24 @@ struct Intrinsics
     std::vector<double> distortion; // the model's coefficients, in OpenCV's order
 };
 
+// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// black and white. They mean nothing for an RGB or a gray format.
+enum class ColorRange : std::uint32_t
+{
+    UNKNOWN = 0, // the camera does not say
+    LIMITED = 1, // luma from 16 to 235, chroma from 16 to 240
+    FULL = 2, // every value from 0 to 255
+};
+
+// The matrix that takes a luma and chroma image's values to RGB.
+enum class ColorMatrix : std::uint32_t
+{
+    UNKNOWN = 0, // the camera does not say
+    BT601 = 1,
+    BT709 = 2,
+    BT2020 = 3,
+};
+
 // How a sensor exposes an image.
 enum class Shutter : std::uint32_t
 {
@@ -180,6 +198,11 @@ struct StreamDescription
     // exposure a frame set's capture_ns marks. Each is UNKNOWN when the camera does not say.
     Shutter shutter = Shutter::UNKNOWN;
     CaptureMoment capture_moment = CaptureMoment::UNKNOWN;
+
+    // What the camera says of a luma and chroma image's values: their range, and the matrix
+    // that takes them to RGB. Each is UNKNOWN when the camera does not say.
+    ColorRange color_range = ColorRange::UNKNOWN;
+    ColorMatrix color_matrix = ColorMatrix::UNKNOWN;
 
     // Whether the images are on a GPU, whichever kind of memory carries them there: a reader
     // then has device addresses for them (ImageView::cuda_plane), not host bytes. A Jetson

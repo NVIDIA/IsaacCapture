@@ -163,6 +163,8 @@ NvBufSurfaceColorFormat colour_of(PixelFormat format)
     case PixelFormat::RGBA8:
         return NVBUF_COLOR_FORMAT_RGBA;
     case PixelFormat::NV12:
+        // The board calls its plain NV12 BT.601 in limited range. What a camera SDK writes
+        // into it can differ: the stream's color_range and color_matrix say what is there.
         return NVBUF_COLOR_FORMAT_NV12;
     case PixelFormat::GRAY8:
         return NVBUF_COLOR_FORMAT_GRAY8;

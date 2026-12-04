@@ -10,8 +10,10 @@ include(${CMAKE_SOURCE_DIR}/cmake/PoseEngine.cmake)
 
 add_subdirectory(engine_api)
 add_subdirectory(camera_input)
+add_subdirectory(camera_reader)
 add_subdirectory(undistort)
 add_subdirectory(engines/stub)
+add_subdirectory(engines/cuvslam)
 
 # Sets POSE_ENGINE_TARGET to the adapter that executables link, the one enabled adapter or the stub, and
 # POSE_ENGINE_TARGET_DISTRIBUTION to its distribution. Add install rules only for a redistributable adapter.

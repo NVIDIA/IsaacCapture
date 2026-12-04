@@ -40,6 +40,12 @@ enum CameraCaptureMoment : uint32 {
   Unknown = 0, ExposureStart = 1, ExposureMiddle = 2, ExposureEnd = 3, ReadoutEnd = 4
 }
 
+// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// black and white (Limited is 16 to 235 for luma, Full 0 to 255), and which matrix takes
+// them to RGB. They mean nothing for an RGB or a gray format.
+enum CameraColorRange : uint32 { Unknown = 0, Limited = 1, Full = 2 }
+enum CameraColorMatrix : uint32 { Unknown = 0, Bt601 = 1, Bt709 = 2, Bt2020 = 3 }
+
 // Bits of CameraFrameRef.flags. A bit this build does not know is passed on untouched.
 enum CameraFrameFlag : uint32 (bit_flags) {
   SdkWarning = 0   // bit 0, value 1: the camera SDK delivered the frame but flagged it as suspect
@@ -122,6 +128,11 @@ table CameraStream {
   // slot_bytes; a plane ends where the next one starts, the last one at the buffer's end.
   dmabuf_layout: CameraDmabufLayout (id: 14);
   block_heights_log2: [uint32] (id: 15);
+
+  // What the camera says of a luma and chroma image's values. Each is Unknown when the
+  // camera does not say.
+  color_range: CameraColorRange (id: 16);
+  color_matrix: CameraColorMatrix (id: 17);
 }
 
 // Streams that are captured together and published as one frame set.
