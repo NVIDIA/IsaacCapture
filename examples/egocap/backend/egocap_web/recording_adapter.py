@@ -32,8 +32,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 from collections.abc import Callable, Mapping
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -53,6 +54,17 @@ Side = Literal["left", "right"]
 
 PICO_CONTROLLER_SOURCE = "pico_controller"
 MANUS_GLOVE_SOURCE = "manus_glove"
+
+#: Why a hand produced no ``manus_glove`` row on a tick. Stored as the code, so the numbers are part of the format.
+SKIP_NONE = 0
+SKIP_WRIST_INVALID = 1
+SKIP_NON_FINITE = 2
+SKIP_MALFORMED = 3
+SKIP_REASONS = {
+    SKIP_WRIST_INVALID: "wrist_invalid",
+    SKIP_NON_FINITE: "non_finite_pose",
+    SKIP_MALFORMED: "malformed_hand_fields",
+}
 
 # The source schemas the conversion functions below produce, defined beside
 # them so the schema and the code that fills it cannot drift apart. Fixed
@@ -78,6 +90,10 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
     (
         FieldSpec("left_hand_pose", "float64", (25, 4, 4)),
         FieldSpec("right_hand_pose", "float64", (25, 4, 4)),
+        # The native per-joint validity behind each pose: an invalid joint's slot is zeroed, and only this mask
+        # tells that apart from a genuinely valid pose that is zero. Slots follow the pose's joint order.
+        FieldSpec("left_hand_joint_valid", "bool", (25,)),
+        FieldSpec("right_hand_joint_valid", "bool", (25,)),
     ),
     "ManusFrame",
 )
@@ -239,6 +255,17 @@ def _joint_matrices_26(positions: np.ndarray, orientations: np.ndarray, valid: n
     return out
 
 
+def _hand_skip_reason(matrices_25: np.ndarray, valid_25: np.ndarray) -> int:
+    """Why a hand cannot produce a row (a ``SKIP_*`` code), or ``SKIP_NONE`` when it can."""
+    if matrices_25.shape != (25, 4, 4) or valid_25.shape != (25,):
+        return SKIP_MALFORMED
+    if not np.all(np.isfinite(matrices_25)):
+        return SKIP_NON_FINITE
+    if not valid_25[0]:
+        return SKIP_WRIST_INVALID
+    return SKIP_NONE
+
+
 def oxr_fingertips_to_manus_skeleton(
     matrices_25: np.ndarray, valid_25: np.ndarray, hand: Side
 ) -> np.ndarray | None:
@@ -254,11 +281,7 @@ def oxr_fingertips_to_manus_skeleton(
     output rather than fabricated or held over from a previous tick."""
     pose = np.asarray(matrices_25, dtype=np.float64)
     valid = np.asarray(valid_25, dtype=bool)
-    if pose.shape != (25, 4, 4) or valid.shape != (25,):
-        return None
-    if not np.all(np.isfinite(pose)):
-        return None
-    if not valid[0]:
+    if _hand_skip_reason(pose, valid) != SKIP_NONE:
         return None
 
     root_pos = pose[0, :3, 3].copy()
@@ -297,27 +320,51 @@ def convert_hand_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray
     fingertip slots 0-24 by a plain contiguous offset (every key maps to
     ``key - 1`` with no reordering) -- joint 0 (PALM) is dropped by a
     direct slice, not a permutation table."""
+    return convert_hand(tracking, side)[0]
+
+
+def convert_hand(tracking: dict[str, np.ndarray], side: Side) -> tuple[np.ndarray | None, np.ndarray, int]:
+    """One hand as ``(pose, joint_valid, skip_reason)``.
+
+    ``pose`` is as :func:`convert_hand_pose`; ``joint_valid`` is the native (25,) validity of the pose's joint
+    slots; ``skip_reason`` is ``SKIP_NONE`` when there is a pose and otherwise why there is not.
+    """
     prefix = f"hand_{side}"
     valid_26 = np.asarray(tracking[f"{prefix}.joint_valid"], dtype=bool)
     matrices_26 = _joint_matrices_26(
         tracking[f"{prefix}.joint_positions"], tracking[f"{prefix}.joint_orientations"], valid_26
     )
-    return oxr_fingertips_to_manus_skeleton(matrices_26[1:], valid_26[1:], side)
+    pose = oxr_fingertips_to_manus_skeleton(matrices_26[1:], valid_26[1:], side)
+    reason = SKIP_NONE if pose is not None else _hand_skip_reason(matrices_26[1:], valid_26[1:])
+    return pose, valid_26[1:].copy(), reason
+
+
+def build_manus_glove_row(
+    tracking: dict[str, np.ndarray],
+) -> tuple[dict[str, np.ndarray] | None, tuple[int, int]]:
+    """One ``manus_glove`` row and the per-side skip reasons ``(left, right)``.
+
+    The row is ``None`` unless both wrists are valid this tick. Whole-row validity policy, matching
+    ``pico_controller``'s combined gating: a tick with one untracked hand is omitted ENTIRELY for this source and
+    never backfilled with a stale or fabricated pose. A side that has a pose but is omitted because the other
+    side has none has reason ``SKIP_NONE``.
+    """
+    left, left_valid, left_reason = convert_hand(tracking, "left")
+    right, right_valid, right_reason = convert_hand(tracking, "right")
+    if left is None or right is None:
+        return None, (left_reason, right_reason)
+    row = {
+        "left_hand_pose": left,
+        "right_hand_pose": right,
+        "left_hand_joint_valid": left_valid,
+        "right_hand_joint_valid": right_valid,
+    }
+    return row, (SKIP_NONE, SKIP_NONE)
 
 
 def build_manus_glove_fields(tracking: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
-    """One ``manus_glove`` row, or ``None`` if either hand's wrist is
-    invalid this tick. Whole-row validity policy, matching
-    ``pico_controller``'s combined gating above: a tick with one
-    untracked hand is omitted ENTIRELY for this source, counted as a real
-    gap, never backfilled with a stale or fabricated pose for the missing
-    hand (there is no per-hand stale-hold state anywhere in this
-    module)."""
-    left = convert_hand_pose(tracking, "left")
-    right = convert_hand_pose(tracking, "right")
-    if left is None or right is None:
-        return None
-    return {"left_hand_pose": left, "right_hand_pose": right}
+    """The ``manus_glove`` row alone, or ``None`` when a hand is omitted; see :func:`build_manus_glove_row`."""
+    return build_manus_glove_row(tracking)[0]
 
 
 # --- camera conversion --------------------------------------------------------
@@ -342,7 +389,65 @@ def convert_camera_image(
     )
 
 
-def convert_capture_frame(frame: CaptureFrame, latency: Mapping[str, float] | None = None) -> list[NumericSample]:
+class TrackingSkipLog:
+    """Ticks on which a hand produced no ``manus_glove`` row, as runs of consecutive tracking sequences.
+
+    Written from the conversion thread and read after it has drained, so it takes its own lock. A run is
+    ``[first_sequence, last_sequence, left_reason, right_reason, ticks]`` with ``SKIP_*`` reason codes; a tick
+    whose sequence is unknown starts no run and is only counted in ``ticks_without_sequence``. Runs are capped so a
+    tracker that never recovers cannot grow the take's metadata without bound; the per-side and reason totals
+    count every skipped tick regardless.
+    """
+
+    MAX_RUNS = 10_000
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self._lock = threading.Lock()
+        self._runs: list[list[int]] = []
+        self._ticks = 0
+        self._unsequenced = 0
+        self._dropped_runs = 0
+        self._totals: dict[str, dict[str, int]] = {"left": {}, "right": {}}
+
+    def record(self, sequence: int | None, left_reason: int, right_reason: int) -> None:
+        """Note one skipped tick, extending the last run when it continues it with the same reasons."""
+        with self._lock:
+            self._ticks += 1
+            for side, reason in (("left", left_reason), ("right", right_reason)):
+                if reason != SKIP_NONE:
+                    name = SKIP_REASONS[reason]
+                    self._totals[side][name] = self._totals[side].get(name, 0) + 1
+            if sequence is None:
+                self._unsequenced += 1
+                return
+            last = self._runs[-1] if self._runs else None
+            if last is not None and last[1] + 1 == sequence and last[2:4] == [left_reason, right_reason]:
+                last[1] = sequence
+                last[4] += 1
+            elif len(self._runs) < self.MAX_RUNS:
+                self._runs.append([sequence, sequence, left_reason, right_reason, 1])
+            else:
+                self._dropped_runs += 1
+
+    def summary(self) -> dict[str, Any]:
+        """JSON-serializable evidence: the runs, totals per side and reason, and what was not itemised."""
+        with self._lock:
+            return {
+                "unit": "tracking_frames",
+                "run_fields": ["first_sequence", "last_sequence", "left_reason", "right_reason", "ticks"],
+                "reasons": {str(code): name for code, name in SKIP_REASONS.items()},
+                "ticks": self._ticks,
+                "runs": [list(r) for r in self._runs],
+                "itemised_runs_dropped": self._dropped_runs,
+                "ticks_without_sequence": self._unsequenced,
+                "by_side_and_reason": {side: dict(counts) for side, counts in self._totals.items()},
+            }
+
+
+def convert_capture_frame(
+    frame: CaptureFrame, latency: Mapping[str, float] | None = None, skips: TrackingSkipLog | None = None
+) -> list[NumericSample]:
     """Decodes one raw tracking payload and converts it into zero, one or
     two ``NumericSample``s (``pico_controller``/``manus_glove``), each
     omitted entirely (not fabricated) when its own whole-row validity
@@ -365,7 +470,10 @@ def convert_capture_frame(frame: CaptureFrame, latency: Mapping[str, float] | No
                 PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity, frame.sequence
             )
         )
-    manus_fields = build_manus_glove_fields(tracking)
+    manus_fields, skip_reasons = build_manus_glove_row(tracking)
+    if manus_fields is None and skips is not None:
+        # Deliberate gating, kept with its sequence so it is not mistaken for a gap of unknown cause.
+        skips.record(frame.sequence, *skip_reasons)
     if manus_fields is not None:
         capture_time = poll_time - latency.get(MANUS_GLOVE_SOURCE, 0.0)
         samples.append(
@@ -388,15 +496,28 @@ def _raw_item_bytes(raw_item: RawItem) -> int:
     return len(raw_item.jpeg) if isinstance(raw_item, CameraImage) else len(raw_item.payload)
 
 
+def _raw_item_stage(raw_item: RawItem) -> tuple[str, str]:
+    """``(source label, unit)`` an offered item is counted under: one tracking stream, each camera on its own."""
+    if isinstance(raw_item, CaptureFrame):
+        return "tracking", "tracking_frames"
+    # Anything else is a decoded frame; ``offer`` must never raise, so an unknown shape is named by its type.
+    label = (
+        raw_item.name
+        if isinstance(raw_item, CameraImage)
+        else getattr(raw_item, "source", type(raw_item).__name__)
+    )
+    return label, "camera_frames"
+
+
 def convert_raw_item(
-    raw_item: RawItem, latency: Mapping[str, float] | None = None
+    raw_item: RawItem, latency: Mapping[str, float] | None = None, skips: TrackingSkipLog | None = None
 ) -> list[NumericSample | VideoSample]:
     """The default, real conversion dispatch -- CPU-bound (JPEG decode,
     pose math), so ``RecordingIngress`` always runs this inside its
     bounded consumer (off the synchronous capture-callback path that
     calls ``offer()``), via a worker executor, never before the queue."""
     if isinstance(raw_item, CaptureFrame):
-        return list(convert_capture_frame(raw_item, latency))
+        return list(convert_capture_frame(raw_item, latency, skips))
     if isinstance(raw_item, CameraImage):
         return [convert_camera_image(raw_item, raw_item.name)]
     if isinstance(raw_item, VideoSample):
@@ -468,6 +589,13 @@ class RecordingIngress:
         #: Items offered, and items refused because the queue or its byte budget was full.
         self.offered = 0
         self.rejected = 0
+        # Per source label: [offered, rejected] and its unit, so a take's loss can be placed on one stream.
+        self._by_source: dict[str, list[int]] = {}
+        self._units: dict[str, str] = {}
+        # Per recording source: rows the service accepted, and rows dropped after its FULL-retry deadline.
+        self._rows_accepted: dict[str, int] = {}
+        self._rows_dropped: dict[str, int] = {}
+        self._failed_items = 0
         self._failure: str | None = None
         self._consumer_task: asyncio.Task[None] | None = None
         self._stopped = False
@@ -497,19 +625,46 @@ class RecordingIngress:
         if not self._active:
             return False
         self.offered += 1
+        label, unit = _raw_item_stage(raw_item)
+        counts = self._by_source.setdefault(label, [0, 0])
+        self._units[label] = unit
+        counts[0] += 1
         size = _raw_item_bytes(raw_item) if self._queue_bytes is not None else 0
         if self._queue_bytes is not None and self._queued_bytes + size > self._queue_bytes:
             self.rejected += 1
+            counts[1] += 1
             self._fail("ingress queue overflow (byte budget)")
             return False
         try:
             self._queue.put_nowait((raw_item, size))
         except asyncio.QueueFull:
             self.rejected += 1
+            counts[1] += 1
             self._fail("ingress queue overflow")
             return False
         self._queued_bytes += size
         return True
+
+    def counters(self) -> dict[str, Any]:
+        """What this take's ingress counted, by stage, source and unit.
+
+        ``offered`` and ``rejected`` count raw items per source (a tracking frame is one item and yields zero to
+        two rows); ``rows`` counts the rows each recording source was handed to the service and the rows dropped
+        after its retry deadline; ``failed_items`` counts items whose conversion or submission raised.
+        """
+        return {
+            "offered": self.offered,
+            "rejected": self.rejected,
+            "by_source": {
+                label: {"unit": self._units[label], "offered": offered, "rejected": rejected}
+                for label, (offered, rejected) in self._by_source.items()
+            },
+            "rows": {
+                source: {"accepted": accepted, "dropped": self._rows_dropped.get(source, 0)}
+                for source, accepted in {**dict.fromkeys(self._rows_dropped, 0), **self._rows_accepted}.items()
+            },
+            "failed_items": self._failed_items,
+        }
 
     async def start(self) -> None:
         if self._consumer_task is None:
@@ -561,6 +716,7 @@ class RecordingIngress:
                 for sample in samples:
                     await self._submit_with_full_retry(sample)
             except Exception as exc:  # noqa: BLE001 -- must never kill this loop; see _fail's own doc
+                self._failed_items += 1
                 self._fail(str(exc))
             finally:
                 self._queue.task_done()
@@ -575,8 +731,10 @@ class RecordingIngress:
         while True:
             result = self._submit(sample)
             if result.status is not SubmissionStatus.FULL:
+                self._rows_accepted[sample.source] = self._rows_accepted.get(sample.source, 0) + 1
                 return
             if loop.time() >= deadline:
+                self._rows_dropped[sample.source] = self._rows_dropped.get(sample.source, 0) + 1
                 self._fail(f"{sample.source}: FULL-retry deadline exceeded, sample dropped")
                 return
             await asyncio.sleep(self._full_retry_backoff_seconds)

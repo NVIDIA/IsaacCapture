@@ -267,10 +267,10 @@ class _Take:
         self.operation = ""
         self.error: str | None = None
         # Timing evidence for this take (clock mappings and their quality), written to the kept episode's
-        # attributes. Held in memory only: a take recovered after a crash has none, and says nothing of timing.
+        # attributes. Also saved in the manifest once the take is sealed or retained, so recovery restores it.
         self.timing: dict[str, Any] | None = None
         # The capture session behind this take (clock, effective configuration, streams, device status), likewise
-        # held in memory only and written to the kept episode's attributes.
+        # saved in the manifest and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
         self.released = store is None
         # How often the session's beat had stalled when this take began, and whether a stall was noted on it.
@@ -287,6 +287,15 @@ class _Take:
     def episode_id(self) -> str:
         """The stable episode identity."""
         return self.manifest.episode_id
+
+    def evidence_record(self) -> dict[str, Any] | None:
+        """The timing evidence and capture session this take holds, as its manifest stores them, or None."""
+        record = {
+            name: value
+            for name, value in (("timing", self.timing), ("capture_session", self.capture_session))
+            if value is not None
+        }
+        return record or None
 
     def note_continuity(self, source: str, row: int, continuity: tuple[str, str | int] | None) -> None:
         """Record the continuity evidence of one accepted row of ``source``.
@@ -418,19 +427,23 @@ class RecordingService:
     def set_episode_timing(self, episode_id: str, timing: dict[str, Any]) -> None:
         """Attach timing evidence (JSON-serializable) to the active episode; it is written with its attributes.
 
-        Call before ``stop_episode``. It replaces any earlier value, is not persisted in the recovery manifest, and
-        raises ``StateError`` if the episode is not the active one.
+        Call before ``stop_episode`` or ``interrupt_episode``. It replaces any earlier value and raises
+        ``StateError`` if the episode is not the active one. It is saved in the manifest once the take is sealed or
+        retained, so a recovered take keeps it; a take recovered from a manifest without it has none.
         """
-        json.dumps(timing)  # a value that cannot be written must fail here, not while the take is finalizing
+        # Stored as the manifest will read it back: a value that cannot be written (or has keys that cannot be
+        # sorted once written) must fail or be normalized here, not while the take is finalizing.
+        timing = json.loads(json.dumps(timing))
         self._active(episode_id, "set timing").timing = timing
 
     def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
         """Attach the capture session's facts (JSON-serializable) to the active episode's attributes.
 
-        Same contract as :meth:`set_episode_timing`: call before ``stop_episode``; it replaces any earlier value
-        and raises ``StateError`` if the episode is not the active one.
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode`` or ``interrupt_episode``; it
+        replaces any earlier value, is saved in the manifest once the take is sealed or retained, and raises
+        ``StateError`` if the episode is not the active one.
         """
-        json.dumps(facts)  # a value that cannot be written must fail here, not while the take is finalizing
+        facts = json.loads(json.dumps(facts))  # as for the timing: stored as the manifest will read it back
         self._active(episode_id, "set capture session").capture_session = facts
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
@@ -1308,6 +1321,7 @@ class RecordingService:
                         },
                         continuity=take.continuity_record(),
                         duration_seconds=take.duration(),
+                        evidence=take.evidence_record(),
                         storage_phase="SEALED",
                     )
                 except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
@@ -1618,6 +1632,10 @@ class RecordingService:
                 message += "; encoder release unconfirmed"
         self._note_beat(take)
         m.issues = [*m.issues, message]
+        # An interrupted take keeps what it had: the row counts so far, and its pipeline and timing evidence.
+        if m.storage_phase == "WRITING":
+            m.counts = {s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted}
+        m.evidence = take.evidence_record() or m.evidence
         if m.storage_phase in (*UNRESOLVED_PHASES, "REJECTED"):
             try:
                 await self._call(take, write_manifest, self._root(""), m)
@@ -1738,6 +1756,11 @@ class RecordingService:
         for source, counts in manifest.counts.items():
             take.accepted[source] = counts["accepted"]
             take.written[source] = counts["written"]
+        # Evidence recorded before the interruption is carried through recovery and flagged as restored.
+        stored = manifest.evidence or {}
+        take.timing = stored.get("timing")
+        session = stored.get("capture_session")
+        take.capture_session = {**session, "restored_from_manifest": True} if session is not None else None
         self._retained[episode_id] = take
         return take
 
