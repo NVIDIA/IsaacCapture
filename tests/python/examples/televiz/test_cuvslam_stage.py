@@ -51,7 +51,7 @@ class Rig:
     """The stage between a frames mailbox and a pose mailbox, with every
     tracker it builds in ``trackers``."""
 
-    def __init__(self, monkeypatch, lost=()):
+    def __init__(self, monkeypatch, lost=(), gravity_align_s=0.0):
         self.trackers = []
 
         def make_tracker(frame, mode, sync=False):
@@ -67,7 +67,7 @@ class Rig:
             PoseConfig(mode="vo"),
             self.frames,
             self.poses,
-            corrections=CorrectionsConfig(gravity_align_s=0.0),
+            corrections=CorrectionsConfig(gravity_align_s=gravity_align_s),
             actions=self.actions,
         )
 
@@ -135,6 +135,21 @@ def test_a_frame_before_the_first_pose_is_published_at_the_maps_origin(monkeypat
     np.testing.assert_array_equal(first.T_map_from_cam, pose_cuvslam.WORLD_ALIGN)
 
 
+def test_a_held_pose_says_whether_tracking_is_lost_or_the_up_direction_pending(
+    monkeypatch,
+):
+    rig = Rig(monkeypatch, lost={1, 8}, gravity_align_s=5 * FRAME_NS / 1e9)
+    imu = dict(imu_accel=np.tile([0.0, 9.81, 0.0], (4, 1)), R_cam_from_imu=np.eye(3))
+    flags = [rig.track(n, **imu).flags for n in range(10)]
+    # While the up direction is measured the tracker has a pose, except
+    # for frame 1, which it lost.
+    assert flags[0] == PoseFlags.UP_PENDING and flags[2] == PoseFlags.UP_PENDING
+    assert flags[1] == PoseFlags.NONE
+    # Measured: the poses are the tracker's, and frame 8 is lost.
+    assert flags[7] & PoseFlags.TRACKING_OK and flags[9] & PoseFlags.TRACKING_OK
+    assert flags[8] == PoseFlags.NONE
+
+
 def new_map(*samples) -> list:
     """Which of the published poses say that the map is a new one."""
     return [bool(sample.flags & PoseFlags.DISCONTINUITY) for sample in samples]
@@ -184,8 +199,38 @@ def test_a_recenter_starts_the_tracker_over_with_a_new_map(monkeypatch, caplog):
     assert new_map(*before, over, after) == [False, False, False, True, False]
     # The count a consumer that skipped the marked pose still sees.
     assert [s.restarts for s in (*before, over, after)] == [0, 0, 0, 1, 1]
+    # And every pose of the new map says that a recenter asked for it.
+    assert asked(*before, over, after) == [False, False, False, True, True]
     said = [r.getMessage() for r in caplog.records if "recenter" in r.getMessage()]
     assert len(said) == 1 and "keep the camera still" in said[0]
+
+
+def asked(*samples) -> list:
+    """Which of the published poses are of a map a recenter asked for."""
+    return [bool(sample.flags & PoseFlags.RECENTERED) for sample in samples]
+
+
+def test_a_map_that_began_by_itself_is_not_one_a_recenter_asked_for(monkeypatch):
+    rig = Rig(monkeypatch)
+    rig.actions.post(Action.RECENTER, "controller")  # before tracking began
+    first = [rig.track(n) for n in range(2)]
+    # A recording that started over, long after that press.
+    later = [rig.track(n, restarts=1) for n in (2, 3)]
+    assert new_map(*first, *later) == [False, False, True, False]
+    assert asked(*later) == [False, False]
+
+
+def test_a_recenter_asks_for_the_map_that_is_already_on_its_way(monkeypatch):
+    """The recording starts over while the tracker the recenter asked for
+    has no pose yet: the map that follows is still the operator's."""
+    rig = Rig(monkeypatch, lost={3})
+    for n in range(3):
+        rig.track(n)
+    rig.actions.post(Action.RECENTER, "controller")
+    assert not tracked(rig.track(3))  # the new tracker's first frame, lost
+    over = rig.track(4, restarts=1)
+    assert new_map(over) == [True] and asked(over) == [True]
+    assert asked(rig.track(5, restarts=2)) == [False]  # and only that one
 
 
 def test_a_new_map_is_counted_with_its_first_pose_not_before(monkeypatch):

@@ -12,10 +12,11 @@
   new tracker from that frame on: the map begins there again. The
   operator's recenter does the same, so that a map that drifted or a
   vertical that is off does not outlast it.
-- Every frame gets a pose sample. A frame the tracker has no pose for
-  repeats the pose last published, without ``TRACKING_OK``, so the picture
-  stays live while tracking is lost or the up direction is measured again.
-  Before the first tracked pose the view shows no picture.
+- Every frame gets a pose sample. A frame without a pose of its own
+  repeats the pose last published, without ``TRACKING_OK``: tracking is
+  lost, or the up direction is still being measured (``UP_PENDING``). The
+  picture stays live meanwhile. Before the first tracked pose the view
+  shows no picture.
 
 cuVSLAM is the release that ``fetch_cuvslam`` installs (the guide, "cuVSLAM").
 """
@@ -319,6 +320,11 @@ class CuvslamPoseStage(Stage):
         # published, and before any, a camera at the map's origin.
         self._held = WORLD_ALIGN.copy()
         self._maps = 0  # maps begun before the one being published
+        # Whether the operator's recenter asked for the map being published,
+        # and for the one that begins next.
+        self._map_asked = False
+        self._next_map_asked = False
+        self._first_pose_due = True  # the tracker has published no pose yet
         self._frames_in = frames_in
         self._pose_out = pose_out
         self._seen = 0
@@ -383,6 +389,7 @@ class CuvslamPoseStage(Stage):
             self._tracker = make_tracker(
                 frame, self._config.mode, sync=self._config.sync
             )
+            self._first_pose_due = True
 
         pose_estimate, slam_pose = self._tracker.track(
             frame.timestamp_ns, [frame.left, frame.right]
@@ -409,14 +416,23 @@ class CuvslamPoseStage(Stage):
         )
         corrected = self._corrections.apply(tracked)
         if corrected is None:
-            # Lost, or the up direction is being measured: the frame is
-            # shown under the pose that was last published.
-            c2w, flags = self._held, PoseFlags.NONE
+            # The frame is published under the pose that was last published,
+            # and says which it is: tracking lost, or the up direction
+            # still being measured.
+            c2w = self._held
+            lost = tracked.odometry is None
+            flags = PoseFlags.NONE if lost else PoseFlags.UP_PENDING
         else:
             c2w, flags = corrected
             self._held = c2w
             if flags & PoseFlags.DISCONTINUITY:
                 self._maps += 1
+            if self._first_pose_due:
+                # A map's first pose settles whether a recenter asked for it.
+                self._first_pose_due = False
+                self._map_asked, self._next_map_asked = self._next_map_asked, False
+            if self._map_asked:
+                flags |= PoseFlags.RECENTERED
         self._pose_out.publish(
             PoseSample(
                 timestamp_ns=frame.timestamp_ns,  # the join key, unchanged
@@ -433,8 +449,12 @@ class CuvslamPoseStage(Stage):
         """Drop the tracker, and a new one is built on this frame: the
         stream started over, so nothing the tracker holds continues into
         the frame, or the operator recentered."""
+        if recentered:
+            # Also when a new map is on its way already: it is then the one
+            # the operator asked for.
+            self._next_map_asked = True
         if self._tracker is None:
-            return  # tracking has not begun
+            return  # tracking has not begun, or is starting over already
         if recentered:
             log.info(
                 "pose:cuvslam: recenter, so tracking starts again with a new "
