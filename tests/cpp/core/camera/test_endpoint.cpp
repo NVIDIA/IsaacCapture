@@ -766,6 +766,79 @@ TEST_CASE("the ring of an inertial sensor goes to readers that know of it", "[un
     }
 }
 
+TEST_CASE("a group in dmabuf memory goes with a descriptor per slot, to readers that know of it", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    Publisher publisher;
+    GroupDescription described = gray_group("head", 2);
+    described.streams[0].memory = MemoryKind::DMABUF;
+    described.imu = ImuDescription{ 200.0, 64, {} };
+    const GroupId head = publisher.add_group(described);
+    // The endpoint passes descriptors on and does not look at what they are: the stream in
+    // dmabuf memory has one per slot, the other its pool's, and the ring comes last.
+    HostPool pool(SLOTS, WIDTH * HEIGHT, "test");
+    ImuRing ring(64, "test_imu");
+    std::vector<int> descriptors(SLOTS, pool.descriptor());
+    descriptors.push_back(pool.descriptor());
+    Endpoint endpoint(publisher, directory.socket_path());
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, descriptors), std::invalid_argument);
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor(), ring.descriptor() }),
+                      std::invalid_argument);
+    descriptors.push_back(ring.descriptor());
+    endpoint.set_group_memory(head, descriptors);
+    endpoint.start();
+
+    {
+        Reader reader(directory.socket_path());
+        const auto [response, received] = reader.handshake("head");
+        REQUIRE(response.error.empty());
+        REQUIRE(response.protocol_version == PROTOCOL_VERSION);
+        REQUIRE(response.groups.at(0).group.streams.at(0).memory == MemoryKind::DMABUF);
+        REQUIRE(received.size() == SLOTS + 2);
+    }
+    for (const std::uint32_t version : { 1u, 2u })
+    {
+        // A reader from before dmabuf memory expects a pool per stream: it is told why it
+        // cannot read the group, and can still ask what is published.
+        Reader reader(directory.socket_path());
+        reader.send(HandshakeRequest{ .protocol_version = version, .reader_name = "older reader", .group = "head" });
+        Reader::Received received = reader.receive();
+        REQUIRE(received.status == ReceiveStatus::MESSAGE);
+        const HandshakeResponse& response = std::get<HandshakeResponse>(received.message);
+        REQUIRE(response.protocol_version == version);
+        REQUIRE_THAT(response.error, ContainsSubstring("is in dmabuf memory"));
+        REQUIRE(received.descriptors.empty());
+        REQUIRE(reader.receive().status == ReceiveStatus::CLOSED);
+
+        Reader lister(directory.socket_path());
+        lister.send(HandshakeRequest{ .protocol_version = version, .reader_name = "older reader" });
+        REQUIRE(lister.expect<HandshakeResponse>().groups.size() == 1);
+    }
+    REQUIRE(publisher.stats(head).events_sent == 0);
+}
+
+TEST_CASE("a group with more descriptors than a message carries is refused when it is described", "[unit][camera]")
+{
+    Publisher publisher;
+    GroupDescription described = gray_group("head", 3);
+    for (StreamDescription& stream : described.streams)
+    {
+        stream.memory = MemoryKind::DMABUF;
+        stream.slot_count = 24;
+    }
+    REQUIRE(3 * 24 > MAX_DESCRIPTORS_PER_MESSAGE);
+    REQUIRE_THROWS_WITH(publisher.add_group(described), ContainsSubstring("give its streams fewer slots"));
+    // With the descriptor of an inertial sensor's ring counted in.
+    described.streams.resize(1);
+    described.streams[0].slot_count = MAX_DESCRIPTORS_PER_MESSAGE;
+    described.imu = ImuDescription{};
+    described.imu->rate = 200.0;
+    described.imu->capacity = 256;
+    REQUIRE_THROWS_WITH(publisher.add_group(described), ContainsSubstring("give its streams fewer slots"));
+    described.imu.reset();
+    publisher.add_group(described);
+}
+
 TEST_CASE("a group can be read once its memory is named", "[unit][camera]")
 {
     TemporaryDirectory directory;

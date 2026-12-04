@@ -83,6 +83,8 @@ void require_same(const GroupDescription& actual, const GroupDescription& expect
         REQUIRE(a.slot_count == e.slot_count);
         REQUIRE(a.frame_rate == e.frame_rate);
         REQUIRE(a.cuda_device == e.cuda_device);
+        REQUIRE(a.dmabuf_layout == e.dmabuf_layout);
+        REQUIRE(a.block_height_log2 == e.block_height_log2);
         REQUIRE(a.intrinsics.has_value() == e.intrinsics.has_value());
         if (e.intrinsics)
         {
@@ -283,6 +285,9 @@ TEST_CASE("the numbers of the protocol are the ones it was published with", "[un
     REQUIRE(core::CameraPixelFormat_Bgra8 == 1);
     REQUIRE(core::CameraPixelFormat_Gray8 == 4);
     REQUIRE(core::CameraMemoryKind_Host == 1);
+    REQUIRE(core::CameraMemoryKind_Dmabuf == 3);
+    REQUIRE(core::CameraDmabufLayout_Rows == 1);
+    REQUIRE(core::CameraDmabufLayout_Blocks == 2);
     REQUIRE(core::CameraDeliveryOrder_InOrder == 2);
     REQUIRE(sizeof(core::CameraPlaneLayout) == 8);
     REQUIRE(core::CameraDistortionModel_None == 1);
@@ -295,6 +300,7 @@ TEST_CASE("the numbers of the protocol are the ones it was published with", "[un
     REQUIRE(offsetof(ImuSample, angular_velocity) == 28);
     REQUIRE(PROTOCOL_VERSION >= OLDEST_PROTOCOL_VERSION);
     REQUIRE(IMU_PROTOCOL_VERSION == 2);
+    REQUIRE(DMABUF_PROTOCOL_VERSION == 3);
 }
 
 TEST_CASE("an encoder is reused from message to message", "[unit][camera]")
@@ -449,6 +455,65 @@ TEST_CASE("a stream in CUDA memory is described with its device", "[unit][camera
         REQUIRE(groups[0].group.streams.empty());
         REQUIRE(groups[0].unsupported.find("CUDA device") != std::string::npos);
     }
+}
+
+TEST_CASE("a stream in dmabuf memory is described with the layout of its buffers", "[unit][camera]")
+{
+    GroupDescription rows = stereo_group();
+    GroupDescription blocks = stereo_group();
+    for (std::size_t i = 0; i < rows.streams.size(); ++i)
+    {
+        rows.streams[i].memory = MemoryKind::DMABUF;
+        blocks.streams[i].memory = MemoryKind::DMABUF;
+        blocks.streams[i].dmabuf_layout = DmabufLayout::BLOCKS;
+        blocks.streams[i].block_height_log2 = { 4, 3 };
+    }
+    MessageEncoder encoder;
+    const HandshakeResponse response = round_trip(encoder, response_with({ rows, blocks }));
+    REQUIRE(response.groups.size() == 2);
+    for (const GroupEntry& entry : response.groups)
+    {
+        REQUIRE(entry.unsupported.empty());
+        REQUIRE(problem_with(entry.group).empty());
+        // Such a stream comes with a descriptor per slot, where a pool has one.
+        REQUIRE(entry.group.streams[0].descriptor_count() == entry.group.streams[0].slot_count);
+    }
+    require_same(response.groups[0].group, rows);
+    require_same(response.groups[1].group, blocks);
+    REQUIRE(stereo_group().streams[0].descriptor_count() == 1);
+
+    // A layout added after this build, or blocks without their heights, are not guessed at.
+    flatbuffers::FlatBufferBuilder builder;
+    const auto dmabuf_stream = [&builder](core::CameraDmabufLayout layout, const std::vector<std::uint32_t>& heights)
+    {
+        const std::vector<core::CameraPlaneLayout> planes(1, core::CameraPlaneLayout(0, 64));
+        return core::CreateCameraStream(
+            builder, builder.CreateString("head/0"), core::CameraPixelFormat_Gray8, core::CameraMemoryKind_Dmabuf, 64,
+            64, builder.CreateVectorOfStructs(planes), 64 * 64, 4, 30.0, 0, 0, nullptr, core::CameraShutter_Unknown,
+            core::CameraCaptureMoment_Unknown, layout, heights.empty() ? 0 : builder.CreateVector(heights));
+    };
+    const auto decoded = [&builder](flatbuffers::Offset<core::CameraStream> stream)
+    {
+        ProtocolMessage message = decode_message(finish_response(builder, { build_group(builder, "head", { stream }) }));
+        return std::get<HandshakeResponse>(std::move(message)).groups.at(0);
+    };
+    builder.Clear();
+    const GroupEntry in_rows = decoded(dmabuf_stream(core::CameraDmabufLayout_Rows, {}));
+    REQUIRE(in_rows.unsupported.empty());
+    REQUIRE(in_rows.group.streams.at(0).dmabuf_layout == DmabufLayout::ROWS);
+    builder.Clear();
+    const GroupEntry newer =
+        decoded(dmabuf_stream(static_cast<core::CameraDmabufLayout>(core::CameraDmabufLayout_MAX + 1), {}));
+    REQUIRE(newer.group.streams.empty());
+    REQUIRE(newer.unsupported.find("layout") != std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Unknown, {})).unsupported.find("layout") != std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Blocks, {})).unsupported.find("block height") !=
+            std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Blocks, { 4, 4 })).unsupported.find("block height") !=
+            std::string::npos);
 }
 
 TEST_CASE("a camera's parameters and its inertial sensor are described as they were sent", "[unit][camera]")
