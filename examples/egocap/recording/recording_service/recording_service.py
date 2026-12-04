@@ -69,6 +69,7 @@ from egocap.recording.episode_layout import (
     UNRESOLVED_PHASES,
     AlreadyPublished,
     EpisodeManifest,
+    LockFileNotPlain,
     SessionLock,
     destination_path,
     discardable_pending,
@@ -1027,6 +1028,12 @@ class RecordingService:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
             raise StateError(f"session {session_id!r} is owned by another recorder") from exc
+        except LockFileNotPlain as exc:
+            # Nothing is recorded into a session whose lock leads elsewhere: no reader would see it held.
+            raise StateError(
+                f"session {session_id!r} cannot be opened: its lock file is a link, a folder or a file with a "
+                "second name; put an ordinary file there, or remove it, and open the session again"
+            ) from exc
         self._session = SessionInfo(session_id, root, path)
         try:
             self._prepare_session_assets(path, is_new)
