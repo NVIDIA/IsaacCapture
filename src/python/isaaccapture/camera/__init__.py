@@ -24,6 +24,7 @@ manager. Linux only.
 
 from ._camera import (
     CameraDisconnected,
+    CameraGroupNotPublished,
     CameraReader,
     CameraReaderError,
     CameraWindowExhausted,
@@ -41,6 +42,7 @@ from ._camera import (
 
 __all__ = [
     "CameraDisconnected",
+    "CameraGroupNotPublished",
     "CameraReader",
     "CameraReaderError",
     "CameraWindowExhausted",

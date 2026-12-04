@@ -508,6 +508,7 @@ PYBIND11_MODULE(_camera, m)
 
     static py::exception<CameraReaderError> reader_error(m, "CameraReaderError", PyExc_RuntimeError);
     static py::exception<CameraDisconnected> disconnected(m, "CameraDisconnected", reader_error.ptr());
+    static py::exception<CameraGroupNotPublished> not_published(m, "CameraGroupNotPublished", reader_error.ptr());
     static py::exception<CameraWindowExhausted> exhausted(m, "CameraWindowExhausted", PyExc_RuntimeError);
     py::register_exception_translator(
         [](std::exception_ptr pointer)
@@ -530,6 +531,10 @@ PYBIND11_MODULE(_camera, m)
             catch (const CameraDisconnected& error)
             {
                 PyErr_SetString(disconnected.ptr(), error.what());
+            }
+            catch (const CameraGroupNotPublished& error)
+            {
+                PyErr_SetString(not_published.ptr(), error.what());
             }
             catch (const CameraReaderError& error)
             {
@@ -785,8 +790,10 @@ PYBIND11_MODULE(_camera, m)
             "of two lets a loop keep the array of one frame while it asks for the next. `order` is 'newest' (each "
             "call gets the latest) or 'in_order' (every frame set). The reader looks through this user's camera "
             "plugins for the one that publishes the group; `instance` or `endpoint` names one plugin instead, by "
-            "its instance name or its socket path. Raises CameraReaderError, which says why, when no plugin publishes "
-            "the group or two do, the plugin that was named does not answer, or the plugin refuses the reader.")
+            "its instance name or its socket path. Raises CameraGroupNotPublished when no plugin that answers "
+            "publishes the group, or the plugin that was named is not running or does not publish it; opening again "
+            "is how to wait for it. Raises CameraReaderError, which says why, when two plugins publish the group, the "
+            "plugin that was named does not answer, or the plugin refuses the reader.")
         .def_static(
             "list",
             [](const std::string& endpoint, const std::string& instance)

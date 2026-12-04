@@ -11,6 +11,7 @@
 #include <camera/messages.hpp>
 #include <camera/unique_fd.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_predicate.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <schema/camera_protocol_generated.h>
 #include <sys/socket.h>
@@ -163,31 +164,37 @@ void leave_socket_file(const std::string& path)
 }
 
 // A stand-in plugin, to answer a reader with what a real plugin does not send on demand. It
-// takes one reader and its handshake, then does what the test says. Like Served, it is on a
-// socket in a directory of its own or on the path it is given.
+// takes `readers` readers one after another, each with its handshake, and does what the test
+// says with each. A reader that names its plugin asks what it publishes before it subscribes,
+// so opening one takes two. Like Served, it is on a socket in a directory of its own or on the
+// path it is given.
 class StandIn
 {
 public:
     using Conversation = std::function<void(MessageSocket& reader, const HandshakeRequest& request)>;
 
-    explicit StandIn(Conversation conversation, const std::string& path = {})
+    explicit StandIn(Conversation conversation, const std::string& path = {}, int readers = 1)
         : m_path(path.empty() ? m_directory.emplace().socket_path() : path), m_listener(m_path)
     {
         // Before the constructor returns, so that the reader the test opens next is not refused.
         m_listener.listen();
         m_thread = std::thread(
-            [this, conversation = std::move(conversation)]
+            [this, conversation = std::move(conversation), readers]
             {
                 try
                 {
-                    std::optional<MessageSocket> reader = m_listener.accept(5s);
-                    if (!reader)
+                    for (int i = 0; i < readers; ++i)
                     {
-                        return;
+                        std::optional<MessageSocket> reader = m_listener.accept(5s);
+                        if (!reader)
+                        {
+                            return;
+                        }
+                        std::vector<std::byte> buffer(MAX_MESSAGE_BYTES);
+                        const ReceivedMessage received = reader->receive(buffer, 5s);
+                        conversation(
+                            *reader, std::get<HandshakeRequest>(decode_message({ buffer.data(), received.bytes })));
                     }
-                    std::vector<std::byte> buffer(MAX_MESSAGE_BYTES);
-                    const ReceivedMessage received = reader->receive(buffer, 5s);
-                    conversation(*reader, std::get<HandshakeRequest>(decode_message({ buffer.data(), received.bytes })));
                 }
                 catch (const std::exception&)
                 {
@@ -216,6 +223,15 @@ public:
         reader.send(encoder.encode(response), descriptors);
     }
 
+    // The answer a real plugin with the stereo group gives a reader that asks what it publishes.
+    static void answer_listing(MessageSocket& reader)
+    {
+        MessageEncoder encoder;
+        HandshakeResponse response;
+        response.groups.push_back({ stereo_group(), {} });
+        reader.send(encoder.encode(response));
+    }
+
 private:
     std::optional<TemporaryDirectory> m_directory;
     std::string m_path;
@@ -226,8 +242,26 @@ private:
 // What the reader does with an answer to a request for "head", built by `respond`.
 void open_against(const std::function<void(MessageSocket&)>& respond)
 {
-    StandIn plugin([&](MessageSocket& reader, const HandshakeRequest&) { respond(reader); });
+    StandIn plugin(
+        [&](MessageSocket& reader, const HandshakeRequest& request)
+        {
+            if (request.group.empty())
+            {
+                StandIn::answer_listing(reader);
+                return;
+            }
+            respond(reader);
+        },
+        {}, 2);
     CameraReader::open("head", {}, plugin.location());
+}
+
+// Matches a CameraReaderError that is not CameraGroupNotPublished: one that opening again does not cure.
+auto is_not_unpublished()
+{
+    return Catch::Matchers::Predicate<CameraReaderError>(
+        [](const CameraReaderError& error) { return dynamic_cast<const CameraGroupNotPublished*>(&error) == nullptr; },
+        "is not CameraGroupNotPublished");
 }
 
 std::span<const std::byte> bytes_of(const flatbuffers::FlatBufferBuilder& builder)
@@ -523,13 +557,20 @@ TEST_CASE("a reader says why it could not be opened", "[unit][camera]")
     REQUIRE_THROWS_WITH(CameraReader::open("head", {}, { .endpoint = directory.socket_path() }),
                         ContainsSubstring("no camera plugin answers on '" + directory.socket_path() + "'") &&
                             ContainsSubstring("Start the camera plugin for your camera through the plugin manager"));
-    REQUIRE_THROWS_AS(CameraReader::list({ .endpoint = directory.socket_path() }), CameraReaderError);
+    REQUIRE_THROWS_AS(CameraReader::open("head", {}, { .endpoint = directory.socket_path() }), CameraGroupNotPublished);
+    // A listing names no group, so a plugin that is not there is a plain error for it.
+    REQUIRE_THROWS_MATCHES(
+        CameraReader::list({ .endpoint = directory.socket_path() }), CameraReaderError, is_not_unpublished());
 
     Served served;
     REQUIRE_THROWS_WITH(
         CameraReader::open("chest", {}, { .endpoint = served.endpoint_path }), ContainsSubstring("no group 'chest'"));
+    REQUIRE_THROWS_AS(CameraReader::open("chest", {}, { .endpoint = served.endpoint_path }), CameraGroupNotPublished);
     REQUIRE_THROWS_WITH(CameraReader::open("head", { .window = SLOTS }, { .endpoint = served.endpoint_path }),
                         ContainsSubstring("does not fit the pool"));
+    // A refusal of a group the plugin publishes is not one to open again on.
+    REQUIRE_THROWS_MATCHES(CameraReader::open("head", { .window = SLOTS }, { .endpoint = served.endpoint_path }),
+                           CameraReaderError, is_not_unpublished());
 
     // A refusal leaves nothing behind: the pool still has room for a reader that fits.
     REQUIRE_NOTHROW(CameraReader::open("head", { .window = 2 }, { .endpoint = served.endpoint_path }));
@@ -578,7 +619,7 @@ TEST_CASE("a group that two plugins publish is not opened by guessing", "[unit][
                         ContainsSubstring("camera group 'head' is published by more than one camera plugin") &&
                             ContainsSubstring("'" + first.endpoint_path + "'") &&
                             ContainsSubstring("'" + second.endpoint_path + "'"));
-    REQUIRE_THROWS_AS(CameraReader::open("head"), CameraReaderError);
+    REQUIRE_THROWS_MATCHES(CameraReader::open("head"), CameraReaderError, is_not_unpublished());
     REQUIRE(CameraReader::list().size() == 2);
 
     // Told which plugin, the reader opens the group there.
@@ -602,7 +643,7 @@ TEST_CASE("a reader that finds no plugin for its group says where it looked and 
         CameraReader::open("head"),
         ContainsSubstring("no camera plugin with an endpoint in '" + endpoints.path() + "' publishes group 'head'") &&
             ContainsSubstring("No camera plugin is running there") && ContainsSubstring(how_to_start));
-    REQUIRE_THROWS_AS(CameraReader::open("head"), CameraReaderError);
+    REQUIRE_THROWS_AS(CameraReader::open("head"), CameraGroupNotPublished);
 
     // Plugins run, with other groups: the message says which, and where each is.
     Served wrist_plugin("wrist", default_endpoint_path("synthetic"));
@@ -613,6 +654,7 @@ TEST_CASE("a reader that finds no plugin for its group says where it looked and 
                                         ContainsSubstring("'chest' by '" + chest_plugin.endpoint_path + "'") &&
                                         !ContainsSubstring("No camera plugin is running") &&
                                         !ContainsSubstring("Passed over") && ContainsSubstring(how_to_start));
+    REQUIRE_THROWS_AS(CameraReader::open("head"), CameraGroupNotPublished);
 }
 
 TEST_CASE("a reader that cannot look through the user's endpoints says so", "[unit][camera]")
@@ -635,7 +677,8 @@ TEST_CASE("a plugin that is still starting is passed over at once", "[unit][came
     // A plugin that has taken its endpoint and does not serve it yet, as while it opens its
     // cameras: a connection to it is refused.
     Publisher publisher;
-    publisher.add_group(stereo_group("wrist"));
+    const GroupId wrist = publisher.add_group(stereo_group("wrist"));
+    HostPool pool(SLOTS, SLOT_BYTES, "test_wrist");
     Endpoint starting(publisher, default_endpoint_path("starting"));
     REQUIRE(default_endpoint_paths().size() == 2);
 
@@ -654,8 +697,10 @@ TEST_CASE("a plugin that is still starting is passed over at once", "[unit][came
     // A reader that is pointed at it is told that nothing answers, instead of waiting for it.
     REQUIRE_THROWS_WITH(CameraReader::open("wrist", {}, { .instance = "starting" }),
                         ContainsSubstring("no camera plugin answers on '" + default_endpoint_path("starting") + "'"));
+    REQUIRE_THROWS_AS(CameraReader::open("wrist", {}, { .instance = "starting" }), CameraGroupNotPublished);
 
-    // Once it serves, readers find what it publishes.
+    // Once its camera is open and it serves, readers find what it publishes.
+    starting.set_group_memory(wrist, { pool.descriptor(), pool.descriptor() });
     starting.start();
     const std::vector<GroupListing> groups = CameraReader::list();
     REQUIRE(groups.size() == 2);
@@ -817,15 +862,18 @@ TEST_CASE("a reader that is pointed at a plugin asks that plugin only", "[unit][
         REQUIRE(groups[0].endpoint == head_plugin.endpoint_path);
         REQUIRE(CameraReader::open("head", {}, plugin).group().id == "head");
 
-        // A group of the other plugin is not looked for there: the answer is this plugin's own.
-        REQUIRE_THROWS_WITH(CameraReader::open("wrist", {}, plugin),
-                            ContainsSubstring("this camera plugin publishes no group 'wrist'"));
+        // A group of the other plugin is not looked for there: this plugin does not publish it.
+        REQUIRE_THROWS_WITH(
+            CameraReader::open("wrist", {}, plugin),
+            ContainsSubstring("the camera plugin on '" + head_plugin.endpoint_path + "' publishes no group 'wrist'"));
+        REQUIRE_THROWS_AS(CameraReader::open("wrist", {}, plugin), CameraGroupNotPublished);
     }
 
     // A plugin that is not there is an error, also for listing; the others are not tried.
     const PluginLocation absent{ .instance = "absent" };
     const std::string nobody = "no camera plugin answers on '" + default_endpoint_path("absent") + "'";
     REQUIRE_THROWS_WITH(CameraReader::open("head", {}, absent), ContainsSubstring(nobody));
+    REQUIRE_THROWS_AS(CameraReader::open("head", {}, absent), CameraGroupNotPublished);
     REQUIRE_THROWS_WITH(CameraReader::list(absent), ContainsSubstring(nobody));
 
     REQUIRE_THROWS_WITH(CameraReader::list({ .endpoint = head_plugin.endpoint_path, .instance = "synthetic" }),
@@ -957,15 +1005,16 @@ TEST_CASE("a group a newer plugin publishes in a form this build cannot read is 
         REQUIRE_THAT(groups[1].unsupported, ContainsSubstring("kind of memory this build does not know"));
     }
     {
-        StandIn plugin([&](MessageSocket& reader, const HandshakeRequest&)
-                       { answer(reader, { "wrist" }, newer_memory); });
+        StandIn plugin(
+            [&](MessageSocket& reader, const HandshakeRequest&) { answer(reader, { "wrist" }, newer_memory); }, {}, 2);
         REQUIRE_THROWS_WITH(
             CameraReader::open("wrist", {}, plugin.location()), ContainsSubstring("cannot be read by this build"));
     }
     {
         // The group it does read opens as usual.
         StandIn plugin([&](MessageSocket& reader, const HandshakeRequest&)
-                       { answer(reader, { "head" }, core::CameraMemoryKind_Host); });
+                       { answer(reader, { "head" }, core::CameraMemoryKind_Host); },
+                       {}, 2);
         REQUIRE(CameraReader::open("head", {}, plugin.location()).group().streams.size() == 1);
     }
 }
@@ -993,8 +1042,13 @@ TEST_CASE("an in-order reader gets what the plugin had sent it before the plugin
     std::optional<CameraReader> reader;
     {
         StandIn plugin(
-            [&](MessageSocket& socket, const HandshakeRequest&)
+            [&](MessageSocket& socket, const HandshakeRequest& request)
             {
+                if (request.group.empty())
+                {
+                    StandIn::answer_listing(socket);
+                    return;
+                }
                 MessageEncoder encoder;
                 StandIn::answer(socket, left, right);
                 for (std::uint64_t sequence = 1; sequence <= 3; ++sequence)
@@ -1008,7 +1062,8 @@ TEST_CASE("an in-order reader gets what the plugin had sent it before the plugin
                 // Goes once the reader has given a frame set back, without reading that.
                 pollfd release = { socket.descriptor(), POLLIN, 0 };
                 ::poll(&release, 1, 5000);
-            });
+            },
+            {}, 2);
         reader = CameraReader::open("head", { .window = 4, .order = DeliveryOrder::IN_ORDER }, plugin.location());
         std::optional<FrameSet> frames = reader->next(2s);
         REQUIRE(frames.has_value());
@@ -1044,8 +1099,13 @@ TEST_CASE("a reader copes with what a plugin may send", "[unit][camera]")
     std::vector<std::uint64_t> released;
     {
         StandIn plugin(
-            [&](MessageSocket& reader, const HandshakeRequest&)
+            [&](MessageSocket& reader, const HandshakeRequest& request)
             {
+                if (request.group.empty())
+                {
+                    StandIn::answer_listing(reader);
+                    return;
+                }
                 MessageEncoder encoder;
                 std::vector<std::byte> buffer(MAX_MESSAGE_BYTES);
                 const auto receive = [&] {
@@ -1077,7 +1137,8 @@ TEST_CASE("a reader copes with what a plugin may send", "[unit][camera]")
                     core::CreateCameraRelease(builder, 1).Union(), false));
                 reader.send(bytes_of(builder));
                 (void)reader.receive(buffer, 5s); // until the reader goes
-            });
+            },
+            {}, 2);
 
         CameraReader reader = CameraReader::open("head", {}, plugin.location());
         std::optional<FrameSet> frames = reader.next(2s);

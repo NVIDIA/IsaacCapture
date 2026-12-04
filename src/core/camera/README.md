@@ -104,9 +104,13 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   the group does not exist, the subscription does not fit the pool, the plugin speaks a
   protocol version this reader does not, the answer is not the group that was asked for, the
   group uses a kind of memory or a format this build does not know, or its description would
-  let a view run off the end of a pool.
+  let a view run off the end of a pool. A group that is not published, which may change, is a
+  `CameraGroupNotPublished`: no plugin that answers publishes it, or the plugin that was named
+  is not running or does not publish it. An application that waits for its camera opens again
+  on that error only.
 - **`list` reports every group**, also one this build cannot read, with the reason in
-  `unsupported`, and with the `endpoint` of the plugin that publishes it.
+  `unsupported`, and with the `endpoint` of the plugin that publishes it. A camera that its
+  plugin is adding is listed once a reader can subscribe to it.
 - **Which plugin.** The reader finds it; see "How a reader finds its camera". A
   `PluginLocation` names one plugin instead, by its instance or by its socket path.
 - **The reader does not start a plugin.** Like every Isaac Capture plugin, a camera plugin is
@@ -148,7 +152,8 @@ camera group, not which plugin publishes it.
   pick one; a `PluginLocation` says which.
 - **A `PluginLocation` with an instance or an endpoint is that one plugin.** Nothing else is
   asked. The plugin gets the full two seconds to answer, and one that is not there is an
-  error, for `list` too.
+  error, for `list` too. `open` asks it what it publishes before it subscribes, so that a
+  group it does not publish is told apart from a refusal.
 - **Nothing is remembered.** Every `open` and `list` looks again, so a plugin that was
   started or stopped a moment ago is seen as it is now.
 
@@ -993,7 +998,7 @@ reader                                  plugin
 - **One connection, one purpose.** A connection carries one subscription, so the reader says
   what it came for in its first message and the plugin's answer settles it. A reader that
   wants two groups opens two connections. A request that names no group asks only what the
-  plugin publishes, and the response lists every group.
+  plugin publishes, and the response lists every group a reader can subscribe to.
 - **The answer comes first.** The handshake response is the first message a plugin sends. The
   subscription is reserved, the response is sent, and only then does delivery start.
 - **A refusal ends the connection.** The response then carries the reason: a protocol version

@@ -5,6 +5,7 @@
 // code under test owns and polls. Single-threaded; its descriptor is readable exactly while poll() has an event.
 #pragma once
 
+#include <camera/types.hpp>
 #include <pose_camera_input/camera_input.hpp>
 #include <sys/eventfd.h>
 
@@ -302,20 +303,20 @@ inline SourceDescription fake_stereo_description()
     description.backend = "oak";
     description.device_id = "fake-device";
     description.session_id = "fake-session";
-    for (StreamDescription* eye : { &description.left, &description.right })
+    for (core::camera::StreamDescription* eye : { &description.left, &description.right })
     {
         eye->width = 8;
         eye->height = 4;
-        eye->format = PixelFormat::Gray8;
-        eye->rate_hz = 30.0;
-        eye->shutter = Shutter::Global;
-        eye->timed_event = TimedEvent::ExposureMidpoint;
-        eye->intrinsics = Intrinsics{ 100.0, 100.0, 3.5, 1.5, DistortionModel::None, {} };
-        eye->T_rig_camera = Transform{};
+        eye->pixel_format = core::camera::PixelFormat::GRAY8;
+        eye->frame_rate = 30.0;
+        eye->shutter = core::camera::Shutter::GLOBAL;
+        eye->capture_moment = core::camera::CaptureMoment::EXPOSURE_MIDDLE;
+        eye->intrinsics = core::camera::Intrinsics{ 100.0, 100.0, 3.5, 1.5, core::camera::DistortionModel::NONE, {} };
+        eye->pose = core::camera::Pose{};
     }
-    description.left.stream_id = "fake/left";
-    description.right.stream_id = "fake/right";
-    description.right.T_rig_camera->translation_m = { 0.075, 0.0, 0.0 };
+    description.left.id = "fake/left";
+    description.right.id = "fake/right";
+    description.right.pose->position = { 0.075, 0.0, 0.0 };
     return description;
 }
 
