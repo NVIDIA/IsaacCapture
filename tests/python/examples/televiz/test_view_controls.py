@@ -1016,3 +1016,78 @@ def test_after_a_recenter_the_new_map_s_first_pose_is_seated_in_front_again(
     asked = PoseFlags.TRACKING_OK | PoseFlags.RECENTERED
     show(stage, session, frames, poses, timestamp_ns=10, restarts=1, flags=asked)
     np.testing.assert_allclose(centre(), seated, atol=1e-6)
+
+
+# --- the join of frames and poses ---------------------------------------------
+
+
+def _frame_alone(frames, timestamp_ns, stage):
+    """Publish a frame whose pose has not come, and wait until the join
+    holds it: the frame mailbox keeps the newest frame only."""
+    frames.publish(
+        StereoFrame(
+            left=None,
+            right=None,
+            timestamp_ns=timestamp_ns,
+            seq=0,
+            left_model=MODEL,
+            baseline_m=0.063,
+            color=np.zeros((MODEL.height, MODEL.width, 4), np.uint8),
+            color_right=np.ones((MODEL.height, MODEL.width, 4), np.uint8),
+        )
+    )
+    _until(
+        lambda: timestamp_ns in stage._pending_frames, "the join never took the frame"
+    )
+
+
+def _pose_alone(poses, timestamp_ns):
+    poses.publish(
+        PoseSample(
+            timestamp_ns=timestamp_ns,
+            seq=0,
+            T_map_from_cam=np.eye(4),
+            flags=PoseFlags.TRACKING_OK,
+        )
+    )
+
+
+def _until(condition, what):
+    began = time.monotonic()
+    while not condition():
+        assert time.monotonic() - began < GIVE_UP_S, what
+        time.sleep(0.001)
+
+
+def test_a_pose_that_comes_three_frames_late_still_finds_its_frame(headset_view):
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)  # timestamp 7: the join has seen a pose
+    for timestamp_ns in (8, 9, 10, 11):
+        _frame_alone(frames, timestamp_ns, stage)
+    joins = stage._joins
+    _pose_alone(poses, 8)  # three frames have come since its own
+    _until(lambda: stage._joins == joins + 1, "the late pose was not joined")
+    assert stage._orphan_poses == 0 and stage._evicted == 0
+    # The later frames wait on for their own poses.
+    assert sorted(stage._pending_frames) == [9, 10, 11]
+    shown = len(session.layer.submitted)
+    _until(
+        lambda: stage.step() and len(session.layer.submitted) > shown,
+        "the joined frame was never shown",
+    )
+
+
+def test_the_seventeenth_waiting_frame_evicts_the_oldest(headset_view):
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)  # timestamp 7: evictions count from here
+    waiting = quad_stage.MAX_PENDING_FRAMES
+    for timestamp_ns in range(8, 8 + waiting):
+        _frame_alone(frames, timestamp_ns, stage)
+    assert len(stage._pending_frames) == waiting and stage._evicted == 0
+    _frame_alone(frames, 8 + waiting, stage)  # one more than can wait
+    _until(lambda: stage._evicted == 1, "nothing was evicted")
+    assert len(stage._pending_frames) == waiting
+    assert min(stage._pending_frames) == 9  # the oldest went
+    # Its pose finds no frame, and is counted so.
+    _pose_alone(poses, 8)
+    _until(lambda: stage._orphan_poses == 1, "the pose was not counted as an orphan")
