@@ -748,7 +748,7 @@ A station's identity, initial operator/task, recording output location, recordin
 from a deployment station file (`EGOCAP_STATION_CONFIG`), never something the browser supplies —
 see [`backend/README.md`](backend/README.md) and the shipped
 [`recording/egocap/stations/ego_stations.example.yaml`](recording/egocap/stations/ego_stations.example.yaml)
-template. Unset, the backend keeps a configuration-free development workflow. Everything else is
+template (or [`ego_stations.sensing.yaml`](recording/egocap/stations/ego_stations.sensing.yaml) for SENSING cameras, which requests none from CaptureServer). Unset, the backend keeps a configuration-free development workflow. Everything else is
 an environment variable:
 
 | Variable | Affects |

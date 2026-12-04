@@ -27,7 +27,7 @@ and stops it all on Ctrl-C. You normally run only that one command.
 | --- | --- |
 | PC | Ubuntu 22.04 or 24.04; NVIDIA GPU with HEVC NVDEC and CUDA IPC, a matching driver and the CUDA 12 toolkit with `nvcc`; CMake and a C++17 compiler; `uv` (the project pins Python 3.12); Node and npm; `ffmpeg`; Git LFS; `chrony` (the launcher may install it, with sudo). Details: [`camera_streamer/README.md`](../camera_streamer/README.md#environment). |
 | Orin | The JetPack/L4T release your camera vendor package supports, the SIPL camera drivers installed, SSH key login, and passwordless `sudo` (the deploy stops `nvargus-daemon` with `sudo -n`). |
-| Binaries | A `livekit-server` binary from the LiveKit project (the launcher starts it with `--dev`), and the camera bridge you build in step 2. |
+| Binaries | A `livekit-server` binary from the LiveKit project (the launcher starts it with `--dev`), and the camera bridge you build in step 2 (needs CMake 3.24 or newer and `nlohmann_json`). |
 | Headset, gloves | Only for real tracking; see [Real tracking](#real-tracking). |
 
 The Orin needs three system files, which the deploy checks (read-only) before it builds anything:
@@ -67,18 +67,18 @@ in the README.
 
 ## 4. Start the real rig
 
-Write a station file of your own (copy [`recording/egocap/stations/ego_stations.example.yaml`](recording/egocap/stations/ego_stations.example.yaml)
-to a path outside the repository). The shipped file requests three OAK-D cameras from CaptureServer; for video that
-comes from the Orin through LiveKit, remove those `video_sources` entries, set `recording.data_dir`, and, if automatic
-alignment is on, point `alignment.index_source` at the camera's stream name (the sender profile's stream `id`, `head`
-by default). Then:
+The SENSING cameras come from the Orin through LiveKit, so use the SENSING station file
+[`recording/egocap/stations/ego_stations.sensing.yaml`](recording/egocap/stations/ego_stations.sensing.yaml): it
+requests no CaptureServer cameras and aligns on the sender's `head` stream. To change the label, task text or
+`recording.data_dir`, copy it outside the repository and pass your copy. If you change the sender profile's stream
+ids, change `alignment.index_source` to match. One command deploys the sender to the Orin and runs everything:
 
 ```bash
 uv run python tools/start_system.py --orin user@192.0.2.10 --open \
   --deploy-script ../camera_streamer/argus_sender/deploy/deploy_sender.py \
   --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
   --livekit-server /path/to/livekit-server \
-  --station-config /path/to/my_station.yaml
+  --station-config recording/egocap/stations/ego_stations.sensing.yaml
 ```
 
 `--orin` takes `user@IPv4`; a hostname is rejected because the bridge finds the sender's chrony by address. The
