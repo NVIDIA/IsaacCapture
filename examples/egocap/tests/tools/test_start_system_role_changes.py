@@ -33,7 +33,7 @@ from egocap_web import calibration_moves
 from egocap_web.camera_assignment import StoredAssignment, read_assignment
 from egocap_web.operator_settings import OperatorSettingsStore
 from egocap_web.station_service import StationService, session_adapter
-from egocap_web.stations import StationRegistry, StationStore, station_store_path
+from egocap_web.stations import StationError, StationRegistry, StationStore, station_store_path
 
 ss = three.ss
 one_camera = three.one_camera
@@ -739,14 +739,20 @@ def _the_page(settings: Path, calibration: Path) -> StationService:
     )
 
 
-def _the_page_assigns(settings: Path, calibration: Path, roles: dict) -> tuple[str, ...]:
-    """The roles in effect changed on the page with no answer given for any file: the station in use saved,
-    or with none in use the Camera setup. Answers with what the page says the change did."""
+#: The operator's choice on the page that each wrist's lens file, which names no camera, stays where it is.
+WRIST_FILES_STAY = {LEFT_WRIST_INTRINSICS: "stay", RIGHT_WRIST_INTRINSICS: "stay"}
+
+
+def _the_page_assigns(settings: Path, calibration: Path, roles: dict, unnamed: dict) -> tuple[str, ...]:
+    """The roles in effect changed on the page, with the operator's choice for each lens file that names no
+    camera: the station in use saved, or with none in use the Camera setup. Answers with what the page says
+    the change did."""
     page = _the_page(settings, calibration)
     in_use = page.registry.selected_id
+    asked = {"camera_roles": roles, "unnamed": unnamed}
     if in_use is not None:
-        return asyncio.run(page.update(in_use, {"camera_roles": roles}))
-    saving = page.save_camera_setup(OperatorSettingsStore(settings), {"camera_roles": roles}, None, None)
+        return asyncio.run(page.update(in_use, asked))
+    saving = page.save_camera_setup(OperatorSettingsStore(settings), asked, None, None)
     return asyncio.run(saving)[1]
 
 
@@ -782,13 +788,16 @@ def test_a_start_after_the_page_swapped_stamped_wrists_corrects_each_camera_with
 def test_a_start_after_the_page_swapped_wrists_over_lens_files_that_name_no_camera_finds_every_file_as_it_was(
     recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
-    # No file says whose it is, and the page's change of hands, given no answer, writes a camera into none:
-    # each file stays under its role, and the start warns of each as it did before the change.
+    # No file says whose it is. With no choice made the page saves nothing; chosen to stay, the change of
+    # hands writes a camera into none: each file stays under its role, and the start warns of each as before.
     three._calibrate_all(station_calibration, **three._unstamped())
     three._save_plan(station_calibration, three.SAME_VIEW)
     _station_in_use(saved_roles_file, ROLES)
     before = _files(station_calibration)
-    did = _the_page_assigns(saved_roles_file, station_calibration, SWAPPED)
+    with pytest.raises(StationError, match="name no camera, so it cannot be told which camera each belongs to"):
+        _the_page_assigns(saved_roles_file, station_calibration, SWAPPED, {})
+    assert read_assignment(saved_roles_file).roles == ROLES and _files(station_calibration) == before
+    did = _the_page_assigns(saved_roles_file, station_calibration, SWAPPED, WRIST_FILES_STAY)
     assert sum(" stayed under the " in sentence for sentence in did) == 2
     assert not any(" recorded as " in sentence for sentence in did)
     assert read_assignment(saved_roles_file).roles == SWAPPED and _files(station_calibration) == before
@@ -844,7 +853,7 @@ def test_wrists_seeded_crossed_over_lens_files_that_name_no_camera_and_put_right
     recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys, saved_before
 ):
     # Each file is right for the camera of its role, and names none. A first start is told the wrists the wrong
-    # way round; the page then exchanges them with no answer given; a start follows.
+    # way round; the page then exchanges them, each file chosen to stay; a start follows.
     saved_before(saved_roles_file)
     three._calibrate_all(station_calibration, **three._unstamped())
     three._save_plan(station_calibration, three.SAME_VIEW)
@@ -858,7 +867,7 @@ def test_wrists_seeded_crossed_over_lens_files_that_name_no_camera_and_put_right
     # The flags put right are the page's word against the flag's, so the page is where the wrists are exchanged.
     assert ss.main(_argv(tmp_path, *three.ROLE_ARGS, mutate=three._same_size)) == 1
     assert ", or change them on the page's Settings, Station tab\n" in capsys.readouterr().err
-    did = _the_page_assigns(saved_roles_file, station_calibration, ROLES)
+    did = _the_page_assigns(saved_roles_file, station_calibration, ROLES, WRIST_FILES_STAY)
     assert sum(" stayed under the " in sentence for sentence in did) == 2
     assert not any(" recorded as " in sentence for sentence in did)
     assert read_assignment(saved_roles_file).roles == ROLES and _files(station_calibration) == before
