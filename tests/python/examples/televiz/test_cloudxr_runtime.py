@@ -207,21 +207,50 @@ def test_a_headset_that_does_not_connect_in_time_is_not_waited_for_twice(
         "required_extensions_for_controllers",
         lambda: ["XR_controller_extension"],
     )
-    clock = SimpleNamespace(now=100.0)
-    monkeypatch.setattr(televiz.time, "monotonic", lambda: clock.now)
 
     def no_headset(cfg):
         viz.configs.append(SimpleNamespace(**vars(cfg)))
-        clock.now += cfg.xr_system_wait_seconds
         raise RuntimeError(f"no headset after {cfg.xr_system_wait_seconds}s")
 
     viz.VizSession = SimpleNamespace(create=no_headset)
     with caplog.at_level("WARNING"):
-        # The first failure is the one reported, not the retry's.
         with pytest.raises(RuntimeError, match="no headset after 30s"):
             televiz._make_session(BOUND, 30)
-    assert [c.xr_system_wait_seconds for c in viz.configs] == [30, 0]
+    # Not an extension the runtime lacks: there is nothing to try without.
+    assert [c.xr_system_wait_seconds for c in viz.configs] == [30]
     assert "controller input disabled" not in caplog.text
+
+
+def test_without_the_extensions_the_headset_gets_the_whole_wait_and_its_own_error(
+    viz, monkeypatch
+):
+    monkeypatch.setattr(
+        controller_actions,
+        "required_extensions_for_controllers",
+        lambda: ["XR_controller_extension"],
+    )
+
+    def create(cfg):
+        viz.configs.append(SimpleNamespace(**vars(cfg)))
+        if getattr(cfg, "required_extensions", []):
+            raise RuntimeError("requested extension is not advertised by the runtime")
+        raise RuntimeError(f"no headset after {cfg.xr_system_wait_seconds}s")
+
+    viz.VizSession = SimpleNamespace(create=create)
+    with pytest.raises(RuntimeError, match="no headset after 30s"):
+        televiz._make_session(BOUND, 30)
+    assert [c.xr_system_wait_seconds for c in viz.configs] == [30, 30]
+
+
+def test_a_held_space_is_one_press():
+    clock = SimpleNamespace(now=10.0)
+    key = televiz._HeldKey(clock=lambda: clock.now)
+    assert not key.repeats()  # the press
+    for _ in range(30):  # a second of the terminal's repeats
+        clock.now += 1 / 30
+        assert key.repeats()
+    clock.now += televiz.SPACE_REPEAT_S + 0.01
+    assert not key.repeats()  # a new press
 
 
 def test_a_session_refused_without_any_extension_is_not_asked_for_twice(
