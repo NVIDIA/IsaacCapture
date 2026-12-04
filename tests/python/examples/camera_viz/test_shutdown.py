@@ -106,12 +106,9 @@ def test_healthy_teardown_stops_each_source_once_and_exits_0(
     assert stopping == [f"camera_viz: stopping (signal {int(signum)})..."]
 
 
-# Window mode runs no launcher, so the stuck stop is its last event.
-@pytest.mark.parametrize(
-    ("mode", "last_event"), [("xr", "launcher.exit"), ("window", "cam_a.stop")]
-)
+@pytest.mark.parametrize("mode", ["xr", "window"])
 def test_stuck_start_rollback_exits_bounded_with_the_start_error(
-    camera_viz_child, mode, last_event
+    camera_viz_child, mode
 ):
     # cam_b's start() fails; rolling back cam_a, whose stop() never returns.
     child = camera_viz_child(
@@ -130,8 +127,10 @@ def test_stuck_start_rollback_exits_bounded_with_the_start_error(
     assert lines.index(START_ERROR) < lines.index(CAUSE), child.output
     assert _stuck_lines(child) == [_stuck_line("cam_a")], child.output
     assert lines[-1] == _stuck_line("cam_a"), child.output
-    assert child.events[-1] == last_event
+    # The launcher is left up while a stop is still running, as in stop().
+    assert child.events[-1] == "cam_a.stop"
     assert "cam_c.start" not in child.events
+    assert "launcher.exit" not in child.events
     assert "session.destroy" not in child.events
 
 

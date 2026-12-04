@@ -359,7 +359,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         # neither may happen at all if a worker thread is still alive.
         if controls is not None:
             controls.__enter__()
-        runner.start()
+        try:
+            runner.start()
+        except SourcesStuckError:
+            # As in the teardown below: a source stop() still running may be
+            # inside the camera's CUDA teardown, so the runtime stays up.
+            stop_launcher = False
+            raise
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
