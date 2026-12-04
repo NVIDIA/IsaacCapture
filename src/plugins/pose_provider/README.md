@@ -145,6 +145,8 @@ contains `,`, and the group contains no `:`.
   next frame; a warning marks where a run of them starts. Like other skipped frame sets, it
   does not hold off the stall limit, so a camera whose SDK flags every frame set fails the run
   with `CameraInput`, and the reason says that the camera SDK flags its frame sets as suspect.
+  With a ZED, whose SDK flags the images of a covered lens, lenses that stay covered for the
+  stall limit end the run, at the start too.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
@@ -362,7 +364,9 @@ selects the GPU cases.
   are pending is dropped, so the 15 consecutive groups are the ones the adapter accepted and
   can span more than 15 frames.
   The check was measured at full resolution: with `--downscale` above 1, a start with covered lenses
-  can reach `Tracking` before they are uncovered.
+  can reach `Tracking` before they are uncovered. A camera whose SDK flags the images of covered
+  lenses, such as a ZED, ends the run at the stall limit instead; see Suspect images under
+  [Camera input](#camera-input).
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
