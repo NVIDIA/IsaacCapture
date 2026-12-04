@@ -90,6 +90,12 @@ if [[ "$MODE" == sender ]]; then
     WITH_RTP=true
 fi
 
+# Jetson Multimedia API root; the Argus source build compiles against it.
+MMAPI_ROOT="${MMAPI_ROOT:-/usr/src/jetson_multimedia_api}"
+if $WITH_ARGUS && [[ ! -d "$MMAPI_ROOT/argus" ]]; then
+    die "--with-argus: the Jetson Multimedia API headers are missing ($MMAPI_ROOT/argus) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
+fi
+
 # Select the toolkit CuPy will discover, without guessing from the driver.
 cuda_info=$(python3 "$HERE/check_cuda.py" --detect) || die "CUDA toolkit detection failed"
 IFS=$'\t' read -r cuda_root cuda_major cuda_minor cupy_cuda_path <<< "$cuda_info"
@@ -125,12 +131,6 @@ EOF
         *) die "aborted — install the packages above and re-run";;
     esac
 }
-
-# Jetson Multimedia API root; the Argus source build compiles against it.
-MMAPI_ROOT="${MMAPI_ROOT:-/usr/src/jetson_multimedia_api}"
-if $WITH_ARGUS && [[ ! -d "$MMAPI_ROOT/argus" ]]; then
-    die "--with-argus: the Jetson Multimedia API headers are missing ($MMAPI_ROOT/argus) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
-fi
 
 check_system_deps() {
     if ! $WITH_RTP; then

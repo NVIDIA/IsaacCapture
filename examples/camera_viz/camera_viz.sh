@@ -459,7 +459,8 @@ REMOTE (Jetson robot)
                           --no-service stops after deps so you can run
                           the streamer by hand first.
                           --with-argus builds the optional Argus source
-                          on the robot during dependency installation.
+                          on the robot during dependency installation;
+                          deploy fails if it cannot.
                           --streaming-host injects ``--host IP`` into the
                           unit's ExecStart so the sender streams there
                           regardless of streaming.host in the YAML. Same
