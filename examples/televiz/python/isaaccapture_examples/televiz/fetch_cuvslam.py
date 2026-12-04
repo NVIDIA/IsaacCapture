@@ -53,23 +53,39 @@ RELEASE_URL = (
 )
 LICENSE_URL = f"https://github.com/nvidia-isaac/cuVSLAM/blob/v{CUVSLAM_VERSION}/LICENSE"
 
-#: (CUDA major, Ubuntu release the archive is built on) -> (file, SHA-256).
+#: What a file of the release is built for, and its CPU as
+#: platform.machine() and a wheel's tag name it. The files for a Jetson are
+#: named after its family, not after the CPU.
+TARGET_MACHINE = {"x86_64": "x86_64", "orin": "aarch64", "thor": "aarch64"}
+
+#: (target, CUDA major, Ubuntu release the archive is built on)
+#: -> (file, SHA-256).
 SDK_ARCHIVES = {
-    (12, "22.04"): (
+    ("x86_64", 12, "22.04"): (
         "cuvslam-cpp-17.0.1-x86_64-cuda12.6.3-ubuntu22.04.tar.gz",
         "4182904f97b4138576aad93868e588f6aaa4a10869f66ffdb721573a0444efe1",
     ),
-    (12, "24.04"): (
+    ("x86_64", 12, "24.04"): (
         "cuvslam-cpp-17.0.1-x86_64-cuda12.6.3-ubuntu24.04.tar.gz",
         "e7ee81fe4ff3b0769e6a613087747b75840e9381c3b4e7f235ee01380a2a2336",
     ),
-    (13, "22.04"): (
+    ("x86_64", 13, "22.04"): (
         "cuvslam-cpp-17.0.1-x86_64-cuda13.2.0-ubuntu22.04.tar.gz",
         "9d00ae47aacff37da9ffb069f343b4b1704f633aa1af3d2efc7f96932012db9b",
     ),
-    (13, "24.04"): (
+    ("x86_64", 13, "24.04"): (
         "cuvslam-cpp-17.0.1-x86_64-cuda13.2.0-ubuntu24.04.tar.gz",
         "1d8aa235e8c4a27370544c7609815a4e25f7df15b7b43faaa2decf424e05108c",
+    ),
+    # JetPack 6.
+    ("orin", 12, "22.04"): (
+        "cuvslam-cpp-17.0.1-orin-cuda12.6.3-ubuntu22.04.tar.gz",
+        "65a2e24276665c8f466d3934bf78118aa001b30be2f8af219af33c7674c6ab64",
+    ),
+    # JetPack 7.
+    ("thor", 13, "24.04"): (
+        "cuvslam-cpp-17.0.1-thor-cuda13.0.1-ubuntu24.04.tar.gz",
+        "e5ee5e47e8812b04755232d60949dd62bd86619b53dac038ba5941e91878913e",
     ),
 }
 
@@ -83,7 +99,7 @@ class Wheel(NamedTuple):
     file: str
     sha256: str
     cuda: int
-    machine: str
+    target: str  # a key of TARGET_MACHINE
     glibc: tuple[int, int]  # the oldest C library
     python: tuple[int, int]  # the oldest CPython
     last_python: tuple[int, int] | None  # the newest, or None for no limit
@@ -91,14 +107,14 @@ class Wheel(NamedTuple):
 
 #: The release's wheels for a Python that Isaac Capture supports. Where none
 #: fits, the Python package is built from the SDK archive and the source.
-#: These two are tagged cp312-abi3 but hold a CPython 3.12 extension module:
+#: They are tagged cp312-abi3 but hold a CPython 3.12 extension module:
 #: they install on a newer Python and cannot be imported there.
 WHEELS = (
     Wheel(
         "cuvslam-17.0.1+cu12-cp312-abi3-manylinux_2_39_x86_64.whl",
         "a02e41dae6e2b6547a0cad81ff59743e5224a8f23d0c4fd42fac095e4a37ac2b",
         cuda=12,
-        machine="x86_64",
+        target="x86_64",
         glibc=(2, 39),
         python=(3, 12),
         last_python=(3, 12),
@@ -107,7 +123,16 @@ WHEELS = (
         "cuvslam-17.0.1+cu13-cp312-abi3-manylinux_2_39_x86_64.whl",
         "dba2079a3e013b6bb37d8c9965e4beb42007282f33863815d69689568f820ed1",
         cuda=13,
-        machine="x86_64",
+        target="x86_64",
+        glibc=(2, 39),
+        python=(3, 12),
+        last_python=(3, 12),
+    ),
+    Wheel(
+        "cuvslam-17.0.1+cu13-cp312-abi3-manylinux_2_39_aarch64.whl",
+        "b6b98ff484e5bc07333fb4231cf99b87906312534763dac2abfb8ed9dd5af752",
+        cuda=13,
+        target="thor",
         glibc=(2, 39),
         python=(3, 12),
         last_python=(3, 12),
@@ -124,6 +149,9 @@ BUILD_CONSTRAINTS = (
 )
 
 DEFAULT_PREFIX = Path.home() / "cuvslam"
+
+#: Where a Jetson names its board.
+BOARD_MODEL = Path("/proc/device-tree/model")
 
 # What pip and uv read as a URL where a constraints file is named.
 _URL = re.compile(r"(https?|file):", re.IGNORECASE)
@@ -180,21 +208,70 @@ def ubuntu_release(libc: tuple[str, str] | None = None) -> str:
     )
 
 
-def select_archive(
-    cuda: int, machine: str, libc: tuple[str, str] | None = None
-) -> tuple[str, str]:
-    """The SDK archive and its SHA-256 for this CUDA version and system."""
-    if machine != "x86_64":
-        raise FetchError(
-            f"the cuVSLAM {CUVSLAM_VERSION} SDK archives pinned here are for "
-            f"x86_64; this is {machine}"
+def jetson_family(model: str | None = None) -> str | None:
+    """The Jetson family that the board's ``model`` names, or None."""
+    if model is None:
+        try:
+            model = BOARD_MODEL.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+    model = model.lower()
+    return next((family for family in ("orin", "thor") if family in model), None)
+
+
+def this_target(machine: str | None = None, model: str | None = None) -> str:
+    """What a file of the release must be built for to run on this machine."""
+    machine = platform.machine() if machine is None else machine
+    if machine == "x86_64":
+        return machine
+    family = jetson_family(model) if machine == "aarch64" else None
+    if family is None:
+        message = (
+            f"the cuVSLAM {CUVSLAM_VERSION} release has files for x86_64 and "
+            f"for a Jetson Orin or Thor; this is {machine}"
         )
-    return SDK_ARCHIVES[(cuda, ubuntu_release(libc))]
+        if machine == "aarch64":
+            message += (
+                f", and {BOARD_MODEL} names neither board (--target orin or "
+                "--target thor says which it is)"
+            )
+        raise FetchError(message)
+    return family
+
+
+def _named(target: str) -> str:
+    return target if target == "x86_64" else f"a Jetson {target.capitalize()}"
+
+
+def select_archive(
+    cuda: int,
+    target: str,
+    libc: tuple[str, str] | None = None,
+    elsewhere: bool = False,
+) -> tuple[str, str]:
+    """The SDK archive and its SHA-256 for this CUDA version and system.
+    ``elsewhere``: the archive is fetched for another machine, about which
+    this one's C library says nothing, so the newest is taken."""
+    built = sorted((c, release) for t, c, release in SDK_ARCHIVES if t == target)
+    fits = [release for c, release in built if c == cuda]
+    where = f"CUDA {cuda}"
+    if not elsewhere:
+        here = ubuntu_release(libc)
+        # An archive also runs on a newer Ubuntu release than it was built on.
+        fits = [release for release in fits if release <= here]
+        where += f" and the C library of Ubuntu {here}"
+    if not fits:
+        has = ", ".join(f"CUDA {c} on Ubuntu {release}" for c, release in built)
+        raise FetchError(
+            f"the cuVSLAM {CUVSLAM_VERSION} release has no SDK archive for "
+            f"{_named(target)} with {where}; for {_named(target)} it has: {has}"
+        )
+    return SDK_ARCHIVES[(target, cuda, max(fits))]
 
 
 def select_wheel(
     cuda: int,
-    machine: str,
+    target: str,
     python: tuple[int, int] | None = None,
     libc: tuple[str, str] | None = None,
 ) -> Wheel | None:
@@ -209,7 +286,7 @@ def select_wheel(
         python = sys.version_info[:2]
     glibc = _glibc(platform.libc_ver() if libc is None else libc)
     for wheel in WHEELS:
-        if (wheel.cuda, wheel.machine) != (cuda, machine) or glibc < wheel.glibc:
+        if (wheel.cuda, wheel.target) != (cuda, target) or glibc < wheel.glibc:
             continue
         last = wheel.last_python or python
         if wheel.python <= python <= last:
@@ -516,6 +593,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="CUDA major version to install for (default: the installed CuPy's)",
     )
     parser.add_argument(
+        "--target",
+        choices=tuple(TARGET_MACHINE),
+        help=(
+            "what to install for: x86_64, or the Jetson family orin or thor "
+            "(default: this machine's). With --download-only, the SDK and the "
+            "source for that machine, whatever this one is"
+        ),
+    )
+    parser.add_argument(
         "--prefix",
         type=Path,
         default=DEFAULT_PREFIX,
@@ -552,15 +638,27 @@ def main(argv: list[str] | None = None) -> int:
                 "cannot tell the CUDA version from the installed CuPy; pass "
                 "--cuda 12 or --cuda 13"
             )
-        if of_cupy is not None and cuda != of_cupy:
+        # Files fetched for a machine that is named are chosen for that
+        # machine: this one's CuPy, C library and Python say nothing about it.
+        elsewhere = args.download_only and args.target is not None
+        if of_cupy is not None and cuda != of_cupy and not elsewhere:
             print(
                 f"warning: --cuda {cuda}, but the installed CuPy is for CUDA "
                 f"{of_cupy}; the two share one process and must match",
                 file=sys.stderr,
             )
-        machine, installs = platform.machine(), not args.download_only
+        target, installs = args.target or this_target(), not args.download_only
+        machine = platform.machine()
+        if installs and TARGET_MACHINE[target] != machine:
+            raise FetchError(
+                f"--target {target} is for {TARGET_MACHINE[target]}; this is "
+                f"{machine}, where --download-only can fetch its files"
+            )
         prefix = resolve_prefix(args.prefix)
-        wheel = None if args.build else select_wheel(cuda, machine)
+        # A wheel is for one Python: for another machine, the SDK and the
+        # source serve whichever it has.
+        build = args.build or elsewhere
+        wheel = None if build else select_wheel(cuda, target)
         if wheel is not None:
             require_tools(source=False, build=False, install=installs)
             with locked(prefix):
@@ -577,9 +675,9 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             if wheel is not None:
                 return 0
-        file, sha256 = select_archive(cuda, machine)
+        file, sha256 = select_archive(cuda, target, elsewhere=elsewhere)
         require_tools(build=installs, install=installs)
-        if not args.build:
+        if not build:
             print(
                 f"the cuVSLAM {CUVSLAM_VERSION} release has no wheel that this "
                 "Python and system can use: building its Python package",
