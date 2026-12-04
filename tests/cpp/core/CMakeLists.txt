@@ -26,3 +26,7 @@ endif()
 if(BUILD_OVXR_CAMERA_QUADS)
     add_subdirectory(ovxr_pip_layer)
 endif()
+
+if(TARGET media_transport_native)
+    add_subdirectory(media_transport)
+endif()
