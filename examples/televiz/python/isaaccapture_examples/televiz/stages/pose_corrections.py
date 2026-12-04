@@ -64,6 +64,7 @@ class PoseCorrections:
         self._base_align = np.asarray(base_align, dtype=np.float64)
         self._world_align = self._base_align
         self._up_certified = False  # a candidate measured which way is up
+        self._up_rejected = False  # a candidate's measurement was refused
         self._new_map = False  # the next pose published is a new map's first
 
         # Who may say which way is up, in order: (name, aligner). An
@@ -125,10 +126,12 @@ class PoseCorrections:
         if window_s is not None:
             window_s = min(float(window_s), self._gravity_align_s)
         self._new_map = True
-        if self._up_certified:
+        if self._up_certified or self._up_rejected:
             # The old tracker's rotation carried the measurement into the
-            # old map. It says nothing of this one: measure anew.
-            self._up_certified = False
+            # old map. It says nothing of this one: measure anew. So does a
+            # candidate whose measurement was refused, as with the camera
+            # moved: the new map is its next chance.
+            self._up_certified = self._up_rejected = False
             self._world_align = self._base_align
             self._up_candidates = list(self._all_candidates)
         for _name, aligner in self._up_candidates:
@@ -188,6 +191,7 @@ class PoseCorrections:
                 return True
             # Measurement rejected (the rig moved during the window): the
             # next candidate, if any, takes over.
+            self._up_rejected = True
         self._up_candidates.pop(0)
         if self._up_candidates:
             log.info(
