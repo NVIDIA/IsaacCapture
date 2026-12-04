@@ -538,6 +538,23 @@ def test_a_limit_of_zero_stops_an_untracked_list_at_once(tmp_path, monkeypatch):
         raise AssertionError("the limit's Ctrl-C escaped the app") from None
 
 
+def test_the_limit_also_stops_a_run_that_ignores_ctrl_c(tmp_path, monkeypatch):
+    """As a job that a script starts in the background does."""
+
+    def main(argv):
+        time.sleep(5.0)
+        return 9  # not reached: the limit interrupts the wait
+
+    monkeypatch.setattr(cameras, "viewer", lambda: SimpleNamespace(main=main))
+    path = write(tmp_path, {"cameras": [MONO]})
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert televiz.main([path, "--max-runtime", "0"]) == 0
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN  # as it was found
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def test_a_viewer_that_ends_before_the_limit_gets_no_ctrl_c_afterwards(
     tmp_path, viewer
 ):

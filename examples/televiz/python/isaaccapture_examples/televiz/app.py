@@ -585,6 +585,11 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         log.info("--stats is not used: the viewer prints a status of its own")
     limit_s = plan.max_runtime_s if args.max_runtime is None else args.max_runtime
     limit = None
+    ignored = limit_s is not None and signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    if ignored:
+        # A job started in the background by a script ignores Ctrl-C, and
+        # would ignore the limit with it.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         if limit_s is not None:
             # The viewer stops on Ctrl-C, so the limit is one sent to itself.
@@ -608,6 +613,8 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         # A viewer that ended on its own must not get the Ctrl-C later.
         if limit is not None:
             limit.cancel()
+        if ignored:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _destroy_session(session, pipeline) -> None:
