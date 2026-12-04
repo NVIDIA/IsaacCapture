@@ -98,7 +98,8 @@ WHAT_GOES_WHERE = (
 )
 WHAT_GOES_WHERE_NOTE = (
     "Flagged and quarantined takes are not time-aligned, so they have no aligned copy. Uploading moves nothing "
-    "on this station. The day's report and notes are never uploaded."
+    "on this station. The day's report and notes are never uploaded. A take that was uploaded is not sent again "
+    "when the destination is changed: it stays where it went."
 )
 NO_ALIGNED_COPIES = "This station has no folder for time-aligned copies, so none are uploaded."
 
