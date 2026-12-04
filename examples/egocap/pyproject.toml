@@ -62,7 +62,6 @@ oak = [
 
 [project.scripts]
 capture-server = "capture_server.__main__:main"
-episode-batch = "batch_processing.__main__:main"
 
 [tool.ruff]
 # This repo's shared lint job never reaches this tree, so this is egocap's
@@ -75,7 +74,7 @@ target-version = "py312"
 # this file's own level), and sorts them as third-party -- splitting one
 # package's imports across two blocks. Each subpackage directory matches its
 # own [tool.setuptools.packages.find].where entry below.
-src = ["recording", "capture_server", "backend", "data_quality_toolkit"]
+src = ["recording", "capture_server", "backend"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
@@ -104,13 +103,13 @@ show_missing = true
 [tool.setuptools.packages.find]
 # Each subpackage keeps its own real importable package one level down
 # (recording/egocap/, recording/recording_service/, capture_server/capture_server/,
-# backend/egocap_web/, data_quality_toolkit/batch_processing/) -- multiple `where` roots tells setuptools to look for
+# backend/egocap_web/) -- multiple `where` roots tells setuptools to look for
 # top-level packages in each of these directories independently, matching
 # recording/'s own prior "package content lives one level down from
 # pyproject.toml" convention. A future subpackage adds its own directory to
 # this list, not a new pyproject.toml.
-where = ["recording", "capture_server", "backend", "data_quality_toolkit"]
-# Explicit include, not just an exclude pattern: only these five real
+where = ["recording", "capture_server", "backend"]
+# Explicit include, not just an exclude pattern: only these four real
 # importable packages (and their subpackages) are ever part of the shipped
 # wheel. Without this, `where`'s broad auto-discovery would also package
 # any future stray top-level directory under recording/, capture_server/
@@ -122,7 +121,6 @@ include = [
   "recording_service", "recording_service.*",
   "capture_server", "capture_server.*",
   "egocap_web", "egocap_web.*",
-  "batch_processing", "batch_processing.*",
 ]
 # No "tests*" exclude needed: tests/ now lives at egocap/ root, outside
 # every `where` root entirely, so setuptools' package discovery (scoped to
