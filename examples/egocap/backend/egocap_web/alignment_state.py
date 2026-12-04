@@ -429,11 +429,14 @@ def manifest_alignment(
     apart. Neither is a take of a practice batch or of a calibration tool, and that is all that is said of
     one: a copy, a refusal or a failed attempt an earlier version left beside it stays where it is and
     changes nothing. Reads files."""
+    # What the take was recorded as is said before what the checks made of it, here and where a take's
+    # verdict is heard (``AutoAligner.submit``): a practice or calibration take that was also marked bad
+    # reads the same in both places.
+    never = never_aligned(manifest)
     if manifest.storage_phase == "QUARANTINED":
-        return stated(NOT_NEEDED, MARKED_BAD)
+        return stated(NOT_NEEDED, never or MARKED_BAD)
     if manifest.storage_phase != "FINALIZED":
         return None
-    never = never_aligned(manifest)
     if never is not None:
         return stated(NOT_NEEDED, never)
     final = manifest_final(output_root, manifest)

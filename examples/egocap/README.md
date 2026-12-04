@@ -393,7 +393,7 @@ cameras, and in the **Alignment** column of End of day.
 | Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. A take whose record could not be read, or whose session needs newer software, is not tried again by itself at all, since waiting mends neither: press **Align again** once the cause is put right, or start the backend again. |
 | Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, the take's record holds no evidence that its rows are continuous). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
 | Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
-| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch or by a calibration tool, or it was recorded without the timing evidence alignment goes by: a camera without a sensor capture time, or a tracking source without a qualified event time, as on a station whose file sets no tracking delay. A take reads so whether it was kept a moment ago or found when the backend started. The reason is on hover. | Nothing. |
+| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch or by a calibration tool, or it was recorded without the timing evidence alignment goes by: a camera without a sensor capture time, or a tracking source without a qualified event time, as on a station whose file sets no tracking delay. A take with no refusal on file reads so whether it was kept a moment ago or found when the backend started. A take that an earlier version handed to the aligner, and that was refused for this reason, keeps reading "Refused", and **Align again** on it is refused again. Adding `alignment.tracking_latency_s` to the station file helps only takes recorded afterwards: whether a source's time is qualified is written into a take when it is recorded. The reason is on hover. | Nothing. |
 
 End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
 session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
@@ -633,8 +633,11 @@ uv run python tools/cloudxr_session.py restart   # stop, then start
 - **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
   earlier run left behind. Its `headset:` line says whether the headset is streaming, in the service's own words.
   In the few seconds after a start the service has not reported yet, and the line says "not reported yet ...
-  ask again in a few seconds"; a service started without `--setup-oob` never reports. While the service waits
-  for something done at the headset the line says what, and for how long nothing has changed: "Put the headset
+  ask again in a few seconds"; a service started without `--setup-oob` never reports, one started with
+  `--defer-oob-connect` reports only once it is asked to connect, and a status written in a version this tool
+  does not read is said to be unreadable. While the service waits for something done at the headset the line
+  says what, and for how long it has not streamed, counted from the last time it streamed or from the last
+  change of the headset's situation, whichever is later: "Put the headset
   on and bring its browser with the CloudXR page to the front (leave any other application)" while it verifies
   or opens the browser, to put it on or wake it while it sleeps, and to connect the cable and accept the USB
   debugging prompt while the headset is not seen over USB. The service waits in these states for as long as it

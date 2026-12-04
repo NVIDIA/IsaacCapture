@@ -240,3 +240,39 @@ async def test_a_take_marked_bad_keeps_its_last_state_through_flips_of_the_switc
         switch.on = on
         await aligner.settings_changed()
         assert aligner.on is on and aligner.last_take_state("ep0") == said
+
+
+# --- a take that is not data and was marked bad as well -------------------------------------------------------
+
+
+def test_such_a_take_also_marked_bad_reads_the_same_at_its_verdict_and_in_the_days_report(tmp_path, kind):
+    """Why the take is not aligned is what it was recorded as; that the checks marked it bad as well changes no
+    sentence. The banner under the take's outcome (the verdict) and End of day (the record) say the same."""
+    from egocap.recording.episode_layout import FINALIZATION_QUARANTINE
+
+    # Take 0: kept and flagged bad. Take 1: marked bad and set apart.
+    _write_session_manifest(tmp_path, SESSION, 0, **_mark(kind), qc_decision="FLAGGED_BAD")
+    set_apart = dict(storage_phase="QUARANTINED", finalization=FINALIZATION_QUARANTINE, qc_decision="FLAGGED_BAD")
+    _write_session_manifest(tmp_path, SESSION, 1, **_mark(kind), **set_apart)
+    # A take that is data and marked bad, beside them: its sentence is the checks' as before.
+    _write_session_manifest(tmp_path, SESSION, 2, qc_decision="FLAGGED_BAD")
+    config = "meta:\n  egocap_station_name: Bench A\nvideo_sources:\n- name: head\n"
+    (tmp_path / SESSION / "config.yaml").write_text(config)
+    aligner = _aligner(tmp_path)
+    marked_bad = alignment_state.stated(NOT_NEEDED, alignment_state.MARKED_BAD)
+
+    def flagged(index: int):
+        final = tmp_path / SESSION / f"episode_{index}"
+        return _result(index=index, session_id=SESSION, final_path=final, qc_decision=QcDecision.FLAGGED_BAD)
+
+    # The banner: what the aligner says of the take whose verdict it just heard.
+    aligner.submit(flagged(0))
+    assert aligner.last_take_state("ep0") == _said(kind)
+    aligner.submit(flagged(2))
+    assert aligner.last_take_state("ep2") == marked_bad
+    assert not aligner._queued and aligner._queue.empty()
+    # End of day: the same sentence for the same take, and for the one set apart.
+    report = _client(tmp_path, aligner).get("/api/day-report", headers=AUTH).json()["report"]
+    said = [episode["alignment"] for episode in report["sessions"][0]["episodes"]]
+    assert said == [_said(kind), _said(kind), marked_bad]
+    assert (report["alignment"]["not_aligned"], report["alignment"]["note"]) == (0, None)
