@@ -48,9 +48,9 @@ WAIT_FOR_HEADSET = -1
 def _on_jetson_orin() -> bool:
     """Whether this machine is a Jetson Orin, as the CloudXR runtime tells
     it, which also sees it from inside a container."""
-    from isaaccapture.cloudxr.runtime import _is_tegra_t234
+    from isaaccapture.cloudxr.runtime import is_jetson_orin
 
-    return _is_tegra_t234()
+    return is_jetson_orin()
 
 
 def _check_composition(config: AppConfig, path) -> None:

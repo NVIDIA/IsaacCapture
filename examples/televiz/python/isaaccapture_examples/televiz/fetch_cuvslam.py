@@ -257,8 +257,7 @@ def select_archive(
     where = f"CUDA {cuda}"
     if not elsewhere:
         here = ubuntu_release(libc)
-        # An archive also runs on a newer Ubuntu release than it was built on.
-        fits = [release for release in fits if release <= here]
+        fits = [release for release in fits if release == here]
         where += f" and the C library of Ubuntu {here}"
     if not fits:
         has = ", ".join(f"CUDA {c} on Ubuntu {release}" for c, release in built)

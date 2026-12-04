@@ -165,7 +165,6 @@ def test_a_c_library_older_than_the_sdk_is_refused(libc):
     "target, cuda, glibc, expected",
     [
         ("orin", 12, "2.35", "orin-cuda12.6.3-ubuntu22.04"),
-        ("orin", 12, "2.39", "orin-cuda12.6.3-ubuntu22.04"),  # on a newer Ubuntu
         ("thor", 13, "2.39", "thor-cuda13.0.1-ubuntu24.04"),
     ],
 )
@@ -178,6 +177,7 @@ def test_a_jetson_gets_the_archive_of_its_family(target, cuda, glibc, expected):
     "target, cuda, glibc, has",
     [
         ("orin", 13, "2.39", "CUDA 12 on Ubuntu 22.04"),  # an Orin with JetPack 7
+        ("orin", 12, "2.39", "CUDA 12 on Ubuntu 22.04"),  # the same, CuPy not swapped
         ("thor", 12, "2.39", "CUDA 13 on Ubuntu 24.04"),
         ("thor", 13, "2.35", "CUDA 13 on Ubuntu 24.04"),  # an older C library
     ],
@@ -856,6 +856,7 @@ def test_on_a_jetson_the_package_is_built_against_its_familys_sdk(
     monkeypatch.setattr(fc, "BOARD_MODEL", model)
     monkeypatch.setattr(fc.platform, "machine", lambda: "aarch64")
     monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 12)
+    monkeypatch.setattr(fc, "ubuntu_release", lambda libc=None: "22.04")
     assert fc.main(args) == 0
     assert len(built) == 1 and release == [f"{fc.RELEASE_URL}/{FILE}"]
     # The same board with CUDA 13: the release has nothing for it.
