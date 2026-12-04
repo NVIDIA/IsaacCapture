@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from _app import EXAMPLE_DIR, ZED_SOURCE
+from _app import EXAMPLE_DIR, GUIDE, ZED_SOURCE
 
 from isaaccapture_examples.camera_viz.pipeline import (
     ImuSamples,
@@ -1272,6 +1272,5 @@ def test_the_drawn_room_goes_from_camera_viz_to_a_frame_with_its_own_calibration
     assert left.std() > 10.0 and (left != right).any()
 
 
-def test_the_readme_gives_the_install_line_the_error_names():
-    readme = (Path(EXAMPLE_DIR) / "README.md").read_text(encoding="utf-8")
-    assert sc._INSTALL in readme
+def test_the_guide_gives_the_install_line_the_error_names():
+    assert sc._INSTALL in GUIDE.read_text(encoding="utf-8")

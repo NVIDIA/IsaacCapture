@@ -18,7 +18,7 @@
   picture stays live meanwhile. Before the first tracked pose the view
   shows no picture.
 
-cuVSLAM is the release that ``fetch_cuvslam`` installs (README, "cuVSLAM").
+cuVSLAM is the release that ``fetch_cuvslam`` installs (the guide, "cuVSLAM").
 """
 
 from __future__ import annotations

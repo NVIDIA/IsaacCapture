@@ -16,6 +16,8 @@ import isaaccapture_examples.televiz as televiz
 PACKAGE_DIR = Path(televiz.__file__).resolve().parent
 #: The example's root: configs/ and test_data/ live here.
 EXAMPLE_DIR = Path(__file__).resolve().parents[4] / "examples" / "televiz"
+#: The example's guide, which its README points to.
+GUIDE = EXAMPLE_DIR.parents[1] / "docs/source/references/televiz.rst"
 
 #: The packages that run inside the app.
 RUNTIME_PACKAGES = ("pipeline", "stages", "render", "sources")
