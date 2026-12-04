@@ -180,7 +180,7 @@ What differs between the two examples:
 | `cameras[].device` is not | the GMSL link number | the number of the port the camera is cabled to |
 | Picture size | The sensor's own; the backend does not scale | The sensor mode's own. The backend would scale to a smaller one, which this chain is designed to avoid: see below |
 | `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Left running: Argus capture goes through it |
-| Colour range the bridge is told | Full range (`--source-full-range`) | Limited range, the bridge's default |
+| Colour range and matrix the launcher writes for the receiver | `full_range: true`, `color_matrix: bt709` | `full_range: false`, `color_matrix: bt601` |
 | Capture mode of each stream | Not used | `capture.mode`, below |
 
 **Picture size on Argus.** State each stream's sensor mode's own size in `output.width` and `output.height`. This
