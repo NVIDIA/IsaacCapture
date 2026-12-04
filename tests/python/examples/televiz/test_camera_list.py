@@ -651,6 +651,10 @@ def test_check_takes_the_viewer_s_word_for_what_it_cannot_show(
         ({"source": "usb"}, "source must be local|rtp, got 'usb'"),
         ({"display": {"mode": "vr"}}, "display.mode must be xr|window, got 'vr'"),
         ({"display": {"controls": {"deadzon": 0.1}}}, "display.controls: unknown key"),
+        (
+            {"display": {"cloudxr": {"XR_RUNTIME_JSON": "x.json"}}},
+            "XR_RUNTIME_JSON is computed by the CloudXR launcher",
+        ),
     ],
 )
 def test_check_refuses_what_the_viewer_would_refuse_before_opening_a_camera(

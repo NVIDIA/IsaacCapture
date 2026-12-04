@@ -16,8 +16,10 @@ import argparse
 import contextlib
 import logging
 import os
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -54,6 +56,50 @@ def _cloudxr_runtime(args):
     from isaaccapture.cloudxr import CloudXRLauncher
 
     return CloudXRLauncher.launch_context(args)
+
+
+def _cloudxr_env(config: AppConfig) -> Optional[dict]:
+    """The runtime's variables as the config's ``display.cloudxr`` gives
+    them, over the camera package's defaults. None without the key. Raises
+    ConfigError for a variable that cannot be set there."""
+    if config.display.cloudxr is None:
+        return None
+    try:
+        return cameras.cloudxr_env().env_from_yaml({"cloudxr": config.display.cloudxr})
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _cloudxr_settings(config: AppConfig, args, keep: contextlib.ExitStack) -> None:
+    """Hand the config's ``display.cloudxr`` to the runtime this run starts,
+    as the file the launcher reads last: that outranks a variable exported
+    in the shell. ``keep`` holds the file until the run is over."""
+    env = _cloudxr_env(config)
+    if env is None:
+        return
+    settings = cameras.cloudxr_env()
+    if not args.launch_cloudxr_runtime:
+        # Nothing is started, so nothing carries these to the runtime that
+        # is already up.
+        if env != settings.DEFAULT_ENV:
+            log.warning(
+                "display.cloudxr is not applied with --no-launch-cloudxr-runtime: "
+                "set those variables where that runtime is started"
+            )
+        return
+    if getattr(args, "cloudxr_env_config", None) is not None:
+        return  # the command line names a file of its own, which wins
+    folder = Path(keep.enter_context(tempfile.TemporaryDirectory()))
+    args.cloudxr_env_config = str(settings.write_env_file(env, folder / "cloudxr.env"))
+    args.cloudxr_env_written = str(folder)
+
+
+def _drop_cloudxr_settings(args) -> None:
+    """Remove the settings file this run wrote. For the exit that closes
+    nothing: the launcher read the file when it started the runtime."""
+    written = getattr(args, "cloudxr_env_written", None)
+    if written is not None:
+        shutil.rmtree(written, ignore_errors=True)
 
 
 @contextlib.contextmanager
@@ -361,6 +407,12 @@ def main(argv: Optional[list] = None) -> int:
         log.info("%s: %s", args.config, plan.reason)
 
     if args.check:
+        if config.display.mode == "xr":
+            try:
+                _cloudxr_env(config)  # refused here as the run would refuse it
+            except ConfigError as exc:
+                log.error("%s: %s", args.config, exc)
+                return 2
         print(config.describe())
         pipeline = build_pipeline(config, session=None)
         print("pipeline stages:", " -> ".join(s.name for s in pipeline.stages))
@@ -376,6 +428,12 @@ def main(argv: Optional[list] = None) -> int:
     # Left after the session is destroyed: the session lives in the runtime.
     runtime = contextlib.ExitStack()
     if config.display.mode == "xr":
+        try:
+            _cloudxr_settings(config, args, runtime)
+        except ConfigError as exc:
+            log.error("%s: %s", args.config, exc)
+            runtime.close()
+            return 2
         try:
             with _signals_interrupt():
                 launcher = runtime.enter_context(_cloudxr_runtime(args))
@@ -436,6 +494,8 @@ def _check_untracked(listed: dict, mode: str) -> None:
         raise ValueError(f"source must be local|rtp, got {source!r}")
     cameras.viewer_config().check_shapes_are_displayable(listed, mode)
     cameras.controls().controls_config_from_yaml(listed.get("display") or {})
+    if mode == "xr":
+        cameras.cloudxr_env().env_from_yaml(listed.get("display") or {})
 
 
 def _show_untracked(plan: RunPlan, args, argv: list) -> int:
@@ -613,6 +673,7 @@ def _run(config: AppConfig, args, session, window) -> int:
             # in the interpreter's join on the wedged one. This exit runs
             # no exit handler, so the terminal is put back here.
             _put_back(restore_terminal)
+            _drop_cloudxr_settings(args)
             logging.shutdown()
             os._exit(1)
         return 0 if pipeline.failed_stage is None else 1

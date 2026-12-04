@@ -61,3 +61,9 @@ def viewer():
 def viewer_config():
     """What the viewer reads from a config file's ``display`` section."""
     return _part("config")
+
+
+def cloudxr_env():
+    """The CloudXR runtime's settings as a config states them: which
+    variables there are, and the file the launcher reads them from."""
+    return _part("cloudxr_env")

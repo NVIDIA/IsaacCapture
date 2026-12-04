@@ -613,6 +613,11 @@ def hard_exit(app, monkeypatch) -> None:
     monkeypatch.setattr(televiz.logging, "shutdown", lambda: None)
     monkeypatch.setattr(
         televiz,
+        "_drop_cloudxr_settings",
+        lambda args: app.log.append("settings file removed"),
+    )
+    monkeypatch.setattr(
+        televiz,
         "_install_recenter_inputs",
         lambda: lambda: app.log.append("terminal restored"),
     )
@@ -734,8 +739,10 @@ def test_the_app_leaves_the_session_alone_when_a_stage_is_stuck(
         assert exited.value.args == (1,)
         assert "armed" in app.log
         assert "session destroy begins" not in app.log
-        # That exit runs no exit handler: the terminal is put back first.
+        # That exit runs no exit handler: the terminal is put back first,
+        # and the runtime's settings file this run wrote is removed.
         assert app.log.index("terminal restored") < app.log.index("exit")
+        assert app.log.index("settings file removed") < app.log.index("exit")
     finally:
         stages[1].release.set()
         assert stages[1].stop(2.0)

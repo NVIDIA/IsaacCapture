@@ -347,7 +347,12 @@ def _own_form(raw: dict, camera: dict, path: Path) -> dict:
         # As the viewer reads it, in any case.
         placement["lock_mode"] = placement["lock_mode"].lower()
     window = display.get("window") or {}
-    own_display = {"mode": str(display.get("mode", "xr")).lower()}
+    # The camera package's viewer gives the runtime its defaults also when
+    # the list states none, so a tracked list gets them too.
+    own_display = {
+        "mode": str(display.get("mode", "xr")).lower(),
+        "cloudxr": display.get("cloudxr") or {},
+    }
     for key in ("width", "height"):
         if key in window:
             own_display[f"window_{key}"] = window[key]

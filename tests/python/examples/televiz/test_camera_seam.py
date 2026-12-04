@@ -76,6 +76,7 @@ def test_only_the_seam_names_the_camera_package(folder):
         ("controls", "controls"),
         ("viewer", "camera_viz"),
         ("viewer_config", "config"),
+        ("cloudxr_env", "cloudxr_env"),
     ],
 )
 def test_each_part_is_the_camera_package_s_own_module(part, module):
