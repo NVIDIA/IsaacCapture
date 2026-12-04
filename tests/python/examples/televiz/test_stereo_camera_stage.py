@@ -36,7 +36,7 @@ PictureCalibration = cameras.frames().PictureCalibration
 StereoCalibration = cameras.frames().StereoCalibration
 
 CONFIG = EXAMPLE_DIR / "configs" / "zed.yaml"
-CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "example_stereo_calib.yaml"
+CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "calibration_params.yaml"
 ZED_ENTRY = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
 #: What a stand-in for the camera package says of any entry: a camera that stores
 #: its calibration, of rectified images, with no picture of its own.
