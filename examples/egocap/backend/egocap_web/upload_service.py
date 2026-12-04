@@ -1284,9 +1284,8 @@ class UploadService:
                 # Asked again now, not taken from the look: a batch the recorder reopened since is not sent.
                 if self._ended.ended(current.plan.session_path, open_session)[0] is True:
                     self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)
-            with self._guard:
-                # A run that came through: the next stop is the first of its row again.
-                self._stops_in_a_row = 0
+            # A run that came through says nothing of the storage by itself: every batch may have been left
+            # alone. The row of stops ends where something was sent (``_sent``).
             return True
         except _Stopped:
             return False
