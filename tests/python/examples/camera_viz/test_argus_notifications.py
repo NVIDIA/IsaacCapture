@@ -38,3 +38,20 @@ def test_argus_without_frames_reports_connected_only(camera_viz_child):
         "[argus] opening cam...",
         "[argus] cam connected",
     ], child.output
+
+
+def test_argus_reports_streaming_again_after_a_restart(camera_viz_child):
+    # Started, read and stopped twice: the first frame after each start is
+    # announced, and only that one.
+    child = camera_viz_child("argus_restart", env={"CHILD_ARGUS_FRAMES": "1"})
+    code = child.finish()
+
+    assert code == os.EX_OK, child.output
+    assert _argus_notes(child) == [
+        "[argus] opening cam...",
+        "[argus] cam connected",
+        "[argus] cam streaming",
+        "[argus] opening cam...",
+        "[argus] cam connected",
+        "[argus] cam streaming",
+    ], child.output

@@ -5,9 +5,11 @@ display stubbed: no GPU is touched and no XR runtime is started.
 
 Usage: camera_viz_child.py SCENARIO CONFIG [camera_viz arguments]
 
-SCENARIO is ``sources`` (three stub sources, cam_a / cam_b / cam_c) or
-``argus`` (the real ArgusSource over a fake native module). Each step the
-tests wait on is printed as an ``EVENT <name>`` line. Environment:
+SCENARIO is ``sources`` (three stub sources, cam_a / cam_b / cam_c),
+``argus`` (the real ArgusSource over a fake native module) or
+``argus_restart`` (that ArgusSource alone, without camera_viz: started, read
+until it has frames, and stopped, twice). Each step the tests wait on is
+printed as an ``EVENT <name>`` line. Environment:
 
   CHILD_STOP_TIMEOUT_S  replaces runner.SOURCE_STOP_TIMEOUT_S
   CHILD_STOP_DELAY_S    how long each stub source's stop() takes
@@ -184,6 +186,17 @@ class Source:
         self._stopped.set()
         event(f"{self.spec.name}.stopped")
 
+
+if scenario == "argus_restart":
+    from isaaccapture_examples.camera_viz.sources.argus import ArgusSource
+
+    source = ArgusSource("cam", [0], 64, 64)
+    for _ in range(2):
+        source.start()
+        for _ in range(FRAMES_BEFORE_EVENT):
+            source.latest()
+        source.stop()
+    sys.exit(0)
 
 display.make_session = lambda cfg, **kw: Session(
     (kw.get("mode_override") or "xr") == "xr"
