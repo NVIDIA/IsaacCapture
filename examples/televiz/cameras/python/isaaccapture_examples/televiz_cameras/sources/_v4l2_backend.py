@@ -11,14 +11,14 @@ def load_v4l2() -> ModuleType:
         import cv2
     except ImportError as exc:
         raise RuntimeError(
-            "V4L2 capture requires opencv-python. Run cameras.sh setup "
+            "V4L2 capture requires opencv-python. Run televiz.sh setup "
             'or install "opencv-python>=4.5,<5" in the camera environment.'
         ) from exc
 
     if not cv2.videoio_registry.hasBackend(cv2.CAP_V4L2):
         raise RuntimeError(
             f"OpenCV {cv2.__version__} has no available V4L2 backend. "
-            "Run cameras.sh setup to install the supported OpenCV wheel, "
+            "Run televiz.sh setup to install the supported OpenCV wheel, "
             "or use a Linux OpenCV build with WITH_V4L=ON."
         )
     return cv2

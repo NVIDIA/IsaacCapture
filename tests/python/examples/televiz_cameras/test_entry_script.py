@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What cameras.sh starts, with a stand-in for the environment's Python."""
+"""What televiz.sh starts, with a stand-in for the environment's Python."""
 
 import os
 import shutil
@@ -30,14 +30,12 @@ def cameras_sh(tmp_path, monkeypatch):
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash is required")
-    folder = tmp_path / "cameras"
-    python = folder / ".venv/bin/python"
+    folder = tmp_path / "televiz"
+    python = folder / "cameras/.venv/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text(PYTHON)
     python.chmod(0o755)
-    shutil.copyfile(
-        repo_root() / "examples/televiz/cameras/cameras.sh", folder / "cameras.sh"
-    )
+    shutil.copyfile(repo_root() / "examples/televiz/televiz.sh", folder / "televiz.sh")
     started = tmp_path / "started.txt"
     started.touch()
     monkeypatch.setenv("STARTED", str(started))
@@ -48,7 +46,7 @@ def cameras_sh(tmp_path, monkeypatch):
 
     def run(*args):
         result = subprocess.run(
-            [bash, str(folder / "cameras.sh"), *args],
+            [bash, str(folder / "televiz.sh"), *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -79,7 +77,7 @@ def test_without_the_viewer_installed_nothing_is_started(
     monkeypatch.setenv("NO_VIEWER", "1")
     code, output, started = cameras_sh(command, cameras_sh.config)
     assert code == 1, output
-    assert "rerun ./cameras.sh setup without --sender-only" in output
+    assert "rerun ./televiz.sh setup without --sender-only" in output
     assert started == []
 
 
@@ -103,5 +101,5 @@ def test_a_config_received_by_rtp_needs_the_rtp_setup_first(cameras_sh, monkeypa
         f.write("source: rtp\ncameras: []\n")
     code, output, started = cameras_sh("run", config)
     assert code == 1, output
-    assert "./cameras.sh setup --with-rtp" in output
+    assert "./televiz.sh setup --with-rtp" in output
     assert started == []

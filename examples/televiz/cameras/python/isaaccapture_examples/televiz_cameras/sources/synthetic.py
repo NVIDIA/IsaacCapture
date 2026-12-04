@@ -38,7 +38,7 @@ class SyntheticSource(FrameSource):
             import cupy as cp
         except ImportError as e:
             raise RuntimeError(
-                "SyntheticSource requires CuPy. Run `cameras.sh setup` "
+                "SyntheticSource requires CuPy. Run `televiz.sh setup` "
                 "to install the package matching your CUDA toolkit."
             ) from e
 
@@ -92,7 +92,7 @@ class SyntheticSource(FrameSource):
             if self._error is not None:
                 raise RuntimeError(
                     f"Source {self._spec.name!r} failed: {self._error}. "
-                    "Run cameras.sh setup to check the CUDA environment."
+                    "Run televiz.sh setup to check the CUDA environment."
                 ) from self._error
             if self._publish_idx < 0 or self._publish_idx == self._consumed_idx:
                 return None
@@ -179,7 +179,7 @@ class SyntheticStereoSource(FrameSource):
             import cupy as cp
         except ImportError as e:
             raise RuntimeError(
-                "SyntheticStereoSource requires CuPy. Run `cameras.sh setup` "
+                "SyntheticStereoSource requires CuPy. Run `televiz.sh setup` "
                 "to install the package matching your CUDA toolkit."
             ) from e
 
@@ -235,7 +235,7 @@ class SyntheticStereoSource(FrameSource):
             if self._error is not None:
                 raise RuntimeError(
                     f"Source {self._spec.name!r} failed: {self._error}. "
-                    "Run cameras.sh setup to check the CUDA environment."
+                    "Run televiz.sh setup to check the CUDA environment."
                 ) from self._error
             if self._publish_idx < 0 or self._publish_idx == self._consumed_idx:
                 return None

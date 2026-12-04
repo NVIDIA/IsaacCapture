@@ -218,7 +218,7 @@ class PolledSource(FrameSource):
             import cupy as cp
         except ImportError as e:
             raise RuntimeError(
-                f"{self._kind} source requires CuPy. Run `cameras.sh setup` "
+                f"{self._kind} source requires CuPy. Run `televiz.sh setup` "
                 "to install the package matching your CUDA toolkit."
             ) from e
 

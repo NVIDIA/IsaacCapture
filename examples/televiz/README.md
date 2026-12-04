@@ -19,7 +19,7 @@ from a robot to a workstation. Those cameras, the streaming and the setup
 script are the example's camera package, in [cameras/](cameras/), which also
 installs on a robot without the rest.
 
-`cameras/cameras.sh setup` builds the example's environment. The
+`televiz.sh setup` builds the example's environment. The
 [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
 is the primary documentation for setup, the first run without a camera,
 supported cameras, display modes, configuration, and troubleshooting.

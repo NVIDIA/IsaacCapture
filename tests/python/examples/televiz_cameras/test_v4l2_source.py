@@ -49,7 +49,7 @@ def test_missing_backend_fails_before_gpu_allocation(opencv):
     cv2.videoio_registry.hasBackend.return_value = False
     with pytest.raises(RuntimeError, match=r"OpenCV 5\.0\.0.*V4L2") as error:
         V4l2Source("usb")
-    assert "cameras.sh setup" in str(error.value)
+    assert "televiz.sh setup" in str(error.value)
     assert not allocations
     cv2.VideoCapture.assert_not_called()
 

@@ -8,7 +8,7 @@
 # room between them and keeps both inside a typical 100° XR FOV.
 #
 # To go RTP: set ``source: rtp``, edit ``streaming.host`` to the
-# workstation IP, and run cameras.sh deploy CONFIG on the robot.
+# workstation IP, and run televiz.sh deploy CONFIG on the robot.
 # Each camera ships on its own port (5000 / 5001).
 
 source: local                   # local | rtp

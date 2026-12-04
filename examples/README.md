@@ -30,7 +30,7 @@ Every example runs this way except vehicle_teleop, whose wrapper script calls
 `.venv/bin/python` inside the example directory, and manus_calibration, which
 runs from its directory on `PYTHONPATH`; their READMEs say how. televiz runs
 this way once its camera package, `./examples/televiz/cameras`, is installed
-first; its setup script, `televiz/cameras/cameras.sh`, builds an environment
+first; its setup script, `televiz/televiz.sh`, builds an environment
 with both instead. `--no-sources` keeps the wheel installed: without it, an
 example whose `pyproject.toml` points `[tool.uv.sources]` at this checkout
 replaces the wheel with an editable build that cannot start CloudXR

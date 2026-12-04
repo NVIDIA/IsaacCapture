@@ -127,7 +127,7 @@ class _SceneRenderer:
             raise RuntimeError(
                 "a drawn scene needs the MuJoCo renderer of `isaaccapture`, in "
                 f"its viz module on Linux, which could not be loaded here ({exc}). "
-                "`cameras.sh setup` installs `isaaccapture` with the viewer."
+                "`televiz.sh setup` installs `isaaccapture` with the viewer."
             ) from exc
         return _robot_twin
 
@@ -229,7 +229,7 @@ class SyntheticSceneSource(FrameSource):
             import cupy as cp
         except ImportError as e:
             raise RuntimeError(
-                "SyntheticSceneSource requires CuPy. Run `cameras.sh setup` "
+                "SyntheticSceneSource requires CuPy. Run `televiz.sh setup` "
                 "to install the package matching your CUDA toolkit."
             ) from e
         if width <= 0 or height <= 0:
