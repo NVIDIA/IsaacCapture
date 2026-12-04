@@ -8,6 +8,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace core::camera
@@ -529,6 +530,29 @@ void Publisher::deliver(Group& group, SubscriptionId id, Subscription& subscript
         subscription.cursor = target->sequence;
         subscription.started = true;
         subscription.wanted = false;
+    }
+}
+
+void Publisher::detach_backend(GroupId group)
+{
+    std::shared_ptr<const SlotFreeCallback> callback;
+    Group& target = group_at(group);
+    {
+        const std::lock_guard<std::mutex> lock(target.mutex);
+        for (std::vector<Slot>& slots : target.slots)
+        {
+            for (Slot& slot : slots)
+            {
+                slot.writing = false;
+            }
+        }
+        callback = std::move(target.on_free);
+        target.on_free = nullptr;
+    }
+    // A release on another thread took its copy under the lock and may be calling it still.
+    while (callback && callback.use_count() > 1)
+    {
+        std::this_thread::yield();
     }
 }
 

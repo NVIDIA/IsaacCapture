@@ -39,7 +39,12 @@ from .controls import (
 )
 from .dashboard import Dashboard
 from .pipeline import VizRunner
-from .sources import resolve_video_paths, set_notify_sink, set_verbose
+from .sources import (
+    resolve_scene_paths,
+    resolve_video_paths,
+    set_notify_sink,
+    set_verbose,
+)
 
 
 def _parse_args(argv: Optional[list[str]]):
@@ -174,6 +179,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     # Top-level ``verbose:`` enables per-source periodic breadcrumbs.
     set_verbose(bool(cfg.get("verbose", False)))
     resolve_video_paths(cfg, args.config.parent)
+    resolve_scene_paths(cfg, args.config.parent)
 
     source_mode = cfg.get("source", "local").lower()
     if source_mode not in ("local", "rtp"):
