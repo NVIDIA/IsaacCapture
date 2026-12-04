@@ -45,6 +45,31 @@ SESSION_DESTROY_ALLOWANCE_S = 3.0
 WAIT_FOR_HEADSET = -1
 
 
+def _on_jetson_orin() -> bool:
+    """Whether this machine is a Jetson Orin, as the CloudXR runtime tells
+    it, which also sees it from inside a container."""
+    from isaaccapture.cloudxr.runtime import is_jetson_orin
+
+    return is_jetson_orin()
+
+
+def _check_composition(config: AppConfig, path) -> None:
+    """Refuse a headset run that the CloudXR runtime on a Jetson Orin cannot
+    show, before that runtime is started."""
+    composition = config.render.composition
+    if config.display.mode != "xr" or composition == "builtin":
+        return
+    if not _on_jetson_orin():
+        return
+    raise ConfigError(
+        f"{path}: render.composition must be builtin on a Jetson Orin in the "
+        f"headset mode. With {composition}, the CloudXR runtime there can exit "
+        "when the headset connects, or show the plane black. Set "
+        "render.composition: builtin, and select H.264 as Video Codec in the "
+        "CloudXR web client before you connect"
+    )
+
+
 def _cloudxr_runtime(args):
     """The CloudXR runtime the headset connects through, as a context:
     started here unless one is already serving or the command line says
@@ -367,6 +392,7 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         config = AppConfig.load(args.config, display_mode=args.mode)
+        _check_composition(config, args.config)
     except ConfigError as exc:
         log.error("%s", exc)
         return 2

@@ -161,9 +161,67 @@ def test_a_c_library_older_than_the_sdk_is_refused(libc):
         fc.select_archive(13, "x86_64", libc=libc)
 
 
-def test_another_cpu_is_refused():
-    with pytest.raises(fc.FetchError, match="x86_64; this is aarch64"):
-        fc.select_archive(13, "aarch64", libc=("glibc", "2.39"))
+@pytest.mark.parametrize(
+    "target, cuda, glibc, expected",
+    [
+        ("orin", 12, "2.35", "orin-cuda12.6.3-ubuntu22.04"),
+        ("thor", 13, "2.39", "thor-cuda13.0.1-ubuntu24.04"),
+    ],
+)
+def test_a_jetson_gets_the_archive_of_its_family(target, cuda, glibc, expected):
+    file, _ = fc.select_archive(cuda, target, libc=("glibc", glibc))
+    assert file == f"cuvslam-cpp-{fc.CUVSLAM_VERSION}-{expected}.tar.gz"
+
+
+@pytest.mark.parametrize(
+    "target, cuda, glibc, has",
+    [
+        ("orin", 13, "2.39", "CUDA 12 on Ubuntu 22.04"),  # an Orin with JetPack 7
+        ("orin", 12, "2.39", "CUDA 12 on Ubuntu 22.04"),  # the same, CuPy not swapped
+        ("thor", 12, "2.39", "CUDA 13 on Ubuntu 24.04"),
+        ("thor", 13, "2.35", "CUDA 13 on Ubuntu 24.04"),  # an older C library
+    ],
+)
+def test_a_jetson_the_release_has_no_archive_for_is_refused(target, cuda, glibc, has):
+    name = f"a Jetson {target.capitalize()}"
+    with pytest.raises(fc.FetchError) as refused:
+        fc.select_archive(cuda, target, libc=("glibc", glibc))
+    message = str(refused.value)
+    assert f"no SDK archive for {name} with CUDA {cuda}" in message
+    assert message.endswith(f"for {name} it has: {has}")
+
+
+@pytest.mark.parametrize(
+    "machine, model, expected",
+    [
+        ("x86_64", "", "x86_64"),
+        ("aarch64", "NVIDIA Jetson AGX Orin Developer Kit\x00", "orin"),
+        (
+            "aarch64",
+            "NVIDIA Jetson Orin Nano Engineering Reference Developer Kit",
+            "orin",
+        ),
+        ("aarch64", "NVIDIA Jetson AGX Thor Developer Kit", "thor"),
+    ],
+)
+def test_the_target_is_the_cpu_or_the_jetson_family(machine, model, expected):
+    assert fc.this_target(machine, model) == expected
+
+
+def test_an_arm_board_that_is_not_a_jetson_is_refused_and_can_be_named():
+    with pytest.raises(fc.FetchError, match=r"this is aarch64, and .* names neither"):
+        fc.this_target("aarch64", "Raspberry Pi 5 Model B")
+    with pytest.raises(fc.FetchError, match=r"this is riscv64$"):
+        fc.this_target("riscv64", "")
+
+
+def test_the_board_is_read_from_the_device_tree(tmp_path, monkeypatch):
+    model = tmp_path / "model"
+    monkeypatch.setattr(fc, "BOARD_MODEL", model)
+    assert fc.jetson_family() is None  # as on a desktop: no such file
+    model.write_bytes(b"NVIDIA Jetson AGX Thor Developer Kit\x00")
+    assert fc.jetson_family() == "thor"
+    assert fc.this_target("aarch64") == "thor"
 
 
 def test_the_cuda_version_follows_the_installed_cupy(monkeypatch):
@@ -492,21 +550,42 @@ def test_a_failed_build_is_exit_code_one(tmp_path, monkeypatch, code):
 
 
 @pytest.mark.parametrize(
-    "cuda, machine, python, libc, expected",
+    "cuda, target, python, libc, expected",
     [
-        (13, "x86_64", (3, 12), ("glibc", "2.39"), "+cu13-cp312-abi3"),
-        (12, "x86_64", (3, 12), ("glibc", "2.41"), "+cu12-cp312-abi3"),
+        (
+            13,
+            "x86_64",
+            (3, 12),
+            ("glibc", "2.39"),
+            "+cu13-cp312-abi3-manylinux_2_39_x86_64",
+        ),
+        (
+            12,
+            "x86_64",
+            (3, 12),
+            ("glibc", "2.41"),
+            "+cu12-cp312-abi3-manylinux_2_39_x86_64",
+        ),
         (13, "x86_64", (3, 11), ("glibc", "2.39"), None),
         (13, "x86_64", (3, 13), ("glibc", "2.39"), None),  # installs, does not import
         (13, "x86_64", (3, 12), ("glibc", "2.35"), None),  # Ubuntu 22.04
         (13, "x86_64", (3, 12), ("musl", "1.2"), None),
-        (13, "aarch64", (3, 12), ("glibc", "2.39"), None),
+        (
+            13,
+            "thor",
+            (3, 12),
+            ("glibc", "2.39"),
+            "+cu13-cp312-abi3-manylinux_2_39_aarch64",
+        ),
+        (13, "thor", (3, 11), ("glibc", "2.39"), None),
+        (13, "orin", (3, 12), ("glibc", "2.39"), None),  # the aarch64 wheel is Thor's
+        (12, "orin", (3, 12), ("glibc", "2.35"), None),
     ],
 )
 def test_the_wheel_follows_cuda_python_and_the_c_library(
-    cuda, machine, python, libc, expected
+    cuda, target, python, libc, expected
 ):
-    wheel = fc.select_wheel(cuda, machine, python, libc)
+    wheel = fc.select_wheel(cuda, target, python, libc)
     if expected is None:
         assert wheel is None
     else:
@@ -592,8 +671,9 @@ def test_a_wheel_is_checked_for_modules_this_python_can_import(tmp_path, module,
 def staged(release, tmp_path, monkeypatch):
     """main() with the platform fixed, a fake clone and a recorded build."""
     built = []
+    pin = (FILE, hashlib.sha256(SDK).hexdigest())
     monkeypatch.setattr(
-        fc, "SDK_ARCHIVES", {(13, "24.04"): (FILE, hashlib.sha256(SDK).hexdigest())}
+        fc, "SDK_ARCHIVES", {("x86_64", 13, "24.04"): pin, ("orin", 12, "22.04"): pin}
     )
     monkeypatch.setattr(fc, "ubuntu_release", lambda libc=None: "24.04")
     monkeypatch.setattr(fc.platform, "machine", lambda: "x86_64")
@@ -616,7 +696,7 @@ def test_main_builds_against_the_verified_sdk(staged, tmp_path):
 
 def test_main_builds_nothing_from_a_mismatched_sdk(staged, tmp_path, monkeypatch):
     built, args = staged
-    monkeypatch.setattr(fc, "SDK_ARCHIVES", {(13, "24.04"): (FILE, "0" * 64)})
+    monkeypatch.setattr(fc, "SDK_ARCHIVES", {("x86_64", 13, "24.04"): (FILE, "0" * 64)})
     assert fc.main(args) == 1
     assert built == [] and [p.name for p in tmp_path.iterdir()] == [".lock"]
 
@@ -661,9 +741,8 @@ def test_download_only_builds_nothing(staged, tmp_path):
 
 def test_a_cuda_version_other_than_cupys_is_warned_about(staged, monkeypatch, capsys):
     built, args = staged
-    monkeypatch.setattr(
-        fc, "SDK_ARCHIVES", {(12, "24.04"): (FILE, hashlib.sha256(SDK).hexdigest())}
-    )
+    pin = (FILE, hashlib.sha256(SDK).hexdigest())
+    monkeypatch.setattr(fc, "SDK_ARCHIVES", {("x86_64", 12, "24.04"): pin})
     assert fc.main([*args, "--cuda", "12"]) == 0
     assert "the installed CuPy is for CUDA 13" in capsys.readouterr().err
     assert len(built) == 1
@@ -761,7 +840,72 @@ def test_a_system_the_release_does_not_serve_is_refused_before_any_build(
 ):
     built, installed, _, args = wheeled
     monkeypatch.setattr(fc.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(fc, "BOARD_MODEL", Path("/nonexistent/model"))
     assert fc.main(args) == 1
     assert built == [] and installed == []
     err = capsys.readouterr().err
-    assert "are for x86_64; this is aarch64" in err and "building" not in err
+    assert "this is aarch64" in err and "building" not in err
+
+
+def test_on_a_jetson_the_package_is_built_against_its_familys_sdk(
+    staged, tmp_path, monkeypatch, release
+):
+    built, args = staged
+    model = tmp_path / "model"
+    model.write_bytes(b"NVIDIA Jetson AGX Orin Developer Kit\x00")
+    monkeypatch.setattr(fc, "BOARD_MODEL", model)
+    monkeypatch.setattr(fc.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 12)
+    monkeypatch.setattr(fc, "ubuntu_release", lambda libc=None: "22.04")
+    assert fc.main(args) == 0
+    assert len(built) == 1 and release == [f"{fc.RELEASE_URL}/{FILE}"]
+    # The same board with CUDA 13: the release has nothing for it.
+    monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 13)
+    assert fc.main(args) == 1 and len(built) == 1
+
+
+def test_another_machines_archive_does_not_depend_on_this_ones_c_library():
+    file, _ = fc.select_archive(13, "thor", libc=("glibc", "2.31"), elsewhere=True)
+    assert (
+        file == f"cuvslam-cpp-{fc.CUVSLAM_VERSION}-thor-cuda13.0.1-ubuntu24.04.tar.gz"
+    )
+    with pytest.raises(fc.FetchError) as refused:
+        fc.select_archive(12, "thor", libc=("glibc", "2.31"), elsewhere=True)
+    assert "a Jetson Thor with CUDA 12; for a Jetson Thor it has" in str(refused.value)
+
+
+def test_another_machines_files_are_fetched_from_an_older_system(
+    staged, tmp_path, monkeypatch, capsys
+):
+    built, args = staged
+    pin = (FILE, hashlib.sha256(SDK).hexdigest())
+    monkeypatch.setattr(fc, "SDK_ARCHIVES", {("thor", 13, "24.04"): pin})
+
+    def too_old(libc=None):
+        raise fc.FetchError("this system's C library is too old")
+
+    monkeypatch.setattr(fc, "ubuntu_release", too_old)
+    monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 12)
+    assert fc.main([*args, "--cuda", "13", "--target", "thor", "--download-only"]) == 0
+    assert built == [] and (tmp_path / "cuvslam-cpp-0-test" / "LICENSE").exists()
+    # This machine's CuPy says nothing about that one.
+    assert "the installed CuPy" not in capsys.readouterr().err
+
+
+def test_for_a_named_machine_the_sdk_is_fetched_and_not_a_wheel(wheeled, tmp_path):
+    built, installed, _, args = wheeled
+    assert fc.main([*args, "--target", "x86_64", "--download-only"]) == 0
+    assert built == [] and installed == []
+    assert (tmp_path / "cuvslam-cpp-0-test" / "LICENSE").exists()
+    assert not (tmp_path / WHEEL).exists()
+
+
+def test_another_machines_files_can_be_fetched_but_not_installed(
+    staged, tmp_path, capsys
+):
+    built, args = staged
+    assert fc.main([*args, "--cuda", "12", "--target", "orin"]) == 1
+    assert "--target orin is for aarch64; this is x86_64" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+    assert fc.main([*args, "--cuda", "12", "--target", "orin", "--download-only"]) == 0
+    assert built == [] and (tmp_path / "cuvslam-cpp-0-test" / "LICENSE").exists()
