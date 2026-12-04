@@ -118,9 +118,9 @@ describe("the labelling session", () => {
   it("is built from a take, or from the last one recorded, with the number of frames to sample", async () => {
     const fn = stubFetch(200, GLOVE_SESSION_FIXTURE);
     await expect(createGloveSession("tok", GLOVE_TAKE)).resolves.toEqual(GLOVE_SESSION_FIXTURE);
-    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ take: GLOVE_TAKE, samples: 40 }) });
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ take: GLOVE_TAKE }) });
     await createGloveSession("tok", null);
-    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session", expect.objectContaining({ body: JSON.stringify({ take: null, samples: 40 }) }));
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session", expect.objectContaining({ body: JSON.stringify({ take: null }) }));
   });
 
   it("is read with the control token, and a missing one is a 404 with the backend's words", async () => {

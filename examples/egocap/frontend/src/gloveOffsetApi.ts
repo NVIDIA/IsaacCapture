@@ -19,8 +19,6 @@ export const HEAD_INTRINSICS_FILE = "head_camera_intrinsics.json";
 export const HEAD_EXTRINSICS_FILE = "head_camera_extrinsics.json";
 /** The file an install writes. */
 export const WRIST_OFFSETS_FILE = "wrist_calibration_offsets.json";
-/** How many frames a labelling session samples from its take. */
-export const GLOVE_SESSION_SAMPLES = 40;
 
 /** A hand, as the session keys everything that is per hand. */
 export type HandSide = "left" | "right";
@@ -433,9 +431,12 @@ export async function fetchGloveOverview(controlToken: string, signal?: AbortSig
   return parseOverview(await readJson(ROOT, controlToken, signal));
 }
 
-/** Build the labelling session from a take, replacing any earlier one; null means the take the tool recorded last. */
+/**
+ * Build the labelling session from a take, replacing any earlier one; null means the take the tool recorded last.
+ * How many frames it samples is the backend's to say, so no count is sent.
+ */
 export function createGloveSession(controlToken: string, take: string | null): Promise<GloveSession> {
-  return changeSession(`${ROOT}/glove/session`, controlToken, { take, samples: GLOVE_SESSION_SAMPLES });
+  return changeSession(`${ROOT}/glove/session`, controlToken, { take });
 }
 
 /** Read the labelling session as it stands; rejects with a 404 `SettingsHttpError` when there is none. */
