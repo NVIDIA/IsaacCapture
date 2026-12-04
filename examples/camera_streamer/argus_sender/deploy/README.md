@@ -42,6 +42,19 @@ The host must serve a common time source over the camera LAN. The
 your LAN and include it in the host chrony configuration. Deployment configures
 the board to use the host IP passed below.
 
+## SIPL system prerequisites
+
+A SIPL deployment (`--with-sipl`) needs these files on the board. They are system-wide, not part of a
+release, and the deployment never installs or changes them. They come with the camera vendor's SIPL driver
+package:
+
+- `/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so`: the SHW5G camera module driver.
+- `/usr/lib/nvsipl_drv/libnvsipl_qry_vb1940.so`: the VB1940 sensor query library.
+- `/var/nvidia/nvcam/settings/sipl/SHW5G.nito`: the SHW5G tuning file.
+
+The deployment checks that they exist, then that `nvsipl_query` accepts the release's platform file for the
+configured camera, and stops with the missing path if not. It opens no camera.
+
 ## Deploy, inspect, or restore
 
 From this folder, with the bundled remaps present:
