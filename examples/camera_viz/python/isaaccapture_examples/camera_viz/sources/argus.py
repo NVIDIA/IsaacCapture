@@ -146,7 +146,7 @@ class ArgusSource(FrameSource):
                 except Exception:
                     self._start_refs = 0
                     raise
-                notify(self._kind, f"{self._spec.name} streaming")
+                notify(self._kind, f"{self._spec.name} connected")
             self._start_refs += 1
 
     def _release_start_ref(self) -> None:
@@ -192,6 +192,8 @@ class ArgusSource(FrameSource):
         view = self._camera.latest()
         if view is None:
             return None
+        if self._cached_view is None:
+            notify(self._kind, f"{self._spec.name} streaming")
         self._cached_view = view
         return view
 

@@ -18,7 +18,7 @@ from .interface import (
     StereoCalibration,
 )
 
-# VizRunner is exposed via a lazy attribute so importing ``pipeline``
+# VizRunner and SourcesStuckError are exposed via a lazy attribute so importing ``pipeline``
 # doesn't drag in ``isaaccapture.viz`` for sender-side code paths.
 __all__ = [
     "DISTORTION_MODELS",
@@ -27,14 +27,15 @@ __all__ = [
     "ImuSamples",
     "PictureCalibration",
     "SourceSpec",
+    "SourcesStuckError",
     "StereoCalibration",
     "VizRunner",
 ]
 
 
 def __getattr__(name: str):
-    if name == "VizRunner":
-        from .runner import VizRunner
+    if name in ("SourcesStuckError", "VizRunner"):
+        from . import runner
 
-        return VizRunner
+        return getattr(runner, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

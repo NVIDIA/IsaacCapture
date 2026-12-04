@@ -38,7 +38,7 @@ from .controls import (
     make_hud,
 )
 from .dashboard import Dashboard
-from .pipeline import VizRunner
+from .pipeline import SourcesStuckError, VizRunner
 from .sources import (
     resolve_scene_paths,
     resolve_video_paths,
@@ -345,7 +345,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         def _on_signal(signum, frame):
             print(f"camera_viz: stopping (signal {signum})...", flush=True)
-            runner.stop()
+            # Only asks: the teardown can block, so it runs on the main
+            # thread once wait() returns.
+            runner.request_stop()
 
         signal.signal(signal.SIGINT, _on_signal)
         signal.signal(signal.SIGTERM, _on_signal)
@@ -357,7 +359,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         # neither may happen at all if a worker thread is still alive.
         if controls is not None:
             controls.__enter__()
-        runner.start()
+        try:
+            runner.start()
+        except SourcesStuckError:
+            # As in the teardown below: a source stop() still running may be
+            # inside the camera's CUDA teardown, so the runtime stays up.
+            stop_launcher = False
+            raise
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
@@ -368,11 +376,19 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Vulkan / CUDA handles. Non-daemon thread keeps the process alive;
             # OS reaps at exit. Leave the CloudXR runtime up too (see the
             # launch_ctx comment above).
-            clean = runner.stop()
-            # Unhook first: a source thread that outlives stop() would
-            # otherwise notify into a panel that has closed.
-            set_notify_sink(None)
-            dashboard.close()
+            # A SourcesStuckError leaves the session and the CloudXR runtime
+            # alone too: a source stop() still running may be inside the
+            # camera's CUDA teardown.
+            try:
+                clean = runner.stop()
+            except SourcesStuckError:
+                stop_launcher = False
+                raise
+            finally:
+                # Unhook first: a source thread that outlives stop() would
+                # otherwise notify into a panel that has closed.
+                set_notify_sink(None)
+                dashboard.close()
             if clean:
                 if controls is not None:
                     controls.__exit__(None, None, None)
