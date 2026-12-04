@@ -248,11 +248,13 @@ then your reader; stop them in the reverse order.
      - Camera plugin command
      - Notes
    * - OAK-D on USB 3
-     - ``camera_oak_plugin --camera=head:width=1280,height=800,fps=30``
+     - ``./build/src/plugins/camera_oak/app/camera_oak_plugin``
+       ``--camera=head:width=1280,height=800,fps=30``
      - The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM; a
        calibration in the fisheye lens model is not supported.
    * - None
-     - ``camera_synthetic_plugin --camera=head:fps=30``
+     - ``./build/src/plugins/camera_synthetic/app/camera_synthetic_plugin``
+       ``--camera=head:fps=30``
      - The :ref:`first run <pose-provider-first-run>`.
 
 With the CloudXR environment loaded, as in the first run, name the camera plugin and track its
