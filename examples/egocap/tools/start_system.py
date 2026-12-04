@@ -189,8 +189,20 @@ def streams_yaml(
     return yaml.safe_dump(descriptor, sort_keys=False)
 
 
-def receiver_yaml(host: str, port: int, socket_path: str, width: int, height: int, name: str) -> str:
-    """The camera receiver's config: connect to the sender and expose one mono stream over CUDA IPC."""
+def receiver_yaml(
+    host: str,
+    port: int,
+    socket_path: str,
+    width: int,
+    height: int,
+    name: str,
+    full_range: bool = False,
+    color_matrix: str = "bt601",
+) -> str:
+    """The camera receiver's config: connect to the sender and expose one mono stream over CUDA IPC.
+
+    ``full_range`` and ``color_matrix`` describe the source's NV12 colour; the bridge signals them in its stream.
+    """
     config = {
         "version": 1,
         "receiver": {
@@ -210,6 +222,8 @@ def receiver_yaml(host: str, port: int, socket_path: str, width: int, height: in
                 "height": height,
                 "output_format": "nv12",
                 "ring_depth": 6,
+                "full_range": full_range,
+                "color_matrix": color_matrix,
                 "ipc": {"mono": name},
             }
         ],
@@ -317,7 +331,9 @@ def _output_dimension(output: dict, key: str) -> int | None:
     return value
 
 
-def frame_size(settings: SenderSettings, width: int | None, height: int | None) -> tuple[int, int]:
+def frame_size(
+    settings: SenderSettings, width: int | None, height: int | None, scale_div: int = BRIDGE_DOWNSCALE
+) -> tuple[int, int]:
     """The picture size the sender delivers: the profile's output size when it sets one, else the sensor's.
 
     The receiver, the bridge and the descriptor all follow this, so a profile that resizes its output cannot
@@ -335,8 +351,8 @@ def frame_size(settings: SenderSettings, width: int | None, height: int | None) 
         size = (settings.width, settings.height)
     else:
         size = (width or DEFAULT_SENSOR_WIDTH, height or DEFAULT_SENSOR_HEIGHT)
-    if size[0] % (2 * BRIDGE_DOWNSCALE) or size[1] % (2 * BRIDGE_DOWNSCALE):
-        raise StartupError(f"the picture size {size[0]}x{size[1]} must divide by {2 * BRIDGE_DOWNSCALE}")
+    if size[0] % (2 * scale_div) or size[1] % (2 * scale_div):
+        raise StartupError(f"the picture size {size[0]}x{size[1]} must divide by {2 * scale_div}")
     return size
 
 
@@ -353,13 +369,13 @@ def mock_sender_command(python: str, script: Path, settings: SenderSettings, wid
 
 
 def bridge_timing_arguments(
-    settings: SenderSettings, mock: bool, orin_host: str | None, reference_id: str | None, chrony_port: int
+    mock: bool, orin_host: str | None, reference_id: str | None, chrony_port: int
 ) -> list[str]:
     """The bridge flags that say what the frame timestamps mean and which chrony instances can vouch for them."""
     if mock:
-        # No sender clock to qualify and no SIPL range to signal.
+        # No sender clock to qualify.
         return ["--timestamp-basis", MOCK_TIMESTAMP_BASIS]
-    flags = [
+    return [
         "--timestamp-basis",
         TIMESTAMP_BASIS,
         "--chrony-sender",
@@ -369,8 +385,6 @@ def bridge_timing_arguments(
         "--chrony-pc-port",
         str(chrony_port),
     ]
-    # SIPL pictures are full range; the bridge must say so or the encoded stream signals limited range.
-    return [*flags, "--source-full-range"] if settings.full_range else flags
 
 
 @dataclass(frozen=True)
@@ -590,22 +604,27 @@ def report_pose_sources(directory: Path) -> None:
         print(f"{label}: {problem}")
 
 
-def bridge_divisor(rectification: StreamRectification | None) -> int:
+def bridge_divisor(rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE) -> int:
     """The integer the bridge shrinks a stream by after its steps: for a rectified stream the plan's oversample,
-    which is 1 when the table makes the published picture itself."""
-    return rectification.oversample if rectification is not None else BRIDGE_DOWNSCALE
+    which is 1 when the table makes the published picture itself; for one published as received, ``scale_div``
+    (``--bridge-scale-div``). A rectified stream's size is the plan's, whatever ``scale_div`` says."""
+    return rectification.oversample if rectification is not None else scale_div
 
 
-def published_size(stream: BridgedStream, rectification: StreamRectification | None) -> tuple[int, int]:
+def published_size(
+    stream: BridgedStream, rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE
+) -> tuple[int, int]:
     """The size of the picture the bridge publishes for a stream, which CaptureServer's descriptor declares."""
     if rectification is not None:
         return rectification.output_size_wh
-    return stream.source_size_wh[0] // BRIDGE_DOWNSCALE, stream.source_size_wh[1] // BRIDGE_DOWNSCALE
+    return stream.source_size_wh[0] // scale_div, stream.source_size_wh[1] // scale_div
 
 
-def bridge_stream_arguments(stream: BridgedStream, rectification: StreamRectification | None) -> list[str]:
+def bridge_stream_arguments(
+    stream: BridgedStream, rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE
+) -> list[str]:
     """The bridge flags that publish one stream, with its rectify step when a table was planned for it."""
-    flags = ["--stream", f"{stream.name}={stream.track}:{bridge_divisor(rectification)}"]
+    flags = ["--stream", f"{stream.name}={stream.track}:{bridge_divisor(rectification, scale_div)}"]
     if rectification is not None:
         # Named for the stream, since each camera has its own table. Everything after the "=" is the path.
         flags += ["--gpu-step", f"{stream.name}:rectify={rectification.table}"]
@@ -613,7 +632,9 @@ def bridge_stream_arguments(stream: BridgedStream, rectification: StreamRectific
 
 
 def published_cameras(
-    streams: Sequence[BridgedStream], rectifications: Mapping[str, StreamRectification]
+    streams: Sequence[BridgedStream],
+    rectifications: Mapping[str, StreamRectification],
+    scale_div: int = BRIDGE_DOWNSCALE,
 ) -> list[CameraStream]:
     """What this run publishes each bridged camera as, for the streams state: stream, role, sizes, rectification.
 
@@ -628,8 +649,8 @@ def published_cameras(
                 stream=stream.name,
                 role=stream.role,
                 source_size_wh=stream.source_size_wh,
-                divisor=bridge_divisor(rectification),
-                published_size_wh=published_size(stream, rectification),
+                divisor=bridge_divisor(rectification, scale_div),
+                published_size_wh=published_size(stream, rectification, scale_div),
                 rectification=None if rectification is None else rectification.record,
             )
         )
@@ -988,6 +1009,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--fps", type=int, help="override the profile's output.fps")
     parser.add_argument("--bitrate-mbps", type=int, help="override the profile's HEVC bitrate")
+    parser.add_argument("--bridge-bitrate-mbps", type=int, help="LiveKit H.264 bitrate ceiling per track, in Mbps")
+    parser.add_argument(
+        "--bridge-nvenc-preset",
+        type=int,
+        choices=(1, 4),
+        default=4,
+        help="NVENC preset for the bridge's H.264 encode: the slower, higher-quality 4 (default) or the faster 1",
+    )
+    parser.add_argument(
+        "--bridge-scale-div",
+        type=int,
+        choices=(1, 2),
+        default=BRIDGE_DOWNSCALE,
+        help="LiveKit output size divisor (1 retains the full source resolution); a stream the bridge rectifies "
+        "is published at the size its rectification plan sets, whatever this says",
+    )
     parser.add_argument("--sender-port", type=int, help="override the profile's TCP video port")
     parser.add_argument(
         "--timesync-tool",
@@ -1073,7 +1110,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # One loaded profile is the source for the sender, the receiver, the bridge and the descriptor.
         sender_config = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
         sender = sender_settings(sender_config)
-        width, height = frame_size(sender, args.width, args.height)
+        width, height = frame_size(sender, args.width, args.height, args.bridge_scale_div)
+        if args.bridge_bitrate_mbps is not None and not 1 <= args.bridge_bitrate_mbps <= 4294:
+            raise StartupError("--bridge-bitrate-mbps must fit a positive 32-bit bitrate in bits per second")
         # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
         if args.orin:
             try:
@@ -1097,9 +1136,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("rectification is off (--no-rectify): the video is published as received")
         elif bridged:
             rectifications = plan_rectifications(bridged, station_calibration, workdir)
-        published = published_size(stream, rectifications.get(stream.name))
+        published = published_size(stream, rectifications.get(stream.name), args.bridge_scale_div)
         write_streams_state(
-            workdir / STREAMS_STATE_FILE, published_cameras(bridged, rectifications), no_rectify=args.no_rectify
+            workdir / STREAMS_STATE_FILE,
+            published_cameras(bridged, rectifications, args.bridge_scale_div),
+            no_rectify=args.no_rectify,
         )
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
         (workdir / "streams.yaml").write_text(
@@ -1116,7 +1157,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         (workdir / "receiver.yaml").write_text(
-            receiver_yaml(orin_host or "127.0.0.1", sender.port, ipc_socket, width, height, sender.stream_id)
+            receiver_yaml(
+                orin_host or "127.0.0.1",
+                sender.port,
+                ipc_socket,
+                width,
+                height,
+                sender.stream_id,
+                # SIPL pictures are full-range BT.709; the mock sender's are limited-range BT.601.
+                full_range=sender.full_range and not args.mock,
+                color_matrix="bt709" if sender.sipl and not args.mock else "bt601",
+            )
         )
         if args.mock:
             print(f"mock sender: {sender.fps} fps stream {sender.stream_id!r}, timestamps are frame-ready time")
@@ -1262,12 +1313,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                     *(
                         flag
                         for one in bridged
-                        for flag in bridge_stream_arguments(one, rectifications.get(one.name))
+                        for flag in bridge_stream_arguments(
+                            one, rectifications.get(one.name), args.bridge_scale_div
+                        )
                     ),
                     "--fps",
                     str(sender.fps),
+                    *(
+                        ["--bitrate-mbps", str(args.bridge_bitrate_mbps)]
+                        if args.bridge_bitrate_mbps is not None
+                        else []
+                    ),
+                    "--nvenc-preset",
+                    str(args.bridge_nvenc_preset),
                     *bridge_timing_arguments(
-                        sender,
                         args.mock,
                         orin_host,
                         tool.reference_id_for(orin_host) if args.orin else None,
