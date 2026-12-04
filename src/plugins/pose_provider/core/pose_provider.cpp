@@ -796,7 +796,7 @@ std::pair<CameraCalibration, StreamPreparation> applied_calibration(const Camera
                                 (model == DistortionModel::None ? "" : " or None") + " distortion");
 }
 
-// The camera interface's own spellings, for the run log's source record.
+// The camera interface's own spellings, for the run log's source record and the Ready line.
 const char* name(camera::Shutter shutter)
 {
     switch (shutter)
@@ -2115,10 +2115,13 @@ void PoseProvider::enter(ProviderState state)
         const StreamSetup& left = setup_->engine.streams[0];
         const StreamSetup& right = setup_->engine.streams[1];
         logger->info(
-            "Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: {}; right eye '{}' as stream {}: {}",
-            source_name(*source_), source_->session_id, setup_->engine.body_frame, source_->left.id, left.id.value,
+            "Ready: {}, session '{}', Body {}; left eye '{}' ({} shutter, capture moment {}) as stream {}: {}; "
+            "right eye '{}' ({} shutter, capture moment {}) as stream {}: {}",
+            source_name(*source_), source_->session_id, setup_->engine.body_frame, source_->left.id,
+            name(source_->left.shutter), name(source_->left.capture_moment), left.id.value,
             preparation_text(source_->left, left, setup_->streams[0].preparation, config_.downscale), source_->right.id,
-            right.id.value, preparation_text(source_->right, right, setup_->streams[1].preparation, config_.downscale));
+            name(source_->right.shutter), name(source_->right.capture_moment), right.id.value,
+            preparation_text(source_->right, right, setup_->streams[1].preparation, config_.downscale));
         break;
     }
     case ProviderState::Running:

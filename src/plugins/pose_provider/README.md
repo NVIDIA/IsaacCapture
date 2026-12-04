@@ -205,8 +205,10 @@ system (see below). Once the engine is initialized, it publishes each estimate a
 on the same collection ID. A sample is valid only while the engine is tracking; any other
 sample carries an identity pose. The pose is the camera's `Body` frame, its left optical
 frame (+X right, +Y down, +Z forward), in the run's map frame, whose origin and axes the
-engine adapter documents; it is not the OpenXR session space. Sample times are the left
-image's capture times.
+engine adapter documents; it is not the OpenXR session space. A sample's time is the left
+image's capture time as the camera gives it. The left stream's capture moment, in the
+`Ready:` log line and the run log, says which moment of the exposure that is; a camera may
+leave it unknown.
 
 With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
 [`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
