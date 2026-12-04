@@ -275,6 +275,11 @@ OAK-D
 The machine needs the Luxonis udev rule; see :ref:`camera-streaming-oakd-usb`. depthai itself
 comes with the ``oakd`` extra of step 2 in :ref:`televiz-setup`.
 
+``oakd.yaml`` tracks the gray stereo pair and shows the colour camera's picture
+(``mode: stereo_rgb``). That needs a model whose colour camera is frame-synced with the pair:
+the OV9782 sensor, in the OAK-D models whose name ends in 97. With another colour sensor the
+example stops and names it. ``mode: stereo`` shows the gray pair and runs on any OAK-D.
+
 A recording
 ^^^^^^^^^^^
 
@@ -666,6 +671,7 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
      composition: openxr        # openxr: the runtime composites the plane
                                 # builtin: the visualization module draws it,
                                 # for a runtime that shows a native quad black
+                                # (the CloudXR runtime on a Jetson Orin)
 
    viewpoint:
      recenter_on_first_pose: true
@@ -795,6 +801,10 @@ Troubleshooting
   level at start and at each recenter.
 - **The plane is black in the headset** — a runtime that shows a native quad layer black needs
   ``render.composition: builtin``.
+- **On a Jetson Orin, the plane is black, or the CloudXR runtime exits a few seconds after the
+  headset connects** — set ``render.composition: builtin``, and select **H.264** as
+  **Video Codec** in the CloudXR web client before you connect. The runtime on an Orin needs
+  both; see :ref:`Jetson Orin, XR <orin-openxr-composition>`.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
 - **The picture hitches every few seconds** — the config sets ``pose.sync: true``, which closes
