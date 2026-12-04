@@ -17,8 +17,14 @@ import zarr
 
 from egocap.recording.capture_qc_policy import load_policy, resolve_policy
 from egocap.recording.episode_layout import read_manifest
+from egocap_web import recording_adapter
 from recording_service import Disposition, QcDecision, RecordingPhase
 from tests.backend.qc_takes import changed, make_coordinator, offer, record, take_frames, tree
+
+
+def _no_hand_tracked(tracking):
+    """The adapter's glove row when neither wrist is tracked: no row, and the reason for each side."""
+    return None, (recording_adapter.SKIP_WRIST_INVALID, recording_adapter.SKIP_WRIST_INVALID)
 
 
 async def _kept_first(coordinator):
@@ -196,7 +202,7 @@ async def test_a_station_that_expects_gloves_rejects_a_take_with_no_glove_row(tm
     judged = {r.name for r in with_gloves.capture_quality.check_results}
     assert "sustained_freeze:manus_glove/left_hand_pose" in judged and "tracking_gap_warning:manus_glove" in judged
     # No hand is tracked: the adapter omits every glove row, and a required source without rows fails integrity.
-    monkeypatch.setattr(recording_adapter, "build_manus_glove_fields", lambda tracking: None)
+    monkeypatch.setattr(recording_adapter, "build_manus_glove_row", _no_hand_tracked)
     without = await record(coordinator)
     # Integrity is judged first; nothing of capture quality was measured, which is recorded as skipped.
     assert without.disposition is Disposition.REJECTED and without.qc_decision is QcDecision.SKIPPED
@@ -212,7 +218,7 @@ async def test_a_station_that_expects_gloves_keeps_a_calibration_take_with_no_gl
     policy = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
     coordinator = make_coordinator(tmp_path / "out", policy)
     coordinator.set_task("calibration")
-    monkeypatch.setattr(recording_adapter, "build_manus_glove_fields", lambda tracking: None)
+    monkeypatch.setattr(recording_adapter, "build_manus_glove_row", _no_hand_tracked)
     episode = await coordinator.start_episode("alex", exempt_from_capture_checks=True)
     offer(coordinator, take_frames())
     result = await coordinator.stop_episode(episode.episode_id)
