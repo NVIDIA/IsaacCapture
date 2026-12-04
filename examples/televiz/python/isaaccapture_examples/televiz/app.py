@@ -17,7 +17,9 @@ import contextlib
 import logging
 import os
 import signal
+import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -78,11 +80,34 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     to connect: negative waits until it does, 0 fails at once."""
     import isaaccapture.viz as viz
 
+    from .render.controller_actions import required_extensions_for_controllers
+
     session_cfg = viz.VizSessionConfig()
     session_cfg.mode = viz.DisplayMode.kXr
     session_cfg.xr_system_wait_seconds = wait_s
+    # Controller input needs the tracker's extensions on the XrInstance at
+    # creation. The list is empty when the config binds nothing or deviceio
+    # is unavailable, and the app then runs without controllers.
+    exts = required_extensions_for_controllers() if config.bindings.any_bound else []
+    if exts:
+        session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
-    session = viz.VizSession.create(session_cfg)
+    try:
+        session = viz.VizSession.create(session_cfg)
+    except RuntimeError as exc:
+        if not exts or "extension" not in str(exc).lower():
+            raise
+        # A runtime that lacks them refuses the session at once, before any
+        # wait for the headset: without them the app runs as it does
+        # without controllers. That attempt has the whole wait, and its
+        # failure is the one reported.
+        session_cfg.required_extensions = []
+        session = viz.VizSession.create(session_cfg)
+        log.warning(
+            "controller input disabled: the runtime gave no session with the "
+            "controller extensions (%s)",
+            exc,
+        )
     _require_same_gpu(session)
     return session
 
@@ -128,7 +153,19 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
         from .render.quad_stage import QuadRenderStage
         from .render.viewpoint import Viewpoint
 
-        viewpoint = Viewpoint(config.viewpoint, pose_in=pose)
+        # Controller input rides the display's own OpenXR session. Any
+        # failure leaves the app without controller input and otherwise
+        # unaffected. A config that binds nothing opens no controller.
+        controller = None
+        if config.bindings.any_bound:
+            try:
+                from .render.controller_actions import ControllerActions
+
+                controller = ControllerActions(session, config.bindings)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("controller input disabled: %s", exc)
+
+        viewpoint = Viewpoint(config.viewpoint, controller=controller, pose_in=pose)
         stages.append(
             QuadRenderStage(
                 session,
@@ -144,6 +181,95 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
             )
         )
     return Pipeline(stages, stop_timeout_s=config.pipeline.stop_timeout_s)
+
+
+#: A space this soon after the last is the same press, still held.
+SPACE_REPEAT_S = 0.3
+
+
+class _HeldKey:
+    """Tells the repeats of a held key from a new press. A terminal sends
+    no key-up: a held space arrives about thirty times a second, and each
+    recenter starts the tracker over."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self._last: Optional[float] = None
+
+    def repeats(self) -> bool:
+        """Whether the key that arrived now follows the last too soon to
+        be a press of its own."""
+        now = self._clock()
+        held = self._last is not None and now - self._last < SPACE_REPEAT_S
+        self._last = now
+        return held
+
+
+def _on_tty_key(ch: str) -> None:
+    """One key typed in the run terminal: space recenters."""
+    from .pipeline.actions import ACTIONS, SOURCE_TTY_KEY, Action
+
+    if ch == " ":
+        ACTIONS.post(Action.RECENTER, SOURCE_TTY_KEY)
+
+
+def _foreground_terminal() -> Optional[int]:
+    """stdin's descriptor when it is a terminal that this process is in
+    the foreground of, else None. A background job that changes its
+    terminal is stopped (SIGTTOU)."""
+    try:
+        if not sys.stdin.isatty():
+            return None
+        fd = sys.stdin.fileno()
+        if os.getpgrp() == os.tcgetpgrp(fd):
+            return fd
+    except (AttributeError, OSError, ValueError):
+        return None  # stdin is closed, or is not a file
+    log.info("recenter: not in the foreground of this terminal, so its key is off")
+    return None
+
+
+def _install_recenter_inputs():
+    """The recenter input with a fixed key, alongside the controller
+    binding: space in the run terminal, when stdin is one and the run is in
+    its foreground. It posts a RECENTER action (pipeline/actions.py).
+    Returns what puts the terminal back as it was; that also runs at
+    interpreter exit."""
+    fd = _foreground_terminal()
+    if fd is None:
+        return lambda: None
+    import atexit
+    import termios
+    import tty
+
+    def restore() -> None:
+        if _foreground_terminal() == fd:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+    try:
+        saved = termios.tcgetattr(fd)
+        atexit.register(restore)
+        tty.setcbreak(fd)  # a bare keypress acts without Enter
+    except (termios.error, OSError) as exc:
+        # The key is a convenience: the run goes on without it.
+        log.warning("recenter: this terminal's key is off: %s", exc)
+        return lambda: None
+
+    def _read_keys() -> None:
+        spaces = _HeldKey()
+        while True:
+            ch = sys.stdin.read(1)
+            if not ch:
+                return  # the end of the input
+            if ch == " " and spaces.repeats():
+                continue
+            _on_tty_key(ch)
+
+    threading.Thread(target=_read_keys, name="tty-recenter", daemon=True).start()
+    log.info(
+        "recenter: space in this terminal, or a controller button the config binds"
+    )
+    return restore
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -237,6 +363,11 @@ def main(argv: Optional[list] = None) -> int:
             log.info("stopped before the headset connected")
             runtime.close()
             return 0
+        except RuntimeError as exc:  # no session: the message says why
+            log.error("%s", exc)
+            log.debug("no session", exc_info=True)
+            runtime.close()
+            return 1
         except BaseException:
             runtime.close()
             raise
@@ -261,12 +392,24 @@ def _destroy_session(session, pipeline) -> None:
     session.destroy()
 
 
+def _put_back(restore_terminal) -> None:
+    """Run what puts the terminal back as it was, if anything changed it."""
+    if restore_terminal is not None:
+        try:
+            restore_terminal()
+        except Exception:  # noqa: BLE001 - the terminal is gone
+            pass
+
+
 def _run(config: AppConfig, args, session) -> int:
     """Run the pipeline, and destroy the session once no stage can be
     inside it."""
     pipeline = None
     try:
         pipeline = build_pipeline(config, session=session)
+        restore_terminal = None
+        if config.display.mode != "none":
+            restore_terminal = _install_recenter_inputs()
     except BaseException:
         # No stage has started, so none is inside the session. Its destroy
         # is native code all the same, so it gets a deadline of its own.
@@ -295,6 +438,13 @@ def _run(config: AppConfig, args, session) -> int:
     # If shutdown hangs in native code, the watchdog ends the process with
     # every thread's stack on stderr.
     watchdog = ShutdownWatchdog(pipeline.stop_timeout_s + SESSION_DESTROY_ALLOWANCE_S)
+
+    def begin_shutdown() -> None:
+        # The watchdog ends a shutdown that hangs without running an exit
+        # handler, so the terminal is put back before anything is stopped.
+        watchdog.arm()
+        _put_back(restore_terminal)
+
     try:
         try:
             stopped_clean = pipeline.run_until_interrupt(
@@ -310,15 +460,15 @@ def _run(config: AppConfig, args, session) -> int:
                     else args.max_runtime
                 ),
                 stop_event=stop,
-                on_shutdown=watchdog.arm,
+                on_shutdown=begin_shutdown,
             )
         except Exception as exc:  # noqa: BLE001
             if pipeline.last_stop_clean is not False:
                 # With no stage left that could be inside the session, it
                 # is destroyed here: main closes the runtime it lives in.
                 if not any(s.running for s in pipeline.stages):
-                    # A start that failed shut nothing down: arm here.
-                    watchdog.arm()
+                    # A start that failed shut nothing down: begin here.
+                    begin_shutdown()
                     _destroy_session(session, pipeline)
                 raise
             # Raising past a stage that did not stop would end in the
@@ -335,7 +485,9 @@ def _run(config: AppConfig, args, session) -> int:
                 log.warning("skipping session.destroy(): a stage failed to stop")
         if not stopped_clean:
             # Stage threads are not daemons, so a normal return would block
-            # in the interpreter's join on the wedged one.
+            # in the interpreter's join on the wedged one. This exit runs
+            # no exit handler, so the terminal is put back here.
+            _put_back(restore_terminal)
             logging.shutdown()
             os._exit(1)
         return 0 if pipeline.failed_stage is None else 1

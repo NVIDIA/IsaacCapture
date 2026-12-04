@@ -1,15 +1,27 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Operator actions: the stream every input path posts to
-(pipeline/actions.py), and what the Viewpoint does with an
+(pipeline/actions.py), the config's bindings table, the input with a fixed
+key (space in the run terminal), and what the Viewpoint does with an
 action. No headset, no controller: pure Python."""
 
+import atexit
+import dataclasses
 import math
+import os
+import shutil
+import sys
+import termios
 import threading
+import time
+import tty
 
 import numpy as np
 import pytest
 
+from isaaccapture_examples.televiz import app as televiz
+from _app import EXAMPLE_DIR, ZED_SOURCE
+from isaaccapture_examples.televiz.pipeline import actions as actions_mod
 from isaaccapture_examples.televiz.pipeline.actions import (
     CONTROLLER_INPUTS,
     SOURCE_CONTROLLER,
@@ -19,6 +31,9 @@ from isaaccapture_examples.televiz.pipeline.actions import (
     ActionStream,
 )
 from isaaccapture_examples.televiz.pipeline.config import (
+    AppConfig,
+    BindingsConfig,
+    ConfigError,
     ViewpointConfig,
 )
 from isaaccapture_examples.televiz.render import viewpoint as viewpoint_mod
@@ -116,11 +131,229 @@ def test_posting_from_many_threads_loses_nothing():
         assert sum(e.source == f"t{i}" for e in seen) == 500
 
 
+# -- the bindings table --------------------------------------------------------
+
+
+def test_by_default_no_controller_input_triggers_anything():
+    assert dataclasses.asdict(BindingsConfig()) == {
+        "hold": "left_squeeze",
+        "recenter": "none",
+        "lazy_toggle": "none",
+    }
+
+
+def test_every_action_has_exactly_one_binding_line():
+    lines = {f.name for f in dataclasses.fields(BindingsConfig)} - {"hold"}
+    assert lines == {action.value for action in Action}
+
+
+@pytest.mark.parametrize("config", ["zed.yaml", "oakd.yaml", "replay.yaml"])
+def test_a_config_that_binds_nothing_acts_on_no_controller_button(config, tmp_path):
+    """Controllers worn for teleoperation give their buttons a meaning of
+    their own. The view must not act on those presses unless told to."""
+    shutil.copytree(EXAMPLE_DIR / "configs", tmp_path / "configs")
+    # replay.yaml loads only with the recording it names, the user's own.
+    (tmp_path / "test_data").mkdir()
+    (tmp_path / "test_data" / "stereo_sbs.mp4").touch()
+    bindings = AppConfig.load(tmp_path / "configs" / config).bindings
+    assert (bindings.recenter, bindings.lazy_toggle) == ("none", "none")
+
+
+def test_the_synthetic_example_binds_recenter_and_nothing_else():
+    """Left squeeze + left primary: the binding the README points to."""
+    shipped = AppConfig.load(EXAMPLE_DIR / "configs/synthetic.yaml").bindings
+    assert shipped == BindingsConfig(
+        hold="left_squeeze", recenter="left_primary", lazy_toggle="none"
+    )
+
+
+def test_a_config_can_bind_rebind_and_unbind(tmp_path):
+    path = tmp_path / "rig.yaml"
+    path.write_text(
+        ZED_SOURCE
+        + "bindings:\n  hold: right_squeeze\n  recenter: left_secondary\n  lazy_toggle: none\n"
+    )
+    assert AppConfig.load(path).bindings == BindingsConfig(
+        hold="right_squeeze", recenter="left_secondary", lazy_toggle="none"
+    )
+
+
+@pytest.mark.parametrize(
+    "bindings, complaint",
+    [
+        (
+            {"recenter": "right_c"},
+            "bindings.recenter: 'right_c' is not a controller input",
+        ),
+        (
+            {"recenter": "right_a"},
+            "bindings.recenter: 'right_a' is not a controller input",
+        ),  # by role, not letter
+        (
+            {"recenter": "right_menu"},
+            "bindings.recenter: 'right_menu' is not a controller input",
+        ),
+        ({"hold": "left_grip"}, "bindings.hold: 'left_grip' is not a controller input"),
+        ({"hold": "none"}, "bindings.hold: 'none' is not a controller input"),
+        ({"recenter": 3}, "bindings.recenter: 3 is not a controller input"),
+        ({"recenter": ["right_primary"]}, "is not a controller input"),
+        ({"recenter": None}, "bindings.recenter: write the word none"),
+        ({"lazy_toggle": False}, "bindings.lazy_toggle: write the word none"),
+        ({"hold": None}, "bindings.hold: write the word none"),
+        ({"recenter": "left_squeeze"}, "left_squeeze is the hold input"),
+        (
+            {"recenter": "left_primary", "lazy_toggle": "left_primary"},
+            "lazy_toggle and recenter are both on left_primary",
+        ),
+    ],
+)
+def test_a_binding_that_cannot_work_is_refused(bindings, complaint):
+    with pytest.raises(ConfigError, match=complaint):
+        BindingsConfig(**bindings)
+
+
+@pytest.mark.parametrize("unbound", ["null", "~", "off", "no"])
+def test_yamls_ways_of_saying_nothing_point_at_the_word_none(tmp_path, unbound):
+    path = tmp_path / "rig.yaml"
+    path.write_text(f"bindings:\n  recenter: {unbound}\n")
+    with pytest.raises(ConfigError, match="write the word none"):
+        AppConfig.load(path)
+
+
+def test_an_unknown_action_in_the_table_is_refused(tmp_path):
+    path = tmp_path / "rig.yaml"
+    path.write_text("bindings:\n  map_reset: right_b\n")
+    with pytest.raises(ConfigError, match="bindings: unknown key"):
+        AppConfig.load(path)
+
+
+def test_two_actions_can_both_be_unbound():
+    BindingsConfig(recenter="none", lazy_toggle="none")
+
+
 def test_the_input_names_cover_both_controllers():
     for name, (hand, field) in CONTROLLER_INPUTS.items():
         assert name.startswith(hand + "_")
         assert field.endswith(("_click", "_value"))
     assert "right_menu" not in CONTROLLER_INPUTS  # runtimes keep that button
+
+
+# -- inputs with fixed keys -----------------------------------------------------
+
+
+@pytest.fixture()
+def stream(monkeypatch):
+    """A fresh process-wide stream: what televiz's handlers post to."""
+    fresh = ActionStream()
+    monkeypatch.setattr(actions_mod, "ACTIONS", fresh)
+    return fresh
+
+
+def test_space_in_the_run_terminal_recenters(stream):
+    reader = stream.reader()
+    televiz._on_tty_key(" ")
+    assert reader.poll() == [ActionEvent(Action.RECENTER, SOURCE_TTY_KEY)]
+
+
+@pytest.mark.parametrize("key", ["x", "w", "\n", "", "0", "1"])
+def test_any_other_key_does_nothing(stream, key):
+    reader = stream.reader()
+    televiz._on_tty_key(key)
+    assert reader.poll() == []
+
+
+def test_a_run_without_a_terminal_reads_no_keys(monkeypatch):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    before = threading.active_count()
+    restore = televiz._install_recenter_inputs()
+    assert threading.active_count() == before
+    restore()  # nothing was changed, so nothing to put back
+
+
+def test_the_key_reader_ends_with_its_input_and_the_terminal_can_be_put_back(
+    monkeypatch,
+):
+    reads, terminal = [], ["as it was"]
+
+    class Stdin:
+        def isatty(self):
+            return True
+
+        def fileno(self):
+            return 0
+
+        def read(self, count):
+            reads.append(count)
+            if len(reads) > 1:  # ends a reader that read on
+                raise EOFError("read past the end of the input")
+            return ""  # the terminal is gone
+
+    monkeypatch.setattr(sys, "stdin", Stdin())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())  # the foreground
+    monkeypatch.setattr(termios, "tcgetattr", lambda fd: terminal[-1])
+    monkeypatch.setattr(
+        termios, "tcsetattr", lambda fd, when, attributes: terminal.append(attributes)
+    )
+    monkeypatch.setattr(tty, "setcbreak", lambda fd: terminal.append("cbreak"))
+    monkeypatch.setattr(atexit, "register", lambda *args: None)
+    restore = televiz._install_recenter_inputs()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and (
+        not reads or any(t.name == "tty-recenter" for t in threading.enumerate())
+    ):
+        time.sleep(0.005)
+    assert reads == [1]  # one read, and the reader returned
+    restore()
+    assert terminal == ["as it was", "cbreak", "as it was"]
+
+
+class Terminal:
+    """stdin as a terminal on descriptor 0."""
+
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return 0
+
+
+def test_a_run_in_the_background_leaves_its_terminal_alone(monkeypatch, caplog):
+    """Changing the terminal from the background stops the process."""
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
+    monkeypatch.setattr(
+        tty, "setcbreak", lambda fd: pytest.fail("the terminal was changed")
+    )
+    before = threading.active_count()
+    with caplog.at_level("INFO", logger="isaaccapture.televiz"):
+        restore = televiz._install_recenter_inputs()
+    assert threading.active_count() == before
+    assert "not in the foreground" in caplog.text
+    restore()
+
+
+def test_a_run_whose_stdin_is_closed_reads_no_keys(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", None)
+    before = threading.active_count()
+    televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+
+
+def test_a_terminal_that_cannot_be_taken_is_reported_and_the_run_goes_on(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())
+
+    def refuse(fd):
+        raise termios.error(25, "Inappropriate ioctl for device")
+
+    monkeypatch.setattr(termios, "tcgetattr", refuse)
+    before = threading.active_count()
+    with caplog.at_level("WARNING", logger="isaaccapture.televiz"):
+        televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+    assert "this terminal's key is off" in caplog.text
 
 
 # -- what the Viewpoint does with an action -------------------------------------

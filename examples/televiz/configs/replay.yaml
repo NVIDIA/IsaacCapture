@@ -41,5 +41,8 @@ render:
   distance_m: 2.0
   stereo: true
 
+# No controller button is bound here: space in the run terminal recenters.
+# configs/synthetic.yaml shows how to bind one.
+
 pipeline:
   stats_interval_s: 5.0

@@ -44,5 +44,8 @@ render:
 viewpoint:
   anchor_eye: midpoint   # a mono picture sits between the eyes
 
+# No controller button is bound here: space in the run terminal recenters.
+# configs/synthetic.yaml shows how to bind one.
+
 pipeline:
   stats_interval_s: 5.0

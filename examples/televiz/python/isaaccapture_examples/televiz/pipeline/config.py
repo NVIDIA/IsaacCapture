@@ -17,6 +17,8 @@ from typing import Any, Optional, Type, TypeVar
 
 import yaml
 
+from .actions import CONTROLLER_INPUTS, UNBOUND
+
 D = TypeVar("D")
 
 
@@ -53,8 +55,9 @@ _TYPES = {
 }
 
 #: Keys and whole sections the type check leaves alone, because the code
-#: that reads them refuses a wrong value in words of its own: resolve_camera.
-_OWN_CHECK = ("source.camera",)
+#: that reads them refuses a wrong value in words of its own: resolve_camera
+#: and BindingsConfig.
+_OWN_CHECK = ("source.camera", "bindings")
 
 
 def _wrong_type(cls, data: dict, context: str) -> str:
@@ -227,6 +230,60 @@ class ViewpointConfig:
 
 
 @dataclass(frozen=True)
+class BindingsConfig:
+    # Which controller input triggers which action (pipeline/actions.py).
+    # Nothing is bound by default: controllers worn for teleoperation
+    # already give their buttons a meaning. An action fires when its button
+    # is pressed while `hold` is held. Inputs are named by role: left_ or
+    # right_ plus squeeze, trigger, primary, secondary, thumbstick; and
+    # left_menu. The space key is fixed. configs/synthetic.yaml binds
+    # recenter, as an example.
+    hold: str = "left_squeeze"
+    recenter: str = UNBOUND
+    lazy_toggle: str = UNBOUND
+
+    @property
+    def any_bound(self) -> bool:
+        """Whether any action has a controller input. Without one the app
+        opens no controller."""
+        return any(
+            getattr(self, f.name) != UNBOUND for f in fields(self) if f.name != "hold"
+        )
+
+    def __post_init__(self) -> None:
+        actions = [f.name for f in fields(self) if f.name != "hold"]
+        for name in ("hold", *actions):
+            value = getattr(self, name)
+            if value == UNBOUND and name != "hold":
+                continue
+            if value is None or value is False:
+                # YAML reads `null`, `~`, `off` and `no` as these.
+                raise ConfigError(
+                    f"bindings.{name}: write the word {UNBOUND} to leave an action "
+                    "without a controller input (the hold input cannot be left out)"
+                )
+            if not isinstance(value, str) or value not in CONTROLLER_INPUTS:
+                raise ConfigError(
+                    f"bindings.{name}: {value!r} is not a controller input; use one "
+                    f"of {sorted(CONTROLLER_INPUTS)}"
+                    + ("" if name == "hold" else f", or {UNBOUND}")
+                )
+        bound = {n: getattr(self, n) for n in actions if getattr(self, n) != UNBOUND}
+        for name, value in bound.items():
+            if value == self.hold:
+                raise ConfigError(
+                    f"bindings.{name}: {value} is the hold input; an action needs "
+                    "a button of its own"
+                )
+            twins = sorted(n for n, v in bound.items() if v == value)
+            if len(twins) > 1:
+                raise ConfigError(
+                    f"bindings: {' and '.join(twins)} are both on {value}; "
+                    "one button, one action"
+                )
+
+
+@dataclass(frozen=True)
 class PipelineRunConfig:
     stats_interval_s: Optional[float] = None
     max_runtime_s: Optional[float] = None
@@ -251,6 +308,7 @@ _SECTIONS = {
     "corrections": CorrectionsConfig,
     "render": RenderConfig,
     "viewpoint": ViewpointConfig,
+    "bindings": BindingsConfig,
     "pipeline": PipelineRunConfig,
 }
 
@@ -266,6 +324,7 @@ class AppConfig:
     corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
     viewpoint: ViewpointConfig = field(default_factory=ViewpointConfig)
+    bindings: BindingsConfig = field(default_factory=BindingsConfig)
     pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
 
     @staticmethod
