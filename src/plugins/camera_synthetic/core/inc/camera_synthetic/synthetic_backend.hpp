@@ -18,8 +18,9 @@ namespace plugins::camera_synthetic
  *
  * Frame n of stream s starts with n as eight little-endian bytes; every other byte of the
  * image is synthetic_fill(n, s). A reader can therefore check that it got the whole of the
- * frame it was told about. Reading n of the inertial sensor is synthetic_imu_sample(n, rate),
- * with its time on the host's clock added.
+ * frame it was told about. The image's device time is n frame periods, the clock of a sensor
+ * that started with its first capture. Reading n of the inertial sensor is
+ * synthetic_imu_sample(n, rate), with its time on the host's clock added.
  */
 core::camera::Backend synthetic_backend();
 
