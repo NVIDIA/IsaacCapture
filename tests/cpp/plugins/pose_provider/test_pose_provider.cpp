@@ -65,6 +65,7 @@ struct Script
         { InputMode::Stereo }, { MemoryKind::Host }, { PixelFormat::Gray8 }, { DistortionModel::None }
     };
     std::string validation_error;
+    std::string resolved_settings; // What resolved_settings() returns.
     std::set<std::string> throwing;
     std::string fatal_reason;
     bool drains = true;
@@ -121,6 +122,12 @@ public:
         std::this_thread::sleep_for(script_->initialize_time);
         record("initialize");
         script_->initialized = setup;
+    }
+
+    std::string resolved_settings(const ResolvedPoseSetup&) const override
+    {
+        record("resolved_settings");
+        return script_->resolved_settings;
     }
 
     void start() override
@@ -877,7 +884,8 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
         provider.update();
         CHECK(provider.finished());
         CHECK_FALSE(provider.status().failed);
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "finish_input", "stop" });
+        CHECK(script->calls ==
+              Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "finish_input", "stop" });
         CHECK(camera->input_destroyed());
     }
     SECTION("finish while Preparing")
@@ -911,7 +919,7 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
         provider.update();
         CHECK(provider.finished());
         CHECK_FALSE(provider.status().failed);
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" });
         CHECK(camera->input_destroyed());
     }
     SECTION("finish while Ready, requested after the startup timeout")
@@ -926,7 +934,7 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
         provider.update();
         CHECK(provider.finished());
         CHECK_FALSE(provider.status().failed);
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" });
         CHECK(camera->input_destroyed());
     }
     SECTION("abort() while Running")
@@ -941,11 +949,11 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
         CHECK(status.failed);
         CHECK(status.failed_component == ProviderComponent::Provider);
         CHECK(status.failure_reason == "aborted");
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         CHECK(camera->input_destroyed());
         provider.abort();
         CHECK(provider.status().failure_reason == "aborted");
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
     }
     SECTION("abort() after a clean finish")
     {
@@ -991,7 +999,7 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
             provider.request_start();
             provider.update();
         }
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         CHECK(camera->input_destroyed());
     }
 }
@@ -1066,6 +1074,19 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         reason = "wait_fd:";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
+    SECTION("resolved_settings() throws")
+    {
+        script->throwing = { "resolved_settings" };
+        script->fatal_reason = "tracker diverged";
+        provider.emplace(ProviderConfig{}, fake_engine(script), ready_input(camera));
+        provider->request_start();
+        provider->update();
+        // initialize() succeeded, so the engine's health is read.
+        CHECK(provider->status().engine_health.fatal_error);
+        component = ProviderComponent::Engine;
+        reason = "resolved_settings:";
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" };
+    }
     SECTION("start() throws")
     {
         script->throwing = { "start" };
@@ -1074,7 +1095,7 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         component = ProviderComponent::Engine;
         reason = "start:";
-        calls = Calls{ "validate_configuration", "initialize", "start", "stop" };
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" };
     }
     SECTION("not started within the startup timeout")
     {
@@ -1082,7 +1103,7 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         CHECK(update_until_finished(*provider));
         component = ProviderComponent::Provider;
         reason = "startup timeout";
-        calls = Calls{ "validate_configuration", "initialize", "stop" };
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" };
     }
     SECTION("initialize() returns after the startup timeout, with a start requested")
     {
@@ -1092,7 +1113,7 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         component = ProviderComponent::Provider;
         reason = "not started within the startup timeout";
-        calls = Calls{ "validate_configuration", "initialize", "stop" };
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" };
     }
     SECTION("the camera source description arrives after the startup timeout")
     {
@@ -1121,7 +1142,7 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         component = ProviderComponent::Provider;
         reason = "not started within the startup timeout (200 ms)";
-        calls = Calls{ "validate_configuration", "initialize", "stop" };
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" };
     }
     SECTION("the camera input fails while Ready, after the startup timeout")
     {
@@ -1134,7 +1155,7 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         // The camera events are taken before the deadline is checked.
         component = ProviderComponent::CameraInput;
         reason = "the camera input failed: transport lost";
-        calls = Calls{ "validate_configuration", "initialize", "stop" };
+        calls = Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" };
     }
 
     const ProviderStatus status = provider->status();
@@ -1434,7 +1455,7 @@ TEST_CASE("A last camera event fails the run only before a finish request", "[un
         CHECK(status.state == ProviderState::Finished);
         CHECK(status.failed_component == ProviderComponent::CameraInput);
         CHECK(status.failure_reason == "the camera input ended");
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         CHECK(script->offered.size() == 2);
     }
     // Frame 2 follows the finish request in these sections, so it is released without being offered.
@@ -1624,7 +1645,7 @@ TEST_CASE("Failures after startup keep the first reason and stop the engine once
         script->fatal_reason = "tracker diverged";
         provider->update();
         CHECK(provider->status().engine_health.fatal_error);
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "stop" });
         reason = "tracker diverged";
     }
     SECTION("fatal error while Running")
@@ -1661,7 +1682,7 @@ TEST_CASE("Failures after startup keep the first reason and stop the engine once
         REQUIRE(provider->status().state == ProviderState::Draining);
         script->fatal_reason = "tracker diverged";
         provider->update();
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         reason = "tracker diverged";
     }
     SECTION("finish_input() throws")
@@ -1682,7 +1703,7 @@ TEST_CASE("Failures after startup keep the first reason and stop the engine once
         provider->request_start();
         provider->update();
         CHECK(provider->status().failure_reason.starts_with("try_get_next_pose:"));
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         reason = "try_get_next_pose:";
     }
     SECTION("an estimate for an image group never accepted")
@@ -2341,7 +2362,7 @@ TEST_CASE("A frame that cannot be prepared fails the run with InputPreparation, 
         CHECK(status.failed_component == ProviderComponent::InputPreparation);
         CHECK(status.failure_reason == row.reason);
         CHECK(script->offered.size() == row.offered);
-        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
         CHECK(camera->frames_released() == camera->frames_delivered());
     }
 }
@@ -2513,7 +2534,7 @@ TEST_CASE("Draining admits nothing after the finish request and ends engine inpu
     provider.update();
 
     CHECK(provider.status().state == ProviderState::Draining);
-    CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start" });
+    CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start" });
     CHECK(script->offered.size() == 1);
     CHECK(camera->frames_released() == 2);
     // Estimates are still taken while the camera input drains.
@@ -2527,7 +2548,8 @@ TEST_CASE("Draining admits nothing after the finish request and ends engine inpu
     provider.update();
     CHECK(provider.finished());
     CHECK_FALSE(provider.status().failed);
-    CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "finish_input", "stop" });
+    CHECK(script->calls ==
+          Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "finish_input", "stop" });
     CHECK(camera->detach_calls() == 1);
 }
 
@@ -2547,7 +2569,7 @@ TEST_CASE("A camera input that does not end within the drain timeout fails the r
     const ProviderStatus status = provider.status();
     CHECK(status.failed_component == ProviderComponent::CameraInput);
     CHECK(status.failure_reason == "the camera input did not end within the drain timeout (50 ms)");
-    CHECK(script->calls == Calls{ "validate_configuration", "initialize", "start", "stop" });
+    CHECK(script->calls == Calls{ "validate_configuration", "initialize", "resolved_settings", "start", "stop" });
 }
 
 TEST_CASE("Each estimate is published with its anchor's times, valid only while tracking", "[unit][pose_provider]")
@@ -2616,6 +2638,7 @@ TEST_CASE("The output opens around the engine's initialization and closes after 
     Calls calls{ "open pose_root/device_status",
                  "validate_configuration",
                  "initialize",
+                 "resolved_settings",
                  "open pose/run",
                  "start",
                  "finish_input",
@@ -2633,6 +2656,7 @@ TEST_CASE("The output opens around the engine's initialization and closes after 
         calls = { "open pose_root/device_status",
                   "validate_configuration",
                   "initialize",
+                  "resolved_settings",
                   "open pose/run",
                   "start",
                   "stop",
@@ -2642,13 +2666,13 @@ TEST_CASE("The output opens around the engine's initialization and closes after 
     SECTION("without a plugin root ID, no device status")
     {
         config.plugin_root_id.clear();
-        calls = { "validate_configuration", "initialize", "open pose/run", "start",
+        calls = { "validate_configuration", "initialize", "resolved_settings", "open pose/run", "start",
                   "finish_input",           "stop",       "close pose/run" };
     }
     SECTION("without an output collection, nothing opens")
     {
         config.output_collection.clear();
-        calls = { "validate_configuration", "initialize", "start", "finish_input", "stop" };
+        calls = { "validate_configuration", "initialize", "resolved_settings", "start", "finish_input", "stop" };
     }
     PoseProvider provider(config, fake_engine(script), ready_input(camera), open_on(output));
     provider.request_start();
@@ -2686,6 +2710,7 @@ TEST_CASE("An output that cannot open or publish fails the run with Output; the 
     Calls calls{ "open pose_root/device_status",
                  "validate_configuration",
                  "initialize",
+                 "resolved_settings",
                  "open pose/run",
                  "start",
                  "finish_input",
@@ -2723,7 +2748,7 @@ TEST_CASE("An output that cannot open or publish fails the run with Output; the 
     {
         output->failing_open = { kPoseCollection };
         reason = "output collection 'pose/run' could not open: cannot open pose/run";
-        calls = { "open pose_root/device_status", "validate_configuration", "initialize", "stop",
+        calls = { "open pose_root/device_status", "validate_configuration", "initialize", "resolved_settings", "stop",
                   "close pose_root/device_status" };
         taken = 0;
     }
@@ -2734,6 +2759,7 @@ TEST_CASE("An output that cannot open or publish fails the run with Output; the 
         calls = { "open pose_root/device_status",
                   "validate_configuration",
                   "initialize",
+                  "resolved_settings",
                   "open pose/run",
                   "start",
                   "stop",
@@ -2748,6 +2774,7 @@ TEST_CASE("An output that cannot open or publish fails the run with Output; the 
         calls = { "open pose_root/device_status",
                   "validate_configuration",
                   "initialize",
+                  "resolved_settings",
                   "open pose/run",
                   "start",
                   "close pose_root/device_status before the camera input's release",
@@ -2855,6 +2882,9 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     ProviderConfig config = output_config();
     config.episode_dir = directory.path();
     config.camera_source = "fake:instance=bench";
+    config.engine_settings = "retries=3";
+    // In the engine's own text, which the run log records as it is.
+    script->resolved_settings = "mode = fast;\nretries=3 ";
     PoseProvider provider(config, fake_engine(script), std::make_unique<FakeCameraInput>(camera), open_on(output));
     provider.request_start();
     // The description arrives after the first update, as from a camera that is still opening. The right lens has four
@@ -2940,6 +2970,9 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     CHECK_THAT(
         setup, Catch::Matchers::ContainsSubstring("\"distortion_model\":\"OPENCV\",\"distortion\":[-0.01,0,0,0]},"
                                                   "\"pose\":{\"position\":[0.075,0,0],\"orientation\":[0,0,0,1]}}]}"));
+    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(R"("engine_settings":"retries=3",)"
+                                                         R"("engine_resolved_settings":"mode = fast;\u000aretries=3 ",)"
+                                                         R"("streams":[)"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"T_body_camera\":{\"translation_m\":[0.075,0,0]"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"staged_to_host\":false,\"conversion\":\"None\","
                                                          "\"preparation\":\"Copy\",\"undistortion_factor\":1,"
@@ -3022,6 +3055,16 @@ TEST_CASE("The run log's summary has the run's final outcome", "[unit][pose_prov
             R"("failure_reason":"the engine rejected the setup: unsupported \"rate\" \\ 30\u000aHz",)"
             R"("published_estimates":0,"map_corrections":0,"last_published":null,"frames_lost":0,"frames_dropped":0,)"
             R"("next_sequence":null,)";
+    }
+    SECTION("an initialize() that throws leaves no setup record, only the summary")
+    {
+        script->throwing = { "initialize" };
+        PoseProvider provider(config, fake_engine(script), ready_input(camera));
+        provider.request_start();
+        provider.update();
+        REQUIRE(provider.finished());
+        summary_start = R"({"outcome":"failed","finish_requested":false,"failed_component":"Engine",)"
+                        R"("failure_reason":"initialize: initialize failed",)";
     }
     SECTION("a plugin session that cannot open")
     {

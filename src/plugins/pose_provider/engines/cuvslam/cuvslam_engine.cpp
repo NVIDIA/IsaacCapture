@@ -95,7 +95,8 @@ std::unique_ptr<cuvslam::Odometry> make_odometry(const ResolvedPoseSetup& setup,
     return std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup), config);
 }
 
-// SLAM fed by @p odometry, or none in odometry mode. It closes loops on its own thread and keeps its map in memory.
+// SLAM fed by @p odometry, or none in odometry mode. It keeps cuVSLAM's defaults, its map in memory included, except
+// the values CuvslamSettings fixes, which format_cuvslam_settings() reports.
 std::unique_ptr<cuvslam::Slam> make_slam(const ResolvedPoseSetup& setup, CuvslamMode mode, const cuvslam::Odometry& odometry)
 {
     if (mode != CuvslamMode::Slam)
@@ -103,13 +104,9 @@ std::unique_ptr<cuvslam::Slam> make_slam(const ResolvedPoseSetup& setup, Cuvslam
         return nullptr;
     }
     cuvslam::Slam::Config config = cuvslam::Slam::GetDefaultConfig();
-    // In 17.0.1, GetPose(), and Track() on a keyframe, wait while SLAM's thread closes a loop and optimizes its pose
-    // graph, which takes longer the larger the graph. Merging spares the newest 20 keyframes and repeats until the
-    // graph fits, so a limit near 20 can leave it nothing to merge, and it never returns.
-    config.max_map_size = 40;
-    // At most one loop closure a second, the value cuVSLAM documents for real-time mapping: each stalls tracking as
-    // above and moves the published pose in one step.
-    config.throttling_time_ms = 1000;
+    config.sync_mode = CuvslamSettings::kSlamSyncMode;
+    config.max_map_size = CuvslamSettings::kSlamMaxMapSize;
+    config.throttling_time_ms = CuvslamSettings::kSlamThrottlingTimeMs;
     return std::make_unique<cuvslam::Slam>(make_cuvslam_rig(setup), odometry.GetPrimaryCameras(), config);
 }
 
@@ -215,6 +212,11 @@ void CuvslamPoseEngine::initialize(const ResolvedPoseSetup& setup)
     settings_ = settings;
     setup_ = setup;
     state_ = State::Initialized;
+}
+
+std::string CuvslamPoseEngine::resolved_settings(const ResolvedPoseSetup&) const
+{
+    return format_cuvslam_settings(settings_);
 }
 
 void CuvslamPoseEngine::start()

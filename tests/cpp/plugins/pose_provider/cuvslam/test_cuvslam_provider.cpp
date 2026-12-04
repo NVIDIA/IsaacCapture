@@ -169,6 +169,7 @@ struct PlaneRun
     Clock::duration longest_running_update{};
     std::size_t running_update_count = 0;
     std::optional<bool> readable_at_fatal; // Whether wait_fd() was readable when health() first reported a fatal error.
+    std::string resolved_settings; // What the adapter's resolved_settings() returned.
     std::size_t corrected_estimates = 0; // Estimates whose map_correction is set.
 };
 
@@ -225,8 +226,9 @@ private:
     std::vector<PublishedPose>& published_;
 };
 
-// The adapter, timing initialize() and stop(), counting stop() calls and corrected estimates, and checking wait_fd() at
-// the first fatal error.
+// The adapter, timing initialize() and stop(), counting stop() calls and corrected estimates, keeping what
+// resolved_settings() returns and checking wait_fd() at the first fatal error. Every call is forwarded, those with a
+// default too, so the adapter's own versions run.
 class TimedEngine final : public IPoseEngine
 {
 public:
@@ -251,6 +253,11 @@ public:
         const auto start = Clock::now();
         engine_->initialize(setup);
         run_.initialize = Clock::now() - start;
+    }
+    std::string resolved_settings(const ResolvedPoseSetup& setup) const override
+    {
+        run_.resolved_settings = engine_->resolved_settings(setup);
+        return run_.resolved_settings;
     }
     void start() override
     {
@@ -403,6 +410,8 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     CHECK(run.stops == 1);
     CHECK(run.camera->input_destroyed());
     CHECK(run.camera->frames_released() == kFrames);
+    const std::string slam = "mode=slam;slam_execution=async;max_map_size=40;throttling_time_ms=1000";
+    CHECK(run.resolved_settings == (settings.empty() ? "mode=odometry" : slam));
     // Odometry never sets map_correction. Whether SLAM corrects these frames is cuVSLAM's behavior, not checked here.
     if (settings.empty())
     {

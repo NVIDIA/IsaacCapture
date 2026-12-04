@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The cuVSLAM adapter's engine settings and their parser, on plain values so that they can be tested without cuVSLAM.
+// The cuVSLAM adapter's engine settings, their parser and their report for the run log, on plain values so that they
+// can be tested without cuVSLAM.
 #pragma once
 
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -23,13 +25,23 @@ enum class CuvslamMode
 
 /**
  * @brief Settings parsed from ResolvedPoseSetup::engine_settings: `key=value` entries separated by `;` or
- * newlines. An empty payload keeps every default.
+ * newlines. An empty payload keeps every default. SLAM's configuration is fixed, not set by a key.
  */
 struct CuvslamSettings
 {
     CuvslamMode mode = CuvslamMode::Odometry;
     std::size_t image_capacity = 2; //!< Accepted image groups not yet finished, including the one in flight.
     std::size_t pose_capacity = 16; //!< Queued estimates.
+
+    // SLAM closes loops on its own thread, so its loop closures depend on that thread's timing.
+    static constexpr bool kSlamSyncMode = false;
+    // In 17.0.1, GetPose(), and Track() on a keyframe, wait while SLAM's thread closes a loop and optimizes its pose
+    // graph, which takes longer the larger the graph. Merging spares the newest 20 keyframes and repeats until the
+    // graph fits, so a limit near 20 can leave it nothing to merge, and it never returns.
+    static constexpr uint32_t kSlamMaxMapSize = 40;
+    // At most one loop closure a second, the value cuVSLAM documents for real-time mapping: each stalls tracking as
+    // above and moves the published pose in one step.
+    static constexpr uint32_t kSlamThrottlingTimeMs = 1000;
 };
 
 namespace cuvslam_detail
@@ -112,6 +124,21 @@ inline std::string parse_cuvslam_settings(const std::string& text, CuvslamSettin
     }
     out = parsed;
     return {};
+}
+
+/**
+ * @brief The run log's account of @p settings, as `key=value` entries separated by `;`: the mode, the default too,
+ * and in SLAM mode the values CuvslamSettings fixes for SLAM.
+ */
+inline std::string format_cuvslam_settings(const CuvslamSettings& settings)
+{
+    if (settings.mode == CuvslamMode::Odometry)
+    {
+        return "mode=odometry";
+    }
+    return std::string("mode=slam;slam_execution=") + (CuvslamSettings::kSlamSyncMode ? "sync" : "async") +
+           ";max_map_size=" + std::to_string(CuvslamSettings::kSlamMaxMapSize) +
+           ";throttling_time_ms=" + std::to_string(CuvslamSettings::kSlamThrottlingTimeMs);
 }
 
 } // namespace pose_provider

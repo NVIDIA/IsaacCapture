@@ -1211,6 +1211,7 @@ private:
 struct ProviderSetup
 {
     ResolvedPoseSetup engine;
+    std::string engine_resolved_settings; // The engine's resolved_settings(), read once initialize() succeeds.
     std::array<ProviderStreamSetup, 2> streams;
 };
 
@@ -1535,6 +1536,7 @@ void RunLog::setup(const ProviderConfig& config,
     field(json_, "memory_kind", setup.engine.memory_kind);
     field(json_, "body_frame", setup.engine.body_frame);
     field(json_, "engine_settings", setup.engine.engine_settings);
+    field(json_, "engine_resolved_settings", setup.engine_resolved_settings);
     open_value(json_, "streams", '[');
     for (std::size_t i = 0; i < setup.engine.streams.size(); ++i)
     {
@@ -2048,6 +2050,11 @@ void PoseProvider::prepare()
     }
     setup_ = std::move(setup); // Marks the engine initialized, so that finish_run() reads its health.
     if (!call_engine("wait_fd", [&] { engine_wait_fd_ = engine_->wait_fd(); }))
+    {
+        return;
+    }
+    if (!call_engine("resolved_settings",
+                     [&] { setup_->engine_resolved_settings = engine_->resolved_settings(setup_->engine); }))
     {
         return;
     }

@@ -37,6 +37,7 @@ public:
     EngineIdentity identity() const override;
     std::string validate_configuration(const ResolvedPoseSetup& setup) const override;
     void initialize(const ResolvedPoseSetup& setup) override;
+    std::string resolved_settings(const ResolvedPoseSetup& setup) const override;
     void start() override;
     EnqueueResult on_image_group(EngineImageGroup group) override;
     EnqueueResult on_imu(const EngineImuSample& sample) override;

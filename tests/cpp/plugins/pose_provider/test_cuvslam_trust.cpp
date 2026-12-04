@@ -164,6 +164,26 @@ TEST_CASE("The cuVSLAM adapter rejects settings it cannot use and keeps the prev
     }
 }
 
+TEST_CASE("The cuVSLAM adapter reports its mode, the default too, with SLAM's fixed values and without capacities",
+          "[unit][pose_provider]")
+{
+    const std::string slam = "mode=slam;slam_execution=async;max_map_size=40;throttling_time_ms=1000";
+    const std::vector<std::pair<std::string, std::string>> reported{
+        { "", "mode=odometry" },
+        { "mode=odometry", "mode=odometry" },
+        { "mode=slam", slam },
+        { "image_capacity=8;pose_capacity=32", "mode=odometry" },
+        { " pose_capacity = 32 ;\nmode=slam;image_capacity=8", slam },
+    };
+    for (const auto& [text, report] : reported)
+    {
+        INFO(text);
+        CuvslamSettings settings;
+        REQUIRE(parse_cuvslam_settings(text, settings).empty());
+        CHECK(format_cuvslam_settings(settings) == report);
+    }
+}
+
 TEST_CASE("The cuVSLAM adapter starts Tracking at the 15th consecutive trusted group", "[unit][pose_provider]")
 {
     CuvslamCovariance correlated = covariance(1, 1, 1, 1);

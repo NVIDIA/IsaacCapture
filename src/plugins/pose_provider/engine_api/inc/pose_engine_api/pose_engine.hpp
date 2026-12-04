@@ -52,6 +52,17 @@ public:
      */
     virtual void initialize(const ResolvedPoseSetup& setup) = 0;
 
+    /**
+     * @brief The settings initialize() applied for @p setup, for the run log: each value that changes how the engine
+     * runs, defaults included, but no queue capacity, seed, environment or build identity, in the adapter's own text,
+     * which the run log records unparsed. Called once, after initialize() succeeds and before start(). The default
+     * returns setup.engine_settings unchanged.
+     */
+    virtual std::string resolved_settings(const ResolvedPoseSetup& setup) const
+    {
+        return setup.engine_settings;
+    }
+
     /** @brief Opens admission. */
     virtual void start() = 0;
 
