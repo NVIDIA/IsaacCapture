@@ -208,15 +208,16 @@ camera's group ``head``:
    source ~/.cloudxr/run/cloudxr.env
    ./build/examples/schemaio/se3_printer pose_demo
 
-**You should see** one line per pose, each ``[tracking lost]``: a pose is valid only while the
-engine tracks, and the synthetic pattern gives it nothing to track.
+**You should see** about 30 lines a second, one per check for the newest pose, each
+``[tracking lost]``: a pose is valid only while the engine tracks, and the synthetic pattern gives
+it nothing to track.
 
 .. code-block:: text
 
    Sample 0 [tracking lost]
    Sample 1 [tracking lost]
 
-Stop in this order with ``Ctrl+C``: the printer (it also stops by itself after 1000 samples), then
+Stop in this order with ``Ctrl+C``: the printer (it also stops by itself after 1000 lines), then
 Pose Provider, then the camera plugin. **You should see** Pose Provider drain and exit with 0:
 
 .. code-block:: text
@@ -247,7 +248,8 @@ then your reader; stop them in the reverse order.
      - Notes
    * - OAK-D on USB 3
      - ``camera_oak_plugin --camera=head:width=1280,height=800,fps=30``
-     - The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM.
+     - The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM; a
+       calibration in the fisheye lens model is not supported.
    * - None
      - ``camera_synthetic_plugin --camera=head:fps=30``
      - The :ref:`first run <pose-provider-first-run>`.
@@ -327,8 +329,8 @@ Reading the poses
 -----------------
 
 Pose Provider publishes one ``se3_tracker`` sample for each pose the engine returns on the
-``--output-collection`` collection. A frame that the run skips or drops gets no sample, so match
-samples to frames by time. Read it with an ``Se3Tracker`` on the same collection ID, in C++ as
+``--output-collection`` collection; a frame that the run skips or drops gets no sample. Read it
+live with an ``Se3Tracker`` on the same collection ID, in C++ as
 :code-file:`se3_printer <examples/schemaio/se3_printer.cpp>` does, or in Python:
 
 .. code-block:: python
@@ -351,7 +353,10 @@ samples to frames by time. Read it with an ``Se3Tracker`` on the same collection
                    print(position.x, position.y, position.z)
                time.sleep(1 / 30)
 
-To record the collection to MCAP and replay it, see :doc:`/references/mcap_record_replay`.
+Each ``update()`` keeps only the newest sample, without its time, and ``get_data()`` returns it
+until a newer one arrives. A live reader therefore sees the latest pose, some repeated and some
+skipped, and cannot match a pose to its frame. A recording of the collection keeps every sample
+with its time, so match poses to frames there; see :doc:`/references/mcap_record_replay`.
 
 What a sample means:
 
@@ -359,9 +364,9 @@ What a sample means:
   map frame, in meters. It is not the OpenXR session space.
 - **The map frame** is the left optical frame at the first tracked pose, so a run starts at the
   origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.
-- **Validity:** ``is_valid`` is true only while the engine tracks. Other samples carry an
-  identity pose.
-- **Time:** a sample's time is the capture time of its left image.
+- **Validity:** ``is_valid`` is true only while the engine reports that it tracks. Other samples
+  carry an identity pose. A valid pose can still be wrong; see `Tracking`_.
+- **Time:** a recorded sample's time is the capture time of its left image.
 
 .. _pose-provider-launch:
 
@@ -395,16 +400,26 @@ and failed with the reason when it fails. An
 in its own directory. The OpenXR runtime must have a system before the plugin starts, which a
 ``TeleopSession`` ensures by creating its own session first.
 
+A run ends once, and nothing restarts it. When the plugin exits, the session reports provider
+``plugin/camera_pose`` as failed, with reason ``process_exited`` and the exit status, 0 when the
+run finished; device ``camera_pose/se3_tracker/pose_provider`` then becomes unavailable.
+:doc:`/references/device_provider_monitoring` shows how to read both. To track again, start a new
+run on a new collection, read by a new ``Se3Tracker`` in a new session.
+
 Tracking
 --------
 
 - **Start-up.** The engine reports that it is initializing, and the samples are not valid, until
   cuVSLAM has given a trustworthy pose for 15 image pairs in a row, about half a second at 30
   frames per second. Hold the camera still and aim it at a textured scene meanwhile.
-- **Lost tracking ends the run.** Once tracking has started, the run fails when cuVSLAM loses
-  tracking, for example with the lenses covered, or when a pose jumps faster than a camera moves
-  (7 m/s or 1000 degrees per second). The plugin exits with status 1 and nothing restarts it; start
-  a new run, which starts a new map.
+- **Lost tracking ends the run.** Once tracking has started, the run fails when cuVSLAM reports
+  lost tracking, or when a pose jumps faster than a camera moves (7 m/s or 1000 degrees per
+  second). The plugin exits with status 1 and nothing restarts it; start a new run, which starts a
+  new map.
+- **Not every loss is reported.** After a gap of a fraction of a second in the frames, or on a
+  dark, noisy image, cuVSLAM can keep returning a pose it reports as tracked. The run goes on, the
+  samples stay valid, and the poses can stay off for the rest of the run. An application that must
+  catch this needs its own check on the poses.
 - **Drift.** cuVSLAM runs as visual odometry without loop closure, so the pose drifts with the
   distance traveled. Move steadily, and give the camera light: a blurred image tracks poorly.
 
@@ -414,10 +429,12 @@ Smaller images for the engine
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``--downscale=K`` averages each ``K`` x ``K`` block of pixels into one before the engine sees the
-image, and scales the calibration to match. It saves engine and preparation time at the cost of
-detail. Other readers of the camera still get full-size frames. The start-up check was measured at
-full size: with ``K`` above 1, a start with covered lenses can be taken as tracking before they
-are uncovered.
+image, and scales the calibration to match. It saves engine time at the cost of detail. On a stream
+that Pose Provider undistorts, such as an OAK-D's, it can also save preparation time, because the
+undistortion runs on the smaller image; on a stream that it only copies, such as the synthetic
+camera's, the averaging costs more than the copy. Other readers of the camera still get full-size
+frames. The start-up check was measured at full size: with ``K`` above 1, a start with covered
+lenses can be taken as tracking before they are uncovered.
 
 .. _pose-provider-engine-settings:
 
@@ -525,7 +542,8 @@ says where to look:
   once the camera is up, not at launch.
 - **"Run failed (Setup)"**, otherwise — the camera's description lacks something the engine needs,
   such as a stream's shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
-  The reason names the stream.
+  An OAK-D calibrated in the fisheye model fails the same way, with "... has OpenCV's fisheye lens
+  model, which has no form here". The reason names the stream.
 - **"Run failed (CameraInput)"** while running — the camera plugin stopped or restarted, or sent
   no frame for a while. Stop Pose Provider before the camera plugin; check the cable and, for an
   OAK-D, that it is on USB 3.
