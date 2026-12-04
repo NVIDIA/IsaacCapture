@@ -543,7 +543,7 @@ says where to look:
   in ``--engine-settings`` is wrong; see :ref:`pose-provider-engine-settings`. It is checked only
   once the camera is up, not at launch.
 - **"Run failed (Setup)"**, otherwise — the camera's description lacks something the engine needs,
-  such as a stream's shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
+  such as a stream's lens or pose: an OAK-D that was never calibrated publishes no lens.
   An OAK-D calibrated in the fisheye model fails the same way, with "... has OpenCV's fisheye lens
   model, which has no form here". The reason names the stream.
 - **"Run failed (CameraInput)"** while running — the camera plugin stopped or restarted, or sent
