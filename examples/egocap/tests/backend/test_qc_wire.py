@@ -55,6 +55,11 @@ CAMERA_STALE = "camera 'head_human_camera' is stale or has no sample yet"
 INTERRUPTED = f"A capture source stopped while the take was recording: {CAMERA_STALE}."
 
 
+def _no_hand_tracked(tracking):
+    """The adapter's glove row when neither wrist is tracked: no row, and the reason for each side."""
+    return None, (recording_adapter.SKIP_WRIST_INVALID, recording_adapter.SKIP_WRIST_INVALID)
+
+
 def _context(coordinator: RecordingSessionCoordinator) -> RecordingContext:
     coordinator.set_task("pour water")
     return RecordingContext(coordinator=coordinator, control_token=TOKEN)
@@ -188,7 +193,7 @@ async def test_a_camera_rejection_is_sent_with_the_camera_its_rate_and_the_limit
 async def test_an_integrity_rejection_is_sent_as_rejected_with_its_data_kept(tmp_path, monkeypatch):
     policy = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
     context = _context(make_coordinator(tmp_path / "out", policy))
-    monkeypatch.setattr(recording_adapter, "build_manus_glove_fields", lambda tracking: None)
+    monkeypatch.setattr(recording_adapter, "build_manus_glove_row", _no_hand_tracked)
     snapshot = await _take(context)
     result, session = snapshot["last_result"], _session_of(snapshot)
     assert (result["disposition"], result["outcome"], result["qc_decision"]) == (
