@@ -104,6 +104,52 @@ class SourceConfig:
 
 
 @dataclass(frozen=True)
+class PoseConfig:
+    type: str = "cuvslam"  # cuvslam | none
+    # vo: stereo visual odometry, smooth but it drifts. slam: odometry plus
+    # loop closure over a small map, whose corrections come back with the
+    # tracked pose.
+    mode: str = "slam"
+    # Box-filter the pair fed to the tracker; the displayed image keeps its
+    # resolution. Near-VGA input tracks more stably than high resolution.
+    # 0 picks the largest of 4, 2, 1 that keeps the width at 640 or more.
+    downsample: int = 0
+    # slam only. False runs loop closure on background workers and the
+    # correction arrives a few frames later. True runs it on the tracking
+    # thread: same-frame corrections, and a longer call when a loop closes.
+    sync: bool = False
+
+    def __post_init__(self) -> None:
+        if self.type not in ("cuvslam", "none"):
+            raise ConfigError(f"pose.type must be cuvslam|none, got {self.type!r}")
+        if self.mode not in ("vo", "slam"):
+            raise ConfigError(f"pose.mode must be vo|slam, got {self.mode!r}")
+        if isinstance(self.downsample, bool) or self.downsample not in (0, 1, 2, 4):
+            raise ConfigError(
+                f"pose.downsample must be 0 (auto), 1 (off), 2 or 4, got "
+                f"{self.downsample!r}"
+            )
+
+
+@dataclass(frozen=True)
+class CorrectionsConfig:
+    # What is done to the tracker's pose before it is published. The
+    # tracker itself is the pose section.
+    #
+    # Hold the first pose for this long while averaging the accelerometer,
+    # then turn the world so its vertical is true gravity. 0 skips it, and
+    # a camera without an IMU skips it with a warning; the world is then
+    # level with the camera's first pose.
+    gravity_align_s: float = 2.0
+
+    def __post_init__(self) -> None:
+        if self.gravity_align_s < 0:
+            raise ConfigError(
+                f"corrections.gravity_align_s must be >= 0, got {self.gravity_align_s}"
+            )
+
+
+@dataclass(frozen=True)
 class PipelineRunConfig:
     stats_interval_s: Optional[float] = None
     max_runtime_s: Optional[float] = None
@@ -123,6 +169,8 @@ class PipelineRunConfig:
 
 _SECTIONS = {
     "source": SourceConfig,
+    "pose": PoseConfig,
+    "corrections": CorrectionsConfig,
     "pipeline": PipelineRunConfig,
 }
 
@@ -133,6 +181,8 @@ _SOURCE_PATHS = ("calibration",)
 @dataclass(frozen=True)
 class AppConfig:
     source: SourceConfig = field(default_factory=SourceConfig)
+    pose: PoseConfig = field(default_factory=PoseConfig)
+    corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
     pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
 
     @staticmethod

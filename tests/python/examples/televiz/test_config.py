@@ -87,6 +87,13 @@ def test_a_time_the_run_cannot_use_is_refused(tmp_path, pipeline, message):
         AppConfig.load(_write(tmp_path, ZED_SOURCE + f"pipeline: {pipeline}\n"))
 
 
+def test_a_gravity_alignment_time_that_is_no_number_is_refused(tmp_path):
+    config = ZED_SOURCE + "corrections: {gravity_align_s: .nan}\n"
+    complaint = r"corrections\.gravity_align_s takes a number, got nan"
+    with pytest.raises(ConfigError, match=complaint):
+        AppConfig.load(_write(tmp_path, config))
+
+
 def test_a_run_time_of_zero_is_a_time(tmp_path):
     config = ZED_SOURCE + "pipeline: {max_runtime_s: 0}\n"
     assert AppConfig.load(_write(tmp_path, config)).pipeline.max_runtime_s == 0

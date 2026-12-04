@@ -23,5 +23,12 @@ source:
   calibration: calibrations/calibration_params.yaml
   rectify_alpha: 0.0
 
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 0.0   # a recording carries no IMU
+
 pipeline:
   stats_interval_s: 5.0

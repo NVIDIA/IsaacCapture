@@ -47,6 +47,9 @@ class PoseFlags(enum.Flag):
     """Quality and provenance flags on a PoseSample."""
 
     NONE = 0
+    #: The pose is the tracker's for this frame. Without it the sample
+    #: repeats the pose last published: tracking is lost, unless UP_PENDING
+    #: says otherwise.
     TRACKING_OK = enum.auto()
     VO_FALLBACK = enum.auto()  # SLAM degraded; odometry emitted instead
     SLAM_CORRECTED = enum.auto()  # the pose reflects a loop-closure correction
@@ -58,6 +61,9 @@ class PoseFlags(enum.Flag):
     #: the tracker re-originated. Unlike SLAM_CORRECTED this is a one-frame
     #: edge; a consumer holding history in the old gauge must reset it.
     DISCONTINUITY = enum.auto()
+    #: The tracker has a pose for this frame, but the up direction is still
+    #: being measured, so the sample repeats the pose last published.
+    UP_PENDING = enum.auto()
 
 
 @dataclass(frozen=True)
