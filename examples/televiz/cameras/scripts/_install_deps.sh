@@ -135,6 +135,17 @@ EOF
     esac
 }
 
+# The system python3 when the package can run on it (requires-python in
+# pyproject.toml), or nothing.
+sender_system_python() {
+    local sys_py
+    sys_py="$(command -v python3 || true)"
+    if [[ -x "$sys_py" ]] && "$sys_py" -c \
+            'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' >/dev/null 2>&1; then
+        echo "$sys_py"
+    fi
+}
+
 check_system_deps() {
     if ! $WITH_RTP; then
         return 0
@@ -156,13 +167,16 @@ check_system_deps() {
     local py_dev_ver="$PYTHON_VERSION"
     if [[ "$MODE" == sender ]]; then
         local sys_py
-        sys_py="$(command -v python3 || true)"
-        if [[ -x "$sys_py" ]]; then
-            py_dev_ver="$("$sys_py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "$PYTHON_VERSION")"
+        sys_py="$(sender_system_python)"
+        # Without a system python3 the package can use, the venv gets a
+        # Python that uv manages, which brings its own headers.
+        py_dev_ver=""
+        if [[ -n "$sys_py" ]]; then
+            py_dev_ver="$("$sys_py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
         fi
     fi
-    if ! pkg-config --exists "python-$py_dev_ver" 2>/dev/null \
-            || [[ ! -f "/usr/include/python$py_dev_ver/Python.h" ]]; then
+    if [[ -n "$py_dev_ver" ]] && { ! pkg-config --exists "python-$py_dev_ver" 2>/dev/null \
+            || [[ ! -f "/usr/include/python$py_dev_ver/Python.h" ]]; }; then
         pkgs+=("python${py_dev_ver}-dev")
     fi
     pkg-config --exists cairo 2>/dev/null                       || pkgs+=(libcairo2-dev)
@@ -535,9 +549,14 @@ if [[ ! -d "$VENV_DIR" ]]; then
     # don't have a uv-managed Python build for the JetPack arch+libc combo
     # — but the venv itself stays isolated.
     if [[ "$MODE" == sender ]]; then
-        sys_py="$(command -v python3 || true)"
-        [[ -x "$sys_py" ]] || die "system python3 required in --sender-only mode"
-        uv venv "$VENV_DIR" --python "$sys_py"
+        sys_py="$(sender_system_python)"
+        if [[ -n "$sys_py" ]]; then
+            uv venv "$VENV_DIR" --python "$sys_py"
+        else
+            # JetPack 6 has Python 3.10, which the package does not run on.
+            note "the system python3 is not 3.11 to 3.13: using Python $PYTHON_VERSION from uv"
+            uv venv "$VENV_DIR" --python "$PYTHON_VERSION" --python-preference only-managed
+        fi
     else
         uv venv "$VENV_DIR" --python "$PYTHON_VERSION"
     fi
