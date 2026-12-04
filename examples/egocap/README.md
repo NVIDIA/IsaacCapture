@@ -184,9 +184,18 @@ take is given, beside its outcome.
 
 - **Recover** finishes the take: it runs the checks if they did not run, and the take then ends as its checks
   decide (kept, flagged or quarantined, or rejected). It is offered only for a take that was completely written,
-  and only while the station is set up as when the take was recorded, with the same cameras and settings. The
-  page says what Recover would do before it is pressed, or what the take needs; while no camera is connected it
-  says that this is not known yet.
+  and only while the station records the same things as when the take was recorded: the same cameras and
+  tracking sources, with the same picture sizes, required sources and station files. The page says what Recover
+  would do before it is pressed, or what the take needs; while no camera is connected it says that this is not
+  known yet.
+- **After a change of settings or an upgrade.** A take that was written but not yet checked can still be
+  recovered after the capture-check thresholds were edited, the quarantine switch was changed or the software
+  was upgraded. Recover then checks it by the settings in force now, as it would any take that stops now; the
+  page says so before Recover is pressed, the take's outcome carries the note that it was checked by the later
+  settings, and the take's record names those settings as the ones that judged it. A take that was already
+  checked keeps its verdict. A change of what is recorded (a camera added, removed or resized, another set of
+  tracking sources or station files) is different: such a take cannot be finished until the station is set up
+  as before, so **recover or discard every waiting take before changing what the station records**.
 - **Discard** removes the take's recorded video and tracking for good, so the page asks once first, naming the
   take.
 
