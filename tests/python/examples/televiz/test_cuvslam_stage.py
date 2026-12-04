@@ -50,7 +50,7 @@ class Rig:
     """The stage between a frames mailbox and a pose mailbox, with every
     tracker it builds in ``trackers``."""
 
-    def __init__(self, monkeypatch, lost=()):
+    def __init__(self, monkeypatch, lost=(), gravity_align_s=0.0):
         self.trackers = []
 
         def make_tracker(frame, mode, sync=False):
@@ -65,7 +65,7 @@ class Rig:
             PoseConfig(mode="vo"),
             self.frames,
             self.poses,
-            corrections=CorrectionsConfig(gravity_align_s=0.0),
+            corrections=CorrectionsConfig(gravity_align_s=gravity_align_s),
         )
 
     def publish(self, n, **fields):
@@ -129,6 +129,21 @@ def test_a_frame_before_the_first_pose_is_published_at_the_maps_origin(monkeypat
     first = rig.track(0)
     assert not tracked(first)
     np.testing.assert_array_equal(first.T_map_from_cam, pose_cuvslam.WORLD_ALIGN)
+
+
+def test_a_held_pose_says_whether_tracking_is_lost_or_the_up_direction_pending(
+    monkeypatch,
+):
+    rig = Rig(monkeypatch, lost={1, 8}, gravity_align_s=5 * FRAME_NS / 1e9)
+    imu = dict(imu_accel=np.tile([0.0, 9.81, 0.0], (4, 1)), R_cam_from_imu=np.eye(3))
+    flags = [rig.track(n, **imu).flags for n in range(10)]
+    # While the up direction is measured the tracker has a pose, except
+    # for frame 1, which it lost.
+    assert flags[0] == PoseFlags.UP_PENDING and flags[2] == PoseFlags.UP_PENDING
+    assert flags[1] == PoseFlags.NONE
+    # Measured: the poses are the tracker's, and frame 8 is lost.
+    assert flags[7] & PoseFlags.TRACKING_OK and flags[9] & PoseFlags.TRACKING_OK
+    assert flags[8] == PoseFlags.NONE
 
 
 def new_map(*samples) -> list:

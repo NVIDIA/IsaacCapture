@@ -10,8 +10,9 @@
   (rotation xyzw, translation), converted here to 4x4 ``T_map_from_cam``.
 - A stream that started over, as a looping recording does, is tracked by a
   new tracker from that frame on: the map begins there again.
-- Every frame gets a pose sample. A frame the tracker has no pose for
-  repeats the pose last published, without ``TRACKING_OK``.
+- Every frame gets a pose sample. A frame without a pose of its own
+  repeats the pose last published, without ``TRACKING_OK``: tracking is
+  lost, or the up direction is still being measured (``UP_PENDING``).
 
 cuVSLAM is the release that ``fetch_cuvslam`` installs (README, "cuVSLAM").
 """
@@ -396,9 +397,12 @@ class CuvslamPoseStage(Stage):
         )
         corrected = self._corrections.apply(tracked)
         if corrected is None:
-            # Lost, or the up direction is being measured: the frame is
-            # published under the pose that was last published.
-            c2w, flags = self._held, PoseFlags.NONE
+            # The frame is published under the pose that was last published,
+            # and says which it is: tracking lost, or the up direction
+            # still being measured.
+            c2w = self._held
+            lost = tracked.odometry is None
+            flags = PoseFlags.NONE if lost else PoseFlags.UP_PENDING
         else:
             c2w, flags = corrected
             self._held = c2w
