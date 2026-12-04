@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 436" width="900" height="436" role="img" aria-labelledby="rdb-title">
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<title id="rdb-title">Two device plugins started with --remote, each on its own device machine, each open one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.</title>
+<rect x="0" y="0" width="900" height="436" fill="#ffffff"/>
+<rect x="12" y="90" width="188" height="98" rx="12" fill="none" stroke="#5f6368" stroke-width="2"/>
+<text x="32" y="113" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="16" font-weight="bold" fill="#1a1a1a" text-anchor="start">Device machine</text>
+<rect x="12" y="206" width="188" height="98" rx="12" fill="none" stroke="#5f6368" stroke-width="2"/>
+<text x="32" y="229" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="16" font-weight="bold" fill="#1a1a1a" text-anchor="start">Device machine</text>
+<rect x="484" y="12" width="404" height="412" rx="12" fill="none" stroke="#5f6368" stroke-width="2"/>
+<text x="496" y="40" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="16" font-weight="bold" fill="#1a1a1a" text-anchor="start">Workstation<tspan dx="7" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="14" font-weight="normal">(&lt;host&gt;)</tspan></text>
+<rect x="32" y="124" width="148" height="52" rx="8" fill="#f0f7df" stroke="#5a8f00" stroke-width="1.5"/>
+<text x="106" y="146" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">device plugin</text>
+<text x="106" y="165" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="14" fill="#1a1a1a" text-anchor="middle">--remote=&lt;host&gt;</text>
+<rect x="32" y="240" width="148" height="52" rx="8" fill="#f0f7df" stroke="#5a8f00" stroke-width="1.5"/>
+<text x="106" y="262" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">device plugin</text>
+<text x="106" y="281" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="14" fill="#1a1a1a" text-anchor="middle">--remote=&lt;host&gt;</text>
+<rect x="496" y="66" width="222" height="238" rx="10" fill="#fdf1e0" stroke="#d97706" stroke-width="2.5"/>
+<text x="607" y="90" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">remote_device_bridge</text>
+<text x="607" y="110" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="middle">listens on TCP 47500</text>
+<rect x="516" y="124" width="182" height="52" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+<text x="607" y="146" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">child process</text>
+<text x="607" y="165" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="middle">own OpenXR session</text>
+<rect x="516" y="240" width="182" height="52" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+<text x="607" y="262" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">child process</text>
+<text x="607" y="281" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="middle">own OpenXR session</text>
+<rect x="516" y="356" width="182" height="52" rx="6" fill="#ffffff" stroke="#80868b" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="607" y="378" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" fill="#5f6368" text-anchor="middle">plugin in local mode</text>
+<text x="607" y="397" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#5f6368" text-anchor="middle">own OpenXR session</text>
+<text x="607" y="346" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#5f6368" text-anchor="middle">for comparison only:</text>
+<rect x="768" y="124" width="108" height="284" rx="8" fill="#f0f7df" stroke="#5a8f00" stroke-width="1.5"/>
+<text x="822" y="262" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">CloudXR</text>
+<text x="822" y="281" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">runtime</text>
+<rect x="768" y="26" width="108" height="40" rx="8" fill="#f0f7df" stroke="#5a8f00" stroke-width="1.5"/>
+<text x="822" y="51" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="15" font-weight="bold" fill="#1a1a1a" text-anchor="middle">application</text>
+<line x1="191" y1="150" x2="505" y2="150" stroke="#3c4043" stroke-width="2.5"/>
+<polygon points="516,150 504,145 504,155" fill="#3c4043"/>
+<polygon points="180,150 192,145 192,155" fill="#3c4043"/>
+<line x1="191" y1="266" x2="505" y2="266" stroke="#3c4043" stroke-width="2.5"/>
+<polygon points="516,266 504,261 504,271" fill="#3c4043"/>
+<polygon points="180,266 192,261 192,271" fill="#3c4043"/>
+<text x="342" y="188.5" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="middle">each connection: plain TCP</text>
+<text x="217.164" y="211.5" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="start">hand joints + schema samples</text>
+<line x1="440.836" y1="206.5" x2="456.836" y2="206.5" stroke="#3c4043" stroke-width="2.5"/>
+<polygon points="466.836,206.5 455.836,201 455.836,212" fill="#3c4043"/>
+<line x1="295.508" y1="229.5" x2="311.508" y2="229.5" stroke="#3c4043" stroke-width="2.5"/>
+<polygon points="285.508,229.5 296.508,224 296.508,235" fill="#3c4043"/>
+<text x="319.508" y="234.5" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="start">wrist poses</text>
+<line x1="707" y1="150" x2="759" y2="150" stroke="#5f6368" stroke-width="2"/>
+<polygon points="768,150 758,145.5 758,154.5" fill="#5f6368"/>
+<polygon points="698,150 708,145.5 708,154.5" fill="#5f6368"/>
+<line x1="707" y1="266" x2="759" y2="266" stroke="#5f6368" stroke-width="2"/>
+<polygon points="768,266 758,261.5 758,270.5" fill="#5f6368"/>
+<polygon points="698,266 708,261.5 708,270.5" fill="#5f6368"/>
+<line x1="706" y1="382" x2="760" y2="382" stroke="#80868b" stroke-width="1.5"/>
+<polygon points="768,382 759,378 759,386" fill="#80868b"/>
+<polygon points="698,382 707,378 707,386" fill="#80868b"/>
+<line x1="822" y1="124" x2="822" y2="75" stroke="#5f6368" stroke-width="2"/>
+<polygon points="822,66 817.5,76 826.5,76" fill="#5f6368"/>
+<rect x="24" y="361" width="16" height="16" rx="3" fill="#f0f7df" stroke="#5a8f00" stroke-width="1.5"/>
+<text x="50" y="374" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="start">existing software</text>
+<rect x="24" y="387" width="16" height="16" rx="3" fill="#fdf1e0" stroke="#d97706" stroke-width="2.5"/>
+<text x="50" y="400" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="14" fill="#3c4043" text-anchor="start">added</text>
+</svg>
