@@ -20,7 +20,7 @@ Key features:
   trackers, backed by Isaac Capture's shared device plugins.
 - **Flexible retargeting** to different robot embodiments.
 - **Session management** for device tracking, retargeting, and robot control.
-- **Visualization** for streaming robot camera and sensor feeds,
+- **Visualization with Televiz** for streaming robot camera and sensor feeds,
   plus 3D reconstruction content, to XR headsets.
 - **Recording and replay** of tracking data for repeatable sessions and dataset
   collection.

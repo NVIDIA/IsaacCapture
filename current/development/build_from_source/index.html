@@ -35,8 +35,8 @@
     <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
     <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
-    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=215b52d1" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=aad37187" />
   
   <!-- So that users can add custom icons -->
   <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/documentation_options.js?v=e7766bc0"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.7.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -315,7 +315,7 @@
           
           
           
-          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6.3.0-green.svg" class="icon-link-image" alt="CloudXR"/></a>
         </li>
         <li class="nav-item">
           
@@ -345,7 +345,6 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
@@ -360,7 +359,7 @@
 <li class="toctree-l2"><a class="reference internal" href="webxr.html">Build WebXR Client</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1"><a class="reference internal" href="../visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../license.html">License</a></li>
@@ -484,7 +483,7 @@ A Release wheel with its contents SBOM needs 3.27, which added <code class="docu
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p><strong>Optional — only needed to build the visualization module,</strong> <code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code>.
+<p><strong>Optional — only needed to build the Televiz visualization module,</strong> <code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code>.
 <code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code> is auto-detected from the GPU stack: it defaults to <code class="docutils literal notranslate"><span class="pre">ON</span></code> when both of the
 following are found at configure time and to <code class="docutils literal notranslate"><span class="pre">OFF</span></code> otherwise, so a core-only source
 build still configures on a machine without them. Watch the
@@ -499,7 +498,7 @@ installer.</p></li>
 (<code class="docutils literal notranslate"><span class="pre">glslang-tools</span></code> on Linux, <code class="docutils literal notranslate"><span class="pre">brew</span> <span class="pre">install</span> <span class="pre">glslang</span></code> on macOS; ships with the Vulkan SDK
 on Windows). On Linux, GLFW’s Wayland backend also requires <strong>wayland-scanner</strong>
 (<code class="docutils literal notranslate"><span class="pre">libwayland-dev</span></code>) and <strong>xkbcommon &gt;= 0.5.0</strong> (<code class="docutils literal notranslate"><span class="pre">libxkbcommon-dev</span></code>). Pass
-<code class="docutils literal notranslate"><span class="pre">-DGLFW_BUILD_WAYLAND=OFF</span></code> to build the visualization module against X11 only instead.
+<code class="docutils literal notranslate"><span class="pre">-DGLFW_BUILD_WAYLAND=OFF</span></code> to build Televiz against X11 only instead.
 These dependencies do not gate the auto-default: if one is missing, configure fails
 naming it rather than quietly dropping the module. Most users do not need any of this:
 <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">isaaccapture</span></code> already ships the compiled <code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code> module. See
@@ -573,7 +572,7 @@ tarballs such as:</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">CloudXR-&lt;version-for-runtime-sdk&gt;-Linux-&lt;arch&gt;-sdk.tar.gz</span></code> (CloudXR Runtime SDK)</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">CloudXR-exp-&lt;version-for-runtime-sdk&gt;-Linux-&lt;arch&gt;-sdk.tar.gz</span></code> (experimental
 runtime). Packaged by default as <code class="docutils literal notranslate"><span class="pre">isaaccapture.</span><wbr><span class="pre">cloudxr_</span><wbr><span class="pre">exp</span></code>; needed for Jetson Orin
-support (for example <a class="reference internal" href="../visualization.html"><span class="doc">Visualization Module</span></a>) until the default runtime covers
+support (for example <a class="reference internal" href="../televiz.html"><span class="doc">Televiz</span></a>) until the default runtime covers
 those platforms.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">nvidia-cloudxr-&lt;version-for-web-sdk&gt;.tgz</span></code> (CloudXR Web SDK)</p></li>
 </ul>
@@ -700,7 +699,7 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <td><p><code class="docutils literal notranslate"><span class="pre">ENABLE_</span><wbr><span class="pre">CLANG_</span><wbr><span class="pre">FORMAT_</span><wbr><span class="pre">CHECK</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">ON</span></code> on Linux</p></td>
 </tr>
-<tr class="row-odd"><td><p><strong>Visualization module</strong></p></td>
+<tr class="row-odd"><td><p><strong>Televiz visualization</strong></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code></p></td>
 <td><p>Auto: <code class="docutils literal notranslate"><span class="pre">ON</span></code> when Vulkan and the CUDA Toolkit are detected, else <code class="docutils literal notranslate"><span class="pre">OFF</span></code>. Force with <code class="docutils literal notranslate"><span class="pre">-DBUILD_VIZ=ON</span></code> / <code class="docutils literal notranslate"><span class="pre">-DBUILD_VIZ=OFF</span></code>. (Most users don’t need this — <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">isaaccapture</span></code> already ships the compiled <code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code> module.)</p></td>
 </tr>
@@ -802,7 +801,7 @@ was built for (<code class="docutils literal notranslate"><span class="pre">ISAA
 environment with that version. Without one, <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code> fails on Ubuntu 24.04 with
 <code class="docutils literal notranslate"><span class="pre">externally-managed-environment</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">pip</span> <span class="pre">install</span></code> with <code class="docutils literal notranslate"><span class="pre">No</span> <span class="pre">virtual</span> <span class="pre">environment</span> <span class="pre">found</span></code>.
 From the repository root:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Replace 3.11 with your ISAAC_TELEOP_PYTHON_VERSION. --seed adds pip, so plain pip also works in this venv.</span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Replace 3.11 with your ISAAC_TELEOP_PYTHON_VERSION. --seed adds pip for the pip command below.</span>
 uv<span class="w"> </span>venv<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.11<span class="w"> </span>--seed<span class="w"> </span>.venv
 <span class="nb">source</span><span class="w"> </span>.venv/bin/activate
 </pre></div>
@@ -813,12 +812,13 @@ to another Python, rerun <code class="docutils literal notranslate"><span class=
 numbers of the repository’s <code class="docutils literal notranslate"><span class="pre">VERSION</span></code> file; they also appear in the wheel’s file name. The pin
 selects your build for the venv’s Python, so a newer published <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> cannot replace it.
 <code class="docutils literal notranslate"><span class="pre">--find-links</span></code> supplies the <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> transition wheel and the other dependencies come
-from the package index, so do not add <code class="docutils literal notranslate"><span class="pre">--no-index</span></code>. Run it with <code class="docutils literal notranslate"><span class="pre">uv</span></code> from the repository
-root. Viser, which <code class="docutils literal notranslate"><span class="pre">ui</span></code> installs, caps <code class="docutils literal notranslate"><span class="pre">websockets</span></code> below the 17.3 that <code class="docutils literal notranslate"><span class="pre">cloudxr</span></code> requires,
-and only uv reading the root <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/pyproject.toml" rel="noopener noreferrer" target="_blank">pyproject.toml</a> ignores that cap, so <code class="docutils literal notranslate"><span class="pre">pip</span></code> (and <code class="docutils literal notranslate"><span class="pre">uv</span></code>
-run from another directory) fails with <code class="docutils literal notranslate"><span class="pre">ResolutionImpossible</span></code> / <code class="docutils literal notranslate"><span class="pre">No</span> <span class="pre">solution</span> <span class="pre">found</span></code>.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Replace X.Y with your build's version.</span>
-<span class="c1"># --reinstall-package replaces an already-installed isaaccapture, e.g. after a rebuild.</span>
+from the package index, so do not add <code class="docutils literal notranslate"><span class="pre">--no-index</span></code>. The two tools name the reinstall option
+differently:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Replace X.Y with your build's version. --force-reinstall replaces an existing install.</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture[retargeters,cloudxr,ui]==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--force-reinstall
+</pre></div>
+</div>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># --reinstall-package replaces an already-installed isaaccapture, e.g. after a rebuild.</span>
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture[retargeters,cloudxr,ui]==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--reinstall-package<span class="w"> </span>isaaccapture
 </pre></div>
 </div>
