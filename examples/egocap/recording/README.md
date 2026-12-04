@@ -308,6 +308,7 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `pico_controller` | `left_trigger`, `right_trigger` | scalar | `float64` | Analog trigger values. |
 | `pico_controller` | `a_button`, `b_button`, `x_button`, `y_button` | scalar | `bool` | Controller buttons. |
 | `manus_glove` | `left_hand_pose`, `right_hand_pose` | `(25, 4, 4)` | `float64` | Root-relative transform stacks, one per hand joint. |
+| `manus_glove` | `left_hand_joint_valid`, `right_hand_joint_valid` | `(25,)` | `bool` | The native validity of each joint slot. An invalid slot is zeroed in the pose; only this mask tells it from a valid joint whose transform is zero. |
 
 Both groups carry `capture_time`/`receive_time` as seconds (converted from CaptureServer's
 nanosecond timestamps) and `source_sequence` (int64), the producer's own count for that row, or
@@ -315,16 +316,36 @@ nanosecond timestamps) and `source_sequence` (int64), the producer's own count f
 a gap in `manus_glove` may be a tick the validity gate dropped, not a loss. Camera groups each
 have a matching `.mp4`, plus capture time, receive time, sequence and intrinsics when provided.
 A kept take's attributes also carry `capture_session` (the capture session's clock, configuration,
-streams and device status, listing what the protocol does not report) and its `pipeline` block:
-the LiveKit receiver's loss counters since the take began and the ingress queue's offered count
-(raw items, so it does not reconcile one-to-one with rows). So do the attributes of a take the capture
-checks marked bad, set apart in quarantine or kept and flagged. The configuration is CaptureServer's own
-form, so it names the glove calibration files the session was started with (a file is named after its
-operator, whom the take names already); a viewer of the page is told only that a file is loaded. The facts
-are held in memory until the take stops, so a take that is finished later by Recover, after the backend was
-started again, has no `capture_session`. Episodes recorded before these fields
-existed have no `source_sequence` array and are still accepted by the integrity check. A `manus_glove` row is omitted entirely for a tick where
-either hand's wrist is untracked — never backfilled with a stale or fabricated zero pose. The
+streams and device status, listing what the protocol does not report) and its `pipeline` block. Every
+count starts at zero when the take begins, so items offered before it are in no count:
+
+- `ingress`: `offered` and `rejected` raw items, in total and `by_source` with their `unit`
+  (`tracking_frames` or `camera_frames`; one tracking frame yields zero to two rows), `rows` accepted
+  and dropped per recording source, and `failed_items` whose conversion or submission raised. Rows
+  written are in the episode's sealed counts.
+- `livekit_receiver`: the receiver's loss counters since the take began, when media comes through LiveKit.
+- `tracking_skips`: ticks on which a hand produced no `manus_glove` row, as runs
+  `[first_sequence, last_sequence, left_reason, right_reason, ticks]` of consecutive tracking sequences,
+  with totals per side and reason. Reason codes: 1 wrist invalid, 2 non-finite pose, 3 malformed hand
+  fields; 0 means that side had a pose and the row was omitted because the other side had none. A missing
+  tracking sequence that no run covers is a gap of unknown cause.
+- `status`: `complete`, `partial` (a stage's counters or the LiveKit timing could not be read, or the take was interrupted) or
+  `unavailable`; `unavailable` lists the stages that could not be read and `interrupted` gives the reason.
+
+The attributes of a take the capture checks marked bad carry the same facts, whether it was set apart in
+quarantine or kept and flagged. The configuration is CaptureServer's own form, so it names the glove
+calibration files the session was started with (a file is named after its operator, whom the take names
+already); a viewer of the page is told only that a file is loaded.
+
+An interrupted take keeps the same evidence in its manifest, with the row counts so far. It stays `WRITING`
+and recovery does not accept it, so that evidence is read from the manifest. A take left pending at `SEALED`
+or `CHECKED` and recovered from its manifest writes the evidence flagged `restored_from_manifest`. Reading or writing diagnostics never blocks a
+save or changes a take's disposition: when they are unavailable the block is missing or partial. Episodes
+recorded before these fields existed have no `source_sequence` array, no joint validity and no `pipeline`
+block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `tracking_skips()` returns `None`),
+never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is omitted
+entirely for a tick where either hand's wrist is untracked, never backfilled with a stale or fabricated zero
+pose. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 

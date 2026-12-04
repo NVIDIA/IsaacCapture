@@ -30,6 +30,7 @@ using core::camera::GroupDescription;
 using core::camera::ImageInfo;
 using core::camera::ImuSample;
 using core::camera::MemoryKind;
+using core::camera::OpenedCamera;
 using core::camera::OptionReader;
 using core::camera::PixelFormat;
 using core::camera::PlaneSize;
@@ -287,6 +288,8 @@ private:
             images[stream] = {};
             images[stream].slot = image->slot;
             images[stream].device_frame_id = frame;
+            // The sensor's own clock starts with its first capture and counts frame periods.
+            images[stream].device_time_ns = static_cast<std::int64_t>(frame) * m_period.count();
         }
         return true;
     }
@@ -308,12 +311,12 @@ Backend synthetic_backend()
              [](std::span<const CameraConfig> cameras)
              {
                  // Synthetic cameras have nothing in common, so there is nothing to open once.
-                 std::vector<std::unique_ptr<CameraSource>> sources;
+                 std::vector<OpenedCamera> opened;
                  for (const CameraConfig& camera : cameras)
                  {
-                     sources.push_back(std::make_unique<SyntheticSource>(camera));
+                     opened.push_back({ std::make_unique<SyntheticSource>(camera), {} });
                  }
-                 return sources;
+                 return opened;
              } };
 }
 

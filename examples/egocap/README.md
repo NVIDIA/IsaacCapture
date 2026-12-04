@@ -402,7 +402,7 @@ native decoder) when the venv or decoder is missing and the camera chain starts 
 bridge); `CAMERA_RECEIVER_VENV` and `CAMERA_RECEIVER_PYTHON` select the environment as they do for the receiver's own
 scripts.
 
-The sender settings come from the checked-in profile `configs/default-camera-settings.yaml` (30 fps, 4 Mbit/s HEVC). Pass another file with `--sender-config`, or override single values with
+The sender settings come from the checked-in profile `configs/default-camera-settings.yaml` (60 fps, 4 Mbit/s HEVC). Pass another file with `--sender-config`, or override single values with
 `--fps`, `--bitrate-mbps` and `--sender-port`; the receiver, bridge and CaptureServer descriptor are
 built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
@@ -526,6 +526,7 @@ uv run pytest tests/recording -q --cov=recording/egocap --cov-branch --cov-fail-
 uv run pytest tests/capture_server -q --cov=capture_server/capture_server --cov-branch
 uv run pytest tests/recording_service -q --cov=recording/recording_service --cov-branch
 uv run pytest tests/backend -q
+uv run pytest tests/data_quality_toolkit -q --cov=data_quality_toolkit/batch_processing --cov-branch --cov-fail-under=100
 (cd frontend && npm install && npm run lint && npm run test)
 (cd recordings_frontend && npm install && npm run lint)
 ```
