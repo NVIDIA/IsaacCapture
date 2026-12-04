@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from egocap.calibration import station_store
 from egocap.calibration.files import HEAD_EXTRINSICS, ROLE_INTRINSICS
 from egocap_web import camera_assignment as ca
 from egocap_web.operator_settings import OperatorSettingsStore
@@ -208,3 +209,26 @@ def test_a_file_that_names_no_camera_is_warned_of_with_one_camera_assigned_or_se
     assert ca.lens_warnings(tmp_path, {**NO_ROLES, "ego": "cam_a"}) == warned
     # A file under a role no camera fills is nobody's to confirm.
     assert ca.lens_warnings(tmp_path, NO_ROLES) == []
+
+
+def test_a_starts_roles_are_asked_about_and_saved_in_one_hold_of_the_calibration_directory(tmp_path, monkeypatch):
+
+    settings = _settings(tmp_path)
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    held: list[bool] = []
+    plan, update = ca.plan_moves_in_hold, OperatorSettingsStore.update
+
+    def planned(*args, **kwargs):
+        held.append(station_store._INSTALL_LOCK.locked())
+        return plan(*args, **kwargs)
+
+    def updated(store, *args, **kwargs):
+        held.append(station_store._INSTALL_LOCK.locked())
+        return update(store, *args, **kwargs)
+
+    monkeypatch.setattr(ca, "plan_moves_in_hold", planned)
+    monkeypatch.setattr(OperatorSettingsStore, "update", updated)
+    saved = ca.write_assignment(settings, {"ego": "cam_a"}, calibration)
+    assert saved.roles["ego"] == "cam_a" and held == [True, True]
+    assert not station_store._INSTALL_LOCK.locked()

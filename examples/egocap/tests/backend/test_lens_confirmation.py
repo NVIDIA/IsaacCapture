@@ -263,10 +263,12 @@ def test_a_confirmation_for_a_camera_that_no_longer_fills_the_files_role_confirm
         (LEFT, "cam_b"),
         (RIGHT, "cam_c"),
     ]
-    # Another page gives the left wrist to a camera that has no file: nothing is in the way, and the file under
-    # that role, recorded as cam_b's by the change, is set aside. The right wrist's file still waits, for cam_c.
+    # Another page gives the left wrist to a camera that has no file and answers that the file under that role
+    # stays: nothing is in the way. The right wrist's file still waits, for cam_c.
     other = client.put(
-        f"/api/stations/{station_id}", json={"camera_roles": {**THREE, "wrist_left": "cam_d"}}, headers=AUTH
+        f"/api/stations/{station_id}",
+        json={"camera_roles": {**THREE, "wrist_left": "cam_d"}, "unnamed": {LEFT: "stay"}},
+        headers=AUTH,
     )
     assert other.status_code == 200
     before, rotations = _hashes(rig.calibration), rig.rotations
@@ -305,9 +307,12 @@ def test_a_confirmation_pressed_after_the_wrists_were_exchanged_cannot_stamp_the
     looked = client.get("/api/stations", headers=AUTH).json()["assignment"]["unconfirmed"]
     assert [(lens["file"], lens["camera"]) for lens in looked] == [(LEFT, "cam_b"), (RIGHT, "cam_c")]
     before = _hashes(rig.calibration)
-    # Another page exchanges the wrists and answers nothing: each file stays as it is, with no camera in it,
-    # and now waits for the other camera. The stale press was shown the first one, and stamps nothing.
-    swapped = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
+    # Another page exchanges the wrists and answers that each file stays: it is left as it is, with no camera
+    # in it, and now waits for the other camera. The stale press was shown the first one, and stamps nothing.
+    stays = {LEFT: "stay", RIGHT: "stay"}
+    swapped = client.put(
+        f"/api/stations/{station_id}", json={"camera_roles": SWAP, "unnamed": stays}, headers=AUTH
+    )
     assert swapped.status_code == 200 and _hashes(rig.calibration) == before
     waiting = swapped.json()["assignment"]["unconfirmed"]
     assert [(lens["file"], lens["camera"]) for lens in waiting] == [(LEFT, "cam_c"), (RIGHT, "cam_b")]
