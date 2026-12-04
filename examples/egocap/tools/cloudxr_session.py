@@ -269,15 +269,26 @@ def runtime_answers(run_dir: Path) -> bool:
     return True
 
 
-def status_file(run_dir: Path) -> dict | None:
-    """What the service last wrote about its headset (``oob_status.json``); None when it wrote nothing this
-    tool can read. A service started without its headset setup writes none."""
+#: The version of the service's status file this tool reads.
+STATUS_SCHEMA = 1
+
+
+def written_status(run_dir: Path) -> dict | None:
+    """The mapping in the service's status file (``oob_status.json``), of whatever version; None when there is
+    no file, or none that holds a mapping."""
     try:
         status = json.loads((run_dir / "oob_status.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         # Unreadable, not JSON, or nested past what the parser follows: nothing this tool can read.
         return None
-    return status if isinstance(status, dict) and status.get("schemaVersion") == 1 else None
+    return status if isinstance(status, dict) else None
+
+
+def status_file(run_dir: Path) -> dict | None:
+    """What the service last wrote about its headset (``oob_status.json``); None when it wrote nothing this
+    tool can read. A service started without its headset setup writes none."""
+    status = written_status(run_dir)
+    return status if status is not None and status.get("schemaVersion") == STATUS_SCHEMA else None
 
 
 def _worker_run_dir(pid: int, proc_root: Path) -> Path | None:
@@ -484,13 +495,37 @@ HEADSET_HINTS = {
 #: status of the run before at its start and writes its own once the runtime is up.
 HEADSET_NOT_YET = "not reported yet (the service is still setting up the headset; ask again in a few seconds)"
 HEADSET_NOT_TOLD = "not reported (the service tells it only when started with --setup-oob)"
+#: Said of a service that holds its headset setup back until a program asks it to connect: it writes no status
+#: before that, however long that is.
+HEADSET_DEFERRED = (
+    "not reported (the service was started with --defer-oob-connect: it sets up the headset, and tells of it, "
+    "only once it is asked to connect)"
+)
+#: Said of a status this service wrote in a form this tool does not read; asking again changes nothing.
+HEADSET_OTHER_VERSION = (
+    f"not readable (the service wrote its status as version {{version}}; this tool reads version {STATUS_SCHEMA})"
+)
 
 
-def _lasted(since: object, now: float) -> str:
-    """How long ago ``since`` was, as " for 14 min"; empty when it is no time, or not one in the past."""
-    if isinstance(since, bool) or not isinstance(since, (int, float)) or not math.isfinite(since):
+def _time(value: object) -> float | None:
+    """A wall-clock time of the status file as a number of seconds, or None for anything that is none: no
+    number, a bool, not finite, or an integer too large to be a time at all."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) else None
+
+
+def _lasted(sinces: Sequence[object], now: float) -> str:
+    """How long ago the latest of ``sinces`` was, as " for 14 min"; empty when none of them is a time, or the
+    latest is not in the past."""
+    times = [seconds for seconds in map(_time, sinces) if seconds is not None]
+    if not times:
         return ""
-    seconds = now - since
+    seconds = now - max(times)
     if seconds < 1:
         return ""
     if seconds < 60:
@@ -500,20 +535,38 @@ def _lasted(since: object, now: float) -> str:
     return f" for {int(seconds // 3600)} h"
 
 
+def _no_status_line(session: Session) -> str:
+    """What to say of the headset when this session's service has written no status this tool can read: what
+    is known of why, and never that asking again helps where it does not."""
+    ours = {process.pid for process in session.services}
+    written = written_status(session.run_dir)
+    if written is not None and written.get("writerPid") in ours and written.get("schemaVersion") != STATUS_SCHEMA:
+        return HEADSET_OTHER_VERSION.format(version=str(written.get("schemaVersion"))[:20])
+    options = [service_arguments(process.argv) or () for process in session.services]
+    if not any("--setup-oob" in said for said in options):
+        return HEADSET_NOT_TOLD
+    # Every service that sets the headset up holds it back: nothing will be written until it is asked.
+    if all("--defer-oob-connect" in said for said in options if "--setup-oob" in said):
+        return HEADSET_DEFERRED
+    return HEADSET_NOT_YET
+
+
 def headset_line(session: Session, now: float | None = None) -> str:
     """What the service says of its headset, from its status file; the file of a service that is gone says
     nothing about this one. Where the service waits for something done at the headset, what that is, and for
-    how long nothing about the headset has changed (the service's ``episodeStartedAt``, which it sets anew
-    only when the headset's situation changes, so it stands still through a long wait)."""
+    how long it has not streamed: since the later of the last time it streamed (``lastStreamAt``) and the
+    time the headset's situation last changed (``episodeStartedAt``, which the service sets anew on a failure
+    but not when a stream simply stops, so alone it would count the time spent streaming too)."""
     status = status_file(session.run_dir)
     if status is None or status.get("writerPid") not in {process.pid for process in session.services}:
-        sets_up = any("--setup-oob" in (service_arguments(process.argv) or ()) for process in session.services)
-        return HEADSET_NOT_YET if sets_up else HEADSET_NOT_TOLD
+        return _no_status_line(session)
     state = str(status.get("state", "unknown"))[:40]
     if status.get("streaming") is True:
         return f"connected and streaming ({state})"
     reason = str(status.get("reason", "")).strip()[:120]
-    lasted = _lasted(status.get("episodeStartedAt"), time.time() if now is None else now)
+    lasted = _lasted(
+        (status.get("episodeStartedAt"), status.get("lastStreamAt")), time.time() if now is None else now
+    )
     hint = HEADSET_HINTS.get(state)
     return f"not streaming{lasted} ({state}{': ' + reason if reason else ''}){'. ' + hint if hint else ''}"
 
