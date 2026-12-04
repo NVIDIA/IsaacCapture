@@ -66,6 +66,12 @@ IDLE_WAIT_S = 0.005
 #: Said in the headset from the first image until a tracked pose places
 #: the picture: the tracker measures the up direction with the camera still.
 STARTING = "starting: keep the camera still"
+#: Said in the headset while the tracker has no pose for the camera's
+#: frames: the picture is live, and does not turn with the camera.
+LOST = "tracking lost"
+#: How long tracking is lost before the headset says so. A frame or two
+#: without a pose is not worth a message.
+LOST_SAID_AFTER_S = 0.5
 
 #: The head as camera_viz's panel takes it: a position and an orientation
 #: (w, x, y, z) in the XR world.
@@ -118,6 +124,7 @@ class QuadRenderStage(Stage):
         # No picture before the first tracked pose: nothing says yet which
         # way the camera looks, and the picture would jump when it does.
         self._started = False
+        self._lost_since: Optional[float] = None  # when tracking was lost
         self._frames_version = 0
         self._pose_version = 0
         self._pending_frames: OrderedDict[int, object] = OrderedDict()
@@ -174,8 +181,7 @@ class QuadRenderStage(Stage):
         peek = self._joined.latest()
         if peek is not None:
             self._ensure_layer(_texture_model(peek[0][0]))
-            if not self._started and not peek[0][3] & PoseFlags.TRACKING_OK:
-                self._controls.keep_saying(STARTING)
+        self._controls.keep_saying(self._standing_message())
         # Before the frame, so that a change shows in it.
         self._controls.step(
             self._camera_placement,
@@ -233,6 +239,19 @@ class QuadRenderStage(Stage):
             self.last_host_recv_ns = frame.host_recv_ns
         return True
 
+    def _standing_message(self) -> Optional[str]:
+        """What the headset says for as long as it holds: that the tracker
+        is starting, or that it has lost the camera's motion. Read from the
+        pose of the image on display."""
+        if self._pending is None or self._pending[3] & PoseFlags.TRACKING_OK:
+            return None
+        if not self._started:
+            return STARTING
+        if self._lost_since is None:
+            return None  # the up direction is being measured again
+        lost_for = time.monotonic() - self._lost_since
+        return LOST if lost_for >= LOST_SAID_AFTER_S else None
+
     def stats_extra(self):
         if not self._xr or len(self._grant_times) < 2:
             return None
@@ -275,9 +294,14 @@ class QuadRenderStage(Stage):
             return
         self._pending, self._joined_version = got
         self._unsubmitted = True
-        if not self._started and self._pending[3] & PoseFlags.TRACKING_OK:
+        flags = self._pending[3]
+        if flags & PoseFlags.TRACKING_OK:
             self._started = True
-            self._controls.keep_saying(None)
+            self._lost_since = None
+        elif flags & PoseFlags.UP_PENDING:
+            self._lost_since = None  # the tracker has a pose
+        elif self._lost_since is None:
+            self._lost_since = time.monotonic()
         # Set here and not on the join thread: Viewpoint is used on the
         # frame loop only.
         self._viewpoint.set_baseline_m(self._pending[2])

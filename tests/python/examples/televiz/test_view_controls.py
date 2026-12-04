@@ -38,6 +38,7 @@ from isaaccapture_examples.televiz.render.placement import (
     CameraPlacement,
     placement_config,
 )
+from isaaccapture_examples.televiz.render import quad_stage
 from isaaccapture_examples.televiz.render.quad_stage import QuadRenderStage
 from isaaccapture_examples.televiz.render.recenter import COORDINATOR
 from isaaccapture_examples.televiz.render.view_controls import ViewControls
@@ -880,12 +881,62 @@ def test_before_the_first_tracked_pose_the_headset_shows_a_message_and_no_pictur
     assert hud.shown == [["starting: keep the camera still"]] and hud.hidden == 0
     show(stage, session, frames, poses, timestamp_ns=9)
     assert layer.visible and len(layer.submitted) == 1
+    stage.step()
     assert hud.hidden == 1  # the picture takes its place
-    # Tracking lost later: the picture stays, and the message does not return.
+    # Tracking lost later: the picture stays, and this message does not return.
     show(stage, session, frames, poses, timestamp_ns=10, flags=PoseFlags.NONE)
     stage.step()
     assert layer.visible and len(layer.submitted) == 2
     assert len(hud.shown) == 1
+
+
+@pytest.fixture
+def paneled_view(headset_view, monkeypatch):
+    """A headset view with a panel, showing one tracked frame:
+    (stage, session, hud, feed), where feed(timestamp_ns, flags) shows one
+    more frame and lets the stage take a step after it."""
+    hud = Hud()
+    hud.remove = lambda session: None
+    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
+    show(stage, session, frames, poses)
+
+    def feed(timestamp_ns, flags=PoseFlags.TRACKING_OK):
+        show(stage, session, frames, poses, timestamp_ns=timestamp_ns, flags=flags)
+        stage.step()
+
+    return stage, session, hud, feed
+
+
+def test_a_loss_of_tracking_is_said_in_the_headset_once_it_has_lasted(
+    paneled_view, monkeypatch
+):
+    stage, session, hud, feed = paneled_view
+    monkeypatch.setattr(quad_stage, "LOST_SAID_AFTER_S", 3600.0)
+    feed(8, PoseFlags.NONE)
+    assert hud.shown == []  # a frame or two without a pose is not said
+    monkeypatch.setattr(quad_stage, "LOST_SAID_AFTER_S", 0.0)
+    stage.step()
+    assert hud.shown == [["tracking lost"]]
+    assert len(session.layer.submitted) == 2  # the picture stays live
+    feed(9)
+    assert hud.hidden == 1 and len(hud.shown) == 1  # taken down when it is back
+
+
+def test_measuring_the_up_direction_again_is_not_a_loss_of_tracking(
+    paneled_view, monkeypatch
+):
+    """As after a recenter, which says its own."""
+    stage, _, hud, feed = paneled_view
+    monkeypatch.setattr(quad_stage, "LOST_SAID_AFTER_S", 0.0)
+    feed(8, PoseFlags.UP_PENDING)
+    stage.step()
+    assert hud.shown == []
+    feed(9, PoseFlags.NONE)
+    assert hud.shown == [["tracking lost"]]
+    # The tracker has a pose again, though not yet one to publish.
+    feed(10, PoseFlags.UP_PENDING)
+    assert hud.hidden == 1
 
 
 def test_a_tracked_first_pose_is_shown_without_the_message(headset_view, monkeypatch):

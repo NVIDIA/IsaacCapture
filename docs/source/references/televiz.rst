@@ -242,7 +242,8 @@ the camera still`` meanwhile, and the picture appears with the first tracked pos
 
 A camera that stops delivering ends the run with an error: three seconds without an image, or
 fifteen at start. When the tracker loses tracking, the picture stays where it is and goes on
-showing the camera's image; the log says so, and again when tracking is back.
+showing the camera's image; the headset says ``tracking lost`` meanwhile, and the log says when it
+is lost and when it is back.
 
 ZED
 ^^^
@@ -699,10 +700,10 @@ Troubleshooting
   false"** — set ``render.stereo: false``, as ``oakd.yaml`` does.
 - **"display.mode window needs a desktop session"** — ``--mode window`` needs a local display;
   run on the machine you are sitting at.
-- **"tracking lost: the picture holds its last pose until tracking is back"** — the tracker lost
-  the scene, for example with the lens covered or pointed at a blank wall. The picture stays
-  live where it was and turns with the camera again when tracking is back. If the world is tilted
-  afterwards, recenter.
+- **"tracking lost: the picture holds its last pose until tracking is back"**, and ``tracking
+  lost`` in the headset once it has lasted half a second — the tracker lost the scene, for example
+  with the lens covered or pointed at a blank wall. The picture stays live where it was and turns
+  with the camera again when tracking is back. If the world is tilted afterwards, recenter.
 - **The world is tilted** — recenter with the camera still: that measures gravity again. The log
   warns when the camera moved while it was measured. A camera without an IMU is taken to be
   level at start and at each recenter.
