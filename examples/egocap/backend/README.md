@@ -927,7 +927,7 @@ only for a session that states none. What still shows the folder: `location` in 
 | `EGOCAP_CAPTURE_SERVER_URL` | `ws://127.0.0.1:8082` | Where to connect for tracking/camera data. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | unset | The LiveKit server's key pair. The backend signs two viewer tokens with it (subscribe and data messages, no media publishing): viewer tokens for `GET /api/livekit-token`, and the recorder's own token. LiveKit recording will not start without both variables; see [`LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md). |
 | `EGOCAP_CALIBRATION_DIR` | `<data root>/calibration` | The calibration directory: the station's calibration files, their history and ledger, the calibration tools' work files and the saved rectification plan. See [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#the-calibration-directory). |
-| `EGOCAP_STREAMS_STATE` | unset (no stream facts) | The file in which the launcher (`tools/start_system.py`) says what each bridged camera is published as in this run, one entry for each of up to three cameras under the stream's name: the camera role the launcher took it for, the sizes the camera bridge receives and publishes, its divisor, and the rectification it applies, if any. Each corrected camera's role then gets its own corrected-camera and lens file in every session, and one `rectification.json` lists them all. Read once at startup, since the bridge takes its arguments only when it starts. Unset, as when the backend is started by hand, no camera's video is taken for corrected: sessions get no `rectification.json` and no lens solve is refused for a corrected camera. Set and unusable (the log says why), what the run does to each camera is unknown: no take is recorded and no lens is calibrated until the capture stack is started again. See [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#what-the-launcher-does-at-start). |
+| `EGOCAP_STREAMS_STATE` | unset (no stream facts) | The file in which the launcher (`tools/start_system.py`) says what each bridged camera is published as in this run: the sizes the camera bridge receives and publishes, its divisor, and the rectification it applies, if any. Read once at startup, since the bridge takes its arguments only when it starts. Unset, as when the backend is started by hand, no camera's video is taken for corrected: sessions get no `rectification.json` and no lens solve is refused for a corrected camera. Set and unusable (the log says why), what the run does to each camera is unknown: no take is recorded and no lens is calibrated until the capture stack is started again. See [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#what-the-launcher-does-at-start). |
 | `EGOCAP_TASK_FILES_DIR` | the shipped `data/taskfiles/` | Which task-catalog directory the task-file API serves. |
 | `EGOCAP_RECORDINGS_ENABLED` | off | Turns on the recordings browser's routes, and with them the Rectification tool's take routes and its corrected copy, which are refused in one sentence while it is off. The launcher does not set it: a backend it starts has it only when the launcher's own environment does. |
 | `EGOCAP_ALLOWED_ORIGINS` | none (same-origin only) | Comma-separated extra origins allowed to open `WS /api/session` — needed when the frontend is hosted separately or behind a reverse proxy. |
@@ -1012,12 +1012,6 @@ capture server, scripted stand-ins or synthetic data:
   start of a take, were measured with the recorder driven by the mock CaptureServer on one development computer,
   and the hardware H.264 encoder was not run. See
   [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".
-- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
-  not run, and what a station must still check, is in
-  [`CAMERA_SETTINGS.md`](../CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
-  The backend's side of it (three cameras read from the launcher's report, the seven files a session of three
-  corrected cameras carries, the Rectification tool's and the calibration tools' answers for each role) was run
-  on a report made by the launcher's own planning from three synthetic lenses, never on a report of a real run.
 
 ## Optional LiveKit support
 
