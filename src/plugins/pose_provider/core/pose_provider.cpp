@@ -221,10 +221,6 @@ CheckedStream check_stream(const char* role, const camera::StreamDescription& st
     {
         throw reject("has a zero width or height");
     }
-    if (stream.shutter == camera::Shutter::UNKNOWN)
-    {
-        throw reject("states no shutter");
-    }
     if (!std::isfinite(stream.frame_rate) || stream.frame_rate <= 0.0)
     {
         throw reject("has no positive nominal rate");

@@ -151,15 +151,15 @@ contains `,`, and the group contains no `:`.
   with 4 or 5 coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is
   `Rational8`, `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. The fisheye
   model and a model the camera interface does not name fail the run with `Setup`.
-  A camera that states its shutter, lens and pose, as the profile below takes them, reaches
-  Ready; a stream without a lens or pose fails the run with `Setup`.
+  A camera that states its lens and pose, as the profile below takes them, reaches Ready; a
+  stream without a lens or pose fails the run with `Setup`.
 - **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
   than one camera, and IMU input; streams in GPU memory are not supported yet.
 
-The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with a global or a
-rolling shutter. A stream that states no shutter fails the run with `Setup`. Any timed event
-is taken, an unknown one included, and the run log records it as stated. Each stream is
-prepared in this order:
+The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with any shutter and any
+timed event, unknown ones included; the run log and the Ready line record both as stated. No
+engine adapter is told the shutter, so a rolling-shutter stream reaches the engine as a
+global-shutter one would. Each stream is prepared in this order:
 
 1. `RGBA8` and `BGRA8` become `Gray8` as integer BT.601 luma:
    Y = (77 R + 150 G + 29 B + 128) >> 8.

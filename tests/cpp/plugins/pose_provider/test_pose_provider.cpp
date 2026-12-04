@@ -1210,9 +1210,9 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           {
               d.backend.clear();
               d.device_id.clear();
-              d.left.shutter = core::camera::Shutter::UNKNOWN;
+              d.left.frame_rate = 0.0;
           },
-          "streams 'fake/left' and 'fake/right': left eye 'fake/left' states no shutter" },
+          "streams 'fake/left' and 'fake/right': left eye 'fake/left' has no positive nominal rate" },
         { [](SourceDescription& d, Script& s)
           {
               d.left.pixel_format = core::camera::PixelFormat::NV12;
@@ -1986,19 +1986,21 @@ TEST_CASE("Downscaling scales each lens to the prepared size, and an undistorted
 }
 
 TEST_CASE(
-    "A rolling-shutter stream with no stated capture moment is accepted, converted to gray, then downscaled, "
-    "and the run log records it as stated",
+    "A stream with a rolling or an unstated shutter and no stated capture moment is accepted, converted to gray, "
+    "then downscaled, and the run log records it as stated",
     "[unit][pose_provider]")
 {
+    // As a ZED Mini states its streams, or a camera that does not say its shutter.
+    const auto [shutter, spelling] = GENERATE(table<core::camera::Shutter, std::string>(
+        { { core::camera::Shutter::ROLLING, "ROLLING" }, { core::camera::Shutter::UNKNOWN, "UNKNOWN" } }));
     TempDirectory directory;
     auto script = std::make_shared<Script>();
     auto camera = std::make_shared<FakeCameraSource>();
-    // As a ZED Mini states its streams.
     SourceDescription description = fake_stereo_description();
     for (core::camera::StreamDescription* eye : { &description.left, &description.right })
     {
         eye->pixel_format = core::camera::PixelFormat::BGRA8;
-        eye->shutter = core::camera::Shutter::ROLLING;
+        eye->shutter = shutter;
         eye->capture_moment = core::camera::CaptureMoment::UNKNOWN;
     }
     ProviderConfig config;
@@ -2031,8 +2033,8 @@ TEST_CASE(
         CHECK_THAT(records[0].json,
                    Catch::Matchers::ContainsSubstring("{\"id\":\"" + id +
                                                       "\",\"width\":8,\"height\":4,\"pixel_format\":\"BGRA8\","
-                                                      "\"frame_rate\":30,\"shutter\":\"ROLLING\","
-                                                      "\"capture_moment\":\"UNKNOWN\""));
+                                                      "\"frame_rate\":30,\"shutter\":\"" +
+                                                      spelling + "\",\"capture_moment\":\"UNKNOWN\""));
     }
     // A copied stream's factor is 1 at any downscale: its applied lens is the delivered one scaled.
     CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
