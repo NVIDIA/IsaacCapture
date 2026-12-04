@@ -40,7 +40,7 @@ repository.
   | Upload paused while recording | A take is being recorded, so uploading waits. It carries on by itself. |
   | Upload paused | Someone pressed Pause uploading. |
   | Upload: trying again | The storage did not answer or was busy. Nothing to do. |
-  | Upload stopped: trying again at 14:35 | The tries ran out because the network or the storage is down for now. The station tries again by itself at that time. Nothing to do. |
+  | Upload stopped: trying again at 14:35 | The tries ran out because the network or the storage is down for now. The station tries again by itself at that time: the wait starts at about 5 minutes and grows with each stop in a row, up to 30. Nothing to do. |
   | Upload: waiting for the storage | An earlier request is still unanswered; nothing new is sent until it is. Nothing to do. |
   | Upload: testing the connection | A connection test is running. |
   | Upload waiting: no access key | There is no key on this station. Enter one. |
