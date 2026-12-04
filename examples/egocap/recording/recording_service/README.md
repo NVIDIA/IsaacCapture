@@ -239,6 +239,14 @@ agree: a reader looks at the lock file twice, 2.5 s apart or more by its own clo
 changed in between is open. No time on the disk is ever compared with the reader's clock, so files stamped in
 the future change nothing. One beat is a 20-byte write and a time stamp.
 
+The lock file is the session's own ordinary file, for both sides. A look (`session_beat`,
+`session_lock_is_free`) does not follow a link and reads no folder or pipe under the name: such a one counts as
+no lock file, nobody holding the session. A recorder agrees: `SessionLock` refuses to take a session whose lock
+file is a link, a folder, a pipe or a file with a second name (`LockFileNotPlain`; `open_session` raises
+`StateError: ... cannot be opened: its lock file is a link, a folder or a file with a second name`), so no
+session is ever held through something a reader does not look at. The session directory itself may be reached
+through a link.
+
 A beat that stops is not seen by the reader it was meant for, so the recorder watches its own. Whatever a beat
 raises, it is logged when it begins and tried again a beat later; the thread that beats does not end before
 the session is released. `RecordingService.beat_silence()` is the seconds since the last beat was written once
