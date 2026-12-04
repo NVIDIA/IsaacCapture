@@ -201,8 +201,9 @@ check_system_deps
 check_source_build_deps() {
     command -v apt-get >/dev/null 2>&1 || return 0
 
-    # Default Linux wheel build, including Televiz. The backend supplies CMake;
-    # formatting tools are deliberately not an end-user installation dependency.
+    # Default Linux wheel build, including the visualization module. The
+    # backend supplies CMake; formatting tools are deliberately not an
+    # end-user installation dependency.
     local required=(
         build-essential pkg-config libvulkan-dev libegl-dev libwayland-dev
         libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -215,7 +216,7 @@ check_source_build_deps() {
         fi
     done
     if (( ${#pkgs[@]} )); then
-        install_system_packages "isaaccapture source build (Televiz)" "${pkgs[@]}"
+        install_system_packages "isaaccapture source build (visualization module)" "${pkgs[@]}"
     fi
 }
 
@@ -464,7 +465,7 @@ isaaccapture can be built from this checkout instead:
 That is a full C++ / CUDA / Vulkan build and takes a while. Setup checks
 the Ubuntu build packages below; CUDA toolkit requirements are described in:
   $REPO_ROOT/docs/source/development/build_from_source/index.rst
-camera_viz needs Televiz (isaaccapture.viz), which is built only when the
+camera_viz needs the visualization module (isaaccapture.viz), which is built only when the
 Vulkan headers (libvulkan-dev) and the CUDA toolkit are found.
 EOF
 

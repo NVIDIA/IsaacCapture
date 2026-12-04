@@ -48,7 +48,7 @@ from .sources import (
 
 
 def _parse_args(argv: Optional[list[str]]):
-    parser = argparse.ArgumentParser(description="Televiz camera_viz — display side")
+    parser = argparse.ArgumentParser(description="camera_viz — display side")
     parser.add_argument("config", type=Path, help="YAML config file")
     parser.add_argument(
         "--mode",
