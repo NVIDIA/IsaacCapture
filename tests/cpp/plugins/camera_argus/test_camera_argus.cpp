@@ -17,6 +17,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace camera_plugin_test_support;
@@ -279,17 +280,36 @@ TEST_CASE("a reader that holds frame sets does not starve an Argus camera, and t
             CameraReader::open("head", { .window = 4, .order = DeliveryOrder::IN_ORDER }, { .endpoint = endpoint }),
             ContainsSubstring("does not fit the pool") && ContainsSubstring("for the backend"));
 
-        std::optional<FrameSet> held;
-        std::uint64_t skipped = 0;
-        for (int i = 0; i < 90; ++i)
+        // The reader takes its whole window and keeps it for three seconds. The camera then
+        // has only the buffers the plugin keeps back for Argus, and goes on capturing with them.
+        std::optional<FrameSet> first = reader->next(5s);
+        std::optional<FrameSet> second = reader->next(5s);
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+        const std::uint32_t generation = second->generation();
+        const std::int64_t held_at_ns = second->image(0).info.device_time_ns;
+        const auto frame_ns = static_cast<std::int64_t>(1e9 / reader->group().streams[0].frame_rate);
+        std::this_thread::sleep_for(3s);
+        first.reset();
+        second.reset();
+        std::int64_t previous_ns = 0;
+        for (int i = 0; i < 30; ++i)
         {
-            // One frame set stays with the reader while it reads the next.
-            std::optional<FrameSet> frames = reader->next(5s);
+            const std::optional<FrameSet> frames = reader->next(5s);
             REQUIRE(frames.has_value());
-            skipped += i == 0 ? 0 : frames->skipped();
-            held = std::move(frames);
+            // The same run of the camera: it was not lost for want of buffers and opened again.
+            REQUIRE(frames->generation() == generation);
+            const std::int64_t at_ns = frames->image(0).info.device_time_ns;
+            if (i == 0)
+            {
+                REQUIRE(at_ns - held_at_ns > 2'500'000'000); // it went on capturing meanwhile
+            }
+            else
+            {
+                REQUIRE(at_ns - previous_ns < 2 * frame_ns); // and still does, frame after frame
+            }
+            previous_ns = at_ns;
         }
-        REQUIRE(skipped == 0);
         REQUIRE(plugin.stop(SIGTERM) == 0);
     }
 }

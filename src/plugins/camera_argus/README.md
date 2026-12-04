@@ -134,9 +134,10 @@ An option the plugin does not know is an error. A sensor belongs to one camera.
   no reading was good for a second, or when the result is not a time in the last second, and
   the plugin warns how many did. `timeline.sdk_ready_ns` is when Argus
   handed the image over, for a pair the later of the two. `device_frame_id` is Argus's
-  number of the capture, which each sensor counts by itself: the two images of a pair's
-  frame set carry different numbers, and a gap in one sensor's numbers is what that
-  sensor lost before publication.
+  count of the sensor's captures, those it makes for itself included, which each sensor
+  counts by itself: the two images of a pair's frame set carry different numbers, and a gap
+  in one sensor's numbers is what that sensor lost before publication, a frame Argus had no
+  buffer for among them.
 - **Colour.** An image's luma is in full range (`color_range`): measured on an AGX Orin with
   a stereo pair, it spans 0 to 255, and three to four values in a hundred are outside 16 to
   235.

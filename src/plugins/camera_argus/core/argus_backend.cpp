@@ -4,6 +4,7 @@
 #include "inc/camera_argus/argus_backend.hpp"
 
 #include <Argus/Argus.h>
+#include <Argus/Ext/InternalFrameCount.h>
 #include <Argus/Ext/SensorTimestampTsc.h>
 #include <EGL/egl.h>
 #include <camera/dmabuf_pool.hpp>
@@ -205,10 +206,6 @@ public:
         return m_devices[index];
     }
 
-    std::size_t device_count() const
-    {
-        return m_devices.size();
-    }
 
 private:
     EGLDisplay m_display;
@@ -577,12 +574,22 @@ private:
 
     // Hands a slot's buffer to Argus to capture into. Called by the library for each slot
     // that nobody holds, on whichever thread let go of it.
+    // Hands a buffer to Argus to capture into. One that Argus does not take is with nobody
+    // from then on, so it is counted and said.
+    void give_back(Eye& eye, Argus::Buffer* buffer)
+    {
+        if (eye.i_stream->releaseBuffer(buffer) != Argus::STATUS_OK)
+        {
+            ++m_refused;
+        }
+    }
+
     void give_to_argus(std::size_t stream, std::uint32_t slot)
     {
         const std::lock_guard<std::mutex> lock(m_buffers_mutex);
         if (m_capturing)
         {
-            m_eyes[stream]->i_stream->releaseBuffer(m_eyes[stream]->buffers[slot].get());
+            give_back(*m_eyes[stream], m_eyes[stream]->buffers[slot].get());
         }
     }
 
@@ -629,7 +636,7 @@ private:
                 {
                     if (buffer != nullptr)
                     {
-                        eye.i_stream->releaseBuffer(buffer);
+                        give_back(eye, buffer);
                     }
                     if (std::chrono::steady_clock::now() - delivered > patience)
                     {
@@ -666,6 +673,11 @@ private:
                             "camera '{}': Argus said nothing of {} image(s), as after a capture error, "
                             "and they were dropped",
                             m_id, unreadable);
+                    }
+                    if (const std::uint64_t refused = m_refused.exchange(0); refused != 0)
+                    {
+                        m_logger->warn("camera '{}': Argus did not take back {} buffer(s), and captures without them",
+                                       m_id, refused);
                     }
                     if (const std::uint64_t untimed = m_untimed.exchange(0); untimed != 0)
                     {
@@ -742,7 +754,11 @@ private:
             ++m_unreadable;
             return std::nullopt;
         }
-        Captured image{ buffer, slot, i_metadata->getCaptureId(), 0, ready_ns };
+        // Argus's count of the sensor's captures, its own included, where it gives one: a frame
+        // it drops for lack of a buffer leaves a gap there, and none in the requests' numbers.
+        const auto* const i_count = Argus::interface_cast<const Argus::Ext::IInternalFrameCount>(metadata);
+        Captured image{ buffer, slot, i_count != nullptr ? i_count->getInternalFrameCount() : i_metadata->getCaptureId(),
+                        0, ready_ns };
         if (const auto* const i_tsc = Argus::interface_cast<const Argus::Ext::ISensorTimestampTsc>(metadata))
         {
             image.start_of_frame_ns = i_tsc->getSensorSofTimestampTsc();
@@ -789,7 +805,7 @@ private:
             if (result.dropped[eye])
             {
                 ++m_unpaired;
-                m_eyes[eye]->i_stream->releaseBuffer(result.dropped[eye]->buffer);
+                give_back(*m_eyes[eye], result.dropped[eye]->buffer);
             }
         }
     }
@@ -859,6 +875,7 @@ private:
     std::atomic<std::uint64_t> m_unpaired{ 0 };
     std::atomic<std::uint64_t> m_unreadable{ 0 }; // images Argus said nothing of, since the last log
     std::atomic<std::uint64_t> m_untimed{ 0 }; // frame sets without a capture time, since the last log
+    std::atomic<std::uint64_t> m_refused{ 0 }; // buffers Argus did not take back, since the last log
     std::atomic<std::uint64_t> m_frame_sets{ 0 }; // published since the camera started
     std::atomic<std::int64_t> m_published_ns{ 0 }; // when the last one was, or when the camera started
     std::atomic<bool> m_stopping{ false };
