@@ -82,7 +82,8 @@ checkout (see :code-file:`scripts/_install_deps.sh
 the choice). It also installs the sample itself there as an editable package, which is what
 ``python -m isaaccapture_examples.camera_viz`` imports. When required system packages are
 missing, it prints the exact ``apt-get`` line to approve — declining, or a non-interactive run,
-aborts.
+aborts. When a source build is selected, this includes the visualization module's development
+headers and build tools; setup offers to install them before starting the build.
 
 Setup selects CuPy for the toolkit at ``CUDA_PATH``, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each ``nvcc`` on ``PATH`` and ``/usr/local/cuda``: first one
@@ -134,8 +135,8 @@ dependencies or vendor SDKs. Flags trim or extend that:
        Python.
    * - ``--build-from-source``
      - Skip the package index and build ``isaaccapture`` from the surrounding checkout without
-       prompting — a full C++ / CUDA / Vulkan build (see
-       :doc:`/development/build_from_source/index`).
+       confirming the build choice — a full C++ / CUDA / Vulkan build (see
+       :doc:`/development/build_from_source/index`). Missing system packages still require approval.
 
 For example, to use a wheel built from this checkout, run from the repository root. Name one
 wheel: ``install/wheels/`` keeps earlier builds, and ``--wheel`` takes a single path. ``X.Y`` is as
@@ -279,15 +280,16 @@ pass ``--accept-eula``). Open the printed client URL in your headset browser, ac
 certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
 **H.264** in the client's **Video Codec** setting before connecting.
 
-**You should see** the terminal report the session and the source coming up::
+**You should see** the terminal report the source coming up, followed by a live status panel
+headed with the display mode, source, and camera count::
 
-   camera_viz: source=local, mode=xr, xr=True, shapes=quad, 1 layer(s)
    [video] opening...
    [video] connected
    [video] streaming
+   camera_viz  xr · local · 1 camera
 
 and the clip looping on a plane in the headset once it connects — or in a desktop window
-(``mode=window, xr=False``) with the ``--mode window`` override, which starts no runtime.
+(``window · local · 1 camera``) with the ``--mode window`` override, which starts no runtime.
 
 .. _camera-streaming-first-session:
 
@@ -388,7 +390,21 @@ Running with a real camera
 Attach the camera to the machine that runs the viewer, keep ``source: local`` in the config, and
 run with the matching config. First edit its device, resolution, and frame rate to match your
 camera. In particular, ``v4l2.yaml`` defaults to a ZED Mini's 2560×720 UVC mode; a regular webcam
-needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``):
+needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``).
+
+``/dev/videoN`` numbering depends on what else is attached, and one camera can expose several
+nodes (a RealSense has separate depth, infrared, and color nodes), so check the ``device:`` in
+``v4l2.yaml`` or ``realsense.yaml`` before running. List the nodes each camera owns, then
+pick the one that offers the configured resolution and frame rate:
+
+.. code-block:: bash
+
+   v4l2-ctl --list-devices
+   v4l2-ctl --device=/dev/videoN --list-formats-ext   # repeat for each node of the camera
+
+A node without that resolution fails to open, and the viewer logs
+``requested 1920x1080, got 1280x720`` (or similar) every few seconds with ``0.0 submit/s``.
+The viewer does not check the frame rate, so confirm it in the ``--list-formats-ext`` output.
 
 .. code-block:: bash
 
@@ -775,7 +791,8 @@ Two things to know when running it:
 
 - Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
   (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
-  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml``.
+  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
+  to the color node (see :ref:`camera-streaming-live-camera`).
 - ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
   default). Set ``display.mode: window`` in the YAML for a desktop window.
 

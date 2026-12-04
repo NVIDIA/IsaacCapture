@@ -115,10 +115,12 @@ public:
     void abandon_slot(GroupId group, std::size_t stream, std::uint32_t slot);
 
     /**
-     * @brief Be told when a published slot is no longer held by the ring or any reader, so a
-     * buffer the SDK owns can go back to it at once. Called outside the group's lock, on
-     * the thread whose call released the last hold. A group with this callback hands out its
-     * slots with claim_slot only, so a slot cannot be taken again before its callback has run.
+     * @brief Be told which slots are free, so that a buffer the SDK owns is with the SDK
+     * whenever nobody else has it: once for each slot that is free now, before this returns,
+     * and from then on whenever a published slot is no longer held by the ring or any reader.
+     * Called outside the group's lock, on the thread whose call released the last hold. A
+     * group with this callback hands out its slots with claim_slot only, so a slot cannot be
+     * taken again before its callback has run.
      */
     void set_slot_free_callback(GroupId group, SlotFreeCallback callback);
 

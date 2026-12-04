@@ -9,6 +9,8 @@ operator sees — camera and sensor feeds, plus 3D rendered content such as gspl
 presents it in stereo to an XR headset over :doc:`CloudXR </references/cloudxr>`. Desktop-window and
 offscreen output are also available, mainly for development and debugging.
 
+This module was named Televiz in earlier releases.
+
 It is a **compositor**, not a capture or streaming layer: it consumes GPU frames and assembles them
 into a final image. Camera capture, decode, and network transport live in the application (see
 :doc:`/references/camera_streaming`).
