@@ -130,10 +130,12 @@ pointed at different roots.
 
 | Flag | Default | Description |
 | ---- | ------- | ----------- |
-| `--egohand_ckpt` | resolved via `nvidia/EgoHand-v1` on HF | EgoHand checkpoint (`.ckpt`); downloads the file named by `--egohand_ckpt_hf_path` from [huggingface.co/nvidia/EgoHand-v1](https://huggingface.co/nvidia/EgoHand-v1) and caches locally if not given |
+| `--egohand_ckpt` | resolved via `nvidia/EgoHand-v1` on HF | EgoHand checkpoint (`.ckpt`) or an inference-weights export folder written by `inference/scripts/export_inference_weights.py` (`model.safetensors` + `config.json`); downloads `--egohand_ckpt_hf_path` from [huggingface.co/nvidia/EgoHand-v1](https://huggingface.co/nvidia/EgoHand-v1) and caches locally if not given |
+| `--background_model_load` / `--no-background_model_load` | on | Load the EgoHand model on a worker thread while frames are decoded and 2D boxes detected; the first forward waits for it. Pass `--no-background_model_load` to load synchronously before detection |
 | `--egohand_ckpt_hf_path` | `egohand_s060000.ckpt` | Filename within `nvidia/EgoHand-v1` to fetch for `--egohand_ckpt`'s default. Only consulted when `--egohand_ckpt` is not given -- lets you pick a different HF-hosted checkpoint without a local copy or a code change |
 | `--batch_size` | `32` | Batch size for EgoHand inference. RT-DETR takes its own batch size via the `rtdetr_config.batch_size` key in the detector YAML |
 | `--dino_compile` | off | Compile each DINOv3 block (`torch.compile`, inductor, fullgraph) for eval/no-grad calls at the exact `--batch_size`; training, grad-enabled calls, and partial/tail batches keep the unmodified eager path automatically. Opt-in speedup for throughput-sensitive batch inference (e.g. long videos) where most batches are full-size -- skip it for small one-off runs, since `torch.compile` warm-up cost can exceed the savings. Compiled output can differ from eager by up to ~1e-2 on final joints/vertices (bf16/inductor numerics); validate once against an eager baseline before relying on it downstream |
+| `--soma_batch_size` | `0` | Run the SOMA hand layer once per this many crops instead of once per `--batch_size` batch (padded to this size). Must be `0` or at least `--batch_size` (e.g. `512`). Changes only float32 batched-product reduction order |
 | `--device` | `cuda` | Torch device |
 | `--dtype` | `float32` | `float32`, `float16`, or `bfloat16` |
 | `--mhr_presorted_sparse` / `--no-mhr_presorted_sparse` | on | Build the MHR pose-corrective sparse matrix once, coalesced, at model load instead of sorting it on every SOMA call (works around NVIDIA/cccl#5297 in CUDA 13.0 builds on sm_90+ GPUs). Pass `--no-mhr_presorted_sparse` to keep the TorchScript forward |

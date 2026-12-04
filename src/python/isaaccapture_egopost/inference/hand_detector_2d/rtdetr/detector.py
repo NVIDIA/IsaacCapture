@@ -30,6 +30,9 @@ detector, which is exactly the double-padding trap this note exists to flag.
 import dataclasses
 import json
 import logging
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from math import log1p
 from pathlib import Path
 
@@ -49,9 +52,15 @@ from .tracking import (
 )
 
 log = logging.getLogger(__name__)
+# Guards lazy creation of per-instance locks on object.__new__ test stubs.
+_INIT_LOCK = threading.Lock()
 
 DEFAULT_SCORE_THR = 0.5
 DEFAULT_BATCH_SIZE = 8
+# Threads for the per-frame CPU preprocessing (cvtColor, PIL resize to 640). Pillow
+# and OpenCV release the GIL in these calls, so frames are resized in parallel; the
+# same per-frame function runs either way, so the network input is unchanged.
+DEFAULT_PREPROCESS_THREADS = 8
 # Reject boxes whose side is at most one pixel.
 MIN_VALID_BOX_SIZE = 1.0
 
@@ -253,6 +262,10 @@ class RTDetrHandBBoxDetector:
         providers: Explicit onnxruntime providers, overriding ``device``.
         smoothing: Optional native-track post-filter. Requires complete clips
             and frame timestamps in run().
+        preprocess_threads: Worker threads that preprocess frames (BGR->RGB,
+            PIL resize to 640) while ONNX Runtime runs the previous batch.
+            ``None`` uses ``min(DEFAULT_PREPROCESS_THREADS, os.cpu_count())``;
+            1 runs the sequential loop. Network input is identical either way.
     """
 
     # run() writes to output_paths_per_hand when given one.
@@ -272,6 +285,7 @@ class RTDetrHandBBoxDetector:
         drop_gap_filled: bool = False,
         providers: list | None = None,
         smoothing: BBoxSmoothingConfig | None = None,
+        preprocess_threads: int | None = None,
     ):
         if smoothing is not None and not use_tracker:
             raise ValueError("BBox smoothing requires use_tracker=True")
@@ -286,6 +300,13 @@ class RTDetrHandBBoxDetector:
         from .onnx_model import HandDetector
 
         self.batch_size = max(1, int(batch_size))
+        if preprocess_threads is None:
+            preprocess_threads = min(DEFAULT_PREPROCESS_THREADS, os.cpu_count() or 1)
+        self.preprocess_threads = max(1, int(preprocess_threads))
+        # ORT batch sizes already run by this session (cuDNN algorithms chosen).
+        self._ort_batch_sizes_run: set[int] = set()
+        self._pipeline_lock = threading.Lock()
+        self._cuda_executor: ThreadPoolExecutor | None = None
         self.padding = padding
         self.use_tracker = use_tracker
         self.enforce_lr_order = enforce_lr_order
@@ -352,6 +373,7 @@ class RTDetrHandBBoxDetector:
             providers=providers
             if providers is not None
             else _providers_for_device(device),
+            cuda_batch_size=self.batch_size,
             **detector_kwargs,
         )
         log.info("[RTDetr] onnxruntime providers: %s", self.detector.providers)
@@ -381,8 +403,116 @@ class RTDetrHandBBoxDetector:
         """
         return self._detect_per_frame(images_bgr)
 
+    def _get_pipeline_lock(self) -> threading.Lock:
+        """Return the per-instance pipeline lock, creating it lazily if needed."""
+        lock = getattr(self, "_pipeline_lock", None)
+        if lock is None:
+            with _INIT_LOCK:
+                lock = getattr(self, "_pipeline_lock", None)
+                if lock is None:
+                    lock = threading.Lock()
+                    self._pipeline_lock = lock
+        return lock
+
+    def _get_cuda_executor(self) -> ThreadPoolExecutor:
+        """Return the persistent single-worker ORT executor (caller holds pipeline lock)."""
+        executor = getattr(self, "_cuda_executor", None)
+        if executor is None:
+            executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="rtdetr-onnx"
+            )
+            self._cuda_executor = executor
+        return executor
+
+    def close(self) -> None:
+        """Shut down the persistent CUDA inference worker thread, if started."""
+        with self._get_pipeline_lock():
+            executor = getattr(self, "_cuda_executor", None)
+            if executor is not None:
+                self._cuda_executor = None
+                executor.shutdown(wait=True)
+
+    def __del__(self) -> None:
+        executor = getattr(self, "_cuda_executor", None)
+        if executor is not None:
+            self._cuda_executor = None
+            try:
+                executor.shutdown(wait=False)
+            except Exception:
+                pass
+
     def _detect_per_frame(self, images_bgr) -> list:
-        """Run the ONNX detector over every frame, in ``batch_size`` chunks."""
+        """Run the ONNX detector over every frame in ``batch_size`` chunks.
+
+        When the underlying ``HandDetector`` enables its CUDA input pipeline,
+        runs the 2-slot double-buffered GPU preprocessing + ORT I/O Binding
+        path. Otherwise delegates to ``_detect_per_frame_threaded`` when
+        ``preprocess_threads > 1`` and the detector exposes
+        ``detect_preprocessed``, or falls back to ``_detect_per_frame_legacy``.
+        """
+        if not images_bgr:
+            return []
+
+        if getattr(self.detector, "cuda_input_enabled", False):
+            return self._detect_per_frame_cuda(images_bgr)
+
+        if self.preprocess_threads > 1 and hasattr(
+            self.detector, "detect_preprocessed"
+        ):
+            return self._detect_per_frame_threaded(images_bgr)
+
+        return self._detect_per_frame_legacy(images_bgr)
+
+    def _detect_per_frame_cuda(self, images_bgr) -> list:
+        """Run the 2-slot double-buffered CUDA upload + ORT I/O Binding pipeline."""
+        batches = [
+            images_bgr[start : start + self.batch_size]
+            for start in range(0, len(images_bgr), self.batch_size)
+        ]
+        if not batches:
+            return []
+
+        frame_shapes = {tuple(image.shape) for batch in batches for image in batch}
+        fixed_slots = len(frame_shapes) == 1
+
+        def prepare(batch, batch_index):
+            slot_index = batch_index % 2 if fixed_slots else None
+            return self.detector.prepare_bgr_batch_async(batch, slot_index=slot_index)
+
+        def infer(prepared):
+            outputs = self.detector.run_onnx_prepared(prepared)
+            return self.detector.postprocess(*outputs, prepared.orig_target_sizes_cpu)
+
+        detections = []
+        with self._get_pipeline_lock():
+            if fixed_slots:
+                self.detector.initialize_cuda_slots(
+                    self.batch_size, next(iter(frame_shapes))
+                )
+            executor = self._get_cuda_executor()
+            prepared = prepare(batches[0], 0)
+            for batch_index in range(len(batches)):
+                future = executor.submit(infer, prepared)
+                next_prepared = None
+                try:
+                    if batch_index + 1 < len(batches):
+                        next_prepared = prepare(
+                            batches[batch_index + 1], batch_index + 1
+                        )
+                except BaseException:
+                    # Wait for the in-flight ORT job before releasing the
+                    # pipeline lock so no worker touches buffers concurrently.
+                    try:
+                        future.result()
+                    except Exception:
+                        pass
+                    raise
+                detections.extend(future.result())
+                prepared = next_prepared
+        return detections
+
+    def _detect_per_frame_legacy(self, images_bgr) -> list:
+        """Preserve the original sequential CPU/Pillow preprocessing loop."""
         import cv2
         from PIL import Image
 
@@ -396,6 +526,57 @@ class RTDetrHandBBoxDetector:
                 for image in chunk
             ]
             detections.extend(self.detector.detect_batch(pil_chunk))
+        return detections
+
+    def _detect_per_frame_threaded(self, images_bgr) -> list:
+        """``_detect_per_frame`` with preprocessing in a pool, one chunk ahead."""
+        from .onnx_model import HandDetector
+
+        import cv2
+        from PIL import Image
+
+        preprocess_fn = getattr(self.detector, "_preprocess", HandDetector._preprocess)
+
+        def frame_input(image):
+            pil = Image.fromarray(
+                cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2RGB)
+            )
+            return preprocess_fn(pil), pil.size
+
+        chunks = [
+            images_bgr[start : start + self.batch_size]
+            for start in range(0, len(images_bgr), self.batch_size)
+        ]
+        # ORT picks cuDNN algorithms by timing them the first time it sees a
+        # batch size; that run gets the machine to itself, as in the
+        # sequential loop.
+        seen = self._ort_batch_sizes_run
+        detections = []
+        with ThreadPoolExecutor(
+            max_workers=self.preprocess_threads, thread_name_prefix="rtdetr-pre"
+        ) as pool:
+
+            def submit(chunk):
+                return [pool.submit(frame_input, image) for image in chunk]
+
+            pending = submit(chunks[0])
+            for index in range(len(chunks)):
+                prepared = [future.result() for future in pending]
+                has_next = index + 1 < len(chunks)
+                first_run = len(prepared) not in seen
+                if has_next and not first_run:
+                    pending = submit(
+                        chunks[index + 1]
+                    )  # runs while ORT runs this chunk
+                sizes = np.array([size for _, size in prepared], dtype=np.int64)
+                detections.extend(
+                    self.detector.detect_preprocessed(
+                        [array for array, _ in prepared], sizes
+                    )
+                )
+                seen.add(len(prepared))
+                if has_next and first_run:
+                    pending = submit(chunks[index + 1])
         return detections
 
     def run(
@@ -568,6 +749,9 @@ class RTDetrConfig:
         bbox_size_alpha_shrink: Shrink EMA weight at 20 fps, in (0, 1].
         bbox_max_size_change: Maximum fractional growth per 20-fps interval.
             Contraction uses the reciprocal ratio; resets are exempt.
+        preprocess_threads: Threads for the per-frame CPU preprocessing, run
+            one batch ahead of ONNX Runtime. None = min(8, CPU count); 1 = the
+            sequential loop. Does not change the detections.
     """
 
     weights: str | None = None
@@ -582,6 +766,7 @@ class RTDetrConfig:
     bbox_size_alpha_grow: float = 0.12
     bbox_size_alpha_shrink: float = 0.06
     bbox_max_size_change: float = 0.01
+    preprocess_threads: int | None = None
 
     @classmethod
     def from_spec(cls, spec: str) -> "RTDetrConfig":
@@ -643,6 +828,13 @@ class RTDetrConfig:
         config.smoothing_config()
         if config.batch_size < 1:
             raise ValueError(f"{prefix} batch_size={config.batch_size} must be >= 1")
+        threads = config.preprocess_threads
+        if threads is not None and (
+            isinstance(threads, bool) or not isinstance(threads, int) or threads < 1
+        ):
+            raise ValueError(
+                f"{prefix} preprocess_threads={threads!r} must be an integer >= 1"
+            )
 
     @staticmethod
     def _coerce(key: str, raw: str, annotation):
@@ -724,4 +916,5 @@ class RTDetrConfig:
             enforce_lr_order=self.lr_order,
             drop_gap_filled=self.drop_gap_filled,
             smoothing=self.smoothing_config() if self.bbox_smoothing else None,
+            preprocess_threads=self.preprocess_threads,
         )

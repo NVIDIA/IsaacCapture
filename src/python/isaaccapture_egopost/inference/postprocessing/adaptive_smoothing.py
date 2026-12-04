@@ -340,13 +340,421 @@ def smooth_rotations(values, times, config):
 
 
 def _smooth_shape(values, times, sigma):
-    values = np.asarray(values)
-    out = values.astype(np.float64, copy=True)
-    for i in range(len(times)):
-        lo, hi, delta = _neighbors(times, i, sigma)
-        weights = np.exp(-0.5 * (delta / sigma) ** 2)
-        out[i] = np.tensordot(weights / weights.sum(), values[lo:hi], axes=(0, 0))
-    return out
+    """Vectorized Gaussian smoothing over physical time using padded (T, W) windows."""
+    values = np.asarray(values, dtype=np.float64)
+    times = np.asarray(times, dtype=np.float64)
+    n = len(times)
+    if n == 0:
+        return values.copy()
+    radius = 3.0 * float(np.max(sigma))
+    lo = np.searchsorted(times, times - radius, side="left")
+    hi = np.searchsorted(times, times + radius, side="right")
+    counts = hi - lo
+    orig_shape = values.shape
+    flat_values = values.reshape(n, -1)
+    dim = flat_values.shape[1]
+    out = np.empty_like(flat_values)
+    max_w = int(counts.max())
+    # Bound temporary (chunk, W, D) allocation for very long high-FPS clips.
+    chunk_size = max(1, min(n, 4_000_000 // max(1, max_w * dim)))
+    for start in range(0, n, chunk_size):
+        stop = min(n, start + chunk_size)
+        c_lo = lo[start:stop]
+        c_counts = counts[start:stop]
+        c_max_w = int(c_counts.max())
+        offsets = np.arange(c_max_w)
+        valid = offsets[None, :] < c_counts[:, None]
+        self_idx = np.arange(start, stop)[:, None]
+        window_ids = np.where(valid, c_lo[:, None] + offsets[None, :], self_idx)
+        delta = times[window_ids] - times[start:stop, None]
+        weights = np.where(valid, np.exp(-0.5 * (delta / sigma) ** 2), 0.0)
+        weights /= weights.sum(axis=1, keepdims=True)
+        out[start:stop] = np.einsum("tw,twd->td", weights, flat_values[window_ids])
+    return out.reshape(orig_shape)
+
+
+# ---------------------------------------------------------------------------
+# Torch FP64 smoothing path (dispatched on CUDA; CPU-testable directly)
+# ---------------------------------------------------------------------------
+
+
+def _torch_project_so3(mats):
+    """Project (..., 3, 3) float64 matrices to SO(3) via Newton-Schulz + SVD fallback."""
+    import torch
+
+    if mats.numel() == 0:
+        return mats.clone()
+    orig_shape = mats.shape
+    x = mats.reshape(-1, 3, 3)
+    eye = torch.eye(3, dtype=x.dtype, device=x.device)
+    three_eye = 3.0 * eye
+    y = x
+    for _ in range(6):
+        y = 0.5 * torch.bmm(y, three_eye - torch.bmm(y.transpose(-1, -2), y))
+    err = (torch.bmm(y.transpose(-1, -2), y) - eye).abs().amax(dim=(-2, -1))
+    det = torch.linalg.det(y)
+    bad = ~torch.isfinite(err) | (err > 1e-12) | ~torch.isfinite(det) | (det < 0.5)
+    if bad.any():
+        u, _, vh = torch.linalg.svd(x[bad])
+        r_bad = torch.bmm(u, vh)
+        neg = torch.linalg.det(r_bad) < 0.0
+        if neg.any():
+            u = u.clone()
+            u[neg, :, -1] *= -1.0
+            r_bad = torch.bmm(u, vh)
+        y = y.clone()
+        y[bad] = r_bad
+    return y.reshape(orig_shape)
+
+
+def _torch_rotmat_to_rotvec(rotmats):
+    """Convert SO(3) (..., 3, 3) float64 matrices to rotation vectors via Shepperd's method."""
+    import torch
+
+    r00 = rotmats[..., 0, 0]
+    r01 = rotmats[..., 0, 1]
+    r02 = rotmats[..., 0, 2]
+    r10 = rotmats[..., 1, 0]
+    r11 = rotmats[..., 1, 1]
+    r12 = rotmats[..., 1, 2]
+    r20 = rotmats[..., 2, 0]
+    r21 = rotmats[..., 2, 1]
+    r22 = rotmats[..., 2, 2]
+
+    d0 = 1.0 + r00 + r11 + r22
+    d1 = 1.0 + r00 - r11 - r22
+    d2 = 1.0 - r00 + r11 - r22
+    d3 = 1.0 - r00 - r11 + r22
+
+    s0 = torch.sqrt(d0.clamp(min=1e-30))
+    s1 = torch.sqrt(d1.clamp(min=1e-30))
+    s2 = torch.sqrt(d2.clamp(min=1e-30))
+    s3 = torch.sqrt(d3.clamp(min=1e-30))
+
+    q0 = 0.5 * torch.stack(
+        (s0, (r21 - r12) / s0, (r02 - r20) / s0, (r10 - r01) / s0), dim=-1
+    )
+    q1 = 0.5 * torch.stack(
+        ((r21 - r12) / s1, s1, (r01 + r10) / s1, (r02 + r20) / s1), dim=-1
+    )
+    q2 = 0.5 * torch.stack(
+        ((r02 - r20) / s2, (r01 + r10) / s2, s2, (r12 + r21) / s2), dim=-1
+    )
+    q3 = 0.5 * torch.stack(
+        ((r10 - r01) / s3, (r02 + r20) / s3, (r12 + r21) / s3, s3), dim=-1
+    )
+
+    c0 = (d0 >= d1) & (d0 >= d2) & (d0 >= d3)
+    c1 = (~c0) & (d1 >= d2) & (d1 >= d3)
+    c2 = (~c0) & (~c1) & (d2 >= d3)
+    q = torch.where(
+        c0.unsqueeze(-1),
+        q0,
+        torch.where(
+            c1.unsqueeze(-1),
+            q1,
+            torch.where(c2.unsqueeze(-1), q2, q3),
+        ),
+    )
+    q = q / torch.linalg.norm(q, dim=-1, keepdim=True).clamp(min=1e-30)
+    # Canonicalize w >= 0 so rotation angle lies in [0, pi].
+    q = torch.where(q[..., :1] < 0.0, -q, q)
+
+    w = q[..., 0]
+    v = q[..., 1:]
+    v_norm = torch.linalg.norm(v, dim=-1)
+    angle = 2.0 * torch.atan2(v_norm, w)
+    scale = torch.where(
+        v_norm > 1e-7,
+        angle / v_norm.clamp(min=1e-30),
+        2.0 * (1.0 + (v_norm * v_norm) / 6.0),
+    )
+    return v * scale.unsqueeze(-1)
+
+
+def _torch_rotvec_to_rotmat(rotvec):
+    """Convert (..., 3) float64 rotation vectors to SO(3) matrices via quaternion exp."""
+    import torch
+
+    theta = torch.linalg.norm(rotvec, dim=-1, keepdim=True)
+    half = 0.5 * theta
+    w = torch.cos(half)[..., 0]
+    sinc_half = torch.where(
+        theta > 1e-7,
+        torch.sin(half) / theta.clamp(min=1e-30),
+        0.5 - (theta * theta) / 48.0,
+    )
+    v = rotvec * sinc_half
+    x, y, z = v[..., 0], v[..., 1], v[..., 2]
+    xx, yy, zz = x * x, y * y, z * z
+    xy, xz, yz = x * y, x * z, y * z
+    wx, wy, wz = w * x, w * y, w * z
+    row0 = torch.stack(
+        (1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)), dim=-1
+    )
+    row1 = torch.stack(
+        (2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)), dim=-1
+    )
+    row2 = torch.stack(
+        (2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)), dim=-1
+    )
+    return torch.stack((row0, row1, row2), dim=-2)
+
+
+def _torch_local_noise(values_t, times_np, floor, radius, rotations, device):
+    """FP64 Torch equivalent of ``_local_noise`` using CPU searchsorted and exact sort median."""
+    import torch
+
+    n_times = len(times_np)
+    n_res = n_times - 5
+    indices_np = np.arange(n_res)[:, None] + np.arange(6)
+    sample_times = times_np[indices_np]
+    delta = sample_times[:, :, None] - sample_times[:, None, :]
+    delta[:, np.arange(6), np.arange(6)] = 1.0
+    coefficients_np = 1.0 / np.prod(delta, axis=-1)
+    coefficients_np /= np.linalg.norm(coefficients_np, axis=-1, keepdims=True)
+    centers = sample_times.mean(axis=-1)
+
+    # Window indices computed on CPU in NumPy FP64 to avoid GPU FMA boundary drift.
+    lo = np.searchsorted(centers, times_np - radius, side="left")
+    hi = np.searchsorted(centers, times_np + radius, side="right")
+    short = (hi - lo) < 8
+    lo_adj = np.maximum(0, np.minimum(n_res - 8, (lo + hi) // 2 - 4))
+    lo = np.where(short, lo_adj, lo)
+    hi = np.where(short, lo + 8, hi)
+    counts = hi - lo
+
+    indices_t = torch.as_tensor(indices_np, dtype=torch.long, device=device)
+    coeff_t = torch.as_tensor(coefficients_np, dtype=torch.float64, device=device)
+    blocks = values_t[indices_t]
+    if rotations:
+        relative = values_t[:-5, None].transpose(-1, -2) @ blocks
+        blocks = _torch_rotmat_to_rotvec(relative)
+    residual = torch.linalg.norm(
+        torch.einsum("nk,nkjd->njd", coeff_t, blocks), dim=-1
+    )  # (N_res, J)
+
+    joints = values_t.shape[1]
+    max_w = int(counts.max())
+    noise = torch.empty((n_times, joints), dtype=torch.float64, device=device)
+    chunk_size = max(1, min(n_times, 2_000_000 // max(1, max_w * joints)))
+    for start in range(0, n_times, chunk_size):
+        stop = min(n_times, start + chunk_size)
+        c_lo = lo[start:stop]
+        c_counts = counts[start:stop]
+        c_max_w = int(c_counts.max())
+        offsets = np.arange(c_max_w)
+        valid_np = offsets[None, :] < c_counts[:, None]
+        win_idx_np = np.where(valid_np, c_lo[:, None] + offsets[None, :], 0)
+        win_idx_t = torch.as_tensor(win_idx_np, dtype=torch.long, device=device)
+        valid_t = torch.as_tensor(valid_np, dtype=torch.bool, device=device)
+        win_res = residual[win_idx_t].masked_fill(~valid_t.unsqueeze(-1), float("inf"))
+        sorted_res, _ = torch.sort(win_res, dim=1)
+        row_idx = torch.arange(stop - start, device=device)
+        mid_lo = torch.as_tensor((c_counts - 1) // 2, dtype=torch.long, device=device)
+        mid_hi = torch.as_tensor(c_counts // 2, dtype=torch.long, device=device)
+        med = 0.5 * (sorted_res[row_idx, mid_lo] + sorted_res[row_idx, mid_hi])
+        noise[start:stop] = torch.clamp(med / 0.888, min=float(floor))
+    return noise
+
+
+def _torch_quadratic_fit(values, delta, sigma, noise, robust=False, valid=None):
+    """Batched FP64 Torch equivalent of ``_quadratic_fit`` via 3x3 ``torch.linalg.solve``."""
+    import torch
+
+    if delta.ndim == 1:
+        delta = delta[:, None]
+    u = delta / sigma[None, :]
+    design = torch.stack((torch.ones_like(u), u, u * u), dim=-1)  # (W, N, 3)
+    weights = torch.exp(-0.5 * u * u)
+    weights = weights.masked_fill(u.abs() > 3.5, 0.0)
+    if valid is not None:
+        weights = weights.masked_fill(~valid, 0.0)
+
+    design_t = design.transpose(0, 1)  # (N, W, 3)
+    values_t = values.transpose(0, 1)  # (N, W, 3)
+    reg_mat = torch.diag(
+        torch.tensor([0.0, 1e-12, 1e-12], dtype=values.dtype, device=values.device)
+    )
+
+    def fit(current_weights):
+        weighted_design = (design * current_weights.unsqueeze(-1)).permute(1, 2, 0)
+        gram = torch.bmm(weighted_design, design_t) + reg_mat
+        rhs = torch.bmm(weighted_design, values_t)
+        return torch.linalg.solve(gram, rhs)
+
+    estimate = fit(weights)
+    fitted = torch.bmm(design_t, estimate).transpose(0, 1)
+    residual = torch.linalg.norm(values - fitted, dim=-1)
+    clamped_res = torch.minimum(residual, 3.0 * noise[None, :])
+    score = torch.sqrt(
+        (weights * clamped_res * clamped_res).sum(dim=0) / weights.sum(dim=0)
+    )
+    if robust:
+        for iter_idx in range(2):
+            influence = torch.clamp(
+                2.5 * noise[None, :] / residual.clamp(min=1e-12),
+                max=1.0,
+            )
+            estimate = fit(weights * influence)
+            if iter_idx == 0:
+                fitted = torch.bmm(design_t, estimate).transpose(0, 1)
+                residual = torch.linalg.norm(values - fitted, dim=-1)
+    return estimate[:, 0], score
+
+
+def _torch_smooth_local_motion(
+    values_t, times_np, config, noise_floor, device, rotations=False
+):
+    """FP64 Torch equivalent of ``_smooth_local_motion`` with CPU searchsorted windows."""
+    import torch
+
+    noise = _torch_local_noise(
+        values_t, times_np, noise_floor, config.noise_radius_seconds, rotations, device
+    )
+    widths = config.max_sigma_seconds * np.array([1.0, 0.7, 0.45, 0.275])
+    out_t = values_t.clone()
+    centers = np.arange(1, len(times_np) - 1)
+    max_sigma = np.minimum(
+        config.max_sigma_seconds,
+        np.minimum(times_np[centers] - times_np[0], times_np[-1] - times_np[centers])
+        / 3.5,
+    )
+    lo = np.searchsorted(times_np, times_np[centers] - 3.5 * max_sigma)
+    hi = np.searchsorted(times_np, times_np[centers] + 3.5 * max_sigma, side="right")
+    usable = hi - lo >= 3
+    centers, max_sigma, lo, hi = (a[usable] for a in (centers, max_sigma, lo, hi))
+    if not len(centers):
+        return out_t.cpu().numpy()
+
+    joints = values_t.shape[1]
+    batch_size = max(1, min(1024, 262144 // (int(np.max(hi - lo)) * joints)))
+    for start in range(0, len(centers), batch_size):
+        stop = start + batch_size
+        indices = centers[start:stop]
+        local_widths = np.minimum(widths[None], max_sigma[start:stop, None])
+        counts = hi[start:stop] - lo[start:stop]
+        offsets = np.arange(int(counts.max()))
+        valid_np = offsets[None] < counts[:, None]
+        window_ids_np = lo[start:stop, None] + offsets[None]
+        window_ids_np = np.where(valid_np, window_ids_np, indices[:, None])
+        delta_np = times_np[window_ids_np] - times_np[indices, None]
+
+        indices_t = torch.as_tensor(indices, dtype=torch.long, device=device)
+        window_ids_t = torch.as_tensor(window_ids_np, dtype=torch.long, device=device)
+        delta_t = torch.as_tensor(delta_np, dtype=torch.float64, device=device)
+        valid_t = torch.as_tensor(valid_np, dtype=torch.bool, device=device)
+        local_widths_t = torch.as_tensor(
+            local_widths, dtype=torch.float64, device=device
+        )
+
+        window = values_t[window_ids_t]
+        if rotations:
+            relative = values_t[indices_t, None].transpose(-1, -2) @ window
+            window = _torch_rotmat_to_rotvec(relative)
+
+        num_offsets = len(offsets)
+        window = window.permute(1, 0, 2, 3).reshape(num_offsets, -1, 3)
+        delta_rep = delta_t.T.repeat_interleave(joints, dim=1)
+        valid_rep = valid_t.T.repeat_interleave(joints, dim=1)
+        local_noise = noise[indices_t].reshape(-1)
+        candidate_widths = local_widths_t.repeat_interleave(joints, dim=0)
+
+        num_traj = len(indices) * joints
+        chosen = torch.zeros((num_traj, 3), dtype=torch.float64, device=device)
+        pending = torch.arange(num_traj, device=device)
+        previous_score = None
+        previous_width = None
+        for candidate in range(len(widths)):
+            width = candidate_widths[pending, candidate]
+            sigma = width.clone()
+            _, score = _torch_quadratic_fit(
+                window[:, pending],
+                delta_rep[:, pending],
+                sigma,
+                local_noise[pending],
+                valid=valid_rep[:, pending],
+            )
+            accepted = (score <= config.fit_tolerance * local_noise[pending]) | (
+                width == candidate_widths[pending, -1]
+            )
+            if accepted.any():
+                if previous_score is not None:
+                    fraction = torch.clamp(
+                        (config.fit_tolerance * local_noise[pending] - score)
+                        / torch.clamp(previous_score - score, min=1e-12),
+                        0.0,
+                        1.0,
+                    )
+                    sigma = sigma * (previous_width / width) ** fraction
+                selected = pending[accepted]
+                estimate, _ = _torch_quadratic_fit(
+                    window[:, selected],
+                    delta_rep[:, selected],
+                    sigma[accepted],
+                    local_noise[selected],
+                    robust=True,
+                    valid=valid_rep[:, selected],
+                )
+                chosen[selected] = estimate
+            pending = pending[~accepted]
+            if pending.numel() == 0:
+                break
+            previous_score, previous_width = score[~accepted], width[~accepted]
+
+        chosen = chosen.reshape(len(indices), joints, 3)
+        if rotations:
+            out_t[indices_t] = values_t[indices_t] @ _torch_rotvec_to_rotmat(chosen)
+        else:
+            out_t[indices_t] = chosen
+    return out_t.cpu().numpy()
+
+
+def _smooth_translation_torch(values, times, config, device):
+    """FP64 Torch translation smoother; delegates short tracks (< 13) to CPU."""
+    import torch
+
+    values = np.asarray(values, dtype=np.float64)
+    times = np.asarray(times, dtype=np.float64)
+    if len(values) < 13:
+        return _short_translation(values, times, config)
+    values_t = torch.as_tensor(values[:, None], dtype=torch.float64, device=device)
+    return _torch_smooth_local_motion(
+        values_t, times, config, config.translation_noise_floor_m, device
+    )[:, 0]
+
+
+def _smooth_rotations_torch(values, times, config, device):
+    """FP64 Torch SO(3) rotation smoother; delegates short tracks (< 13) to CPU."""
+    import torch
+
+    values = np.asarray(values, dtype=np.float64)
+    times = np.asarray(times, dtype=np.float64)
+    if not len(values):
+        return values.copy()
+    if len(values) < 13:
+        return smooth_rotations(values, times, config)
+    values_t = torch.as_tensor(values, dtype=torch.float64, device=device)
+    values_t = _torch_project_so3(values_t)
+    return _torch_smooth_local_motion(
+        values_t,
+        times,
+        config,
+        config.angular_noise_floor_rad,
+        device,
+        rotations=True,
+    )
+
+
+def _valid_geometry_parameters(result):
+    """True when SOMA geometry decode inputs are finite (even if transl is NaN)."""
+    if result is None:
+        return False
+    for key in ("poses", "identity_coeffs", "global_scale"):
+        if result.get(key) is None or not np.isfinite(result[key]).all():
+            return False
+    scales = result.get("scale_params")
+    return scales is None or np.isfinite(scales).all()
 
 
 def _valid_parameters(result):
@@ -383,16 +791,37 @@ def _segments(hand_results, image_ids, times, config):
         yield segment
 
 
-def _filter_parameters(records, segment_times, config):
+def _filter_parameters(records, segment_times, config, device=None):
     """Shared parameter update for full-geometry and parameters-only output."""
-    filtered = {
-        "transl": smooth_translation(
-            np.stack([r["transl"] for r in records]), segment_times, config
-        ),
-        "poses": smooth_rotations(
-            np.stack([r["poses"] for r in records]), segment_times, config
-        ),
-    }
+    use_cuda = False
+    if device is not None:
+        import torch
+
+        use_cuda = torch.device(device).type == "cuda"
+    if use_cuda:
+        filtered = {
+            "transl": _smooth_translation_torch(
+                np.stack([r["transl"] for r in records]),
+                segment_times,
+                config,
+                device,
+            ),
+            "poses": _smooth_rotations_torch(
+                np.stack([r["poses"] for r in records]),
+                segment_times,
+                config,
+                device,
+            ),
+        }
+    else:
+        filtered = {
+            "transl": smooth_translation(
+                np.stack([r["transl"] for r in records]), segment_times, config
+            ),
+            "poses": smooth_rotations(
+                np.stack([r["poses"] for r in records]), segment_times, config
+            ),
+        }
     for key in ("identity_coeffs", "scale_params", "global_scale"):
         if records[0].get(key) is not None:
             filtered[key] = _smooth_shape(
@@ -495,6 +924,254 @@ def _project_to_crop_frame(
     return keypoints_2d, projection_valid
 
 
+def _project_batch_to_crop_frame(
+    joints_3d,
+    transl,
+    cameras,
+    bboxes_xys,
+    *,
+    min_depth: float = MIN_CAMERA_DEPTH,
+):
+    """Vectorized crop-frame projection for a batch of frames.
+
+    Groups camera objects exposing ``.project`` by ``id(camera)`` so distortion
+    projection runs once per unique camera, and stacks 3x3 pinhole matrices for
+    a single batched projection. Matches :func:`_project_to_crop_frame`
+    element-for-element, including invalid/non-finite handling.
+
+    Args:
+        joints_3d: Array-like of shape ``(N, J, 3)`` in hand-local meters.
+        transl: Array-like of shape ``(N, 3)`` camera translation in meters.
+        cameras: Sequence of length ``N`` of camera objects or ``(3, 3)`` Ks.
+        bboxes_xys: Array-like of shape ``(N, 3)`` as ``[cx, cy, size]``.
+        min_depth: Minimum positive Z depth for a valid projection.
+
+    Returns:
+        ``(keypoints_2d, projection_valid)`` with shapes ``(N, J, 2)``
+        (float64, NaN where invalid) and ``(N, J)`` (bool).
+    """
+    joints = np.asarray(joints_3d, dtype=np.float64)
+    trans = np.asarray(transl, dtype=np.float64)
+    bboxes = np.asarray(bboxes_xys, dtype=np.float64)
+    n, num_joints = joints.shape[0], joints.shape[1]
+    if n == 0:
+        return (
+            np.empty((0, num_joints, 2), dtype=np.float64),
+            np.empty((0, num_joints), dtype=np.bool_),
+        )
+
+    camera_points = joints + trans[:, None, :]
+    projection_valid = np.isfinite(camera_points).all(axis=-1) & (
+        camera_points[:, :, 2] > float(min_depth)
+    )
+    pixels = np.full((n, num_joints, 2), np.nan, dtype=np.float64)
+
+    camera_groups: dict[int, tuple[object, list[int]]] = {}
+    pinhole_indices: list[int] = []
+    for i, cam in enumerate(cameras):
+        if callable(getattr(cam, "project", None)):
+            cam_id = id(cam)
+            if cam_id not in camera_groups:
+                camera_groups[cam_id] = (cam, [i])
+            else:
+                camera_groups[cam_id][1].append(i)
+        else:
+            pinhole_indices.append(i)
+
+    for cam, idx_list in camera_groups.values():
+        idx = np.asarray(idx_list, dtype=np.intp)
+        sub_valid = projection_valid[idx]
+        if sub_valid.any():
+            sub_pts = camera_points[idx]
+            sub_pixels = np.full((len(idx), num_joints, 2), np.nan, dtype=np.float64)
+            sub_pixels[sub_valid] = cam.project(sub_pts[sub_valid])
+            pixels[idx] = sub_pixels
+
+    if pinhole_indices:
+        idx = np.asarray(pinhole_indices, dtype=np.intp)
+        sub_pts = camera_points[idx]
+        sub_valid = projection_valid[idx]
+        safe_pts = np.zeros_like(sub_pts)
+        safe_pts[:, :, 2] = 1.0
+        safe_pts[sub_valid] = sub_pts[sub_valid]
+        K_stack = np.stack(
+            [np.asarray(cameras[i], dtype=np.float64) for i in pinhole_indices],
+            axis=0,
+        )
+        normalized = safe_pts / safe_pts[:, :, 2:3]
+        pixels[idx] = normalized @ K_stack[:, :2, :].swapaxes(-1, -2)
+
+    centers = bboxes[:, None, :2]
+    sizes = bboxes[:, None, 2:3]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        keypoints_2d = (pixels - centers) / sizes
+    projection_valid &= np.isfinite(keypoints_2d).all(axis=-1)
+    keypoints_2d[~projection_valid] = np.nan
+    return keypoints_2d, projection_valid
+
+
+def _infer_hand_geometry_shapes(soma_hand, hand, sample_record, device):
+    """Determine ``(num_verts, num_joints)`` for NaN-filling deferred invalid records."""
+    import torch
+
+    num_verts = None
+    num_joints = None
+    if sample_record.get("poses") is not None:
+        num_joints = int(np.asarray(sample_record["poses"]).shape[0])
+
+    layer = getattr(soma_hand, hand, None)
+    if layer is not None:
+        bind_shape = getattr(layer, "bind_shape", None)
+        if bind_shape is not None:
+            num_verts = int(bind_shape.shape[0])
+        elif getattr(layer, "hand_vert_ids", None) is not None:
+            num_verts = len(layer.hand_vert_ids)
+        if num_joints is None:
+            bind_pose_world = getattr(layer, "bind_pose_world", None)
+            if bind_pose_world is not None:
+                num_joints = int(bind_pose_world.shape[0])
+            elif getattr(layer, "joint_parent_ids", None) is not None:
+                num_joints = len(layer.joint_parent_ids)
+
+    if num_verts is None:
+        # Fallback for callable stubs that do not expose SOMAHandLayer buffers:
+        # probe one neutral pose to discover exact output vertex/joint counts.
+        probe_joints = num_joints if num_joints is not None else 25
+        id_dim = (
+            int(np.asarray(sample_record["identity_coeffs"]).shape[-1])
+            if sample_record.get("identity_coeffs") is not None
+            else 5
+        )
+        sp_raw = sample_record.get("scale_params")
+        sp_tensor = (
+            torch.zeros(
+                (1, int(np.asarray(sp_raw).shape[-1])),
+                dtype=torch.float32,
+                device=device,
+            )
+            if sp_raw is not None
+            else None
+        )
+        with (
+            torch.no_grad(),
+            torch.autocast(device_type=torch.device(device).type, enabled=False),
+            torch.jit.optimized_execution(False),
+        ):
+            probed = soma_hand(
+                poses=torch.eye(3, dtype=torch.float32, device=device)
+                .reshape(1, 1, 3, 3)
+                .expand(1, probe_joints, 3, 3)
+                .contiguous(),
+                identity_coeffs=torch.zeros(
+                    (1, id_dim), dtype=torch.float32, device=device
+                ),
+                hand_type=hand,
+                transl=None,
+                pose2rot=False,
+                global_scale=torch.ones((1,), dtype=torch.float32, device=device),
+                scale_params=sp_tensor,
+            )
+        num_verts = int(probed["vertices"].shape[1])
+        num_joints = int(probed["joints"].shape[1])
+
+    if num_joints is None:
+        num_joints = 25
+    return num_verts, num_joints
+
+
+def _decode_soma_batches(records, hand, soma_hand, device, batch_size):
+    """Run batched ``soma_hand`` decode and populate ``pred_vertices`` / ``pred_keypoints_3d``."""
+    import torch
+
+    decoded_shapes = None
+    for start in range(0, len(records), batch_size):
+        batch = records[start : start + batch_size]
+
+        def tensor(key, batch=batch):
+            return torch.as_tensor(
+                np.stack([r[key] for r in batch]),
+                dtype=torch.float32,
+                device=device,
+            )
+
+        # Disable TorchScript's thread-local profiling/fusion optimizer around
+        # SOMA MHR calls: smoothed tracks have variable segment lengths, so
+        # shape-specialized JIT recompiles stall ~0.4-1.1 s per new length for
+        # <1 ms steady-state savings.
+        with (
+            torch.no_grad(),
+            torch.autocast(device_type=torch.device(device).type, enabled=False),
+            torch.jit.optimized_execution(False),
+        ):
+            decoded = soma_hand(
+                poses=tensor("poses"),
+                identity_coeffs=tensor("identity_coeffs"),
+                hand_type=hand,
+                transl=None,
+                pose2rot=False,
+                global_scale=tensor("global_scale"),
+                scale_params=tensor("scale_params")
+                if batch[0].get("scale_params") is not None
+                else None,
+            )
+        vertices = decoded["vertices"].detach().cpu().numpy()
+        joints = decoded["joints"].detach().cpu().numpy()
+        decoded_shapes = (int(vertices.shape[1]), int(joints.shape[1]))
+        for j, result in enumerate(batch):
+            verts_dtype = (
+                result["pred_vertices"].dtype
+                if result.get("pred_vertices") is not None
+                else np.float32
+            )
+            kp3d_dtype = (
+                result["pred_keypoints_3d"].dtype
+                if result.get("pred_keypoints_3d") is not None
+                else np.float32
+            )
+            result["pred_vertices"] = vertices[j].astype(verts_dtype)
+            result["pred_keypoints_3d"] = joints[j].astype(kp3d_dtype)
+    return decoded_shapes
+
+
+def _project_records_to_crop_frame(
+    records,
+    record_image_ids,
+    hand,
+    bboxes_per_image,
+    intrinsics_per_image,
+    min_depth,
+):
+    """Project a list of decoded records in one vectorized call and update in place."""
+    if not records:
+        return
+    cameras = []
+    bboxes = []
+    for image_id, result in zip(record_image_ids, records):
+        camera = result["K_fullimg"]
+        if camera is None:
+            if intrinsics_per_image is None:
+                raise ValueError("Fisheye smoothing requires intrinsics_per_image")
+            camera = intrinsics_per_image[image_id]
+        cameras.append(camera)
+        bboxes.append(np.asarray(bboxes_per_image[image_id][hand], dtype=np.float64))
+
+    kp2d_all, valid_all = _project_batch_to_crop_frame(
+        np.stack([r["pred_keypoints_3d"] for r in records]),
+        np.stack([r["transl"] for r in records]),
+        cameras,
+        np.stack(bboxes),
+        min_depth=min_depth,
+    )
+    for j, result in enumerate(records):
+        kp2d_dtype = (
+            result["pred_keypoints_2d"].dtype
+            if result.get("pred_keypoints_2d") is not None
+            else np.float32
+        )
+        result["pred_keypoints_2d"] = kp2d_all[j].astype(kp2d_dtype)
+        result["pred_projection_valid"] = valid_all[j]
+
+
 def smooth_adaptive_hand_results(
     results_per_hand,
     image_ids,
@@ -512,77 +1189,149 @@ def smooth_adaptive_hand_results(
 
     ``soma_hand`` is the existing SomaHandWrapper. Calls must be serialized
     with inference because its hand layers cache mutable identity state.
-    Missing/non-finite predictions remain untouched and split the filter.
+    Missing/non-finite predictions remain untouched and split the filter, except
+    when pre-smooth geometry was deferred (``None``): valid-geometry uncovered
+    records are decoded via ``soma_hand`` and invalid-geometry records receive
+    NaN arrays and a ``False`` projection mask so downstream writers never see
+    ``None``.
     For perspective-cropped fisheye predictions, ``K_fullimg`` is None;
     supply their original camera objects in ``intrinsics_per_image``.
     """
-    import torch
-
     if config is None:
         config = AdaptiveSmoothingConfig()
     times = validate_frame_times(frame_times, len(image_ids))
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     for hand, hand_results in results_per_hand.items():
+        covered_ids: set = set()
+        known_shapes: tuple[int, int] | None = None
         for indices in _segments(hand_results, image_ids, times, config):
-            records = [hand_results[image_ids[i]] for i in indices]
+            seg_image_ids = [image_ids[i] for i in indices]
+            records = [hand_results[image_id] for image_id in seg_image_ids]
+            covered_ids.update(seg_image_ids)
             segment_times = times[indices]
-            _filter_parameters(records, segment_times, config)
+            _filter_parameters(records, segment_times, config, device=device)
 
-            for start in range(0, len(records), batch_size):
-                batch = records[start : start + batch_size]
+            decoded_shapes = _decode_soma_batches(
+                records, hand, soma_hand, device, batch_size
+            )
+            if decoded_shapes is not None:
+                known_shapes = decoded_shapes
+            _project_records_to_crop_frame(
+                records,
+                seg_image_ids,
+                hand,
+                bboxes_per_image,
+                intrinsics_per_image,
+                min_depth,
+            )
 
-                def tensor(key, batch=batch):
-                    return torch.as_tensor(
-                        np.stack([r[key] for r in batch]),
-                        dtype=torch.float32,
-                        device=device,
+        # Populate any non-segment (uncovered) records whose pre-smooth geometry
+        # was deferred (None), so save_hand_results_clip / save_results never
+        # encounter None arrays.
+        deferred_valid: list[tuple[str, dict]] = []
+        deferred_invalid: list[dict] = []
+        for image_id, result in hand_results.items():
+            if result is None or image_id in covered_ids:
+                continue
+            needs_geometry = any(
+                result.get(key) is None
+                for key in (
+                    "pred_vertices",
+                    "pred_keypoints_3d",
+                    "pred_keypoints_2d",
+                    "pred_projection_valid",
+                )
+            )
+            if not needs_geometry:
+                if known_shapes is None and result.get("pred_vertices") is not None:
+                    known_shapes = (
+                        int(result["pred_vertices"].shape[0]),
+                        int(result["pred_keypoints_3d"].shape[0]),
+                    )
+                continue
+            if _valid_geometry_parameters(result):
+                deferred_valid.append((image_id, result))
+            else:
+                deferred_invalid.append(result)
+
+        if deferred_valid:
+            # Group by parameter schema so np.stack inside _decode_soma_batches
+            # always receives uniform shapes.
+            by_schema: dict[tuple, list[tuple[str, dict]]] = {}
+            for image_id, result in deferred_valid:
+                schema = (
+                    np.shape(result["poses"]),
+                    np.shape(result["identity_coeffs"]),
+                    None
+                    if result.get("scale_params") is None
+                    else np.shape(result["scale_params"]),
+                )
+                by_schema.setdefault(schema, []).append((image_id, result))
+
+            for group in by_schema.values():
+                grp_records = [result for _, result in group]
+                decoded_shapes = _decode_soma_batches(
+                    grp_records, hand, soma_hand, device, batch_size
+                )
+                if decoded_shapes is not None:
+                    known_shapes = decoded_shapes
+                proj_ids = []
+                proj_records = []
+                for image_id, result in group:
+                    transl = result.get("transl")
+                    has_transl = transl is not None and np.isfinite(transl).all()
+                    bbox = (bboxes_per_image.get(image_id) or {}).get(hand)
+                    camera = result.get("K_fullimg")
+                    if camera is None and intrinsics_per_image is not None:
+                        camera = intrinsics_per_image.get(image_id)
+                    if has_transl and bbox is not None and camera is not None:
+                        proj_ids.append(image_id)
+                        proj_records.append(result)
+                    else:
+                        num_joints = int(result["pred_keypoints_3d"].shape[0])
+                        kp2d_dtype = (
+                            result["pred_keypoints_2d"].dtype
+                            if result.get("pred_keypoints_2d") is not None
+                            else np.float32
+                        )
+                        result["pred_keypoints_2d"] = np.full(
+                            (num_joints, 2), np.nan, dtype=kp2d_dtype
+                        )
+                        result["pred_projection_valid"] = np.zeros(
+                            (num_joints,), dtype=np.bool_
+                        )
+                if proj_records:
+                    _project_records_to_crop_frame(
+                        proj_records,
+                        proj_ids,
+                        hand,
+                        bboxes_per_image,
+                        intrinsics_per_image,
+                        min_depth,
                     )
 
-                with (
-                    torch.no_grad(),
-                    torch.autocast(
-                        device_type=torch.device(device).type, enabled=False
-                    ),
-                ):
-                    decoded = soma_hand(
-                        poses=tensor("poses"),
-                        identity_coeffs=tensor("identity_coeffs"),
-                        hand_type=hand,
-                        transl=None,
-                        pose2rot=False,
-                        global_scale=tensor("global_scale"),
-                        scale_params=tensor("scale_params")
-                        if batch[0].get("scale_params") is not None
-                        else None,
+        if deferred_invalid:
+            if known_shapes is None:
+                known_shapes = _infer_hand_geometry_shapes(
+                    soma_hand, hand, deferred_invalid[0], device
+                )
+            num_verts, num_joints = known_shapes
+            for result in deferred_invalid:
+                if result.get("pred_vertices") is None:
+                    result["pred_vertices"] = np.full(
+                        (num_verts, 3), np.nan, dtype=np.float32
                     )
-                vertices = decoded["vertices"].detach().cpu().numpy()
-                joints = decoded["joints"].detach().cpu().numpy()
-                for j, result in enumerate(batch):
-                    result["pred_vertices"] = vertices[j].astype(
-                        result["pred_vertices"].dtype
+                if result.get("pred_keypoints_3d") is None:
+                    result["pred_keypoints_3d"] = np.full(
+                        (num_joints, 3), np.nan, dtype=np.float32
                     )
-                    result["pred_keypoints_3d"] = joints[j].astype(
-                        result["pred_keypoints_3d"].dtype
+                if result.get("pred_keypoints_2d") is None:
+                    result["pred_keypoints_2d"] = np.full(
+                        (num_joints, 2), np.nan, dtype=np.float32
                     )
-                    image_id = image_ids[indices[start + j]]
-                    bbox = bboxes_per_image[image_id][hand]
-                    camera = result["K_fullimg"]
-                    if camera is None:
-                        if intrinsics_per_image is None:
-                            raise ValueError(
-                                "Fisheye smoothing requires intrinsics_per_image"
-                            )
-                        camera = intrinsics_per_image[image_id]
-                    points, valid = _project_to_crop_frame(
-                        result["pred_keypoints_3d"],
-                        result["transl"],
-                        camera,
-                        bbox,
-                        min_depth=min_depth,
+                if result.get("pred_projection_valid") is None:
+                    result["pred_projection_valid"] = np.zeros(
+                        (num_joints,), dtype=np.bool_
                     )
-                    result["pred_keypoints_2d"] = points.astype(
-                        result["pred_keypoints_2d"].dtype
-                    )
-                    result["pred_projection_valid"] = valid
     return results_per_hand

@@ -13,14 +13,18 @@ from inference.media.runtime_profile import (
 )
 
 
-def _bundled_default(env_var):
-    """Path named by ``env_var`` if that file exists, else None (flag stays unset).
+def _bundled_default(env_var: str, *, allow_dir: bool = False) -> str | None:
+    """Path named by ``env_var`` if it exists, else None (flag stays unset).
 
-    Lets an image bundle a default checkpoint / detector config: the image sets the
-    variable, and an explicit flag or a mounted replacement file still wins.
+    Lets an image bundle a default checkpoint or detector config while still
+    letting an explicit flag or mounted replacement win.
     """
     path = os.environ.get(env_var)
-    return path if path and os.path.isfile(path) else None
+    if not path:
+        return None
+    if os.path.isfile(path) or (allow_dir and os.path.isdir(path)):
+        return path
+    return None
 
 
 def parse_args(argv=None, *, epilog: str | None = None):
@@ -32,11 +36,22 @@ def parse_args(argv=None, *, epilog: str | None = None):
     p.add_argument("--input", required=True, help="MP4 file or folder of MP4 files")
     p.add_argument(
         "--egohand_ckpt",
-        default=_bundled_default("EGOHAND_DEFAULT_CKPT"),
-        help="EgoHand checkpoint (.ckpt). Default: the file named by "
+        default=_bundled_default("EGOHAND_DEFAULT_CKPT", allow_dir=True),
+        help="EgoHand checkpoint (.ckpt), or an inference-weights folder written by "
+        "inference/scripts/export_inference_weights.py (model.safetensors + "
+        "config.json; faster to load, no pickle). Default: the path named by "
         "$EGOHAND_DEFAULT_CKPT if it exists (bundled in the release image), otherwise downloaded from "
         "the nvidia/EgoHand-v1 HF repo (see --egohand_ckpt_hf_path) and cached locally -- "
         "pass an explicit path to use a local checkpoint instead.",
+    )
+    p.add_argument(
+        "--background_model_load",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Load the EgoHand checkpoint on a worker thread while frames are "
+        "decoded and 2D boxes detected; the first EgoHand forward waits for it. "
+        "Results are unchanged. Default: on. Pass --no-background_model_load "
+        "to load synchronously before detection.",
     )
     p.add_argument(
         "--egohand_ckpt_hf_path",
@@ -99,6 +114,17 @@ def parse_args(argv=None, *, epilog: str | None = None):
         "most batches are full-size (e.g. long videos); skip it for small "
         "one-off runs, since torch.compile warm-up cost may exceed the "
         "savings. Off by default, so it has no effect unless passed.",
+    )
+    p.add_argument(
+        "--soma_batch_size",
+        type=int,
+        default=0,
+        help="Run the SOMA hand layer once per this many crops instead of once "
+        "per --batch_size batch: the left-hand layer per soma_batch_size // "
+        "batch_size batches, the right-hand mirror per at most this many right "
+        "hands, each call padded to this size. 0 (default) keeps one call per "
+        "batch. Only float32 rounding changes (batched-product reduction "
+        "order). Must be 0 or at least --batch_size; 512 is a good value.",
     )
     p.add_argument(
         "--mhr_presorted_sparse",
@@ -231,6 +257,8 @@ def parse_args(argv=None, *, epilog: str | None = None):
         p.error("--frame_batch_size must be positive")
     if args.max_seconds is not None and not 0 < args.max_seconds < float("inf"):
         p.error("--max_seconds must be positive and finite")
+    if args.soma_batch_size < 0 or 0 < args.soma_batch_size < args.batch_size:
+        p.error("--soma_batch_size must be 0 or at least --batch_size")
     if not 0 <= args.qc_max_bad_frac <= 1:
         p.error("--qc_max_bad_frac must be between 0 and 1")
     if args.postprocessing_qc:

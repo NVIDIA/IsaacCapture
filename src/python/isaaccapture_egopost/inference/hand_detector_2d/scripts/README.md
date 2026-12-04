@@ -197,6 +197,7 @@ attribute:
 | `bbox_size_alpha_grow` | `0.12` | Size growth EMA weight at 20 fps, in `(0, 1]`; smaller values smooth more. |
 | `bbox_size_alpha_shrink` | `0.06` | Size shrink EMA weight at 20 fps, in `(0, 1]`. |
 | `bbox_max_size_change` | `0.01` | Nonnegative fractional growth limit per 20-fps interval. Shrinkage uses the reciprocal ratio. Zero holds a constant size within each track segment. |
+| `preprocess_threads` | `min(8, cpu_count)` | Worker threads preprocessing the next RT-DETR batch while ONNX Runtime runs the current batch. Set `1` for the sequential loop. Network input is byte-identical. |
 
 Unknown `rtdetr_config` keys, invalid batch sizes, and invalid smoothing controls
 are rejected during config validation. The standalone CLI reports these errors
