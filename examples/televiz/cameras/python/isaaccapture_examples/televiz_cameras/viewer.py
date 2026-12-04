@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""televiz_cameras — camera-feed visualizer for Isaac Teleop.
+"""televiz_cameras — the viewer for cameras that televiz does not track.
 
 Reads the unified pipeline YAML (cameras + streaming + display) and
 runs the receiver side: either opens the configured cameras directly
@@ -11,8 +11,8 @@ runs the receiver side: either opens the configured cameras directly
 The same YAML file drives ``camera_streamer.py``, so both ends of an
 RTP-mode deployment share one config.
 
-Usage:
-    python -m isaaccapture_examples.televiz_cameras configs/v4l2.yaml
+Started by the televiz example, which hands a camera list on to ``main``:
+    python -m isaaccapture_examples.televiz configs/v4l2.yaml
 """
 
 from __future__ import annotations

@@ -3,12 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # cameras.sh — one entry point for local development AND robot
-# deployment of the televiz_cameras example.
+# deployment of the televiz example's cameras.
 #
 # Local:
 #   ./cameras.sh setup [--sender-only]      install deps + build native modules
-#   ./cameras.sh loopback CONFIG            run streamer + viz on 127.0.0.1
-#   ./cameras.sh run CONFIG [--mode M]      run the viewer (honors source:)
+#   ./cameras.sh loopback CONFIG            run streamer + televiz on 127.0.0.1
+#   ./cameras.sh run CONFIG [--mode M]      run televiz (honors source:)
 #
 # Remote (Jetson robot):
 #   ./cameras.sh deploy --host H --user U [--password P] CONFIG
@@ -171,6 +171,14 @@ _require_local_config() {
     }
 }
 
+# The viewer is the televiz example, which a sender-only setup leaves out.
+_require_viewer() {
+    "$LOCAL_VENV/bin/python" -c 'import isaaccapture_examples.televiz' >/dev/null 2>&1 || {
+        log_error "televiz is not installed in $LOCAL_VENV — rerun ./cameras.sh setup without --sender-only"
+        exit 1
+    }
+}
+
 # RTP deps are opt-in at setup time (``--with-rtp``), so a venv provisioned
 # for direct mode has no ``gi``. Fail here with the fix rather than letting
 # the sender die on an ImportError several log lines later.
@@ -214,8 +222,9 @@ cmd_run() {
     if grep -qE '^[[:space:]]*source:[[:space:]]*["'\'']?rtp' "$1"; then
         _require_rtp_deps
     fi
-    log_step "Starting televiz_cameras — Ctrl-C to exit"
-    "$LOCAL_VENV/bin/python" -m isaaccapture_examples.televiz_cameras "$@"
+    _require_viewer
+    log_step "Starting televiz — Ctrl-C to exit"
+    "$LOCAL_VENV/bin/python" -m isaaccapture_examples.televiz "$@"
 }
 
 # ──────────────────────────────────────────────────────────────────────
@@ -241,6 +250,7 @@ _loopback_cleanup() {
 
 cmd_loopback() {
     _require_local_config loopback "${1:-}"
+    _require_viewer
     _require_rtp_deps
     _LOOPBACK_RECV_CONFIG="$(_rewrite_source_rtp "$1")"
     trap '_loopback_cleanup' EXIT
@@ -249,8 +259,8 @@ cmd_loopback() {
     "$LOCAL_VENV/bin/python" -m isaaccapture_examples.televiz_cameras.camera_streamer "$1" --host 127.0.0.1 &
     _LOOPBACK_SENDER_PID=$!
 
-    log_step "Starting televiz_cameras (foreground) — Ctrl-C to exit"
-    "$LOCAL_VENV/bin/python" -m isaaccapture_examples.televiz_cameras "$_LOOPBACK_RECV_CONFIG"
+    log_step "Starting televiz (foreground) — Ctrl-C to exit"
+    "$LOCAL_VENV/bin/python" -m isaaccapture_examples.televiz "$_LOOPBACK_RECV_CONFIG"
 }
 
 # ──────────────────────────────────────────────────────────────────────
@@ -404,7 +414,7 @@ cmd_service_restart() {
 
 show_help() {
     cat <<'EOF'
-cameras.sh — local development + Jetson deployment for televiz_cameras
+cameras.sh — local development + Jetson deployment for the televiz example's cameras
 
 LOCAL
     setup [--venv PATH] [--sender-only] [--jetson]
@@ -427,8 +437,8 @@ LOCAL
                           system packages, PyGObject, native codec).
                           Needed for loopback, deploy, and any config
                           with ``source: rtp``. Implied by --sender-only.
-                          --sender-only skips isaaccapture + vulkan deps
-                          (use on Jetson sender hosts).
+                          --sender-only skips isaaccapture, televiz and the
+                          vulkan deps (use on Jetson sender hosts).
                           --jetson adds JetPack-only checks: unversioned
                           CUDA lib symlinks + ld.so wiring that JetPack
                           skips. Off on desktop.
@@ -441,15 +451,19 @@ LOCAL
                           --with-argus builds the optional Jetson Argus
                           native source when Argus headers are present.
 
-    loopback CONFIG       Run camera_streamer + televiz_cameras on 127.0.0.1.
+    loopback CONFIG       Run camera_streamer + televiz on 127.0.0.1.
 
-    run CONFIG [--mode xr|window]
-                          Run the viewer with the YAML as-is. ``source:
-                          local`` opens cameras directly; ``source: rtp``
-                          listens on rtp.port (sender IP irrelevant — the
-                          receiver binds 0.0.0.0). --mode overrides
-                          display.mode: xr renders to the headset (the
-                          default), window to a desktop window.
+    run CONFIG [FLAGS]    Run televiz with the YAML as-is; FLAGS go to
+                          ``python -m isaaccapture_examples.televiz``
+                          (--help lists them). ``source: local`` opens
+                          cameras directly; ``source: rtp`` listens on
+                          rtp.port (sender IP irrelevant — the receiver
+                          binds 0.0.0.0). --mode overrides display.mode:
+                          xr renders to the headset (the default), window
+                          to a desktop window. A list of one stereo
+                          camera that can be tracked is tracked and
+                          stabilized once cuVSLAM is installed; every
+                          other list is shown one plane per camera.
 
 REMOTE (Jetson robot)
     deploy [--host H --user U [--password P]]

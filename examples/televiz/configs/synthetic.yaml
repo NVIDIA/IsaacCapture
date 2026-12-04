@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# No camera: the camera_viz example draws one. A pair of eyes turns slowly
+# No camera: the camera package draws one. A pair of eyes turns slowly
 # in a furnished room, and the tracker follows it.
 #
 #   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
@@ -31,7 +31,7 @@ pose:
 corrections:
   gravity_align_s: 0.0   # the drawn camera has no IMU
 
-# Where the picture sits, in the keys of camera_viz's `display.placements`.
+# Where the picture sits, in the keys of the camera package's `display.placements`.
 placement:
   lock_mode: gimbal      # it follows your position and turns with the camera
   distance: 2.0          # metres from you
@@ -40,7 +40,7 @@ placement:
 render:
   stereo: true
 
-# What the controllers do: the layout of the camera_viz example. `none`
+# What the controllers do: the layout of the camera package. `none`
 # takes one binding away, and without this section nothing is bound. With
 # `hold: left_squeeze` every one of them needs the left grip held, which
 # keeps them apart from a teleop stack that reads the same buttons.

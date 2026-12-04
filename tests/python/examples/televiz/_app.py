@@ -57,7 +57,7 @@ class Setup:
         return EXAMPLE_DIR / self.config
 
 
-#: A ``source`` section for a config a test writes: a ZED, as camera_viz
+#: A ``source`` section for a config a test writes: a ZED, as the camera package
 #: describes one.
 ZED_SOURCE = (
     "source: {camera: {name: zed, type: zed, stereo: true, width: 1280, height: 720}}\n"
@@ -67,7 +67,7 @@ ZED_SOURCE = (
 ZED = Setup("configs/zed.yaml", ("--mode", "xr"))
 #: An OAK-D on the desk: the mono colour view.
 OAKD = Setup("configs/oakd.yaml", ("--mode", "xr"))
-#: No camera: the room camera_viz draws.
+#: No camera: the room the camera package draws.
 SYNTHETIC = Setup("configs/synthetic.yaml", ("--mode", "xr"))
 SETUPS = [ZED, OAKD, SYNTHETIC]
 SETUP_IDS = ["zed", "oakd", "synthetic"]

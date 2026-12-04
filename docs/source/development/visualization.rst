@@ -13,7 +13,7 @@ This module was named Televiz in earlier releases.
 
 It is a **compositor**, not a capture or streaming layer: it consumes GPU frames and assembles them
 into a final image. Camera capture, decode, and network transport live in the application (see
-:doc:`/references/camera_streaming`).
+:doc:`/references/televiz_cameras`).
 
 The compositor is implemented in C++ (``namespace viz``, built on Vulkan + OpenXR + CUDA with no
 external rendering-framework dependency) and exposed through a pybind11 binding. This page uses the
@@ -149,7 +149,7 @@ is offscreen-only.
 
       layer_cfg.openxr_composition = False
 
-   Cylinder and equirect layers cannot opt out. In :doc:`/references/camera_streaming` the
+   Cylinder and equirect layers cannot opt out. In :doc:`/references/televiz_cameras` the
    same switch is YAML ``compositor: builtin`` (quads only).
 
 Session configuration
@@ -770,7 +770,8 @@ output locations.
 More information
 ----------------
 
-- :doc:`/references/camera_streaming` — the reference ``camera_viz`` sample built on this module
+- :doc:`/references/televiz` and :doc:`/references/televiz_cameras` — the reference ``televiz``
+  example built on this module
 - :doc:`../teleop/teleop_session` — how ``TeleopSession`` works and how to share its OpenXR session
 - :code-dir:`src/viz/ <src/viz>` — module source, organized as ``core`` / ``layers`` / ``session`` /
   ``xr`` / ``shaders`` / ``python`` sub-modules

@@ -44,7 +44,7 @@ from isaaccapture_examples.televiz.render.recenter import COORDINATOR
 from isaaccapture_examples.televiz.render.view_controls import ViewControls
 from isaaccapture_examples.televiz.render.viewpoint import Viewpoint
 
-camera_viz_controls = cameras.controls()  # the camera package's own
+camera_package_controls = cameras.controls()  # the camera package's own
 
 MODEL = CameraModel(1280, 720, 800.0, 800.0, 639.5, 359.5)  # 3.2 m x 1.8 m at 2 m
 IPD_MM = 63.0
@@ -148,7 +148,7 @@ def test_a_picture_of_one_image_has_no_mono_to_switch_to():
 def test_the_size_axis_scales_the_picture_and_keeps_its_shape():
     r = rig()
     r.push(Axis.SIZE, 1.0)
-    hold(r, 1.0)  # a second at camera_viz's 0.5 m/s
+    hold(r, 1.0)  # a second at the camera package's 0.5 m/s
     width, height = r.placement.config.size_meters
     assert (width, height) == pytest.approx((3.7, 3.7 * 1.8 / 3.2))
     r.push(Axis.SIZE, -1.0)
@@ -181,9 +181,9 @@ def test_the_gap_axis_widens_the_gap_in_steps_up_to_what_the_eyes_can_take():
     assert len(r.layer.gaps_mm) == handed
     hold(r, 10.0)
     # Nine tenths of the eyes' own distance, in whole steps.
-    limit_cm = camera_viz_controls.stereo.max_gap_cm(IPD_MM, 10.0)
+    limit_cm = camera_package_controls.stereo.max_gap_cm(IPD_MM, 10.0)
     assert r.layer.gaps_mm[-1] == pytest.approx(
-        10.0 * camera_viz_controls.stereo.step(limit_cm)
+        10.0 * camera_package_controls.stereo.step(limit_cm)
     )
     assert r.layer.gaps_mm[-1] < IPD_MM
 
@@ -296,9 +296,9 @@ def test_a_layer_built_anew_is_handed_the_gap_as_the_same_object_too():
 
 def test_a_gap_wider_than_the_eyes_can_take_is_not_handed_on():
     r = rig(stereo_plane_distance_cm=9.0)
-    limit_cm = camera_viz_controls.stereo.max_gap_cm(IPD_MM, 10.0)
+    limit_cm = camera_package_controls.stereo.max_gap_cm(IPD_MM, 10.0)
     assert r.layer.gaps_mm == [
-        pytest.approx(10.0 * camera_viz_controls.stereo.step(limit_cm))
+        pytest.approx(10.0 * camera_package_controls.stereo.step(limit_cm))
     ]
 
 
@@ -306,7 +306,7 @@ def test_a_gap_that_is_held_back_is_said_once(caplog):
     with caplog.at_level(logging.INFO):
         r = rig(stereo_plane_distance_cm=9.0)
         frame(r)
-    limit_cm = camera_viz_controls.stereo.max_gap_cm(IPD_MM, 10.0)
+    limit_cm = camera_package_controls.stereo.max_gap_cm(IPD_MM, 10.0)
     said = f"held at {limit_cm:.1f} cm of the 9.0 cm asked for"
     assert caplog.text.count(said) == 1
 
@@ -393,7 +393,7 @@ def test_reset_after_another_camera_goes_back_to_that_camera_s_size():
 
 
 def test_the_sticks_limits_make_room_for_a_picture_larger_than_their_own():
-    r = rig(distance=6.0)  # 9.6 m of picture, past camera_viz's 8 m
+    r = rig(distance=6.0)  # 9.6 m of picture, past the camera package's 8 m
     assert r.placement.config.size_meters[0] == pytest.approx(9.6)
     r.push(Axis.SIZE, -1.0)
     frame(r, 0.05)
@@ -401,7 +401,7 @@ def test_the_sticks_limits_make_room_for_a_picture_larger_than_their_own():
 
 
 class Hud:
-    """camera_viz's panel, as the controls use it."""
+    """The camera package's panel, as the controls use it."""
 
     def __init__(self) -> None:
         self.shown, self.steps, self.hidden = [], [], 0
@@ -418,7 +418,7 @@ class Hud:
 
 def test_a_change_is_shown_on_the_panel_in_the_headset(monkeypatch):
     hud = Hud()
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     r = rig()
     assert r.controls.wants_hud
     r.controls.attach_hud(session=object())
@@ -433,7 +433,7 @@ def test_a_panel_that_cannot_be_made_leaves_the_view_running(monkeypatch, caplog
     def no_panel(session, on):
         raise RuntimeError("no layer to be had")
 
-    monkeypatch.setattr(camera_viz_controls, "make_hud", no_panel)
+    monkeypatch.setattr(camera_package_controls, "make_hud", no_panel)
     r = rig()
     with caplog.at_level(logging.WARNING):
         r.controls.attach_hud(session=object())
@@ -452,7 +452,7 @@ def test_a_panel_that_fails_is_given_up_and_the_view_runs_on(
 
     hud = Hud()
     setattr(hud, failing, fail)
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     r = rig()
     r.controls.attach_hud(session=object())
     with caplog.at_level(logging.WARNING):
@@ -470,7 +470,7 @@ def test_a_message_that_stays_up_is_shown_again_until_it_is_taken_down(
 ):
     """The panel hides what it shows after a while."""
     hud = Hud()
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     stream, now = ActionStream(), [0.0]
     controls = ViewControls(
         PlacementConfig(), actions=stream, axes=AxisValues(), clock=lambda: now[0]
@@ -495,7 +495,7 @@ def test_a_message_that_stays_up_is_shown_again_until_it_is_taken_down(
 
 def test_a_message_that_stays_up_waits_for_the_head_it_is_placed_by(monkeypatch):
     hud = Hud()
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     controls = ViewControls(
         PlacementConfig(), actions=ActionStream(), axes=AxisValues()
     )
@@ -515,7 +515,7 @@ def test_a_new_panel_gets_the_message_that_stays_up(monkeypatch):
         panels[-1].remove = lambda session: None
         return panels[-1]
 
-    monkeypatch.setattr(camera_viz_controls, "make_hud", make_hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", make_hud)
     controls = ViewControls(
         PlacementConfig(), actions=ActionStream(), axes=AxisValues()
     )
@@ -768,7 +768,7 @@ def test_the_panel_is_made_after_the_picture_s_layer_and_again_after_a_rebuild(
             step=lambda *a: None,
         )
 
-    monkeypatch.setattr(camera_viz_controls, "make_hud", make_hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", make_hud)
     stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
     show(stage, session, frames, poses)
     first = session.layer
@@ -799,7 +799,7 @@ def test_built_in_composition_has_no_panel(headset_view, monkeypatch, caplog):
     """The panel is a quad the runtime composites."""
     made = []
     monkeypatch.setattr(
-        camera_viz_controls, "make_hud", lambda session, on: made.append(session)
+        camera_package_controls, "make_hud", lambda session, on: made.append(session)
     )
     stage, session, frames, poses = headset_view(
         ControlsConfig(hud=True), composition="builtin"
@@ -869,7 +869,7 @@ def test_before_the_first_tracked_pose_the_headset_shows_a_message_and_no_pictur
     would jump when the tracker has measured the up direction."""
     hud = Hud()
     hud.remove = lambda session: None
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
     for timestamp_ns in (7, 8):
         publish(frames, poses, timestamp_ns=timestamp_ns, flags=PoseFlags.NONE)
@@ -899,7 +899,7 @@ def paneled_view(headset_view, monkeypatch):
     more frame and lets the stage take a step after it."""
     hud = Hud()
     hud.remove = lambda session: None
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
     show(stage, session, frames, poses)
 
@@ -944,7 +944,7 @@ def test_measuring_the_up_direction_again_is_not_a_loss_of_tracking(
 def test_a_tracked_first_pose_is_shown_without_the_message(headset_view, monkeypatch):
     hud = Hud()
     hud.remove = lambda session: None
-    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    monkeypatch.setattr(camera_package_controls, "make_hud", lambda session, on: hud)
     stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
     show(stage, session, frames, poses)
     stage.step()

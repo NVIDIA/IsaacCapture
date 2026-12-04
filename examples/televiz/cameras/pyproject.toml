@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Standalone pyproject for televiz_cameras so `uv run` resolves the example's
+# Standalone pyproject for televiz_cameras so `uv run` resolves the package's
 # deps without polluting the IsaacTeleop wheel's runtime requirements.
 # isaaccapture (which bundles the viz module) is installed from PyPI by default by
 # ``cameras.sh setup``; pass ``setup --wheel <path>`` to use a locally
@@ -16,7 +16,7 @@ build-backend = "hatchling.build"
 # top-level name in site-packages.
 name = "isaaccapture-examples-televiz-cameras"
 version = "0.0.0"
-description = "Camera-feed visualizer on isaaccapture.viz"
+description = "Camera sources, viewer and RTP sender of the televiz example"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "pyyaml>=6.0",

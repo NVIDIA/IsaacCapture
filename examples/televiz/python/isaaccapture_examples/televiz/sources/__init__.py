@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The camera: one stage that publishes StereoFrame and reads no mailbox.
 
-The camera itself is opened by the camera_viz example's code; see
+The camera itself is opened by the camera package's code; see
 ``stereo_camera``.
 """
 

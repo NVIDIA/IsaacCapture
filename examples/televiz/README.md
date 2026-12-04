@@ -10,17 +10,27 @@ looking. The camera's orientation is tracked with
 [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM), and the picture is shown on
 a flat plane that turns with the camera and moves with your head. For now the
 stabilization is rotation only: the picture follows the camera's turns, not
-its movement from place to place. Use it for a camera on something that moves
-on its own, such as a robot's head; for a feed that is simply placed in front
-of you, see [camera_viz](../camera_viz).
+its movement from place to place. That is what it does with one stereo
+camera on something that moves on its own, such as a robot's head.
 
-The [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
+It also shows cameras without tracking them, each simply placed in front of
+you: several at once, single-view cameras, recordings, and cameras streamed
+from a robot to a workstation. Those cameras, the streaming and the setup
+script are the example's camera package, in [cameras/](cameras/), which also
+installs on a robot without the rest.
+
+`cameras/cameras.sh setup` builds the example's environment. The
+[Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
 is the primary documentation for setup, the first run without a camera,
-supported cameras, display modes, configuration, and troubleshooting.
+supported cameras, display modes, configuration, and troubleshooting, and
+[Cameras and Streaming](https://nvidia.github.io/IsaacCapture/main/references/televiz_cameras.html)
+is its second half, for cameras that are not tracked.
 
-The [guide source](../../docs/source/references/televiz.rst) is included in
-this checkout for offline reading and documentation updates.
-Sample configurations are in [configs/](configs/).
+The guide sources ([televiz.rst](../../docs/source/references/televiz.rst),
+[televiz_cameras.rst](../../docs/source/references/televiz_cameras.rst)) are
+included in this checkout for offline reading and documentation updates.
+Sample configurations are in [configs/](configs/) and
+[cameras/configs/](cameras/configs/).
 
 ## External materials
 

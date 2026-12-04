@@ -108,6 +108,9 @@ def setup(tmp_path, monkeypatch):
     )
     (tmp_path / "repo/pyproject.toml").touch()
     (tmp_path / "repo/VERSION").write_text("1.7.x\n")
+    # The viewer the full setup installs: the televiz example, one folder up.
+    viewer = tmp_path / "repo/examples/televiz/pyproject.toml"
+    viewer.write_text('[project]\nname = "isaaccapture-examples-televiz"\n')
     venv = tmp_path / "venv"
     venv.mkdir()
     wheel = tmp_path / "isaaccapture.whl"
@@ -161,6 +164,7 @@ def setup(tmp_path, monkeypatch):
         return code, output, recorded
 
     run.wheel = wheel
+    run.viewer = viewer
     return run
 
 
@@ -236,3 +240,21 @@ def test_sender_only_keeps_rtp_provisioning_without_source_build_packages(setup)
     assert not any(call[0] == "dpkg-query" for call in calls)
     apt = next(call for call in calls if call[0] == "sudo" and "install" in call)
     assert not set(ORIN_MISSING).intersection(apt)
+
+
+def test_full_setup_without_the_viewer_beside_it_stops_before_installing(setup):
+    """A copy of the folder alone, as deploy puts on a robot, has no televiz
+    to install: say so before the package index or a source build is tried."""
+    setup.viewer.unlink()
+    code, output, calls = setup("--wheel", str(setup.wheel))
+    assert code == 1, output
+    assert "televiz example, which is not beside this folder" in output
+    assert "--sender-only" in output
+    assert not any(call[0] == "uv" for call in calls)
+
+
+def test_sender_only_setup_needs_no_viewer_beside_it(setup):
+    setup.viewer.unlink()
+    code, output, _ = setup("--sender-only", answers=["y"])
+    assert code == BUILD_REACHED, output
+    assert "televiz example" not in output

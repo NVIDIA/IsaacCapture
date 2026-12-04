@@ -3,10 +3,12 @@
 """Where this example's cameras come from.
 
 Televiz opens no camera of its own. The cameras, the rules that place a
-picture from the head alone and the panel in the headset belong to the
-camera package, which is the camera_viz example. This module is the one
-place in the example that names that package: everything else asks here,
-so the package can move without another edit.
+picture from the head alone, the panel in the headset and the viewer that
+shows cameras without tracking belong to the camera package, which is
+installed beside this one from ``examples/televiz/cameras``. It needs no
+``isaaccapture``, so it also runs on a robot, where it sends the cameras.
+This module is the one place in the example that names that package:
+everything else asks here.
 
 Each part is imported when it is first asked for. The camera package
 brings camera SDKs with it, and a config check needs none of them.
@@ -17,14 +19,17 @@ from __future__ import annotations
 import importlib
 
 #: The package the cameras come from.
-PACKAGE = "isaaccapture_examples.camera_viz"
+PACKAGE = "isaaccapture_examples.televiz_cameras"
+
+#: Its folder in the repository.
+FOLDER = "examples/televiz/cameras"
 
 #: What installs it, for the message when it is missing.
-INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
+INSTALL = f'uv pip install -e "./{FOLDER}[oakd]" --no-sources'
 
 #: How the package's own messages to the operator begin: an error of its
 #: viewer that starts this way is about the config, and needs no traceback.
-MESSAGE_PREFIX = "camera_viz:"
+MESSAGE_PREFIX = "televiz_cameras:"
 
 
 def _part(name: str):
@@ -55,7 +60,7 @@ def controls():
 def viewer():
     """The viewer that shows a list of cameras without tracking any: its
     ``main(argv)`` takes a config file and the display options."""
-    return _part("camera_viz")
+    return _part("viewer")
 
 
 def viewer_config():
@@ -67,3 +72,9 @@ def cloudxr_env():
     """The CloudXR runtime's settings as a config states them: which
     variables there are, and the file the launcher reads them from."""
     return _part("cloudxr_env")
+
+
+def setup_records():
+    """What the package's setup script wrote into this environment for the
+    programs it installs: the CUDA Toolkit, where CuPy cannot find it."""
+    return _part("cuda_env")

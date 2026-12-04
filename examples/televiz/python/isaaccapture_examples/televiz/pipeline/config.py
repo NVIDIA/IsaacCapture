@@ -4,7 +4,7 @@
 
 Strict: an unknown key is an error, so a typo fails at startup instead of
 being ignored. The keys inside ``source.camera`` are the exception: that
-entry goes to camera_viz as it is, and camera_viz ignores a key it does not
+entry goes to the camera package as it is, and the camera package ignores a key it does not
 know. Relative paths resolve against the config file's directory.
 """
 
@@ -93,7 +93,7 @@ class DisplayConfig:
     window_height: int = 720
     window_fov_deg: float = 70.0  # vertical, of the window's camera
     # xr: variables for the CloudXR runtime this example starts, by name, as
-    # the camera_viz example's `display.cloudxr` takes them, over its
+    # the camera package's `display.cloudxr` takes them, over its
     # defaults (no wait for a pose, foveation by the runtime). Left out,
     # the runtime starts with the environment it is given.
     cloudxr: Optional[dict] = None
@@ -120,8 +120,8 @@ class DisplayConfig:
 
 @dataclass(frozen=True)
 class SourceConfig:
-    # The camera: one camera entry in the camera_viz example's format, handed
-    # to camera_viz as it is. Its Camera Streaming guide documents the keys.
+    # The camera: one camera entry in the camera package's format, handed
+    # to the camera package as it is. The guide's Cameras and Streaming page documents the keys.
     camera: Optional[dict] = None
     # Stereo calibration YAML, for a camera that stores none, such as a
     # recording. A camera that stores its own does not use it.
@@ -191,14 +191,14 @@ class CorrectionsConfig:
             )
 
 
-#: What installs the camera_viz example, whose cameras, placements and
+#: What installs the camera package, whose cameras, placements and
 #: controls this one uses. The guide's "Setup" gives the same line.
-CAMERA_VIZ_INSTALL = cameras.INSTALL
+CAMERA_PACKAGE_INSTALL = cameras.INSTALL
 
-#: The camera_viz example's controller layout, with the stabilization on
+#: The camera package's controller layout, with the stabilization on
 #: the button that cycles its shapes. A camera list whose camera is tracked
 #: gets it unless the file binds its own.
-CAMERA_VIZ_LAYOUT = {
+VIEWER_LAYOUT = {
     "recenter": "right_thumbstick",
     "lock_mode": "right_primary",
     "mono_stereo": "right_secondary",
@@ -212,14 +212,14 @@ CAMERA_VIZ_LAYOUT = {
 #: How the picture follows the operator (render/placement.py).
 LOCK_MODES = ("world", "head", "gimbal", "lazy")
 #: The widest gap between the two eyes' planes, either way, in centimetres:
-#: the range of camera_viz's stick.
+#: the range of the camera package's stick.
 MAX_STEREO_PLANE_DISTANCE_CM = 10.0
 
 
 @dataclass(frozen=True)
 class PlacementConfig:
-    # Where the picture sits, in the keys of the camera_viz example's
-    # `display.placements` block, which its Camera Streaming guide describes.
+    # Where the picture sits, in the keys of the camera package's
+    # `display.placements` block, which the guide's Cameras and Streaming page describes.
     #
     # gimbal: the picture follows your position and turns with the camera.
     # world: it stays where it was seated and turns with the camera.
@@ -351,7 +351,7 @@ class BindingsConfig:
     # Which controller input does what (pipeline/actions.py). Nothing is
     # bound by default: controllers worn for teleoperation already give
     # their buttons a meaning. The shipped configs bind the layout of the
-    # camera_viz example, and `none` takes a binding away.
+    # camera package, and `none` takes a binding away.
     #
     # An action fires on the press of its button: left_ or right_ plus
     # squeeze, trigger, primary, secondary, thumbstick; and left_menu. An
@@ -413,7 +413,7 @@ class BindingsConfig:
 
 @dataclass(frozen=True)
 class ControlsConfig:
-    # How the bound sticks change the view, in the keys of camera_viz's
+    # How the bound sticks change the view, in the keys of the camera package's
     # `display.controls`.
     hud: bool = True  # show in the headset what a press changed
     deadzone: float = 0.2  # a stick this near its centre is at rest
@@ -579,7 +579,7 @@ def _check_recording(camera: dict) -> None:
 
 def validate_cross_section(cfg: AppConfig, path) -> None:
     """Rules that span two sections."""
-    # Here, so an entry camera_viz refuses fails --check and not the first
+    # Here, so an entry the camera package refuses fails --check and not the first
     # frame. Imported late: the sources import this module.
     from ..sources.stereo_camera import check_camera
 

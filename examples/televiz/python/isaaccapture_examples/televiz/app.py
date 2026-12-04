@@ -334,6 +334,15 @@ def _install_recenter_inputs():
     return restore
 
 
+def _apply_setup_records() -> None:
+    """Take what the setup script recorded for this environment, before CuPy
+    compiles anything: the CUDA Toolkit, where CuPy cannot find it."""
+    try:
+        cameras.setup_records().apply_recorded_cuda_path()
+    except ImportError:
+        pass  # the config check names the missing camera package
+
+
 def _configure_logging(verbose: bool) -> None:
     from isaaccapture import logging_config
     from isaaccapture.logging_config._core import logging_enabled
@@ -394,6 +403,7 @@ def main(argv: Optional[list] = None) -> int:
     if args.max_runtime is not None and not args.max_runtime >= 0:
         parser.error("--max-runtime takes a time of 0 or above")
     _configure_logging(args.verbose)
+    _apply_setup_records()
 
     try:
         plan = plan_run(args.config, display_mode=args.mode)
@@ -500,7 +510,7 @@ def _check_untracked(listed: dict, mode: str) -> None:
 
 def _show_untracked(plan: RunPlan, args, argv: list) -> int:
     """Run a camera list none of whose cameras is tracked: the camera
-    package's viewer shows it, as the camera_viz example does."""
+    package's viewer shows it."""
     display = plan.listed.get("display") or {}
     mode = (args.mode or str(display.get("mode", "xr"))).lower()
     if mode == "none":
@@ -519,7 +529,7 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         _check_untracked(plan.listed, mode)
     except ImportError as exc:
         log.error(
-            "%s: the list is shown by the camera_viz example, which cannot be "
+            "%s: the list is shown by the camera package, which cannot be "
             "imported here: run `%s` (the guide's 'Setup'): %s",
             args.config,
             cameras.INSTALL,
@@ -531,7 +541,7 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         return 2
     if args.check:
         print(f"shown without tracking: {plan.reason}")
-        print("shown by: the camera package's viewer, as camera_viz shows it")
+        print("shown by: the camera package's viewer")
         print("check ok (the viewer checks each camera's entry when it opens it)")
         return 0
     log.info("%s: shown without tracking: %s", args.config, plan.reason)

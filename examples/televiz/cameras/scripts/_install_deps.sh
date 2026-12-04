@@ -90,6 +90,15 @@ if [[ "$MODE" == sender ]]; then
     WITH_RTP=true
 fi
 
+# The viewer is the televiz example, which this folder sits in. Checked before
+# anything is installed: a copy of this folder alone, as deploy puts on a
+# robot, has none and is set up with --sender-only.
+TELEVIZ_DIR="$(cd "$TELEVIZ_CAMERAS_DIR/.." && pwd)"
+if [[ "$MODE" == full ]] \
+        && ! grep -qs '^name = "isaaccapture-examples-televiz"' "$TELEVIZ_DIR/pyproject.toml"; then
+    die "the viewer is the televiz example, which is not beside this folder ($TELEVIZ_DIR): set up from a checkout, or with --sender-only"
+fi
+
 # Select the toolkit CuPy will discover, without guessing from the driver.
 cuda_info=$(python3 "$HERE/check_cuda.py" --detect) || die "CUDA toolkit detection failed"
 IFS=$'\t' read -r cuda_root cuda_major cuda_minor cupy_cuda_path <<< "$cuda_info"
@@ -564,7 +573,9 @@ fi
 # the C deps installed in ensure_apt_deps(); pycairo is a transitive dep.
 # pillow renders the XR controls HUD (isaaccapture_examples/televiz_cameras/controls/hud.py).
 PKGS=("pyyaml>=6.0" "$target_cupy" "numpy>=1.23" "scipy>=1.15" "pillow>=10.0")
-[[ "$MODE" == full ]] && PKGS=("$ISAACCAPTURE_PKG" "${PKGS[@]}")
+# The viewer is the televiz example (../../pyproject.toml), which also reads
+# calibrations with OpenCV and opens a desktop window with GLFW.
+[[ "$MODE" == full ]] && PKGS=("$ISAACCAPTURE_PKG" "${PKGS[@]}" "opencv-python>=4.5,<5" "glfw>=2.7")
 $WITH_V4L2 && PKGS+=("opencv-python>=4.5,<5")
 $WITH_OAKD && PKGS+=("depthai>=3.0")
 $WITH_RTP  && PKGS+=("pybind11>=2.11" "PyGObject>=3.42,<3.52")
@@ -607,13 +618,20 @@ for v in cupy-cuda11x cupy-cuda12x cupy-cuda13x; do
     fi
 done
 
-# The example itself, so `python -m isaaccapture_examples.televiz_cameras` resolves
+# The camera package itself, so `isaaccapture_examples.televiz_cameras` resolves
 # without the source directory on sys.path. Editable, so edits need no
 # reinstall -- and the native codec .so, built in place below, is picked up
 # from the source tree either way. --no-deps: the steps above already installed
 # every dependency, with the cupy variant matching the CUDA major.
 step "installing televiz_cameras"
 uv pip install --python "$PY" -e "$TELEVIZ_CAMERAS_DIR" --no-deps
+
+# The viewer: the televiz example, found beside this folder above. --no-deps
+# for the same reason: its requirements are in PKGS.
+if [[ "$MODE" == full ]]; then
+    step "installing televiz"
+    uv pip install --python "$PY" -e "$TELEVIZ_DIR" --no-deps
+fi
 
 # ZED SDK ships get_python_api.py which downloads a matching pyzed wheel
 # and then tries ``pip install`` it (which fails in uv venvs, no pip).
@@ -678,7 +696,7 @@ SMOKE_MODS="isaaccapture_examples.televiz_cameras cupy yaml scipy.spatial.transf
 # ``websockets`` comes from the cloudxr extra and is what the XR default mode
 # needs to launch the runtime; check it here so a missing extra fails setup
 # rather than the first ``run --mode xr``.
-[[ "$MODE" == full ]] && SMOKE_MODS="isaaccapture.viz websockets $SMOKE_MODS"
+[[ "$MODE" == full ]] && SMOKE_MODS="isaaccapture.viz websockets cv2 glfw isaaccapture_examples.televiz.app $SMOKE_MODS"
 $WITH_RTP && SMOKE_MODS="$SMOKE_MODS gi"
 step "verifying imports"
 note "$SMOKE_MODS"
@@ -716,6 +734,7 @@ if [[ "$MODE" == full ]]; then
     # sample dir. Don't hand out a command that depends on the reader's cwd.
     note "cd $TELEVIZ_CAMERAS_DIR"
     note "./cameras.sh run configs/synthetic.yaml --mode window"
+    note "a tracked picture also needs cuVSLAM: step 2 of 'Setup' in the Televiz guide"
 else
     note "sender ready — start it with:"
     note "$PY -m isaaccapture_examples.televiz_cameras.camera_streamer <config>"

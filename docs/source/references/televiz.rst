@@ -15,13 +15,18 @@ show a turn exactly, because a turn moves every point of the scene to a new dire
 its distance. A move shifts near things more than far ones, and one image on a plane carries no
 distances to do that with.
 
-Use it for a camera on something that moves on its own, such as a robot's head. For a feed that is
-simply placed in front of you, use ``camera_viz`` (:doc:`/references/camera_streaming`).
+That is what it does with one stereo camera on something that moves on its own, such as a
+robot's head. It also shows cameras without tracking them, each simply placed in front of you:
+several at once, single-view cameras, recordings, and cameras streamed from a robot to a
+workstation. :doc:`/references/televiz_cameras` is the guide to those, and to the cameras
+themselves.
 
-The example lives at :code-dir:`examples/televiz/ <examples/televiz>`. It opens its camera with the
-sources of ``camera_viz`` and draws with the :doc:`visualization module
-</development/visualization>` (``isaaccapture.viz``). This page is the primary user guide for the
-example: setup, a first run without a camera, real cameras, configuration, and troubleshooting.
+The example lives at :code-dir:`examples/televiz/ <examples/televiz>`, with its cameras, the
+streaming and the setup script in the camera package inside it,
+:code-dir:`examples/televiz/cameras/ <examples/televiz/cameras>`. It draws with the
+:doc:`visualization module </development/visualization>` (``isaaccapture.viz``). This page is the
+primary user guide for the example: setup, a first run without a camera, real cameras,
+configuration, and troubleshooting.
 
 .. figure:: ../_static/televiz_headset.gif
    :alt: Televiz in a headset: a camera's picture that turns as the camera turns
@@ -39,11 +44,12 @@ Requirements
 
 - Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
   :doc:`system requirements </references/requirements>`.
-- The tools for a source build of Isaac Capture: git, a C++ compiler, CMake 3.24 or newer, and
-  make (``sudo apt install git build-essential cmake``; the ``cmake`` of Ubuntu 22.04 is too
-  old), plus the prerequisites listed in :doc:`/development/build_from_source/index`. They
-  include what the visualization module is built from, the Vulkan headers among them
-  (``sudo apt install libvulkan-dev``).
+- Where setup builds Isaac Capture from this checkout, the tools for a source build: git, a C++
+  compiler, CMake 3.24 or newer, and make (``sudo apt install git build-essential cmake``; the
+  ``cmake`` of Ubuntu 22.04 is too old), plus the prerequisites listed in
+  :doc:`/development/build_from_source/index`. They include what the visualization module is
+  built from, the Vulkan headers among them (``sudo apt install libvulkan-dev``). Setup offers
+  to install what is missing.
 - **Camera — optional:** a stereo camera from :ref:`televiz-cameras`.
   ``configs/synthetic.yaml`` draws one, so the first run needs none.
 - For the headset view, an XR headset to connect as the CloudXR client — follow the
@@ -60,7 +66,46 @@ Setup
 
 Run every command from the repository root.
 
-1. **Isaac Capture.** Build it from source with the visualization module (``BUILD_VIZ``, on when
+1. **The example.** One script builds its environment, in ``examples/televiz/cameras/.venv``.
+   Activate that environment in every terminal you run from:
+
+   .. code-block:: bash
+
+      examples/televiz/cameras/cameras.sh setup
+      source examples/televiz/cameras/.venv/bin/activate
+
+   It installs ``isaaccapture[cloudxr]``, the example with its camera package, and CuPy for
+   your CUDA Toolkit, and it names the system packages it needs before it installs any.
+   ``isaaccapture`` is a release of this checkout's series from the package index; while there
+   is none, setup asks before it builds Isaac Capture from the checkout instead.
+   :ref:`Setup on the cameras page <televiz-cameras-setup>` says where it takes
+   ``isaaccapture`` from and lists its flags, among them ``--with-zed`` for a ZED,
+   ``--with-rtp`` for cameras streamed from a robot, and ``--wheel`` or
+   ``--build-from-source`` for Isaac Capture built from this checkout.
+
+2. **cuVSLAM.** It is not part of Isaac Capture, and only a tracked picture needs it: without
+   it the example shows :ref:`camera lists <televiz-camera-lists>` untracked. Read
+   :ref:`televiz-cuvslam` first, which says what this command does and under which license:
+
+   .. code-block:: bash
+
+      python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
+
+3. **Check the install.** Run the :ref:`first run <televiz-first-run>` below, which needs
+   no camera and no headset.
+
+4. **Your camera.** A ZED needs its SDK's Python API and an OAK-D a udev rule; see
+   :ref:`televiz-cameras`.
+
+.. _televiz-setup-own-environment:
+
+Into an environment of your own
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To run the example from an environment you already have, such as the ``.venv`` of a source
+build, install its parts yourself in place of step 1, then go on with step 2:
+
+a. **Isaac Capture.** Build it from source with the visualization module (``BUILD_VIZ``, on when
    Vulkan and the CUDA Toolkit are detected) and install its wheel into ``.venv``, following
    :doc:`/development/build_from_source/index` through
    :ref:`step 4 <build-from-source-install-package>`. The configure step must print
@@ -72,37 +117,24 @@ Run every command from the repository root.
 
       source .venv/bin/activate
 
-2. **The examples.** The camera is opened by the code of ``camera_viz``, so install both, and
-   ``camera_viz`` first: ``televiz`` requires it, and it is on no package index. The ``oakd``
-   extra adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
+b. **The example.** Its cameras are a package of their own, so install both, and the camera
+   package first: ``televiz`` requires it, and it is on no package index. The ``oakd`` extra
+   adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
    (:ref:`why <build-from-source-editable-examples>`):
 
    .. code-block:: bash
 
-      uv pip install -e "./examples/camera_viz[oakd]" --no-sources
+      uv pip install -e "./examples/televiz/cameras[oakd]" --no-sources
       uv pip install -e ./examples/televiz --no-sources
 
-3. **CuPy for CUDA 13.** Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
-   for CUDA 12, so swap it, and again whenever you reinstall the wheel, ``camera_viz`` or
+c. **CuPy for CUDA 13.** Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
+   for CUDA 12, so swap it, and again whenever you reinstall the wheel, the camera package or
    ``televiz``:
 
    .. code-block:: bash
 
       uv pip uninstall cupy-cuda12x
       uv pip install --reinstall-package cupy-cuda13x cupy-cuda13x
-
-4. **cuVSLAM.** It is not part of Isaac Capture. Read :ref:`televiz-cuvslam` first, which
-   says what this command does and under which license:
-
-   .. code-block:: bash
-
-      python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
-
-5. **Check the install.** Run the :ref:`first run <televiz-first-run>` below, which needs
-   no camera and no headset.
-
-6. **Your camera.** A ZED needs its SDK's Python API and an OAK-D a udev rule; see
-   :ref:`televiz-cameras`.
 
 Command overview
 ----------------
@@ -151,7 +183,7 @@ First run — a drawn room, no camera required
 --------------------------------------------
 
 :code-file:`configs/synthetic.yaml <examples/televiz/configs/synthetic.yaml>` names no hardware:
-``camera_viz`` draws the camera, a pair of eyes that turns slowly in a furnished room (``scene:
+the camera package draws the camera, a pair of eyes that turns slowly in a furnished room (``scene:
 room`` under :ref:`camera-streaming-sources`), and the tracker follows it. The run checks the
 install, the tracker, and the display.
 
@@ -256,9 +288,10 @@ is lost and when it is back.
 ZED
 ^^^
 
-Install the ZED SDK on the machine, then its Python API into the environment. The SDK's
-``get_python_api.py`` downloads the wheel but installs it with ``pip``, which a uv environment
-lacks, so from a directory outside this repository:
+Install the ZED SDK on the machine, then its Python API into the environment: rerun setup with
+``--with-zed`` (and ``--zed-sdk PATH`` for an SDK that is not in ``/usr/local/zed``). In an
+environment of your own, the SDK's ``get_python_api.py`` downloads the wheel but installs it
+with ``pip``, which a uv environment lacks, so from a directory outside this repository:
 
 .. code-block:: bash
 
@@ -273,7 +306,8 @@ OAK-D
 ^^^^^
 
 The machine needs the Luxonis udev rule; see :ref:`camera-streaming-oakd-usb`. depthai itself
-comes with the ``oakd`` extra of step 2 in :ref:`televiz-setup`.
+comes with setup, unless it is run with ``--no-oakd``, and with the ``oakd`` extra in
+:ref:`an environment of your own <televiz-setup-own-environment>`.
 
 A recording
 ^^^^^^^^^^^
@@ -299,8 +333,8 @@ it was at the start.
 The camera entry
 ^^^^^^^^^^^^^^^^
 
-``source.camera`` is one entry of ``camera_viz``'s ``cameras:`` list, passed on as it is, so the
-keys described under :ref:`camera-streaming-sources` work here. An entry that does not give both
+``source.camera`` is one entry of a ``cameras:`` list, passed on to the camera package as it is,
+so the keys described under :ref:`camera-streaming-sources` work here. An entry that does not give both
 eyes of one capture is refused: a single camera, a camera received over RTP, a single-view
 recording. Those are shown from a camera list, which is next.
 
@@ -309,14 +343,14 @@ recording. Those are shown from a camera list, which is next.
 Camera lists, and cameras that are not tracked
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The example also runs a config written for ``camera_viz``: a ``cameras`` list with its
-``display.placements``, as the :doc:`Camera Streaming guide </references/camera_streaming>`
-describes it. Every config in :code-dir:`examples/camera_viz/configs/
-<examples/camera_viz/configs>` runs here unchanged:
+The example also runs a config in the second form: a ``cameras`` list with its
+``display.placements``, as :doc:`/references/televiz_cameras` describes it. This is the form
+of the ``camera_viz`` example of earlier releases, whose configs run here unchanged, and of
+every config in :code-dir:`examples/televiz/cameras/configs/ <examples/televiz/cameras/configs>`:
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/camera_viz/configs/multi_camera.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/multi_camera.yaml
 
 A file is in one form or the other, never both: this example's ``source.camera`` and
 ``placement``, or the list. What runs a list is decided by its cameras:
@@ -334,8 +368,8 @@ A file is in one form or the other, never both: this example's ``source.camera``
        tracking.
    * - Anything else: several cameras, a single-view camera, a camera received over RTP, a
        cylinder or a panorama
-     - The cameras as ``camera_viz`` shows them, by the same code: its placements, its controller
-       layout and its status panel.
+     - The cameras each on a plane of its own, as :doc:`/references/televiz_cameras`
+       describes: the placements, the controller layout and the status panel of that page.
 
 The tracker's sections (``pose``, ``corrections``, ``viewpoint``, ``bindings``, ``controls``,
 ``pipeline``) may stand in a list file beside its own keys, and are checked as strictly there:
@@ -392,12 +426,12 @@ Display modes
      - No display. The camera and the tracker run and print their rates.
 
 In ``xr`` mode, ``display.cloudxr`` sets variables of the CloudXR runtime that the example
-starts, by name, as :ref:`the same key of camera_viz <camera-cloudxr-runtime>` does: for example
+starts, by name, as :ref:`the same key of a camera list <camera-cloudxr-runtime>` does: for example
 ``cloudxr: {NV_DEVICE_PROFILE: apple-vision-pro}`` under ``display``.
 They are written to a file the runtime's launcher reads last, so a variable exported in the
 shell cannot override them; ``--cloudxr-env-config`` on the command line still names a file of
 its own. A config that has this key, an empty ``cloudxr: {}`` included, also gets
-``camera_viz``'s two defaults, no wait for a pose and foveation by the runtime, and so does a
+the two defaults of a camera list, no wait for a pose and foveation by the runtime, and so does a
 tracked camera of a :ref:`camera list <televiz-camera-lists>`. Without the key the runtime
 starts with the environment it is given.
 With ``--no-launch-cloudxr-runtime`` nothing is started, and the key is not applied.
@@ -408,7 +442,7 @@ Placement
 ^^^^^^^^^
 
 Where the picture sits is the ``placement`` section, in the keys of the ``display.placements``
-block of :doc:`camera_viz <camera_streaming>`. Its ``lock_mode`` says how the picture follows
+block of :doc:`a camera list <televiz_cameras>`. Its ``lock_mode`` says how the picture follows
 you. In every mode but ``head`` the picture turns with the camera:
 
 .. list-table::
@@ -431,7 +465,7 @@ you. In every mode but ``head`` the picture turns with the camera:
        would be seated now, for ``reposition_delay_s``; the glide takes
        ``transition_duration_s``. With the default half metre at 2 m, about 14° is enough.
    * - ``head``
-     - The picture stays in front of your eyes and nothing is stabilized, as in camera_viz.
+     - The picture stays in front of your eyes and nothing is stabilized, as in a camera list.
 
 The picture is ``distance`` metres away, 2 by default. With ``size`` left out it covers the
 camera's field of view at any distance, so what it shows keeps its true angular size. With
@@ -440,7 +474,7 @@ farther away. A recenter seats the picture anew on the camera's axis.
 
 The stabilization can be switched off while the example runs, with the controller input bound to
 ``stabilization`` (:ref:`televiz-controls`). The picture then no longer turns with the camera: it
-is placed from your head alone, in the same four lock modes, as camera_viz places one. The
+is placed from your head alone, in the same four lock modes, as a camera list's is. The
 tracker keeps running, and a frame is still shown once it has its pose. Switched back on, the
 view recenters, so the picture is in front of you again.
 
@@ -451,7 +485,7 @@ Controller bindings
 
 In the headset the controllers retune the view live, without editing the YAML and restarting.
 The configs in :code-dir:`configs/ <examples/televiz/configs>` come with the layout of
-:ref:`camera_viz <camera-streaming-controls>` bound, with this example's stabilization on the
+:ref:`a camera list <camera-streaming-controls>` bound, with the stabilization on the
 button that cycles the shape there. The right hand changes how the picture reads; the left, its
 size and height:
 
@@ -487,7 +521,7 @@ size and height:
    * - ``X``
      - ``stabilization``
      - Switches the stabilization off, and on again. Off, the picture is placed from your head
-       alone, as in camera_viz, and no longer turns with the camera. Back on, the view
+       alone, as in a camera list, and no longer turns with the camera. Back on, the view
        recenters.
    * - ``Y``
      - ``reset``
@@ -607,7 +641,7 @@ Configuration
 A single YAML drives the example. Every key is shown with its default; a section or key left out
 keeps it. An unknown key is an error, so a typo fails at startup instead of being ignored, and a
 relative path is resolved against the config file's directory. The keys of ``source.camera`` are
-the exception: they are ``camera_viz``'s, which ignores one it does not know.
+the exception: they are the camera package's, which ignores one it does not know.
 
 .. code-block:: yaml
 
@@ -619,7 +653,7 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
      cloudxr: {...}             # xr: variables for the CloudXR runtime, by name
 
    source:
-     camera: {...}              # one entry of camera_viz's cameras: list
+     camera: {...}              # one entry of a cameras: list
      calibration: ""            # stereo calibration YAML, for a camera that
                                 # stores none
      rectify_alpha: 0.0         # for images the example rectifies. 0: zoom in
@@ -754,22 +788,22 @@ a pose while its exposure settles.
 Troubleshooting
 ---------------
 
-- **"the camera is opened by the camera_viz example, which is not in this environment"**, or
-  **"the picture is placed by the camera_viz example, which cannot be imported here"** —
-  install ``camera_viz`` into the same environment: step 2 of :ref:`televiz-setup`.
+- **"the camera is opened by the camera package, which is not in this environment"**, or
+  **"the picture is placed by the camera package, which cannot be imported here"** —
+  the example is installed without its cameras. Rerun step 1 of :ref:`televiz-setup`, or in an
+  environment of your own step b of :ref:`televiz-setup-own-environment`.
 - **"pose.type cuvslam needs the cuvslam Python package"**, or **"the installed cuvslam ... has a
-  different Python API"** — run step 4 of :ref:`televiz-setup`, which installs the release
+  different Python API"** — run step 2 of :ref:`televiz-setup`, which installs the release
   this example uses.
 - **"the wheel could not be installed; --build builds the Python package instead"** — rerun the
-  command of step 4 with ``--build``.
-- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — reinstalling the wheel,
-  ``camera_viz`` or ``televiz`` brings back CuPy for CUDA 12; repeat step 3 of
-  :ref:`televiz-setup`.
+  command of step 2 with ``--build``.
+- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — in an environment of your own,
+  reinstalling the wheel, the camera package or ``televiz`` brings back CuPy for CUDA 12; repeat
+  step c of :ref:`televiz-setup-own-environment`. Setup installs the one for your toolkit.
 - **"ZedSource requires CuPy + pyzed"** — the ZED SDK's Python API is not in this environment.
-  Install it as under ZED in :ref:`televiz-cameras`, with ``.venv`` active. The
-  ``camera_viz.sh`` that the message names sets up an environment of its own.
+  Install it as under ZED in :ref:`televiz-cameras`.
 - **"No module named 'isaaccapture_examples'"** — the environment is not active, or the example
-  is not installed in it. Activate ``.venv`` and repeat step 2.
+  is not installed in it. Activate the environment and repeat step 1.
 - **The run waits at "waiting for the headset to connect"** — the runtime is up and no headset
   has connected yet; connect one as in :ref:`connect-xr-headset`. ``--xr-wait S`` gives up after
   ``S`` seconds, and ``--mode window`` needs no headset. For a session that fails to create, see
@@ -794,7 +828,9 @@ Troubleshooting
   warns when the camera moved while it was measured. A camera without an IMU is taken to be
   level at start and at each recenter.
 - **The plane is black in the headset** — a runtime that shows a native quad layer black needs
-  ``render.composition: builtin``.
+  ``render.composition: builtin``. The CloudXR runtime on a Jetson Orin is one; in a camera list
+  the same switch is ``compositor: builtin`` in the camera's ``display.placements`` entry, as
+  under :ref:`camera-streaming-troubleshooting`.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
 - **The picture hitches every few seconds** — the config sets ``pose.sync: true``, which closes
@@ -830,7 +866,7 @@ A run is a pipeline of stages, each on its own thread, that hand each other the 
 
 - **The camera stage**
   (:code-file:`sources/stereo_camera.py <examples/televiz/python/isaaccapture_examples/televiz/sources/stereo_camera.py>`)
-  hands ``source.camera`` to ``build_stereo_camera`` of ``camera_viz``, which opens the camera or
+  hands ``source.camera`` to ``build_stereo_camera`` of the camera package, which opens the camera or
   says why the entry is not a stereo camera. Images that the camera does not rectify are
   rectified here, on the camera's GPU.
 - **The tracker stage**
@@ -888,8 +924,8 @@ Next steps
 - :ref:`Connect a camera <televiz-cameras>` or replay your own stereo recording.
 - :ref:`Change what the controllers do <televiz-controls>`, or bind nothing beside a teleop
   stack.
-- Place feeds that need no tracking, or several cameras at once, with ``camera_viz``:
-  :doc:`/references/camera_streaming`.
+- Place feeds that need no tracking, show several cameras at once, or stream them from a robot:
+  :doc:`/references/televiz_cameras`.
 - Read about the compositor underneath in :doc:`/development/visualization`.
 
 .. _cuVSLAM: https://github.com/nvidia-isaac/cuVSLAM

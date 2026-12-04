@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Where the picture sits: camera_viz's lock modes, in a frame that turns
+"""Where the picture sits: the camera package's lock modes, in a frame that turns
 with the camera."""
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from isaaccapture_examples.televiz.render.placement import (
 from isaaccapture_examples.televiz.render.viewpoint import quat_wxyz
 
 # The camera package's own placements, to compare against.
-camera_viz_placements = cameras.placements()
-CameraVizPlacement = camera_viz_placements.PlacementConfig
+camera_package_placements = cameras.placements()
+CameraVizPlacement = camera_package_placements.PlacementConfig
 
 MODEL = CameraModel(1280, 720, 800.0, 800.0, 639.5, 359.5)
 EYE = np.array([0.2, 1.6, -0.3])
@@ -275,10 +275,12 @@ def test_a_picture_set_to_the_side_stays_level_under_a_tilted_camera(lock_mode):
 
 
 @pytest.mark.parametrize("lock_mode", LOCK_MODES)
-def test_without_stabilization_the_picture_is_where_camera_viz_puts_it(lock_mode):
+def test_without_stabilization_the_picture_is_where_the_camera_package_puts_it(
+    lock_mode,
+):
     placed = placement(lock_mode)
     placed.set_stabilized(False)
-    theirs = camera_viz_placements.build(lock_mode, placed.config)
+    theirs = camera_package_placements.build(lock_mode, placed.config)
     walk = [  # the eye, the head, and a camera that turns as it likes
         (EYE, yaw(30.0) @ pitch(-10.0), yaw(-80.0)),
         (EYE + [0.3, 0.0, -0.2], yaw(45.0), yaw(120.0) @ pitch(40.0)),
@@ -352,8 +354,8 @@ def test_a_retune_resizes_the_picture_where_it_sits():
     np.testing.assert_allclose(plane.centre, EYE + 2.0 * AHEAD, atol=1e-9)
 
 
-def test_the_placement_keys_are_camera_viz_s():
-    """The section is passed on to camera_viz's placement by name."""
+def test_the_placement_keys_are_the_camera_package_s():
+    """The section is passed on to the camera package's placement by name."""
     ours = {f.name for f in dataclasses.fields(PlacementConfig)}
     theirs = {f.name for f in dataclasses.fields(CameraVizPlacement)}
     assert ours - {"lock_mode", "size", "stereo_plane_distance_cm"} == theirs - {
@@ -394,18 +396,18 @@ def test_a_placement_the_picture_cannot_take_is_refused(tmp_path, section, compl
 
 
 def test_a_placement_that_cannot_be_imported_says_what_installs_it(monkeypatch):
-    """camera_viz itself, or a package its placements import."""
-    from isaaccapture_examples.televiz.pipeline.config import CAMERA_VIZ_INSTALL
+    """The camera package itself, or a package its placements import."""
+    from isaaccapture_examples.televiz.pipeline.config import CAMERA_PACKAGE_INSTALL
     from isaaccapture_examples.televiz.render import placement as module
 
-    def no_camera_viz():
+    def no_camera_package():
         raise ImportError("No module named 'scipy'")
 
-    monkeypatch.setattr(cameras, "placements", no_camera_viz)
+    monkeypatch.setattr(cameras, "placements", no_camera_package)
     with pytest.raises(ConfigError) as refused:
-        module.camera_viz_placements()
+        module.camera_package_placements()
     assert "cannot be imported here" in str(refused.value)
-    assert CAMERA_VIZ_INSTALL in str(refused.value)
+    assert CAMERA_PACKAGE_INSTALL in str(refused.value)
     assert "No module named 'scipy'" in str(refused.value)
 
 

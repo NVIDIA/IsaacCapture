@@ -1,31 +1,39 @@
 .. SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 .. SPDX-License-Identifier: Apache-2.0
 
-Camera Streaming
-================
+Televiz: Cameras and Streaming
+==============================
 
-``camera_viz`` is the reference camera-streaming sample built on the :doc:`visualization
-module </development/visualization>` (``isaaccapture.viz``). It captures frames from one or more cameras
+This page is the second half of the :doc:`Televiz guide </references/televiz>`: the cameras
+``televiz`` opens, and what it does with a list of cameras it does not track. Built on the
+:doc:`visualization module </development/visualization>` (``isaaccapture.viz``), it captures
+frames from one or more cameras
 and streams them to an XR headset — one plane per camera, aspect-fit — either directly or from a
 robot to a workstation over the network (split mode). It can also stream :ref:`recorded camera
 data <recorded-camera-streaming>` — a video file replayed in place of a live camera — and render
 to a desktop window instead of the headset.
 
+``televiz`` shows a ``cameras`` list this way unless the list is one stereo camera that it can
+track, which it stabilizes instead: :ref:`televiz-camera-lists` says which lists those are, and
+``pose: {type: none}`` in a config shows any list as this page describes.
+
 Controllers adjust the camera view, including its placement, shape, and stereo settings.
-This sample does not send robot commands or record robot demonstrations; see `Next steps`_
+The example does not send robot commands or record robot demonstrations; see `Next steps`_
 for robot-control and recording integrations.
 
-The sample lives at :code-dir:`examples/televiz/cameras/ <examples/televiz/cameras>`. This page walks you
+The cameras, the RTP sender and the setup script are the example's camera package,
+:code-dir:`examples/televiz/cameras/ <examples/televiz/cameras>`, which also installs on a robot
+without the rest. This page walks you
 from setup and a camera-free first run to real cameras and the robot → workstation split mode.
-It is the primary user guide for the sample, including commands, configuration, controller
-bindings, and troubleshooting.
+It is the user guide for commands, configuration, controller bindings, and troubleshooting of
+cameras shown this way.
 
 .. figure:: ../_static/camera_viz_2d.gif
-   :alt: camera_viz in window mode with synthetic multi-camera feeds
+   :alt: televiz in window mode with synthetic multi-camera feeds
    :width: 420px
    :class: no-image-zoom
 
-   ``camera_viz`` in XR mode — one plane per camera.
+   ``televiz`` in XR mode — one plane per camera.
 
 .. contents:: On this page
    :local:
@@ -57,11 +65,13 @@ Requirements
   headers installed. The optional Argus native source is built only when setup is run with
   ``--with-argus``.
 
+.. _televiz-cameras-setup:
+
 Setup
 -----
 
 Clone the repository if you haven't already (quick start step :ref:`check-out-code-base`), then
-run the sample's one-time setup:
+run the example's one-time setup:
 
 .. code-block:: bash
 
@@ -72,15 +82,16 @@ On Jetson, add ``--jetson``. If CUDA components are missing, see
 :ref:`camera-streaming-jetson-cuda` below.
 
 There is no need to install the ``isaaccapture`` pip package yourself. ``setup`` builds the
-sample's own environment: ``isaaccapture[cloudxr]`` — the ``cloudxr`` extra is not optional here,
+example's own environment: ``isaaccapture[cloudxr]`` — the ``cloudxr`` extra is not optional here,
 since XR is the default display mode and the viewer launches the runtime itself — plus every
 other Python dependency, into an isolated ``.venv/`` via ``uv`` (no ``--system-site-packages``).
 For ``isaaccapture`` it resolves a release matching the checkout's major/minor version, falling
 back to a release candidate and then, after asking, to a source build of the surrounding
 checkout (see :code-file:`scripts/_install_deps.sh
 <examples/televiz/cameras/scripts/_install_deps.sh>`; ``--wheel`` and ``--build-from-source`` override
-the choice). It also installs the sample itself there as an editable package, which is what
-``python -m isaaccapture_examples.televiz`` imports. When required system packages are
+the choice). It also installs the example there as two editable packages, the camera package
+and ``televiz`` itself, which is what ``python -m isaaccapture_examples.televiz`` runs. cuVSLAM,
+which a tracked picture needs, is a step of its own: :ref:`televiz-setup`. When required system packages are
 missing, it prints the exact ``apt-get`` line to approve — declining, or a non-interactive run,
 aborts. When a source build is selected, this includes the visualization module's development
 headers and build tools; setup offers to install them before starting the build.
@@ -90,7 +101,7 @@ Setup selects CuPy for the toolkit at ``CUDA_PATH``, if set. Otherwise it takes 
 with a version file (``version.json``, ``version.txt``, or a ``cuda-X.Y`` directory), then one
 whose ``nvcc --version`` it can read and whose ``include/`` holds the CUDA headers, such as the
 distro ``nvidia-cuda-toolkit`` at ``/usr``. CuPy finds the headers of that second kind only
-through ``CUDA_PATH``, so setup records it in the venv, and ``camera_viz.py``,
+through ``CUDA_PATH``, so setup records it in the venv, and ``televiz``,
 ``camera_streamer.py`` and ``scripts/check_cuda.py`` set it unless ``CUDA_PATH`` or
 ``CUDA_HOME`` already is. Setup checks the loaded NVRTC version and executes a GPU kernel
 before reporting success.
@@ -106,7 +117,9 @@ dependencies or vendor SDKs. Flags trim or extend that:
    * - Flag
      - Effect
    * - ``--no-v4l2``
-     - Skip USB / UVC webcam support (``opencv-python``).
+     - Skip the check of OpenCV's V4L2 backend, which USB / UVC webcams are read with. OpenCV
+       itself comes with the viewer; only a ``--sender-only`` setup leaves it out with this
+       flag.
    * - ``--no-oakd``
      - Skip OAK-D support (``depthai``).
    * - ``--with-rtp``
@@ -120,12 +133,13 @@ dependencies or vendor SDKs. Flags trim or extend that:
      - Also build + install the ZED SDK's Python API (``pyzed``). Requires the ZED SDK on the
        machine (default ``/usr/local/zed``; override with ``--zed-sdk PATH``).
    * - ``--sender-only``
-     - Split mode only — robot-side install of just the sender's dependencies.
+     - Split mode only — robot-side install of just the sender's dependencies, without
+       ``isaaccapture`` and ``televiz``.
    * - ``--jetson``
      - Enable Jetson CUDA library discovery for direct or split mode. With RTP enabled, also
        check for the matching NVRTC package.
    * - ``--venv PATH``
-     - Use ``PATH`` for the environment and link the sample's ``.venv`` to it; see
+     - Use ``PATH`` for the environment and link the example's ``.venv`` to it; see
        :ref:`camera-streaming-external-venv`.
    * - ``--wheel PATH``
      - Install a locally built ``isaaccapture`` wheel instead of resolving one from the index — for
@@ -214,8 +228,8 @@ path, such as ``configs/replay.yaml``:
 
    * - Command
      - Purpose
-   * - ``./cameras.sh run CONFIG [VIEWER_FLAGS]``
-     - Run the viewer; flags after ``CONFIG`` are forwarded to
+   * - ``./cameras.sh run CONFIG [FLAGS]``
+     - Run ``televiz`` from the example's environment; flags after ``CONFIG`` are forwarded to
        ``python -m isaaccapture_examples.televiz``.
    * - ``./cameras.sh loopback CONFIG``
      - Run a local sender and receiver to test RTP. Requires ``setup --with-rtp``.
@@ -232,8 +246,10 @@ path, such as ``configs/replay.yaml``:
 The ``service-*`` commands manage the robot's RTP sender; CloudXR has separate
 :ref:`service commands <camera-cloudxr-runtime>`.
 
-Run ``.venv/bin/python -m isaaccapture_examples.televiz --help`` for viewer and CloudXR
-launcher flags.
+Run ``.venv/bin/python -m isaaccapture_examples.televiz --help`` for the flags of ``televiz``
+and of the CloudXR launcher. A list shown without tracking is run by the camera package's
+viewer, which takes the display and CloudXR flags named on this page;
+:ref:`televiz-camera-lists` says what the others do there.
 
 .. _camera-streaming-web-client:
 
@@ -267,7 +283,7 @@ already points at it. Fetch the clip with Git LFS if your checkout contains only
 
    git lfs pull --include="examples/televiz/cameras/test_data/recording.mp4"
 
-Keep OpenCV installed for replay (``--no-v4l2`` skips it). From the repository root:
+Replay decodes with OpenCV, which setup installs. From the repository root:
 
 .. code-block:: bash
 
@@ -411,10 +427,13 @@ The viewer does not check the frame rate, so confirm it in the ``--list-formats-
    ./cameras.sh run configs/v4l2.yaml     # or oakd.yaml / zed.yaml / argus_shw5g.yaml
 
 **ZED Mini: UVC or SDK stereo.** In the 2560×720 UVC mode used by ``v4l2.yaml``, the left
-and right camera images are packed side by side. The sample displays that entire image on one
+and right camera images are packed side by side. The example displays that entire image on one
 plane, with the same packed image in both headset eyes. For per-eye stereo, install ZED support
 with ``./cameras.sh setup --with-zed`` and use ``configs/zed.yaml`` (``type: zed``,
-``stereo: true``), which retrieves a separate image for each eye through the ZED SDK.
+``stereo: true``), which retrieves a separate image for each eye through the ZED SDK. A list
+of one such camera is tracked and stabilized once cuVSLAM is installed
+(:ref:`televiz-camera-lists`); add ``pose: {type: none}`` to the file to place it without
+tracking.
 
 **You should see** the same startup lines as above with the camera's tag (``[v4l2]``,
 ``[oakd]``, ``[zed]``, ``[argus]``) and the live feed. Multiple entries in the ``cameras`` list
@@ -428,7 +447,7 @@ Argus support is for Jetson-local capture with minimum camera-to-display latency
 
 .. code-block:: text
 
-   nvargus-daemon -> libargus EGLStream -> CUDA YUV-to-RGBA -> camera_viz
+   nvargus-daemon -> libargus EGLStream -> CUDA YUV-to-RGBA -> televiz
 
 Install with the Argus backend enabled on the Jetson:
 
@@ -496,10 +515,10 @@ In XR the controllers retune the view live, without editing the YAML and restart
 Pico report these bindings identically. The right hand changes how the feed looks; the left,
 what surface it is mapped onto:
 
-.. Use concise titles; name camera_viz in the prose.
+.. Use concise titles; name televiz in the prose.
 
 .. figure:: ../_static/camera-viz-controls.png
-   :alt: camera_viz XR controller bindings: left controller adjusts surface and shape;
+   :alt: televiz XR controller bindings: left controller adjusts surface and shape;
          right controller adjusts depth and placement.
    :width: 100%
 
@@ -866,7 +885,7 @@ YAML per source kind.
 Status panel
 ------------
 
-In a terminal, ``camera_viz`` redraws a snapshot in place:
+In a terminal, a list shown without tracking redraws a snapshot in place:
 
 .. code-block:: text
    :class: code-100col
@@ -915,9 +934,9 @@ Troubleshooting
 
      .venv/bin/python scripts/check_cuda.py
 
-- **Python cannot find dependencies** — use the sample's ``.venv/bin/python``, or select an
+- **Python cannot find dependencies** — use the example's ``.venv/bin/python``, or select an
   environment with :ref:`setup --venv <camera-streaming-external-venv>`.
-  ``No module named 'isaaccapture_examples'`` means the sample is not installed in that
+  ``No module named 'isaaccapture_examples'`` means the example is not installed in that
   environment; rerun ``./cameras.sh setup`` (with the same ``--venv``, if you used one).
 - **No video on Orin.** When the CloudXR runtime runs on Jetson Orin, set
   **Video Codec** to **H.264** in the CloudXR web client. See
@@ -967,18 +986,18 @@ Troubleshooting
 How it works
 ------------
 
-The sample is organized so that capture, transport, and visualization are cleanly separated, with
+The camera package is organized so that capture, transport, and visualization are cleanly separated, with
 the visualization module as the compositor at the end of the chain:
 
 .. code-block:: text
    :class: code-100col
 
-   camera_viz/
-   ├── camera_viz.sh          — CLI: setup / loopback / run / deploy / service-*
+   examples/televiz/cameras/
+   ├── cameras.sh             — CLI: setup / loopback / run / deploy / service-*
    ├── configs/               — one YAML per source kind
    ├── test_data/             — sample replay clip (Git LFS)
    ├── python/isaaccapture_examples/televiz_cameras/
-   │   ├── camera_viz.py      — receiver / viewer (drives a VizSession)
+   │   ├── viewer.py          — receiver / viewer (drives a VizSession)
    │   ├── camera_streamer.py — robot-side RTP sender (per-camera supervisor)
    │   ├── config.py          — YAML parsing and validation
    │   ├── display.py         — VizSession + one layer per surface
@@ -1010,7 +1029,7 @@ the visualization module as the compositor at the end of the chain:
   ``imu()`` give the stereo calibration and the IMU samples of a camera that has them, and
   ``check_stereo_camera(entry)`` says why an entry is not a stereo camera. The viewer keeps using
   ``build_local_camera``, which pairs the newest image of each eye.
-- **The viewer** (:code-file:`camera_viz.py <examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/viewer.py>`) creates a
+- **The viewer** (:code-file:`viewer.py <examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/viewer.py>`) creates a
   ``VizSession`` and adds one ``QuadLayer`` per enabled camera, then submits each frame to its layer
   and calls ``render()`` once per frame. Stereo cameras submit both eyes.
 - **Transport** (:code-dir:`transports/ <examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/transports>`) carries the split mode:
@@ -1023,7 +1042,7 @@ the visualization module as the compositor at the end of the chain:
 Sharing the XR session with TeleopSession
 -----------------------------------------
 
-Only one OpenXR session is allowed per process, so when this sample runs alongside teleoperation the
+Only one OpenXR session is allowed per process, so when this example runs alongside teleoperation the
 ``VizSession`` owns the session and hands its handles to ``TeleopSession`` / ``DeviceIOSession``,
 which then skip creating their own. The viewer builds the session with the trackers' required
 extensions and forwards the handles through ``TeleopSessionConfig.oxr_handles``:

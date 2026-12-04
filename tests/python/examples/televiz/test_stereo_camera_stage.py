@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The camera stage: the camera in ``source.camera`` is opened by the
-camera_viz example's code, which also decides what a stereo camera is. Its
+camera package's code, which also decides what a stereo camera is. Its
 pairs become the frames the tracker and the view take."""
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ StereoCalibration = cameras.frames().StereoCalibration
 CONFIG = EXAMPLE_DIR / "configs" / "zed.yaml"
 CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "example_stereo_calib.yaml"
 ZED_ENTRY = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
-#: What a stand-in for camera_viz says of any entry: a camera that stores
+#: What a stand-in for the camera package says of any entry: a camera that stores
 #: its calibration, of rectified images, with no picture of its own.
 TRAITS = SimpleNamespace(calibrated=True, rectified=True, picture=False)
 
@@ -51,7 +51,7 @@ def _write(tmp_path, text):
     return path
 
 
-def test_the_shipped_zed_config_names_a_camera_that_camera_viz_takes():
+def test_the_shipped_zed_config_names_a_camera_that_the_camera_package_takes():
     config = AppConfig.load(CONFIG)
     assert config.source.camera["type"] == "zed" and config.source.camera["stereo"]
     assert [s.name for s in televiz.build_pipeline(config).stages] == [
@@ -60,7 +60,7 @@ def test_the_shipped_zed_config_names_a_camera_that_camera_viz_takes():
     ]
 
 
-def test_the_shipped_no_camera_config_asks_camera_viz_to_draw_a_room():
+def test_the_shipped_no_camera_config_asks_the_camera_package_to_draw_a_room():
     config = AppConfig.load(EXAMPLE_DIR / "configs" / "synthetic.yaml")
     assert config.source.camera["type"] == "synthetic"
     assert config.source.camera["scene"] == "room"
@@ -71,12 +71,14 @@ def test_the_shipped_no_camera_config_asks_camera_viz_to_draw_a_room():
     ]
 
 
-def test_the_camera_entry_reaches_camera_viz_as_it_is_written(tmp_path, monkeypatch):
+def test_the_camera_entry_reaches_the_camera_package_as_it_is_written(
+    tmp_path, monkeypatch
+):
     entry = {**ZED_ENTRY, "fps": 60, "serial_number": 1234, "a_future_key": [1, 2]}
     seen = []
     monkeypatch.setattr(
         sc,
-        "_camera_viz",
+        "_camera_package",
         lambda: SimpleNamespace(
             resolve_video_paths=lambda cfg, base: None,
             resolve_scene_paths=lambda cfg, base: None,
@@ -115,7 +117,7 @@ def test_a_config_without_a_camera_is_refused(tmp_path):
         ),
     ],
 )
-def test_what_camera_viz_refuses_fails_when_the_config_is_loaded(
+def test_what_the_camera_package_refuses_fails_when_the_config_is_loaded(
     tmp_path, camera, reason
 ):
     with pytest.raises(ConfigError, match=reason):
@@ -217,14 +219,16 @@ def test_a_scene_file_is_found_next_to_the_config(tmp_path):
     assert config.source.camera["scene"] == str(tmp_path / "scenes" / "bench.xml")
 
 
-def test_without_camera_viz_the_config_names_the_install_step(tmp_path, monkeypatch):
+def test_without_the_camera_package_the_config_names_the_install_step(
+    tmp_path, monkeypatch
+):
     # None in sys.modules makes the import fail, as if it were not installed.
     monkeypatch.setitem(sys.modules, cameras.PACKAGE, None)
     monkeypatch.setitem(sys.modules, f"{cameras.PACKAGE}.sources", None)
     with pytest.raises(
         ConfigError,
-        match=r"camera_viz example, which is not in this environment.*"
-        r'uv pip install -e "\./examples/camera_viz\[oakd\]" --no-sources',
+        match=r"camera package, which is not in this environment.*"
+        r'uv pip install -e "\./examples/televiz/cameras\[oakd\]" --no-sources',
     ):
         AppConfig.load(_write(tmp_path, ZED_SOURCE))
 
@@ -246,7 +250,7 @@ def test_the_imu_is_asked_for_only_when_gravity_alignment_uses_it(tmp_path, extr
 
 
 class Camera:
-    """A stereo camera as camera_viz builds one: frames are handed out
+    """A stereo camera as the camera package builds one: frames are handed out
     once, in order."""
 
     def __init__(
@@ -286,7 +290,7 @@ class Camera:
 
 def _stage(monkeypatch, camera, *, imu=False, clock=None, entry=ZED_ENTRY, **source):
     """The stage over ``camera``, set up, with ``entry`` as its config's
-    camera. ``opened`` records how camera_viz was asked for it. ``clock``
+    camera. ``opened`` records how the camera package was asked for it. ``clock``
     times its wait for a capture."""
     opened = []
 
@@ -296,7 +300,7 @@ def _stage(monkeypatch, camera, *, imu=False, clock=None, entry=ZED_ENTRY, **sou
 
     monkeypatch.setattr(
         sc,
-        "_camera_viz",
+        "_camera_package",
         lambda: SimpleNamespace(
             build_stereo_camera=build,
             describe_stereo_camera=lambda entry: TRAITS,
@@ -312,7 +316,9 @@ def _stage(monkeypatch, camera, *, imu=False, clock=None, entry=ZED_ENTRY, **sou
     return stage, frames, opened
 
 
-def test_the_stage_opens_the_camera_through_camera_viz_and_stops_it(monkeypatch):
+def test_the_stage_opens_the_camera_through_the_camera_package_and_stops_it(
+    monkeypatch,
+):
     camera = Camera()
     stage, _, opened = _stage(monkeypatch, camera, imu=True)
     assert opened == [(ZED_ENTRY, True)] and camera.running
@@ -404,7 +410,7 @@ def _pair(
 
 
 class DeviceView:
-    """What camera_viz's Jetson source hands out: device memory with the
+    """What the camera package's Jetson source hands out: device memory with the
     CUDA array interface and a device id, and nothing else of an array."""
 
     def __init__(self, array):
@@ -602,7 +608,7 @@ def test_an_unrectified_pair_is_rectified_here(monkeypatch, reported_by):
     size = (2560, 1984)
     pairs = [_pair((0, 0, 0), (0, 0, 0), size) for _ in range(2)]
     for pair in pairs:
-        # A bare view of device memory, as some of camera_viz's sources give.
+        # A bare view of device memory, as some of the camera package's sources give.
         pair.image = DeviceView(_coloured_by_place(size))
         pair.image_right = DeviceView(_coloured_by_place(size, other=True))
     R_left_from_imu = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
@@ -1189,7 +1195,7 @@ def test_a_camera_whose_stream_cannot_start_over_is_not_read_for_it(monkeypatch,
     assert frames.latest()[0].restarts == 0
 
 
-# -- with camera_viz's own code (GPU) ----------------------------------------
+# -- with the camera package's own code (GPU) ----------------------------------------
 
 
 def _write_recording(tmp_path, images):
@@ -1217,8 +1223,10 @@ def _write_recording(tmp_path, images):
 
 
 @needs_gpu
-def test_a_side_by_side_recording_goes_from_camera_viz_to_a_tracked_frame(tmp_path):
-    """Nothing stands in here: camera_viz builds the camera from the entry
+def test_a_side_by_side_recording_goes_from_the_camera_package_to_a_tracked_frame(
+    tmp_path,
+):
+    """Nothing stands in here: the camera package builds the camera from the entry
     and the stage publishes what it reads."""
     left_bgr, right_bgr = (40, 80, 200), (200, 80, 40)
     side_by_side = np.empty((240, 640, 3), dtype=np.uint8)
@@ -1254,10 +1262,10 @@ def test_a_side_by_side_recording_goes_from_camera_viz_to_a_tracked_frame(tmp_pa
 
 
 @needs_gpu
-def test_a_looping_recording_played_by_camera_viz_counts_its_restarts(
+def test_a_looping_recording_played_by_the_camera_package_counts_its_restarts(
     tmp_path, monkeypatch
 ):
-    """Nothing stands in here either: camera_viz decodes the file again at
+    """Nothing stands in here either: the camera package decodes the file again at
     every play, and the stage knows its first frames when they come."""
     step = 6  # how much brighter each frame of the file is than the one before
     # A ramp across each frame: a frame of one colour is not learned.
@@ -1303,7 +1311,7 @@ def test_a_looping_recording_played_by_camera_viz_counts_its_restarts(
 
 
 @needs_gpu
-def test_the_drawn_room_goes_from_camera_viz_to_a_frame_with_its_own_calibration():
+def test_the_drawn_room_goes_from_the_camera_package_to_a_frame_with_its_own_calibration():
     config = AppConfig.load(EXAMPLE_DIR / "configs" / "synthetic.yaml")
     frames = Mailbox("frames")
     stage = sc.StereoCameraStage(config.source, frames)
