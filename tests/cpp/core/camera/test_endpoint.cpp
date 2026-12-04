@@ -691,6 +691,7 @@ TEST_CASE("an endpoint has its path from the start and is reached only while it 
     TemporaryDirectory directory;
     const std::string path = directory.socket_path();
     Publisher publisher;
+    HostPool pool(SLOTS, WIDTH * HEIGHT, "test");
     Endpoint endpoint(publisher, path);
 
     // Not started, as while a plugin opens its cameras. The path is taken: a second endpoint
@@ -711,8 +712,10 @@ TEST_CASE("an endpoint has its path from the start and is reached only while it 
     REQUIRE(connect_error(path) == std::errc::connection_refused);
     REQUIRE(endpoint.reader_count() == 0);
 
-    // Its camera open, the plugin adds what the camera publishes. Started, it answers.
-    publisher.add_group(gray_group("head", 2));
+    // Its camera open, the plugin adds what the camera publishes and names its memory. Started,
+    // it answers.
+    const GroupId head = publisher.add_group(gray_group("head", 2));
+    endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
     endpoint.start();
     {
         Reader reader(path);
@@ -851,8 +854,14 @@ TEST_CASE("a group can be read once its memory is named", "[unit][camera]")
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head + 1, {}), std::out_of_range);
     endpoint.start();
 
-    // Until then a reader that asks for it is told what it is told of a camera the plugin
-    // does not have: a camera that is being added is one of those for a moment.
+    // Until then it is not listed, and a reader that asks for it is told what it is told of a
+    // camera the plugin does not have: a camera that is being added is one of those for a moment.
+    {
+        Reader reader(directory.socket_path());
+        const HandshakeResponse listing = reader.handshake().first;
+        REQUIRE(listing.error.empty());
+        REQUIRE(listing.groups.empty());
+    }
     {
         Reader reader(directory.socket_path());
         REQUIRE_THAT(reader.handshake("head").first.error, ContainsSubstring("publishes no group 'head'"));
@@ -860,6 +869,12 @@ TEST_CASE("a group can be read once its memory is named", "[unit][camera]")
 
     // It may be named while the endpoint serves, as for a camera that comes then, and once.
     endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
+    {
+        Reader reader(directory.socket_path());
+        const HandshakeResponse listing = reader.handshake().first;
+        REQUIRE(listing.groups.size() == 1);
+        REQUIRE(listing.groups[0].group.id == "head");
+    }
     {
         Reader reader(directory.socket_path());
         REQUIRE(reader.handshake("head").first.error.empty());
