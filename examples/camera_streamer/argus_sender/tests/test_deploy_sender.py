@@ -414,7 +414,9 @@ def _reboot_environment(monkeypatch, ssh_results):
     monkeypatch.setattr(deploy_sender.subprocess, "run", run)
     monkeypatch.setattr(deploy_sender.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(
-        deploy_sender.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+        deploy_sender.time,
+        "sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
     )
     return calls
 
@@ -430,5 +432,7 @@ def test_reboot_returns_once_ssh_answers_again(monkeypatch, capsys):
 
 def test_reboot_fails_when_ssh_never_comes_back(monkeypatch):
     _reboot_environment(monkeypatch, [0, 255] + [255] * 50)
-    with pytest.raises(deploy_sender.DeployError, match="did not accept ssh within 30 s"):
+    with pytest.raises(
+        deploy_sender.DeployError, match="did not accept ssh within 30 s"
+    ):
         deploy_sender.cmd_reboot("user@host", 30, False)
