@@ -404,6 +404,14 @@ cameras, and in the **Alignment** column of End of day.
 | Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
 | Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch or by a calibration tool, or it was recorded without the timing evidence alignment goes by: a camera without a sensor capture time, or a tracking source without a qualified event time, as on a station whose file sets no tracking delay. A take with no refusal on file reads so whether it was kept a moment ago or found when the backend started. A take that an earlier version handed to the aligner, and that was refused for this reason, keeps reading "Refused", and **Align again** on it is refused again. Adding `alignment.tracking_latency_s` to the station file helps only takes recorded afterwards: whether a source's time is qualified is written into a take when it is recorded. The reason is on hover. | Nothing. |
 
+**A station file with no tracking delay is said three times.** While the station file names an index camera
+and sets no `alignment.tracking_latency_s` for a tracking source the station records (the headset and
+controllers, and the gloves where the station has them), every data take is recorded, kept and reads *Not
+needed*. Nothing fails, so it is said by name: the Devices checklist has a row "Time alignment" that warns
+while time alignment is switched on (it holds no take), the backend logs one line at each start, and End of
+day says above the sessions how many takes of the day read *Not needed* for want of timing evidence, and that
+setting the delay helps only takes recorded afterwards.
+
 End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
 session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
 time-aligned copy: a take whose alignment failed or was refused is uploaded as it was recorded, and its batch

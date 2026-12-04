@@ -100,6 +100,10 @@ export interface ReportAlignment {
   /** The backend's sentence while the station has time alignment switched off: that it is, and how many of the
    * day's takes that left without a copy. Null while it is on, and from a backend with no such switch. */
   off_note: string | null;
+  /** The backend's sentence when takes of the day were left without timing evidence and the station file sets
+   * no tracking latency: which setting is missing, and that setting it helps only later takes. Absent when the
+   * backend has no such sentence to say. */
+  latency_note?: string;
 }
 
 /** One take as the report lists it. Every sentence in it was composed by the backend. */
@@ -291,7 +295,8 @@ function parseAlignment(value: unknown): TakeAlignment | null {
 function parseReportAlignment(value: unknown): ReportAlignment | null {
   if (!isRecord(value) || typeof value.not_aligned !== "number") return null;
   const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
-  return { not_aligned: value.not_aligned, note: text(value.note), off_note: text(value.off_note) };
+  const latency = text(value.latency_note);
+  return { not_aligned: value.not_aligned, note: text(value.note), off_note: text(value.off_note), ...(latency !== null ? { latency_note: latency } : {}) };
 }
 
 /** One take with the fields a backend of another version can leave out filled in, so the dialog reads them

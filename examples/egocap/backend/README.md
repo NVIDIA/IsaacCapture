@@ -1006,6 +1006,13 @@ after a restart.
   timer's and stands down while off. The worker reads the setting at each look (15 s) and is
   told at once by the route, so a hand edit of the file is taken up too. The day report's `alignment` gains
   `on`, `switched_off` (a count, apart from `not_aligned`) and `off_note`.
+- **A station file with no tracking latency.** `station_config.tracking_without_latency` names the tracking
+  sources a station that has an index camera records and sets no `alignment.tracking_latency_s` for
+  (`pico_controller`, and `manus_glove` at a station with gloves); every data take of such a station is
+  `not_needed` for want of timing evidence. While it names any: the checklist of `GET /api/setup` has the item
+  `alignment_latency` ("Time alignment", `warn`, never a hold) while the operator setting `auto_align` is on;
+  the backend logs one warning at its start; and the day report's `alignment` carries `latency_note`, a
+  sentence, when takes of the day read `not_needed` for that reason (null otherwise).
 - **Recording is not waited for.** An alignment runs under `nice -n 10` in its own process and has never stood
   aside for a take; a retry and "Align again" do not either. It is not one of the jobs that ask
   `take_holds_background_work`.

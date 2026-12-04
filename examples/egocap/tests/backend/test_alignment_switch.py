@@ -421,6 +421,7 @@ def test_the_days_report_says_the_switch_is_off_and_counts_its_takes_apart_from_
             "Aligned copies are what those who use the recordings usually want; switching it on again aligns "
             "the takes kept meanwhile."
         ),
+        "latency_note": None,
     }
     assert alignment_state.switched_off_note(1).startswith(
         "Time alignment is switched off in Settings: 1 take of today has no aligned copy"

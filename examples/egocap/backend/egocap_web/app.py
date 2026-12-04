@@ -44,7 +44,7 @@ from recording_service import (
     VideoSourceSpec,
 )
 
-from . import readiness_text
+from . import alignment_state, readiness_text
 from .auto_align import AutoAligner
 from .calibration_check import LiveCheckService
 from .calibration_check_pictures import VideoRoom
@@ -107,6 +107,7 @@ from .station_config import (
     load_station_config,
     recording_output_root,
     station_config_path_from_env,
+    tracking_without_latency,
 )
 from .station_routes import router as station_router
 from .station_service import TAKE_IN_PROGRESS, StationService, journal_saver, session_adapter
@@ -1025,8 +1026,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         output_root=recording_output_root,
         require_calibration=app.state.operator_settings_store.calibration_required,
         gloves=gloves.fact,
+        # Only while the station aligns its takes: with the switch off nothing is aligned whatever is set.
+        unaligned_tracking=lambda with_gloves: (
+            tracking_without_latency(resolved_station, gloves=with_gloves)
+            if aligner is not None and app.state.operator_settings_store.auto_align_on()
+            else ()
+        ),
     )
     app.state.setup_service = setup_service
+    # The day's report says it once when takes of the day were left without timing evidence.
+    app.state.tracking_latency_unset = lambda: tracking_without_latency(
+        resolved_station, gloves=gloves.fact() is not None
+    )
+    unset_latency = app.state.tracking_latency_unset()
+    if unset_latency:
+        # Said at every start, whatever the switch says: the file is what has to change.
+        logger.warning(
+            "Time alignment: the station file names an index camera and sets no %s for %s. Takes will be "
+            'recorded and none will be time-aligned (each reads "Not needed") until it is set; setting it '
+            "helps only takes recorded afterwards.",
+            alignment_state.LATENCY_SETTING,
+            " and ".join(unset_latency),
+        )
     # The first capture attempt, with the glove calibration of the operator the station file names, if any.
     await gloves.start_capture(initial_context.operator if initial_context is not None else None)
     app.state.monitor = monitor
