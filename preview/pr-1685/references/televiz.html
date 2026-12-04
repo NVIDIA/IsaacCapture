@@ -712,10 +712,12 @@ camera before putting the headset on, run its config once without a display, as 
 <p><strong>You should see</strong> an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
 IMU, the log first asks you to hold the camera still for two seconds while it measures gravity,
-so that the world is level whatever the camera’s tilt at start.</p>
+so that the world is level whatever the camera’s tilt at start. The headset says <code class="docutils literal notranslate"><span class="pre">starting:</span> <span class="pre">keep</span>
+<span class="pre">the</span> <span class="pre">camera</span> <span class="pre">still</span></code> meanwhile, and the picture appears with the first tracked pose.</p>
 <p>A camera that stops delivering ends the run with an error: three seconds without an image, or
-fifteen at start. When the tracker loses tracking, the picture holds its last pose and the log
-says so, and again when tracking is back.</p>
+fifteen at start. When the tracker loses tracking, the picture stays where it is and goes on
+showing the camera’s image; the headset says <code class="docutils literal notranslate"><span class="pre">tracking</span> <span class="pre">lost</span></code> meanwhile, and the log says when it
+is lost and when it is back.</p>
 <section id="zed">
 <h3><a class="toc-backref" href="#id9" role="doc-backlink">ZED</a><a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
 <p>Install the ZED SDK on the machine, then its Python API into the environment. The SDK’s
@@ -942,6 +944,9 @@ section; <a class="reference internal" href="#televiz-configuration"><span class
 configs.</p></li>
 </ul>
 <p>The view also recenters by itself onto the first tracked pose.</p>
+<p>A recenter that you ask for also starts the tracker over: a new map, and with an IMU the up
+direction measured again, over half a second instead of the two at start. That clears drift and a
+tilted world. Keep the camera still for a moment while you recenter.</p>
 <p>A recenter on the headset itself moves the headset’s own origin, and the picture with it; recenter
 the example afterwards. With <code class="docutils literal notranslate"><span class="pre">viewpoint.auto_relatch:</span> <span class="pre">true</span></code> the example does so by itself when
 that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
@@ -1164,12 +1169,13 @@ own in the entry’s <code class="docutils literal notranslate"><span class="pre
 false”</strong> — set <code class="docutils literal notranslate"><span class="pre">render.stereo:</span> <span class="pre">false</span></code>, as <code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code> does.</p></li>
 <li><p><strong>“display.mode window needs a desktop session”</strong> — <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> needs a local display;
 run on the machine you are sitting at.</p></li>
-<li><p><strong>“tracking lost: the picture holds its last pose until tracking is back”</strong> — the tracker lost
-the scene, for example with the lens covered or pointed at a blank wall. The picture resumes
-when tracking is back.</p></li>
-<li><p><strong>The world is tilted</strong> — the log warns when the camera moved while gravity was measured.
-Restart with the camera still for the first two seconds. A camera without an IMU is taken to be
-level at start.</p></li>
+<li><p><strong>“tracking lost: the picture holds its last pose until tracking is back”</strong>, and <code class="docutils literal notranslate"><span class="pre">tracking</span>
+<span class="pre">lost</span></code> in the headset once it has lasted half a second — the tracker lost the scene, for example
+with the lens covered or pointed at a blank wall. The picture stays live where it was and turns
+with the camera again when tracking is back. If the world is tilted afterwards, recenter.</p></li>
+<li><p><strong>The world is tilted</strong> — recenter with the camera still: that measures gravity again. The log
+warns when the camera moved while it was measured. A camera without an IMU is taken to be
+level at start and at each recenter.</p></li>
 <li><p><strong>The plane is black in the headset</strong> — a runtime that shows a native quad layer black needs
 <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
@@ -1426,7 +1432,7 @@ stack.</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 03, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
       <br/>
     
   </p>
