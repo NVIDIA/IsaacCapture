@@ -3490,6 +3490,11 @@ below for the narrow/stacked layout). */
   grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 
+/* More than four tiles: one row beside the main view for each of the others. */
+.op-stage .camera-grid-items--many {
+  grid-template-rows: repeat(var(--side-count), minmax(0, 1fr));
+}
+
 .op-stage .camera-tile--primary {
   grid-column: 1;
   grid-row: 1 / -1;

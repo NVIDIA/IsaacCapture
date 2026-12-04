@@ -44,7 +44,7 @@ vi.mock("livekit-client", async () => {
 });
 
 /** The three cameras of the listing as the capture session offers their video. */
-const STREAMS: LiveKitStreamDescriptor[] = ["cam_a", "cam_b", "cam_c"].map((name, index) => ({ kind: "livekit_camera", stream_id: 16 + index, name, url: "wss://lk", room: "r", publisher: "sender", track: `sensing-camera-${index}`, timestamp_basis: 4 }));
+const STREAMS: LiveKitStreamDescriptor[] = ["cam_a", "cam_b", "cam_c"].map((name, index) => ({ kind: "livekit_camera", stream_id: 16 + index, name, url: "wss://lk", room: "r", publisher: "sender", track: `sensing-${name}`, timestamp_basis: 4 }));
 const SPARE: StationRecord = { id: "st_2", name: "Cart B", camera_type: null, camera_roles: { ego: null, wrist_left: null, wrist_right: null }, problems: [] };
 const NO_STATIONS: StationListing = { ...ASSIGNMENT_LISTING_FIXTURE, stations: [], selected: null, label: "Station 01" };
 const SETUP = { camera_type: "sensing_gmsl", camera_roles: { ego: "cam_a", wrist_left: "cam_b", wrist_right: "cam_c" }, camera_labels: { cam_a: "J1", cam_b: "J2", cam_c: "J3" } };

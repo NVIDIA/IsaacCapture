@@ -84,7 +84,7 @@ def launch(tmp_path: Path, plan=PLAN, no_rectify: bool = False) -> SimpleNamespa
         (calibration / ROLE_INTRINSICS[role]).write_text(json.dumps(record, indent=2))
     write_plan(calibration, plan)
     streams = [
-        launcher.BridgedStream(name, launcher.ROLE_TRACKS[role], size, role) for name, size, role in CAMERAS
+        launcher.BridgedStream(name, launcher.stream_track(name), size, role) for name, size, role in CAMERAS
     ]
     planned = {} if no_rectify else launcher.plan_rectifications(streams, calibration, run)
     path = run / launcher.STREAMS_STATE_FILE

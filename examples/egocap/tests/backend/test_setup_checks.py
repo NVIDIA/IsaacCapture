@@ -441,6 +441,43 @@ def test_without_a_station_every_offered_camera_is_checked_by_name(tmp_path):
     assert _by_id(items)["calibration"] == (SKIP, "no station in use")
 
 
+def test_a_bridged_camera_no_role_names_has_an_item_of_its_own_and_is_not_taken_for_a_role(tmp_path):
+    """A fourth stream beside the three roles, and one that is called as a role is and fills none."""
+    roles = {"ego": "head_left", "wrist_left": "left", "wrist_right": None}
+    bridged = frozenset({"head_left", "head_right", "left", "wrist_right"})
+    seen = {"head_left": "receiving", "head_right": "receiving", "left": "receiving", "wrist_right": "silent"}
+    items = _items(tmp_path, _facts(cameras={}, livekit_cameras=bridged, livekit_seen=seen), roles=roles)
+    cameras = [(item.id, item.label, item.status) for item in items if item.group == "cameras"]
+    assert cameras == [
+        ("camera:ego", "Ego (head): head_left", PASS),
+        ("camera:wrist_left", "Left wrist: left", PASS),
+        ("camera:wrist_right", "Right wrist", SKIP),
+        ("camera:stream:head_right", "No role: head_right", PASS),
+        ("camera:stream:wrist_right", "No role: wrist_right", WARN),
+    ]
+    # No lens file is asked for a camera without a role.
+    for name in CALIBRATED:
+        path = tmp_path / "calibration" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+    assert _by_id(_items(tmp_path, _facts(cameras={}, livekit_cameras=bridged, livekit_seen=seen), roles=roles))[
+        "calibration"
+    ][0] in (PASS, WARN)
+    # Unable to be recorded at all, it holds a take as a role's camera does.
+    blocked = _facts(cameras={}, livekit_cameras=bridged, livekit_blocked="no capture time")
+    assert _by_id(_items(tmp_path, blocked, roles=roles))["camera:stream:head_right"] == (FAIL, "no capture time")
+
+
+def test_with_a_station_a_capture_server_camera_no_role_names_still_has_no_item(tmp_path):
+    facts = _facts(cameras={"cam_head": CameraFact(True, True), "spare": CameraFact(True, True)})
+    items = _items(tmp_path, facts, roles={"ego": "cam_head", "wrist_left": None, "wrist_right": None})
+    assert [item.id for item in items if item.group == "cameras"] == [
+        "camera:ego",
+        "camera:wrist_left",
+        "camera:wrist_right",
+    ]
+
+
 def test_calibration_needs_the_files_of_the_roles_in_use(tmp_path):
     def required(**kwargs):
         return _by_id(_items(tmp_path, require_calibration=True, **kwargs))["calibration"]

@@ -110,7 +110,7 @@ def test_the_next_start_plans_exactly_that_state_each_wrist_with_its_own_lens_un
         plan_rectification(lens, SIZES[camera], OutputGeometry.from_record(SAVED[role]))
     # And the launcher's own planning of a start that reads the saved roles refuses nothing.
     streams = [
-        launcher.BridgedStream(camera, launcher.ROLE_TRACKS[role], SIZES[camera], role)
+        launcher.BridgedStream(camera, launcher.stream_track(camera), SIZES[camera], role)
         for role, camera in SWAPPED.items()
     ]
     again = tmp_path / "run-again"

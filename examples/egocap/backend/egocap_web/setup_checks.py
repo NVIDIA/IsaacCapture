@@ -263,6 +263,10 @@ _LIVEKIT_SEEN = {
 LIVEKIT_UNSEEN = f"not checked here: keep this page in view with the control token entered; {_RECORDER_CHECKS}"
 
 
+#: What the checklist calls a bridged camera that fills no camera role of the station in use.
+NO_ROLE_CAMERA = "No role"
+
+
 def _livekit_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> CheckItem:
     """How one camera that arrives over LiveKit stands: failed when it cannot be recorded at all, passed only
     while an operator's page reports its frames arriving, and otherwise a warning that says what to check."""
@@ -292,7 +296,8 @@ def _camera_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> Ch
 
 
 def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -> list[CheckItem]:
-    """The station's cameras by role; with no station in use, every camera the session offers by name."""
+    """The station's cameras by role, then every bridged camera no role names; with no station in use, every
+    camera the session offers by name."""
     if roles is None:
         names = sorted({*(facts.cameras or {}), *facts.livekit_cameras})
         return [_camera_item(f"camera:{name}", name, name, facts) for name in names]
@@ -304,6 +309,10 @@ def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -
             items.append(CheckItem(f"camera:{role}", CAMERAS, label, SKIP, "not used by this station"))
         else:
             items.append(_camera_item(f"camera:{role}", f"{label}: {camera}", camera, facts))
+    # A bridged camera is recorded, and required of a kept take, whether or not a role names it. Its item's id
+    # says stream, so that a camera called as a role is, is not taken for that role's item.
+    for name in sorted(facts.livekit_cameras - {camera for camera in roles.values() if camera is not None}):
+        items.append(_livekit_item(f"camera:stream:{name}", f"{NO_ROLE_CAMERA}: {name}", name, facts))
     return items
 
 

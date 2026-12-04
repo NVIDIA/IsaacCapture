@@ -768,8 +768,8 @@ def test_a_start_after_the_page_swapped_stamped_wrists_corrects_each_camera_with
     assert read_assignment(saved_roles_file).roles == SWAPPED
     assert ss.main(_argv(tmp_path)) == 0
     out = capsys.readouterr().out
-    assert "stream 'left_wrist': wrist_right, 640x480, track sensing-wrist-right\n" in out
-    assert "stream 'right_wrist': wrist_left, 640x496, track sensing-wrist-left\n" in out
+    assert "stream 'left_wrist': wrist_right, 640x480, track sensing-left_wrist\n" in out
+    assert "stream 'right_wrist': wrist_left, 640x496, track sensing-right_wrist\n" in out
     cameras = _state(recorded_main).cameras
     for role, camera in SWAPPED.items():
         corrected = cameras[camera]
