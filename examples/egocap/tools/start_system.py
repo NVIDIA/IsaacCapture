@@ -22,8 +22,8 @@ mock sender (no ``--orin``), so nothing real is started; the receiver, bridge an
 
 The paths of the deploy tool, the LiveKit server, the bridge and the mock sender are options (or
 ``EGOCAP_DEPLOY_SCRIPT``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``); the timesync tool
-defaults to the one in ``src/core/timesync`` (``EGOCAP_TIMESYNC_TOOL``). The pure helpers sit above the supervisor so
-they can be tested without starting anything.
+defaults to the one in ``src/core/timesync`` (``EGOCAP_TIMESYNC_TOOL``). The pure helpers sit above the supervisor
+so they can be tested without starting anything.
 """
 
 from __future__ import annotations

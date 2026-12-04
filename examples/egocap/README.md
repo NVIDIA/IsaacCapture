@@ -106,7 +106,7 @@ timestamp because the mock sender has no clock to measure. A recording made in t
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The deploy tool (`camera_streamer/argus_sender/deploy/deploy_sender.py`) and the bridge (built from
+cut off; the launcher prints the stop time at startup. The deploy tool (`../camera_streamer/argus_sender/deploy/deploy_sender.py`, from this directory) and the bridge (built from
 `camera_livekit_bridge`) are in this repository but their paths are not defaulted, so pass them (or set
 `EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_BRIDGE`), and pass the `livekit-server` binary (or `EGOCAP_LIVEKIT_SERVER`). The timesync tool
 defaults to `src/core/timesync/tools/timesync_tool.py` (override with `--timesync-tool` or `EGOCAP_TIMESYNC_TOOL`) and
@@ -166,7 +166,7 @@ A station's identity, initial operator/task, recording output location, recordin
 from a deployment station file (`EGOCAP_STATION_CONFIG`), never something the browser supplies —
 see [`backend/README.md`](backend/README.md) and the shipped
 [`recording/egocap/stations/ego_stations.example.yaml`](recording/egocap/stations/ego_stations.example.yaml)
-template. Unset, the backend keeps a configuration-free development workflow. Everything else is
+template (or [`ego_stations.sensing.yaml`](recording/egocap/stations/ego_stations.sensing.yaml) for SENSING cameras, which requests none from CaptureServer). Unset, the backend keeps a configuration-free development workflow. Everything else is
 an environment variable:
 
 | Variable | Affects |
