@@ -77,7 +77,9 @@ def test_another_machine_keeps_the_runtimes_own_composition(app, monkeypatch):
     assert len(app.started) == 1
 
 
-def test_the_board_is_told_by_the_cloudxr_runtime():
-    from isaaccapture.cloudxr.runtime import _is_tegra_t234
+@pytest.mark.parametrize("orin", [True, False])
+def test_the_board_is_told_by_the_cloudxr_runtime(monkeypatch, orin):
+    from isaaccapture.cloudxr import runtime
 
-    assert ON_THIS_MACHINE() is _is_tegra_t234()
+    monkeypatch.setattr(runtime, "_is_tegra_t234", lambda: orin)
+    assert ON_THIS_MACHINE() is orin

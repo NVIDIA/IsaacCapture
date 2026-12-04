@@ -48,9 +48,9 @@ WAIT_FOR_HEADSET = -1
 def _on_jetson_orin() -> bool:
     """Whether this machine is a Jetson Orin, as the CloudXR runtime tells
     it, which also sees it from inside a container."""
-    from isaaccapture.cloudxr.runtime import _is_tegra_t234
+    from isaaccapture.cloudxr.runtime import is_jetson_orin
 
-    return _is_tegra_t234()
+    return is_jetson_orin()
 
 
 def _check_composition(config: AppConfig, path) -> None:
@@ -117,24 +117,17 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     if exts:
         session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
-    began = time.monotonic()
     try:
         session = viz.VizSession.create(session_cfg)
     except RuntimeError as exc:
-        if not exts:
+        if not exts or "extension" not in str(exc).lower():
             raise
-        # A runtime that lacks them refuses the session: without them the
-        # app runs as it does without controllers. Any other failure, such
-        # as a headset that did not connect in time, fails again and is the
-        # one reported; the wait is not started over for it.
+        # A runtime that lacks them refuses the session at once, before any
+        # wait for the headset: without them the app runs as it does
+        # without controllers. That attempt has the whole wait, and its
+        # failure is the one reported.
         session_cfg.required_extensions = []
-        if wait_s >= 0:
-            waited = time.monotonic() - began
-            session_cfg.xr_system_wait_seconds = max(0, int(wait_s - waited))
-        try:
-            session = viz.VizSession.create(session_cfg)
-        except RuntimeError:
-            raise exc from None
+        session = viz.VizSession.create(session_cfg)
         log.warning(
             "controller input disabled: the runtime gave no session with the "
             "controller extensions (%s)",
@@ -247,6 +240,28 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
     return Pipeline(stages, stop_timeout_s=config.pipeline.stop_timeout_s)
 
 
+#: A space this soon after the last is the same press, still held.
+SPACE_REPEAT_S = 0.3
+
+
+class _HeldKey:
+    """Tells the repeats of a held key from a new press. A terminal sends
+    no key-up: a held space arrives about thirty times a second, and each
+    recenter starts the tracker over."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self._last: Optional[float] = None
+
+    def repeats(self) -> bool:
+        """Whether the key that arrived now follows the last too soon to
+        be a press of its own."""
+        now = self._clock()
+        held = self._last is not None and now - self._last < SPACE_REPEAT_S
+        self._last = now
+        return held
+
+
 def _on_tty_key(ch: str) -> None:
     """One key typed in the run terminal: space recenters."""
     from .pipeline.actions import ACTIONS, SOURCE_TTY_KEY, Action
@@ -298,10 +313,13 @@ def _install_recenter_inputs():
         return lambda: None
 
     def _read_keys() -> None:
+        spaces = _HeldKey()
         while True:
             ch = sys.stdin.read(1)
             if not ch:
                 return  # the end of the input
+            if ch == " " and spaces.repeats():
+                continue
             _on_tty_key(ch)
 
     threading.Thread(target=_read_keys, name="tty-recenter", daemon=True).start()
