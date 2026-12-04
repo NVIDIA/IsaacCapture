@@ -14,6 +14,7 @@ tests wait on is printed as an ``EVENT <name>`` line. Environment:
   CHILD_STUCK           comma-separated sources whose stop() never returns
   CHILD_START_FAIL      the source whose start() raises
   CHILD_HEALTH_FAIL     the launcher health check raises after the first render
+  CHILD_RENDER_STUCK    session.render() never returns after the first render
   CHILD_ARGUS_FRAMES    the fake Argus camera delivers frames
 """
 
@@ -34,6 +35,7 @@ scenario = sys.argv[1]
 stop_delay_s = float(os.environ.get("CHILD_STOP_DELAY_S", "0"))
 stuck = os.environ.get("CHILD_STUCK", "").split(",")
 start_fail = os.environ.get("CHILD_START_FAIL")
+render_stuck = bool(os.environ.get("CHILD_RENDER_STUCK"))
 argus_frames = bool(os.environ.get("CHILD_ARGUS_FRAMES"))
 rendered = threading.Event()
 
@@ -135,6 +137,8 @@ class Session:
             self._rendered = True
             event("render")
             rendered.set()
+        elif render_stuck:
+            threading.Event().wait()  # a render that never returns
         time.sleep(RENDER_PERIOD_S)
 
     def should_close(self):

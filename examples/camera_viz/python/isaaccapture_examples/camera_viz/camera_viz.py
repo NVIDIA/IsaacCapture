@@ -38,7 +38,7 @@ from .controls import (
     make_hud,
 )
 from .dashboard import Dashboard
-from .pipeline import VizRunner
+from .pipeline import SourcesStuckError, VizRunner
 from .sources import (
     resolve_scene_paths,
     resolve_video_paths,
@@ -370,10 +370,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Vulkan / CUDA handles. Non-daemon thread keeps the process alive;
             # OS reaps at exit. Leave the CloudXR runtime up too (see the
             # launch_ctx comment above).
-            # A SourcesStuckError leaves the session alone too: a source
-            # stop() still running may be inside the camera's CUDA teardown.
+            # A SourcesStuckError leaves the session and the CloudXR runtime
+            # alone too: a source stop() still running may be inside the
+            # camera's CUDA teardown.
             try:
                 clean = runner.stop()
+            except SourcesStuckError:
+                stop_launcher = False
+                raise
             finally:
                 # Unhook first: a source thread that outlives stop() would
                 # otherwise notify into a panel that has closed.

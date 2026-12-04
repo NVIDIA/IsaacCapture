@@ -24,6 +24,9 @@ CAUSE = "The above exception was the direct cause of the following exception:"
 CONTEXT = "During handling of the above exception, another exception occurred:"
 START_ERROR = "RuntimeError: cam_b start failed (synthetic)"
 RUNTIME_ERROR = "RuntimeError: CloudXR runtime exited with code -11"
+# The runner's bound on joining a worker thread, and its warning past it.
+WORKER_JOIN_S = 5.0
+RENDER_STUCK_WARNING = "render thread did not exit within 5s"
 
 
 def _stuck_line(*names):
@@ -58,10 +61,11 @@ def test_stuck_source_stop_exits_bounded_after_one_signal(camera_viz_child, sign
     # No other exception was in flight: one traceback, ending in the stuck line.
     assert child.lines.count(TRACEBACK) == 1, child.output
     assert child.lines[-1] == _stuck_line("cam_b"), child.output
-    # The sources after the stuck one still get stopped, and the launcher is
-    # torn down; the session is not touched while a stop is still running.
+    # The sources after the stuck one still get stopped; neither the session
+    # nor the launcher is touched while a stop is still running.
     assert "cam_c.stopped" in child.events
-    assert child.events[-1] == "launcher.exit"
+    assert child.events[-1] == "cam_c.stopped"
+    assert "launcher.exit" not in child.events
     assert "session.destroy" not in child.events
 
 
@@ -154,7 +158,33 @@ def test_error_in_flight_at_stuck_exit_is_printed(camera_viz_child):
     assert lines.index(RUNTIME_ERROR) < lines.index(CONTEXT), child.output
     assert _stuck_lines(child) == [_stuck_line("cam_b")], child.output
     assert lines[-1] == _stuck_line("cam_b"), child.output
-    assert child.events[-1] == "launcher.exit"
+    assert "launcher.exit" not in child.events
+    assert "session.destroy" not in child.events
+
+
+def test_stuck_source_and_stuck_render_thread_are_both_reported(camera_viz_child):
+    # The render thread is stuck in render() when the runtime dies, and a
+    # source stop() never returns either: both are reported, and neither the
+    # session nor the launcher is touched.
+    child = camera_viz_child(
+        "sources",
+        env=_env(CHILD_STUCK="cam_b", CHILD_HEALTH_FAIL="1", CHILD_RENDER_STUCK="1"),
+    )
+    child.wait_for("EVENT render")
+    began = time.monotonic()
+    code = child.finish()
+    elapsed = time.monotonic() - began
+
+    assert code == STUCK_EXIT_STATUS, child.output
+    assert elapsed < WORKER_JOIN_S + STOP_TIMEOUT_S + EXIT_SLACK_S, child.output
+    lines = child.lines
+    assert lines.count(RENDER_STUCK_WARNING) == 1, child.output
+    assert lines.index(RENDER_STUCK_WARNING) < lines.index(TRACEBACK), child.output
+    assert _stuck_lines(child) == [_stuck_line("cam_b")], child.output
+    assert lines[-1] == _stuck_line("cam_b"), child.output
+    assert "cam_c.stopped" in child.events
+    assert "launcher.exit" not in child.events
+    assert "session.destroy" not in child.events
 
 
 def test_repeat_signals_do_not_cut_a_healthy_teardown_short(camera_viz_child):
