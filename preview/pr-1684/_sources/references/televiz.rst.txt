@@ -57,17 +57,19 @@ Run every command from the repository root.
 1. **Isaac Capture.** Build it from source with the visualization module (``BUILD_VIZ``, on when
    Vulkan and the CUDA Toolkit are detected) and install its wheel into ``.venv``, following
    :doc:`/development/build_from_source/index` through
-   :ref:`step 4 <build-from-source-install-package>`. The configure step must print
-   ``-- BUILD_VIZ: ON``: with ``OFF`` the module is left out and the example cannot run, and
-   the same line shows which of Vulkan and the CUDA Toolkit was not found. Activate that
-   environment in every terminal you install or run from:
+   :ref:`step 4 <build-from-source-install-package>`. The configure step prints
+   ``-- BUILD_VIZ: ON`` when the module will be built, and the example needs it. If the line
+   says ``OFF``, it also names which of Vulkan and the CUDA Toolkit was not found. Activate
+   that environment in every terminal you install or run from:
 
    .. code-block:: bash
 
       source .venv/bin/activate
 
-2. **The examples.** The camera is opened by the code of ``camera_viz``, so install both. The
-   ``oakd`` extra adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
+2. **The examples.** Run both commands, whatever your camera: every camera is opened by the
+   code of ``camera_viz``. The ``oakd`` extra adds depthai for an OAK-D and does no harm
+   without one. A ZED needs no extra here: its Python API comes from the ZED SDK, in step 6.
+   ``--no-sources`` keeps the wheel installed
    (:ref:`why <build-from-source-editable-examples>`):
 
    .. code-block:: bash

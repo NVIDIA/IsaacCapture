@@ -530,16 +530,18 @@ and <a class="reference internal" href="../teleop/quick_start.html#whitelist-fir
 <li><p><strong>Isaac Capture.</strong> Build it from source with the visualization module (<code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code>, on when
 Vulkan and the CUDA Toolkit are detected) and install its wheel into <code class="docutils literal notranslate"><span class="pre">.venv</span></code>, following
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> through
-<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4</span></a>. The configure step must print
-<code class="docutils literal notranslate"><span class="pre">--</span> <span class="pre">BUILD_VIZ:</span> <span class="pre">ON</span></code>: with <code class="docutils literal notranslate"><span class="pre">OFF</span></code> the module is left out and the example cannot run, and
-the same line shows which of Vulkan and the CUDA Toolkit was not found. Activate that
-environment in every terminal you install or run from:</p>
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4</span></a>. The configure step prints
+<code class="docutils literal notranslate"><span class="pre">--</span> <span class="pre">BUILD_VIZ:</span> <span class="pre">ON</span></code> when the module will be built, and the example needs it. If the line
+says <code class="docutils literal notranslate"><span class="pre">OFF</span></code>, it also names which of Vulkan and the CUDA Toolkit was not found. Activate
+that environment in every terminal you install or run from:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>.venv/bin/activate
 </pre></div>
 </div>
 </li>
-<li><p><strong>The examples.</strong> The camera is opened by the code of <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>, so install both. The
-<code class="docutils literal notranslate"><span class="pre">oakd</span></code> extra adds depthai, which an OAK-D needs. <code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps the wheel installed
+<li><p><strong>The examples.</strong> Run both commands, whatever your camera: every camera is opened by the
+code of <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>. The <code class="docutils literal notranslate"><span class="pre">oakd</span></code> extra adds depthai for an OAK-D and does no harm
+without one. A ZED needs no extra here: its Python API comes from the ZED SDK, in step 6.
+<code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps the wheel installed
 (<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-editable-examples"><span class="std std-ref">why</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">"./examples/camera_viz[oakd]"</span><span class="w"> </span>--no-sources
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/televiz<span class="w"> </span>--no-sources
