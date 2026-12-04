@@ -1033,6 +1033,34 @@ def test_a_recording_that_does_not_loop_ends_the_run_when_it_has_played_out(
 
 
 @needs_gpu
+def test_a_slow_recording_that_does_not_loop_is_played_to_its_end(monkeypatch):
+    """Its frames are farther apart than a recording's end is waited for."""
+    small = dataclasses.replace(RECTIFIED, width=SMALL_SIZE[0], height=SMALL_SIZE[1])
+    camera = Camera(_recording(range(6), 6), SMALL_SIZE, small)
+    now = [100.0]
+    stage, _, _ = _stage(
+        monkeypatch, camera, clock=lambda: now[0], entry={**RECORDING, "loop": False}
+    )
+    apart = 2.0 * sc.RECORDING_END_S
+    published = 0
+    while camera.frames:
+        published += stage.step()  # a frame
+        held, camera.frames = camera.frames, []
+        now[0] += apart - 0.1
+        assert stage.step() is False and not stage.stop_requested  # none yet
+        now[0] += 0.1
+        camera.frames = held
+    assert published >= 3
+    # The last frame is ``apart`` ago. The end is waited for as long as a
+    # camera may go without a frame, which is less than twice ``apart``.
+    now[0] += sc.GAP_ALLOWANCE_S - apart - 0.1
+    assert stage.step() is False and not stage.stop_requested  # still within it
+    now[0] += 0.2
+    assert stage.step() is False and stage.stop_requested
+    stage.teardown()
+
+
+@needs_gpu
 @pytest.mark.parametrize("entry", [ZED_ENTRY, {**RECORDING, "loop": False}])
 def test_a_camera_whose_stream_cannot_start_over_is_not_read_for_it(monkeypatch, entry):
     def refuse(image):
