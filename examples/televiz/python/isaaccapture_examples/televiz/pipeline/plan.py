@@ -298,8 +298,7 @@ def _check_as_the_viewer(raw: dict, path: Path) -> None:
     try:
         # In the headset mode: the one check that depends on the mode is of
         # shapes a tracked picture does not have.
-        cameras.viewer_config().check_shapes_are_displayable(raw, "xr")
-        cameras.controls().controls_config_from_yaml(raw.get("display") or {})
+        cameras.check_display(raw, "xr")
     except ImportError as exc:
         raise ConfigError(
             f"{path}: a camera list is read with the camera_viz example, which "

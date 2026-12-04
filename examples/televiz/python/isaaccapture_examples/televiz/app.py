@@ -538,8 +538,7 @@ def _check_untracked(listed: dict, mode: str) -> None:
     source = str(listed.get("source") or "local").lower()
     if source not in ("local", "rtp"):
         raise ValueError(f"source must be local|rtp, got {source!r}")
-    cameras.viewer_config().check_shapes_are_displayable(listed, mode)
-    cameras.controls().controls_config_from_yaml(listed.get("display") or {})
+    cameras.check_display(listed, mode)
     if mode == "xr":
         cameras.cloudxr_env().env_from_yaml(listed.get("display") or {})
 
@@ -572,7 +571,7 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
             exc,
         )
         return 2
-    except (ValueError, TypeError, KeyError, AttributeError, SystemExit) as exc:
+    except (ValueError, TypeError, KeyError, SystemExit) as exc:
         log.error("%s: %s", args.config, exc)
         return 2
     if args.check:
