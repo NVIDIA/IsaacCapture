@@ -76,6 +76,7 @@ camera_sipl_plugin --camera=head:platform_config_json=/etc/cameras/platform.json
 ```
 
 SIPL has the cameras for one process: no other program that uses SIPL runs beside the plugin.
+`nvargus-daemon` does not have to be stopped while no program captures through it.
 
 The plugin needs no root. Its user is in the groups that own the devices SIPL opens, which
 on JetPack 7.2 are `video` for the capture and image processor devices, `i2c` for the
