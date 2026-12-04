@@ -128,33 +128,44 @@ std::uint64_t board_counter_ns()
 // its middle is not where the counter was read.
 constexpr std::int64_t NARROW_READING_NS = 50'000;
 
+// How long a reading stands for the ones after it that were interrupted.
+constexpr std::int64_t READING_STANDS_NS = 1'000'000'000;
+
 // Places a time on the board's counter on the host's monotonic clock. The two are read
 // together, and only a reading that was not interrupted counts: the narrowest of a few.
-// Where none is narrow enough the last one that was stands, since the two clocks drift apart
-// by half a millisecond a second at the very most.
+// Where none is narrow enough the last one that was stands, for a second: the two clocks
+// drift apart by half a millisecond a second at the very most, and a time that may be
+// further out than that is not given.
 class HostClock
 {
 public:
-    // Nothing while the two clocks have never been placed against each other.
+    // Nothing while the two clocks have not been placed against each other in the last second.
     std::optional<std::int64_t> time_of(std::uint64_t counter_ns)
     {
         std::int64_t narrowest = NARROW_READING_NS;
+        std::int64_t now = 0;
         for (int attempt = 0; attempt < 4; ++attempt)
         {
             const std::int64_t before = now_ns();
             const std::uint64_t counter = board_counter_ns();
-            const std::int64_t after = now_ns();
-            if (counter != 0 && after - before < narrowest)
+            now = now_ns();
+            if (counter != 0 && now - before < narrowest)
             {
-                narrowest = after - before;
-                m_offset = before + (after - before) / 2 - static_cast<std::int64_t>(counter);
+                narrowest = now - before;
+                m_offset = before + (now - before) / 2 - static_cast<std::int64_t>(counter);
+                m_offset_at = now;
             }
         }
-        return m_offset ? std::optional(static_cast<std::int64_t>(counter_ns) + *m_offset) : std::nullopt;
+        if (!m_offset || now - m_offset_at > READING_STANDS_NS)
+        {
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(counter_ns) + *m_offset;
     }
 
 private:
     std::optional<std::int64_t> m_offset; // the host's clock less the counter, at the last narrow reading
+    std::int64_t m_offset_at = 0; // when that reading was, on the host's clock
 };
 
 // What Argus has open for the process: the provider and the sensors it lists. The cameras of

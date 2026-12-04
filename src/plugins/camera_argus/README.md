@@ -41,6 +41,11 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
 }
 ```
 
+The images are the plugin's buffers, and they stay as they are for as long as `frames`
+exists. An encoder that was handed `dmabuf`, or a CUDA stream with a read queued on it, may
+still be reading when the call returns: keep the frame set until it has finished
+([A camera on a GPU](../../core/camera/README.md#a-camera-on-a-gpu)).
+
 ## Building it
 
 The plugin is built with `-DBUILD_PLUGIN_CAMERA_ARGUS=ON`, on a Jetson with the Jetson
@@ -124,9 +129,10 @@ An option the plugin does not know is an error. A sensor belongs to one camera.
   nanoseconds, as Argus gives it. `timeline.capture_ns` is the same moment on the host's
   monotonic clock, for a pair the left sensor's; it marks the end of the first row's
   exposure, as each stream's `capture_moment` says. The two clocks are read together for
-  it, and a reading that was interrupted is not used: the last good one stands. A frame set
-  goes out without a capture time when the counter cannot be read or the result is not a
-  time in the last second, and the plugin warns how many did. `timeline.sdk_ready_ns` is when Argus
+  it, and a reading that was interrupted is not used: the last good one stands, for a
+  second. A frame set goes out without a capture time when the counter cannot be read, when
+  no reading was good for a second, or when the result is not a time in the last second, and
+  the plugin warns how many did. `timeline.sdk_ready_ns` is when Argus
   handed the image over, for a pair the later of the two. `device_frame_id` is Argus's
   number of the capture, which each sensor counts by itself: the two images of a pair's
   frame set carry different numbers, and a gap in one sensor's numbers is what that
@@ -141,7 +147,9 @@ An option the plugin does not know is an error. A sensor belongs to one camera.
   neither, and its `shutter` is unknown. The plugin publishes no inertial sensor.
 
 - **Slow to start.** Argus takes two to three seconds to deliver a sensor's first image, and
-  about five for a pair at 1920x1080. A reader's first `next` waits that long.
+  about five for a pair at 1920x1080. Until then `next` returns nothing, which ends a loop
+  like the one above: a reader that starts with the plugin gives its first `next` that long,
+  or calls it again.
 
 ## Slots
 
