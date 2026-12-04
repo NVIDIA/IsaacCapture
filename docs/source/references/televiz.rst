@@ -38,7 +38,8 @@ Requirements
 ------------
 
 - Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
-  :doc:`system requirements </references/requirements>`.
+  :doc:`system requirements </references/requirements>`. Or a Jetson: see
+  :ref:`televiz-jetson`.
 - The tools for a source build of Isaac Capture: git, a C++ compiler, CMake 3.24 or newer, and
   make (``sudo apt install git build-essential cmake``; the ``cmake`` of Ubuntu 22.04 is too
   old), plus the prerequisites listed in :doc:`/development/build_from_source/index`. They
@@ -63,18 +64,20 @@ Run every command from the repository root.
 1. **Isaac Capture.** Build it from source with the visualization module (``BUILD_VIZ``, on when
    Vulkan and the CUDA Toolkit are detected) and install its wheel into ``.venv``, following
    :doc:`/development/build_from_source/index` through
-   :ref:`step 4 <build-from-source-install-package>`. The configure step must print
-   ``-- BUILD_VIZ: ON``: with ``OFF`` the module is left out and the example cannot run, and
-   the same line shows which of Vulkan and the CUDA Toolkit was not found. Activate that
-   environment in every terminal you install or run from:
+   :ref:`step 4 <build-from-source-install-package>`. The configure step prints
+   ``-- BUILD_VIZ: ON`` when the module will be built, and the example needs it. If the line
+   says ``OFF``, it also names which of Vulkan and the CUDA Toolkit was not found. Activate
+   that environment in every terminal you install or run from:
 
    .. code-block:: bash
 
       source .venv/bin/activate
 
-2. **The examples.** The camera is opened by the code of ``camera_viz``, so install both, and
-   ``camera_viz`` first: ``televiz`` requires it, and it is on no package index. The ``oakd``
-   extra adds depthai, which an OAK-D needs. ``--no-sources`` keeps the wheel installed
+2. **The examples.** Run both commands, whatever your camera, and ``camera_viz`` first:
+   every camera is opened by its code, ``televiz`` requires it, and it is on no package index.
+   The ``oakd`` extra adds depthai for an OAK-D and does no harm without one. A ZED needs no
+   extra here: its Python API comes from the ZED SDK, in step 6. ``--no-sources`` keeps the
+   wheel installed
    (:ref:`why <build-from-source-editable-examples>`):
 
    .. code-block:: bash
@@ -103,6 +106,30 @@ Run every command from the repository root.
 
 6. **Your camera.** A ZED needs its SDK's Python API and an OAK-D a udev rule; see
    :ref:`televiz-cameras`.
+
+.. _televiz-jetson:
+
+On a Jetson
+^^^^^^^^^^^
+
+The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with JetPack 7:
+
+- **Step 1** needs JetPack's CUDA development components
+  (:ref:`camera-streaming-jetson-cuda`). JetPack 6 is Ubuntu 22.04, whose ``cmake`` is too
+  old, as under Requirements.
+- **Step 3** applies to a Thor: JetPack 7 has CUDA 13.
+- **Step 4** takes cuVSLAM's files for the board. The 17.0.1 release has one SDK for an Orin,
+  for CUDA 12 on Ubuntu 22.04, and one for a Thor, for CUDA 13 on Ubuntu 24.04. The command
+  reads which board it is on from ``/proc/device-tree/model`` (``--target orin`` or
+  ``--target thor`` names it where that file does not) and builds cuVSLAM's Python package on
+  the board, in about a minute on an Orin. For another combination, such as an Orin with
+  JetPack 7, the release has no SDK, and the command says so.
+- **In the headset**, the CloudXR runtime on an Orin needs ``render.composition: builtin`` and
+  H.264; see :ref:`televiz-troubleshooting`. The example does not start a headset run on an
+  Orin without that setting, and says so.
+
+These steps were run on a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with
+JetPack 7.2.1, whose CUDA 13.2 runs the files cuVSLAM built for CUDA 13.0.
 
 Command overview
 ----------------
@@ -496,9 +523,11 @@ The command in :ref:`televiz-setup` installs cuVSLAM
 `17.0.1 <https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1>`__.
 
 Where that release has a wheel for your Python and system, the command downloads the wheel, checks
-its SHA-256 and installs it. Today that is Python 3.12 on Ubuntu 24.04.
+its SHA-256 and installs it. Today that is Python 3.12 on Ubuntu 24.04, on x86_64 or a Jetson
+Thor.
 
-Otherwise it downloads the release's C++ SDK archive and checks its SHA-256, clones `cuVSLAM`_ at
+Otherwise it downloads the release's C++ SDK archive for your system (x86_64, a Jetson Orin or a
+Jetson Thor) and checks its SHA-256, clones `cuVSLAM`_ at
 tag ``v17.0.1`` and checks the commit, then builds cuVSLAM's Python package against the SDK and
 installs it. The build takes about 15 seconds and fetches its build tools, nanobind and
 scikit-build-core, at pinned versions from your package index. ``--build`` does this where there
