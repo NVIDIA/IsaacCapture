@@ -150,6 +150,23 @@ public:
     // Stop capturing. The output is not called once this has returned. Also called for a
     // source that did not start, when another camera of the plugin failed to; it then does nothing.
     virtual void stop() = 0;
+
+    /**
+     * @brief Whether the camera is gone: unplugged, or no longer answering. The plugin then
+     * stops this source and lets go of it, and opens the camera again when it is back. Sources
+     * that share what the SDK has open say so together, so that it is opened again for them all.
+     */
+    virtual bool lost() const
+    {
+        return false;
+    }
+};
+
+// What became of one camera in Backend::open: its source, or why it is not there to be opened.
+struct OpenedCamera
+{
+    std::unique_ptr<CameraSource> source;
+    std::string absent; // for a camera without a source: the reason, as the SDK gave it
 };
 
 // One camera SDK as its plugin sees it. A camera plugin has exactly one: the vendor's capture
@@ -161,12 +178,18 @@ struct Backend
     std::string name;
     std::string description; // a phrase without a full stop; --help shows it after the backend's name
 
-    // Opens the cameras the configuration names for this backend, all in one call, and returns
-    // one source per camera in the same order. What the SDK has open belongs to the backend,
-    // not to a camera: an SDK that serves several cameras from one object, or keeps state for
-    // the whole process, opens it once here and lets the sources it returns share it. Throws
-    // std::invalid_argument for options the backend does not accept.
-    std::function<std::vector<std::unique_ptr<CameraSource>>(std::span<const CameraConfig>)> open;
+    // Opens the cameras it is given, all in one call, and returns one entry per camera in the
+    // same order. What the SDK has open belongs to the backend, not to a camera: an SDK that
+    // serves several cameras from one object, or keeps state for the whole process, opens it
+    // once here and lets the sources it returns share it. Throws std::invalid_argument for
+    // options the backend does not accept.
+    //
+    // A camera that is not there to be opened (not plugged in, held by another process) gets
+    // an entry without a source, with the reason. The plugin serves the others and calls this
+    // again for the ones that are missing, every few seconds for as long as it runs: with the
+    // cameras that were never there and those whose source said they were lost. So the call
+    // returns promptly for a camera that is not there, and does not log.
+    std::function<std::vector<OpenedCamera>(std::span<const CameraConfig>)> open;
 
     // The cameras of this backend that are plugged in, each ready to be opened. Left empty by
     // a backend that has nothing to look for.
