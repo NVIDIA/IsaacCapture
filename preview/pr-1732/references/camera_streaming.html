@@ -454,7 +454,10 @@ machine: a sender on the robot streams each camera as RTP H.264, and Televiz on 
 shows the streams as an untracked camera list. This page is about that split mode.</p>
 <p>Setup, the cameras, the view, configuration and troubleshooting are in the
 <a class="reference internal" href="televiz.html"><span class="doc">Televiz guide</span></a>, which also holds what this page described when the
-example was <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>.</p>
+example was <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>. Coming from it: <code class="docutils literal notranslate"><span class="pre">camera_viz.sh</span></code> is now <code class="docutils literal notranslate"><span class="pre">cameras.sh</span></code>, the module
+<code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">camera_</span><wbr><span class="pre">viz</span></code> is now <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz_</span><wbr><span class="pre">cameras</span></code> for the
+sender and <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz</span></code> for the viewer, and the robot’s copy is
+<code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code>.</p>
 <nav class="contents local" id="on-this-page">
 <p class="topic-title">On this page</p>
 <ul class="simple">
@@ -501,7 +504,9 @@ remote commands also accept <code class="docutils literal notranslate"><span cla
 interactively keeps it out of shell history and the command line.</p>
 <p><code class="docutils literal notranslate"><span class="pre">deploy</span></code> performs these steps:</p>
 <ol class="arabic simple">
-<li><p>Sync the example to <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code> on the robot with <code class="docutils literal notranslate"><span class="pre">rsync</span></code>.</p></li>
+<li><p>Sync the example to <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code> on the robot with <code class="docutils literal notranslate"><span class="pre">rsync</span></code>. A robot deployed
+from <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> still has <code class="docutils literal notranslate"><span class="pre">~/camera_viz</span></code> with its environment; the service no longer
+uses it after this deploy, so remove it there (<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">-rf</span> <span class="pre">~/camera_viz</span></code>).</p></li>
 <li><p>Run <code class="docutils literal notranslate"><span class="pre">scripts/_install_deps.sh</span> <span class="pre">--sender-only</span> <span class="pre">--jetson</span></code> through <code class="docutils literal notranslate"><span class="pre">ssh</span> <span class="pre">-t</span></code>. Add
 <code class="docutils literal notranslate"><span class="pre">--with-argus</span></code> to <code class="docutils literal notranslate"><span class="pre">deploy</span></code> to build the Argus source on the robot. Missing system packages
 or JetPack CUDA wiring prompt for approval on the robot.</p></li>
@@ -514,7 +519,9 @@ restart it, so a redeploy replaces a streamer that is already running.</p></li>
 <code class="docutils literal notranslate"><span class="pre">--streaming-host</span></code> does not configure a running sender; pass <code class="docutils literal notranslate"><span class="pre">--host</span></code> when starting
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture_examples.televiz_cameras.camera_streamer</span></code> manually. The sender retries
 across unplug, SDK errors, and network blips. Operate the installed unit with:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./cameras.sh<span class="w"> </span>service-status
+./cameras.sh<span class="w"> </span>service-logs
+./cameras.sh<span class="w"> </span>service-restart
 </pre></div>
 </div>
 <section id="by-hand-on-the-robot">
@@ -529,11 +536,6 @@ across unplug, SDK errors, and network blips. Operate the installed unit with:</
 <p>The sender reads the <code class="docutils literal notranslate"><span class="pre">cameras</span></code> list and each camera’s <code class="docutils literal notranslate"><span class="pre">rtp</span></code> keys. <code class="docutils literal notranslate"><span class="pre">source:</span></code> is the
 viewer’s key: the sender streams a config whether it says <code class="docutils literal notranslate"><span class="pre">local</span></code> or <code class="docutils literal notranslate"><span class="pre">rtp</span></code>. On a Jetson
 the sender encodes with GStreamer’s hardware encoder; the native codec is for a workstation.</p>
-<blockquote>
-<div><p>./cameras.sh service-status
-./cameras.sh service-logs
-./cameras.sh service-restart</p>
-</div></blockquote>
 </section>
 <section id="loopback">
 <h3><a class="toc-backref" href="#id3" role="doc-backlink">Loopback</a><a class="headerlink" href="#loopback" title="Link to this heading">#</a></h3>

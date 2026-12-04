@@ -10,7 +10,10 @@ shows the streams as an untracked camera list. This page is about that split mod
 
 Setup, the cameras, the view, configuration and troubleshooting are in the
 :doc:`Televiz guide </references/televiz>`, which also holds what this page described when the
-example was ``camera_viz``.
+example was ``camera_viz``. Coming from it: ``camera_viz.sh`` is now ``cameras.sh``, the module
+``isaaccapture_examples.camera_viz`` is now ``isaaccapture_examples.televiz_cameras`` for the
+sender and ``isaaccapture_examples.televiz`` for the viewer, and the robot's copy is
+``~/televiz_cameras``.
 
 .. contents:: On this page
    :local:
@@ -60,7 +63,9 @@ interactively keeps it out of shell history and the command line.
 
 ``deploy`` performs these steps:
 
-1. Sync the example to ``~/televiz_cameras`` on the robot with ``rsync``.
+1. Sync the example to ``~/televiz_cameras`` on the robot with ``rsync``. A robot deployed
+   from ``camera_viz`` still has ``~/camera_viz`` with its environment; the service no longer
+   uses it after this deploy, so remove it there (``rm -rf ~/camera_viz``).
 2. Run ``scripts/_install_deps.sh --sender-only --jetson`` through ``ssh -t``. Add
    ``--with-argus`` to ``deploy`` to build the Argus source on the robot. Missing system packages
    or JetPack CUDA wiring prompt for approval on the robot.
@@ -75,6 +80,10 @@ interactively keeps it out of shell history and the command line.
 across unplug, SDK errors, and network blips. Operate the installed unit with:
 
 .. code-block:: bash
+
+   ./cameras.sh service-status
+   ./cameras.sh service-logs
+   ./cameras.sh service-restart
 
 By hand on the robot
 ^^^^^^^^^^^^^^^^^^^^
@@ -91,11 +100,6 @@ Without ``deploy``, install and start the sender yourself, from the camera packa
 The sender reads the ``cameras`` list and each camera's ``rtp`` keys. ``source:`` is the
 viewer's key: the sender streams a config whether it says ``local`` or ``rtp``. On a Jetson
 the sender encodes with GStreamer's hardware encoder; the native codec is for a workstation.
-
-
-   ./cameras.sh service-status
-   ./cameras.sh service-logs
-   ./cameras.sh service-restart
 
 Loopback
 ^^^^^^^^

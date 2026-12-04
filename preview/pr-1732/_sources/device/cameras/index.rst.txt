@@ -12,4 +12,3 @@ camera feeds to clients, see :doc:`/references/televiz`.
    :titlesonly:
 
    oak
-   /device/camera/sensing

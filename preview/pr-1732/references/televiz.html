@@ -478,6 +478,14 @@ and the setup script are the camera package inside it,
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras" rel="noopener noreferrer" target="_blank">examples/televiz/cameras/</a>. It draws with the
 <a class="reference internal" href="../development/visualization.html"><span class="doc">visualization module</span></a>. It does not send robot commands or
 record demonstrations; see <a class="reference internal" href="#next-steps">Next steps</a> for those.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><strong>Coming from</strong> <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>? This example replaces it. The script
+<code class="docutils literal notranslate"><span class="pre">examples/camera_viz/camera_viz.sh</span></code> is now <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/cameras.sh</span></code>, the
+module <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">camera_</span><wbr><span class="pre">viz</span></code> is now <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">deploy</span></code> copies the sender to <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code> on the robot, no longer <code class="docutils literal notranslate"><span class="pre">~/camera_viz</span></code>.
+Your configs are read as before.</p>
+</div>
 <nav class="contents local" id="on-this-page">
 <p class="topic-title">On this page</p>
 <ul class="simple">
@@ -764,11 +772,13 @@ does not). The 17.0.1 release has an SDK for an Orin, for CUDA 12 on Ubuntu 22.0
 and a wheel for a Thor, for CUDA 13 on Ubuntu 24.04. On a Thor with Python 3.12 the command
 installs the wheel; otherwise it builds cuVSLAM’s Python package on the board, in about a
 minute on an Orin. For another combination, such as an Orin with JetPack 7, the release has
-no SDK, and the command says so. <a class="reference internal" href="#televiz-camera-lists"><span class="std std-ref">Camera lists</span></a> are shown
+no SDK, and the command says so. On such a board skip this command and the tracked first
+run, and start with <a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">First run without tracking — a recording</span></a>: <a class="reference internal" href="#televiz-camera-lists"><span class="std std-ref">camera lists</span></a> are shown
 untracked there.</p></li>
 <li><p><strong>On an Orin, set the built-in compositor before a headset run.</strong> The CloudXR runtime there
 needs <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> (in a camera list, <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> on every
-camera) and H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. No shipped config sets it, and the
+camera) and H.264 as <strong>Video Codec</strong> in the CloudXR web client, or H.265 if the client then
+says Running and shows no image; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. No shipped config sets it, and the
 example refuses a headset run without it, and <code class="docutils literal notranslate"><span class="pre">--check</span></code> of such a config too. Add
 <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> to check a shipped config as it is.</p></li>
 </ul>
@@ -1377,7 +1387,8 @@ recording. Those are shown from a camera list, which is next.</p>
 <span id="televiz-camera-lists"></span><h3><a class="toc-backref" href="#id28" role="doc-backlink">Camera lists, and cameras that are not tracked</a><a class="headerlink" href="#camera-lists-and-cameras-that-are-not-tracked" title="Link to this heading">#</a></h3>
 <p>The example also runs a config in the second form: a <code class="docutils literal notranslate"><span class="pre">cameras</span></code> list with its
 <code class="docutils literal notranslate"><span class="pre">display.placements</span></code>, as <a class="reference internal" href="#televiz-list-configuration"><span class="std std-ref">A camera list’s configuration</span></a> describes it. This is the form
-of the <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> example of earlier releases, whose configs run here unchanged, and of
+of the <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> example of earlier releases, whose configs run here unchanged (in a
+headset on a Jetson Orin each camera needs <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code>; see <a class="reference internal" href="#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>), and of
 every config in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">examples/televiz/cameras/configs/</a>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/multi_camera.yaml
 </pre></div>
@@ -2255,8 +2266,9 @@ the same switch is <code class="docutils literal notranslate"><span class="pre">
 under <a class="reference internal" href="#camera-streaming-troubleshooting"><span class="std std-ref">Cameras, streaming and setup</span></a>.</p></li>
 <li><p><strong>On a Jetson Orin, the plane is black, or the CloudXR runtime exits a few seconds after the
 headset connects</strong> — set <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>, and select <strong>H.264</strong> as
-<strong>Video Codec</strong> in the CloudXR web client before you connect. The runtime on an Orin needs
-both; see <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>.</p></li>
+<strong>Video Codec</strong> in the CloudXR web client before you connect. If the client then says
+Running and shows no image, try <strong>H.265</strong> and reconnect. See
+<a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
 once at start. The room is still drawn; judge by the rates that follow.</p></li>
 <li><p><strong>The picture hitches every few seconds</strong> — the config sets <code class="docutils literal notranslate"><span class="pre">pose.sync:</span> <span class="pre">true</span></code>, which closes
