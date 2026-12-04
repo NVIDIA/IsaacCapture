@@ -300,10 +300,12 @@ class AutoAligner:
         # Said without a look at the folder of copies: a take kept a moment ago has no copy, marker or record
         # of a failure yet.
         never = self._never_aligned(result)
-        if result.qc_decision is QcDecision.FLAGGED_BAD:
-            state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
-        elif never is not None:
+        if never is not None:
+            # Said first, also of a take the checks marked bad: it is why no copy would be made of the take
+            # whatever the checks said, and what the day's report says of it (``manifest_alignment``).
             state = alignment_state.stated(alignment_state.NOT_NEEDED, never)
+        elif result.qc_decision is QcDecision.FLAGGED_BAD:
+            state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
         elif not self._session_alignable or self._evidence_says_no(result.final_path):
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
         elif not self._on:
