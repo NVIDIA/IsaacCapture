@@ -22,7 +22,8 @@ exit status is then 1. What the launcher and its helpers print is also written t
 directory, named in its first line. A start is refused, before anything is deployed or started, while a port
 the stack listens on is already taken. A start with real capture also says whether a CloudXR service, which
 CaptureServer attaches to, is already running, and names the tool that stops or starts one
-(``tools/cloudxr_session.py``); the launcher itself starts and stops none.
+(``tools/cloudxr_session.py``); the launcher itself starts and stops none. ``--no-cloudxr`` leaves that look
+out, for a station whose tracking does not come through CloudXR.
 
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture checkout and tracking hardware)
@@ -1799,6 +1800,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release", default="egocap-start", help="release name for the Orin deploy")
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
+        "--no-cloudxr",
+        action="store_true",
+        help="this station's tracking does not come through a CloudXR service: do not look for one before the "
+        "start, and say nothing of one (by default a start with real capture looks and says what it found)",
+    )
+    parser.add_argument(
         "--sender-config", type=Path, default=DEFAULT_SENDER_CONFIG, help="sender profile uploaded to the Orin"
     )
     parser.add_argument("--station-config", type=Path, default=DEFAULT_STATION_CONFIG)
@@ -2091,7 +2098,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.chrony_cmd_port if args.orin else None,
             )
         )
-        if not args.mock:
+        if not args.mock and not args.no_cloudxr:
             # Real capture attaches to a CloudXR service; the launcher starts and stops none.
             report_cloudxr()
         token_file = workdir / "publisher-token.txt"

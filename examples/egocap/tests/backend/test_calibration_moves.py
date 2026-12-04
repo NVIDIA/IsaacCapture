@@ -11,6 +11,7 @@ import hashlib
 import itertools
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -1778,3 +1779,54 @@ def test_a_file_an_install_already_archived_is_not_archived_a_second_time_when_i
     # Only the file the history did not hold yet was added to it.
     assert len(_kept(directory) - history) == 1
     assert json.loads((directory / RIGHT).read_text())["camera"] == "cam_b"
+
+
+# --- the directory's hold ----------------------------------------------------------------------------------------
+
+
+def test_a_plan_waits_for_whoever_holds_the_directory_and_reads_it_whole(tmp_path):
+    directory = _station(tmp_path)
+    after = dict(zip(ROLES, ("cam_a", "cam_c", "cam_b"), strict=True))
+    planned: list[cm.MovePlan] = []
+    reader = threading.Thread(target=lambda: planned.append(cm.plan_moves(directory, BEFORE, after)))
+    with station_store.holding(directory):
+        reader.start()
+        reader.join(0.3)
+        # An install is half made: the plan is not made of what it has written so far.
+        assert reader.is_alive() and planned == []
+        (directory / LEFT).unlink()
+    reader.join(10)
+    assert not reader.is_alive()
+    assert planned == [cm.plan_moves(directory, BEFORE, after)]
+    assert [step.source for step in planned[0].steps] == [RIGHT]
+
+
+def test_a_plan_that_no_longer_comes_out_the_same_is_refused_inside_the_hold_and_nothing_is_saved(tmp_path):
+    directory = _station(tmp_path)
+    after = dict(zip(ROLES, ("cam_a", "cam_c", "cam_b"), strict=True))
+    plan = cm.plan_moves(directory, BEFORE, after)
+    (directory / LEFT).unlink()
+    before, saves, held = _hashes(directory), [], []
+
+    def again() -> cm.MovePlan:
+        held.append(station_store._INSTALL_LOCK.locked())
+        return cm.plan_moves_in_hold(directory, BEFORE, after)
+
+    with pytest.raises(cm.MoveRefused, match=cm.CHANGED_SINCE_PLAN):
+        cm.apply_moves(directory, plan, lambda: saves.append(1), {}, again=again)
+    assert held == [True] and saves == [] and _hashes(directory) == before
+
+    # A plan with no step saves its roles in the same hold.
+    cm.apply_moves(directory, cm.MovePlan(), lambda: saves.append(station_store._INSTALL_LOCK.locked()), {})
+    assert saves == [True]
+
+
+def test_a_directory_that_is_not_there_is_planned_for_and_saved_without_a_hold(tmp_path):
+    missing = tmp_path / "nowhere"
+    after = dict(zip(ROLES, ("cam_a", "cam_c", "cam_b"), strict=True))
+    plan = cm.plan_moves(missing, BEFORE, after)
+    saves: list[int] = []
+    cm.apply_moves(
+        missing, plan, lambda: saves.append(1), {}, again=lambda: cm.plan_moves_in_hold(missing, BEFORE, after)
+    )
+    assert plan.steps == () and saves == [1]

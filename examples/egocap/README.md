@@ -593,7 +593,8 @@ process that differs.
 
 Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
 attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
-none either. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+none either: before a start with real capture it only looks for one and says what it found, and with
+`--no-cloudxr` it does not look and says nothing of one. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
 the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
 
 ```bash
