@@ -304,7 +304,7 @@ describe("deleting the station in use", () => {
     fireEvent.click(within(rows()[0]).getByRole("button", { name: "Delete" }));
     await held.answer({ will: [], refusal: REFUSAL });
     expect(within(forecast("deleting Bench A")).getByText(`${REFUSAL}.`).className).toContain("tone-warning");
-    expect(within(forecast("deleting Bench A")).getByText("Delete is disabled: this change would be refused. Do what the sentence above says, or keep the station.")).toBeTruthy();
+    expect(within(forecast("deleting Bench A")).getByText("Delete is disabled: this change would be refused. Do what the sentence above says, or keep the station. A choice for a file that names no camera cannot be made here: put another station, or none, in use first.")).toBeTruthy();
     expect(button("Delete Bench A").disabled).toBe(true);
     expect(document.activeElement).toBe(button("Keep"));
     expect(backend.deleteStation).not.toHaveBeenCalled();
@@ -391,11 +391,15 @@ describe("a file that names no camera under a role that changes hands", () => {
     expect(button("Confirm").disabled).toBe(true);
   });
 
-  it("is said above Save in the editor of the station in use, for the head position file: it stays where it is", async () => {
+  it("is said above Save in the editor of the station in use, for the head position file: answered to stay, it stays where it is", async () => {
     renderCard(THREE, { ...UNSTAMPED_HEAD_FILES_FIXTURE });
     fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Role of cam_b"), { target: { value: "ego" } });
     const saving = screen.getByRole("status", { name: "What saving will do" });
+    // Unanswered, the change is held; the operator says that the file stays.
+    await within(saving).findByText(/^head_camera_extrinsics\.json names no camera, so it cannot be told/);
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "Leave it where it is" }));
     await within(saving).findByText("Saving will:");
     expect(within(saving).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
       "head_camera_extrinsics.json names no camera: it stays where it is, with no camera recorded in it, and keeps its warning.",

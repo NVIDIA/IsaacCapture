@@ -259,11 +259,12 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       region says "Checking…" and that the button waits, the button is held, and the questions stay in place so
       that the keyboard stays on the radio. The change is then sent with the answers the forecast on screen was
       asked with (`answersOf`), and with none for a file it does not ask about: `unnamed` beside the fields of
-      `PUT /api/stations/{id}` and of `PUT /api/operator-settings`, and in `POST /api/stations/select`. Only
-      "follow" is sent; with no answer the field is left out, which the backend reads as "stay". A refusal that
+      `PUT /api/stations/{id}` and of `PUT /api/operator-settings`, and in `POST /api/stations/select`. Neither
+      answer is chosen for the operator: "stay" is sent like "follow", and until every question is answered the
+      backend refuses the change in a sentence the forecast shows, with the button held. A refusal that
       an answer would lift (a lens that would land on a file that stays) is shown with the questions still under
       it. The answers belong to the question they were given to: other roles, a listing that says something else,
-      a change that failed and *Check again* all start again from "Leave it where it is". The backend refuses an
+      a change that failed and *Check again* all start again unanswered. The backend refuses an
       answer for a file it does not ask about (400, from the dry run too, which then reads as a dry run that
       could not be had).
     - *Before the station in use changes.* The files follow the roles in effect, so another station put in use,
