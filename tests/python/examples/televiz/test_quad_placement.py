@@ -20,6 +20,7 @@ from _app import ZED_SOURCE
 from isaaccapture_examples.televiz.pipeline.config import (
     AppConfig,
     ConfigError,
+    PlacementConfig,
     RenderConfig,
     ViewpointConfig,
 )
@@ -134,11 +135,16 @@ def _stub_stage(vp, distance_m, anchor_eye):
     stage = SimpleNamespace(
         _viz=VIZ_STUB,
         _viewpoint=vp,
-        _distance_m=distance_m,
+        _settings=PlacementConfig(distance=distance_m),
+        _camera_placement=None,
+        _placed_model=None,
+        _seated_epoch=None,
+        _controls=SimpleNamespace(placed_for=lambda tuning: None),
         _anchor_eye=anchor_eye,
     )
     stage._plane = lambda *args: QuadRenderStage._plane(stage, *args)
     stage._anchor = lambda views: QuadRenderStage._anchor(stage, views)
+    stage._seated = lambda model: QuadRenderStage._seated(stage, model)
     return stage
 
 
@@ -438,15 +444,16 @@ def _config(tmp_path, body):
 
 def test_the_render_defaults(tmp_path):
     cfg = AppConfig.load(_config(tmp_path, ZED_SOURCE))
-    assert cfg.render.distance_m == PLANE_DISTANCE_M
+    assert cfg.placement.distance == PLANE_DISTANCE_M
+    assert cfg.placement.lock_mode == "gimbal" and cfg.placement.size is None
     assert cfg.render.composition == "openxr"  # the runtime composites it
     assert cfg.render.stereo is True
 
 
 @pytest.mark.parametrize("distance_m", [0.0, -2.0])
 def test_the_plane_distance_must_be_positive(distance_m):
-    with pytest.raises(ConfigError, match="distance_m"):
-        RenderConfig(distance_m=distance_m)
+    with pytest.raises(ConfigError, match=r"placement\.distance must be > 0"):
+        PlacementConfig(distance=distance_m)
 
 
 def test_an_unknown_composition_is_rejected():

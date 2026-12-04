@@ -120,11 +120,12 @@ def test_a_frame_without_a_pose_repeats_the_last_one_and_shows_in_the_statistics
     # the frame before, and marked as not the tracker's.
     held = rig.track(2)
     assert not tracked(held) and x_of(held) == pytest.approx(STEP_M)
-    assert "no pose for 1 frame (tracking lost)" in rig.stage.stats_extra()
+    assert "1 frame without a pose since the start" in rig.stage.stats_extra()
     assert x_of(rig.track(3)) == pytest.approx(STEP_M)
     back = rig.track(4)
     assert tracked(back) and x_of(back) == pytest.approx(4 * STEP_M)
-    assert "no pose for 2 frames (tracking lost)" in rig.stage.stats_extra()
+    # Tracking is back, and the line still gives the total.
+    assert "2 frames without a pose since the start" in rig.stage.stats_extra()
 
 
 def test_a_frame_before_the_first_pose_is_published_at_the_maps_origin(monkeypatch):

@@ -343,7 +343,8 @@ class CuvslamPoseStage(Stage):
         if not self._no_pose:
             return None
         frames = "frame" if self._no_pose == 1 else "frames"
-        return f"  └ tracker: no pose for {self._no_pose} {frames} (tracking lost)"
+        # A total: it says nothing of whether the tracker has a pose now.
+        return f"  └ tracker: {self._no_pose} {frames} without a pose since the start"
 
     def setup(self) -> None:
         # Before any stage steps, so that a missing or wrong package is

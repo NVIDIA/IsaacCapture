@@ -17,7 +17,7 @@ from typing import Any, Optional, Type, TypeVar
 
 import yaml
 
-from .actions import CONTROLLER_INPUTS, UNBOUND
+from .actions import CONTROLLER_AXES, CONTROLLER_INPUTS, UNBOUND, Action, Axis
 
 D = TypeVar("D")
 
@@ -55,9 +55,9 @@ _TYPES = {
 }
 
 #: Keys and whole sections the type check leaves alone, because the code
-#: that reads them refuses a wrong value in words of its own: resolve_camera
-#: and BindingsConfig.
-_OWN_CHECK = ("source.camera", "bindings")
+#: that reads them refuses a wrong value in words of its own: resolve_camera,
+#: PlacementConfig and BindingsConfig.
+_OWN_CHECK = ("source.camera", "placement.size", "bindings")
 
 
 def _wrong_type(cls, data: dict, context: str) -> str:
@@ -177,10 +177,97 @@ class CorrectionsConfig:
             )
 
 
+#: What installs the camera_viz example, whose cameras, placements and
+#: controls this one uses. The guide's "Setup" gives the same line.
+CAMERA_VIZ_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
+
+#: How the picture follows the operator (render/placement.py).
+LOCK_MODES = ("world", "head", "gimbal", "lazy")
+#: The widest gap between the two eyes' planes, either way, in centimetres:
+#: the range of camera_viz's stick.
+MAX_STEREO_PLANE_DISTANCE_CM = 10.0
+
+
+@dataclass(frozen=True)
+class PlacementConfig:
+    # Where the picture sits, in the keys of the camera_viz example's
+    # `display.placements` block, which its Camera Streaming guide describes.
+    #
+    # gimbal: the picture follows your position and turns with the camera.
+    # world: it stays where it was seated and turns with the camera.
+    # lazy: as world, and it comes back in front of you once it is no
+    # longer there.
+    # head: it stays in front of your eyes, and nothing is stabilized.
+    lock_mode: str = "gimbal"
+    # Metres from the viewer.
+    distance: float = 2.0
+    # [width, height] in metres. Left out, the picture covers the camera's
+    # field of view, at any distance.
+    size: Optional[list] = None
+    # Metres to the right and up of straight ahead, as the camera sees it
+    # (in head mode, as you do).
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    # lazy: with the picture this many degrees from where you look, or
+    # this many metres from where it would be seated now, for the delay,
+    # it comes back over the transition. A distance of 0 leaves the
+    # angle alone to decide.
+    look_away_angle_deg: float = 45.0
+    reposition_distance: float = 0.5
+    reposition_delay_s: float = 0.5
+    transition_duration_s: float = 0.3
+    # The gap between the two eyes' planes, in centimetres: a wider one
+    # sets the whole scene farther back.
+    stereo_plane_distance_cm: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.lock_mode not in LOCK_MODES:
+            raise ConfigError(
+                f"placement.lock_mode must be {'|'.join(LOCK_MODES)}, got "
+                f"{self.lock_mode!r}"
+            )
+        if self.distance <= 0.0:
+            raise ConfigError(f"placement.distance must be > 0, got {self.distance}")
+        size = self.size
+        if size is not None and not (
+            isinstance(size, (list, tuple))
+            and len(size) == 2
+            and all(
+                isinstance(side, (int, float))
+                and not isinstance(side, bool)
+                and math.isfinite(side)
+                and side > 0
+                for side in size
+            )
+        ):
+            raise ConfigError(
+                "placement.size takes [width, height] in metres, both above 0, "
+                f"got {size!r}"
+            )
+        if abs(self.stereo_plane_distance_cm) > MAX_STEREO_PLANE_DISTANCE_CM:
+            raise ConfigError(
+                "placement.stereo_plane_distance_cm must be within "
+                f"-{MAX_STEREO_PLANE_DISTANCE_CM:g}..{MAX_STEREO_PLANE_DISTANCE_CM:g}, "
+                f"got {self.stereo_plane_distance_cm}"
+            )
+        if not 0.0 <= self.look_away_angle_deg <= 180.0:
+            raise ConfigError(
+                "placement.look_away_angle_deg must be within 0..180, got "
+                f"{self.look_away_angle_deg}"
+            )
+        for name in (
+            "reposition_distance",
+            "reposition_delay_s",
+            "transition_duration_s",
+        ):
+            if getattr(self, name) < 0.0:
+                raise ConfigError(
+                    f"placement.{name} must be 0 or above, got {getattr(self, name)}"
+                )
+
+
 @dataclass(frozen=True)
 class RenderConfig:
-    # The image rides a flat stereo plane this far in front of the camera.
-    distance_m: float = 2.0
     # True textures the right eye from the right camera.
     stereo: bool = True
     # openxr: the runtime composites the plane. builtin: Isaac Capture's
@@ -188,8 +275,6 @@ class RenderConfig:
     composition: str = "openxr"
 
     def __post_init__(self) -> None:
-        if self.distance_m <= 0.0:
-            raise ConfigError(f"render.distance_m must be > 0, got {self.distance_m}")
         if self.composition not in ("openxr", "builtin"):
             raise ConfigError(
                 f"render.composition must be openxr|builtin, got {self.composition!r}"
@@ -198,22 +283,16 @@ class RenderConfig:
 
 @dataclass(frozen=True)
 class ViewpointConfig:
-    # Recenter and lazy-lock both move the one transform between the
-    # tracker's map and the headset's world (render/viewpoint.py).
+    # A recenter moves the one transform between the tracker's map and the
+    # headset's world (render/viewpoint.py).
     #
     # Recenter onto the first tracked pose, so the view starts in front of
     # the operator.
     recenter_on_first_pose: bool = True
-    # Lazy-lock: re-anchor the view after the head has drifted past either
-    # threshold for lazy_delay_s. The lazy_toggle action switches it.
-    lazy_enabled: bool = False
-    lazy_angle_deg: float = 1.0
-    lazy_translation_m: float = 0.10  # <= 0 ignores translation
-    lazy_delay_s: float = 0.3
-    lazy_transition_s: float = 0.1  # <= 0 snaps
     # Recenter when the headset's own origin jumps, which is what a
     # recenter on the client looks like from here. Off: a pose stream that
-    # stalls and catches up while the head moves looks the same.
+    # stalls and catches up while the head moves looks the same, and that
+    # recenter moves a picture its lock mode holds in place.
     auto_relatch: bool = False
     # Recenter when the head stays farther than this from the anchor. 0 off.
     auto_recenter_threshold_m: float = 0.0
@@ -228,8 +307,6 @@ class ViewpointConfig:
     anchor_eye: str = "left"
 
     def __post_init__(self) -> None:
-        if self.lazy_delay_s < 0 or self.lazy_angle_deg < 0:
-            raise ConfigError("viewpoint.lazy_delay_s/lazy_angle_deg must be >= 0")
         if self.auto_recenter_threshold_m < 0:
             raise ConfigError("viewpoint.auto_recenter_threshold_m must be >= 0")
         if self.latch not in ("gravity", "6dof"):
@@ -245,16 +322,25 @@ class ViewpointConfig:
 
 @dataclass(frozen=True)
 class BindingsConfig:
-    # Which controller input triggers which action (pipeline/actions.py).
-    # Nothing is bound by default: controllers worn for teleoperation
-    # already give their buttons a meaning. An action fires when its button
-    # is pressed while `hold` is held. Inputs are named by role: left_ or
-    # right_ plus squeeze, trigger, primary, secondary, thumbstick; and
-    # left_menu. The space key is fixed. configs/synthetic.yaml binds
-    # recenter, as an example.
-    hold: str = "left_squeeze"
+    # Which controller input does what (pipeline/actions.py). Nothing is
+    # bound by default: controllers worn for teleoperation already give
+    # their buttons a meaning. The shipped configs bind the layout of the
+    # camera_viz example, and `none` takes a binding away.
+    #
+    # An action fires on the press of its button: left_ or right_ plus
+    # squeeze, trigger, primary, secondary, thumbstick; and left_menu. An
+    # axis follows a stick: left_ or right_ plus thumbstick_x or
+    # thumbstick_y. With a `hold`, both do so only while that input is
+    # held. The space key is fixed.
+    hold: str = UNBOUND
     recenter: str = UNBOUND
-    lazy_toggle: str = UNBOUND
+    lock_mode: str = UNBOUND
+    mono_stereo: str = UNBOUND
+    reset: str = UNBOUND
+    stabilization: str = UNBOUND
+    size: str = UNBOUND
+    height: str = UNBOUND
+    stereo_gap: str = UNBOUND
 
     @property
     def any_bound(self) -> bool:
@@ -265,24 +351,26 @@ class BindingsConfig:
         )
 
     def __post_init__(self) -> None:
-        actions = [f.name for f in fields(self) if f.name != "hold"]
-        for name in ("hold", *actions):
+        sticks = [axis.value for axis in Axis]
+        bindings = [action.value for action in Action] + sticks
+        for name in ("hold", *bindings):
             value = getattr(self, name)
-            if value == UNBOUND and name != "hold":
+            if value == UNBOUND:
                 continue
             if value is None or value is False:
                 # YAML reads `null`, `~`, `off` and `no` as these.
                 raise ConfigError(
-                    f"bindings.{name}: write the word {UNBOUND} to leave an action "
-                    "without a controller input (the hold input cannot be left out)"
+                    f"bindings.{name}: write the word {UNBOUND} to leave it "
+                    "without a controller input"
                 )
-            if not isinstance(value, str) or value not in CONTROLLER_INPUTS:
+            inputs = CONTROLLER_AXES if name in sticks else CONTROLLER_INPUTS
+            if not isinstance(value, str) or value not in inputs:
                 raise ConfigError(
-                    f"bindings.{name}: {value!r} is not a controller input; use one "
-                    f"of {sorted(CONTROLLER_INPUTS)}"
-                    + ("" if name == "hold" else f", or {UNBOUND}")
+                    f"bindings.{name}: {value!r} is not a controller "
+                    f"{'stick axis' if name in sticks else 'input'}; use one of "
+                    f"{sorted(inputs)}, or {UNBOUND}"
                 )
-        bound = {n: getattr(self, n) for n in actions if getattr(self, n) != UNBOUND}
+        bound = {n: getattr(self, n) for n in bindings if getattr(self, n) != UNBOUND}
         for name, value in bound.items():
             if value == self.hold:
                 raise ConfigError(
@@ -293,7 +381,34 @@ class BindingsConfig:
             if len(twins) > 1:
                 raise ConfigError(
                     f"bindings: {' and '.join(twins)} are both on {value}; "
-                    "one button, one action"
+                    "one input, one binding"
+                )
+
+
+@dataclass(frozen=True)
+class ControlsConfig:
+    # How the bound sticks change the view, in the keys of camera_viz's
+    # `display.controls`.
+    hud: bool = True  # show in the headset what a press changed
+    deadzone: float = 0.2  # a stick this near its centre is at rest
+    # What a stick held all the way changes in a second.
+    size_rate_m_per_s: float = 0.5
+    offset_rate_m_per_s: float = 0.5
+    plane_distance_rate_cm_per_s: float = 2.0
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.deadzone < 1.0:
+            raise ConfigError(
+                f"controls.deadzone must be 0 or above and below 1, got {self.deadzone}"
+            )
+        for name in (
+            "size_rate_m_per_s",
+            "offset_rate_m_per_s",
+            "plane_distance_rate_cm_per_s",
+        ):
+            if getattr(self, name) <= 0.0:
+                raise ConfigError(
+                    f"controls.{name} must be above 0, got {getattr(self, name)}"
                 )
 
 
@@ -320,9 +435,11 @@ _SECTIONS = {
     "source": SourceConfig,
     "pose": PoseConfig,
     "corrections": CorrectionsConfig,
+    "placement": PlacementConfig,
     "render": RenderConfig,
     "viewpoint": ViewpointConfig,
     "bindings": BindingsConfig,
+    "controls": ControlsConfig,
     "pipeline": PipelineRunConfig,
 }
 
@@ -336,9 +453,11 @@ class AppConfig:
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
+    placement: PlacementConfig = field(default_factory=PlacementConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
     viewpoint: ViewpointConfig = field(default_factory=ViewpointConfig)
     bindings: BindingsConfig = field(default_factory=BindingsConfig)
+    controls: ControlsConfig = field(default_factory=ControlsConfig)
     pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
 
     @staticmethod

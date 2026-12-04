@@ -525,6 +525,57 @@ def test_frames_no_reader_holds_give_their_memory_back(monkeypatch):
     stage.teardown()
 
 
+@needs_gpu
+def test_a_frame_is_complete_when_it_is_published(monkeypatch):
+    """On a thread and a stream of its own, as a running stage has them,
+    and behind work of its own that is still running."""
+    import threading
+
+    import cupy as cp
+
+    spin = cp.RawKernel(
+        """extern "C" __global__ void spin(long long cycles) {
+            long long began = clock64();
+            while (clock64() - began < cycles) {}
+        }""",
+        "spin",
+    )
+    shades = range(10, 60, 10)
+    stage, frames = _shades(lambda camera: _stage(monkeypatch, camera), shades)
+    complete, publish = [], frames.publish
+
+    def published(frame):
+        complete.append(stage.cuda_stream.done)
+        publish(frame)
+
+    monkeypatch.setattr(frames, "publish", published)
+
+    def run():
+        stage.cuda_stream = cp.cuda.Stream(non_blocking=True)
+        with stage.cuda_stream:
+            for _ in shades:
+                spin((1,), (1,), (np.int64(20_000_000),))
+                stage.step()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+    assert complete == [True] * len(shades)
+    stage.teardown()
+
+
+@needs_gpu
+def test_a_capture_smaller_than_the_first_ends_the_run(monkeypatch):
+    """The kernels read the size the stage was set up for."""
+    small = _pair((5, 5, 5), (6, 6, 6), size=(1280, 360), timestamp_ns=20)
+    captures = [_pair((9, 9, 9), (9, 9, 9)), small]
+    stage, _, _ = _stage(monkeypatch, Camera(captures, calibration=RECTIFIED))
+    assert stage.step() is False  # the capture the stage prepares itself on
+    with pytest.raises(RuntimeError, match="smaller than the 1280x720 it began with"):
+        stage.step()
+    stage.teardown()
+
+
 def _calibration_from_file(**changes):
     calib = _rectify.load_calib(str(CALIBRATION))
     fields = dict(

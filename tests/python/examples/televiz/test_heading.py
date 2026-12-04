@@ -285,8 +285,8 @@ def test_a_recenter_dropped_for_the_cameras_roll_says_so(caplog):
 
 
 def test_the_6dof_latch_does_not_latch_onto_a_pose_on_its_side_either():
-    """Its anchor needs no heading, but the lazy pair and the navigator
-    that go with every latch do."""
+    """Its anchor needs no heading, but the headset-jump rule that goes
+    with every latch does."""
     stream = ActionStream()
     quiet = ViewpointConfig(
         recenter_on_first_pose=False, auto_relatch=False, latch="6dof"

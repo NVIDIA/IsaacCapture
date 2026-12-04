@@ -11,7 +11,8 @@ Each input path turns its raw input into an action event and posts it
 here: the controllers through the bindings (render/controller_actions.py),
 and the space key of the run terminal (app.py) and of the desktop window
 (render/window_view.py). A consumer never looks at buttons; it reads the
-events posted since it last looked.
+events posted since it last looked. A stick held off centre is no event:
+it sets an axis, which a consumer reads every frame.
 
 Automatic triggers are not operator actions and do not come through here
 (render/recenter.py).
@@ -19,10 +20,11 @@ Automatic triggers are not operator actions and do not come through here
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from typing import List
+from typing import Callable, List
 
 
 class Action(str, Enum):
@@ -31,8 +33,28 @@ class Action(str, Enum):
 
     #: Put the view back in front of the operator.
     RECENTER = "recenter"
-    #: Switch lazy-lock on or off (viewpoint.lazy_*).
-    LAZY_TOGGLE = "lazy_toggle"
+    #: Change how the picture follows the operator, to the next lock mode.
+    LOCK_MODE = "lock_mode"
+    #: Show both eyes the left image, or each eye its own again.
+    MONO_STEREO = "mono_stereo"
+    #: Put the view back to the config's: lock mode, size, height, gap
+    #: and stereo, with the stabilization on.
+    RESET = "reset"
+    #: Stop the picture turning with the camera, or let it again.
+    STABILIZATION = "stabilization"
+
+
+class Axis(str, Enum):
+    """Every setting a stick changes for as long as it is held off centre.
+    The values are the names used in a config's ``bindings`` section."""
+
+    #: The picture's size (placement.size).
+    SIZE = "size"
+    #: Its height (placement.offset_y).
+    HEIGHT = "height"
+    #: The gap between the two eyes' planes, which sets how far away the
+    #: scene reads (placement.stereo_plane_distance_cm).
+    STEREO_GAP = "stereo_gap"
 
 
 #: Who posted an action. The values are render/recenter.py's source labels,
@@ -96,6 +118,31 @@ class ActionReader:
 ACTIONS = ActionStream()
 
 
+#: An axis nobody has set for this long is at rest: an input path that
+#: stops, with its stick still pushed, must not go on changing a setting.
+AXIS_GOES_STALE_S = 0.25
+
+
+class AxisValues:
+    """Where each axis stands, from -1 to 1, with 0 at rest. An input path
+    sets it once per frame and the view stage reads it once per frame."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._values = dict.fromkeys(Axis, (0.0, 0.0))  # value, when it was set
+
+    def set(self, axis: Axis, value: float) -> None:
+        pushed = min(1.0, max(-1.0, float(value)))
+        self._values[Axis(axis)] = (pushed, self._clock())
+
+    def get(self, axis: Axis) -> float:
+        value, since = self._values[Axis(axis)]
+        return value if self._clock() - since <= AXIS_GOES_STALE_S else 0.0
+
+
+AXES = AxisValues()
+
+
 # -- controller inputs a binding can name --------------------------------------
 
 #: name -> (hand, ControllerInputState field). Buttons are clicks; squeeze
@@ -120,5 +167,14 @@ CONTROLLER_INPUTS = {
     "right_thumbstick": ("right", "thumbstick_click"),
 }
 
-#: A binding's value that leaves its action without a controller input.
+#: name -> (hand, ControllerInputState field), for an axis.
+CONTROLLER_AXES = {
+    "left_thumbstick_x": ("left", "thumbstick_x"),
+    "left_thumbstick_y": ("left", "thumbstick_y"),
+    "right_thumbstick_x": ("right", "thumbstick_x"),
+    "right_thumbstick_y": ("right", "thumbstick_y"),
+}
+
+#: A binding's value that leaves its action or axis without a controller
+#: input, and the hold's that asks for none.
 UNBOUND = "none"

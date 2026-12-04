@@ -8,7 +8,8 @@ Viewpoint by one of three routes:
 
 * Automatic and shared: :meth:`request` bumps a generation counter, and
   every Viewpoint recenters once when it sees the counter change. The
-  headset-jump and drift detectors use it.
+  headset-jump and drift detectors use it, and the view controls when the
+  stabilization goes back on.
 * The operator's: the controller and the space key post a RECENTER
   action (pipeline/actions.py), which every Viewpoint reads once and
   reports here through :meth:`note`.
@@ -45,6 +46,9 @@ class RecenterSource(Enum):
     # The head stayed far from its anchor
     # (viewpoint.auto_recenter_threshold_m).
     DRIFT = "drift"
+    # The operator switched the stabilization back on
+    # (render/view_controls.py).
+    STABILIZATION = "stabilization"
     # A caller of request_recenter() that did not name itself.
     EXTERNAL = "external"
 

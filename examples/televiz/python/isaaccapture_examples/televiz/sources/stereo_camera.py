@@ -36,7 +36,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..pipeline.config import ConfigError, SourceConfig
+from ..pipeline.config import CAMERA_VIZ_INSTALL, ConfigError, SourceConfig
 from ..pipeline.mailbox import Mailbox
 from ..pipeline.messages import CameraModel, StereoFrame
 from ..pipeline.stage import Stage
@@ -80,7 +80,7 @@ _SIGNATURE_GRID = 16
 #: The lens model this example rectifies: OpenCV's standard one.
 _LENS_MODEL = "brown_conrady"
 
-_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
+_INSTALL = CAMERA_VIZ_INSTALL
 
 
 def _camera_viz():
@@ -640,6 +640,13 @@ class StereoCameraStage(Stage):
                 # Some of camera_viz's sources hand out a bare view of device
                 # memory: as a CuPy array it has strides and suits a kernel.
                 src = cp.asarray(eye)
+                if src.shape[0] < sh or src.shape[1] < sw:
+                    # The kernels read the size the stage was set up for.
+                    raise RuntimeError(
+                        f"{self.name}: the camera delivered a {src.shape[1]}x"
+                        f"{src.shape[0]} image, smaller than the {sw}x{sh} it "
+                        "began with"
+                    )
                 stride = np.int64(src.strides[0])
                 if self._maps is None:
                     self._copy(

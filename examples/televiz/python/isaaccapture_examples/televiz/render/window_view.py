@@ -38,8 +38,8 @@ MAX_PITCH_RAD = math.radians(85.0)
 #: and the Viewpoint ignores it. It is higher above the floor than a person,
 #: so that a picture below the head has room before it reaches the floor.
 HEAD_POSITION = (0.0, 3.5, 0.0)
-#: Its two eyes are this far apart: the Viewpoint anchors, recenters and
-#: lazy-locks on a stereo head only.
+#: Its two eyes are this far apart: the Viewpoint anchors and recenters on
+#: a stereo head only.
 EYE_SEPARATION_M = 0.064
 HEAD_MARKER_RADIUS_M = 0.09
 
@@ -335,7 +335,7 @@ class WindowQuadStage(QuadRenderStage):
         camera: OrbitCamera,
         images_out: Mailbox,  # host RGBA8 images for DesktopWindow
         *,
-        distance_m: float = 2.0,
+        placement=None,  # the config's section
         anchor_eye: str = "left",
     ) -> None:
         super().__init__(
@@ -343,7 +343,7 @@ class WindowQuadStage(QuadRenderStage):
             frames_in,
             pose_in,
             viewpoint,
-            distance_m=distance_m,
+            placement=placement,
             anchor_eye=anchor_eye,
         )
         self._camera = camera

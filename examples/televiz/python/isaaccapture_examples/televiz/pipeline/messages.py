@@ -77,6 +77,10 @@ class StereoFrame:
     ``left``/``right`` are rectified (H, W) uint8 images in the left and
     right rectified camera frames. ``color``/``color_right`` are the
     textures, (H, W, 4) RGBA8, of the same two cameras.
+
+    The arrays are this frame's alone and complete when it is published.
+    Their memory is handed out again once nothing holds the frame, so a
+    reader finishes its GPU work on them before it lets the frame go.
     """
 
     left: Any
@@ -91,7 +95,9 @@ class StereoFrame:
     #: that is not the left camera. Its image is oriented like the left
     #: rectified camera's. None means ``color`` is the left camera's image.
     color_model: Optional[CameraModel] = None
-    stream: int = 0  # CUDA stream handle the producer wrote on (0 = default)
+    #: The CUDA stream a reader waits on before it reads: 0, none, as the
+    #: producer has finished writing.
+    stream: int = 0
     #: Accelerometer samples since the previous frame, (N, 3) float64 m/s^2
     #: in the IMU frame. Specific force: at rest it reads +9.81 upward.
     #: None when the source has no IMU.

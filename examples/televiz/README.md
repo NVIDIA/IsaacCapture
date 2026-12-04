@@ -8,9 +8,11 @@ SPDX-License-Identifier: Apache-2.0
 A stereo camera view for an XR headset that stays where the camera is
 looking. The camera's orientation is tracked with
 [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM), and the picture is shown on
-a flat plane that turns with the camera and moves with your head. Use it for
-a camera on something that moves on its own, such as a robot's head; for a
-feed that is simply placed in front of you, see [camera_viz](../camera_viz).
+a flat plane that turns with the camera and moves with your head. For now the
+stabilization is rotation only: the picture follows the camera's turns, not
+its movement from place to place. Use it for a camera on something that moves
+on its own, such as a robot's head; for a feed that is simply placed in front
+of you, see [camera_viz](../camera_viz).
 
 The [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
 is the primary documentation for setup, the first run without a camera,
