@@ -2343,7 +2343,7 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
 ### What the launcher does at start
 
 `tools/start_system.py` starts one camera bridge, with a `--stream` for each stream of its sender profile: from
-one to eight mono streams, one for each station camera (see the root [`README.md`](README.md) and
+one to `MAX_STREAMS` mono streams (in `tools/start_system.py`), one for each station camera (see the root [`README.md`](README.md) and
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras)).
 
 **It does not start on a move that stands unfinished.** Before it reads the camera roles or plans anything
@@ -2382,7 +2382,7 @@ With the camera chain running it also:
    corrected with the head camera's lens still looks like a picture: a stream without a role is published and
    recorded as received, with no correction and no lens file asked for, and the page's Station tab is where it
    is identified, with a station in use and with none. A profile may hold more streams than there are roles, up
-   to the eight camera streams CaptureServer offers in one session: a camera beside the three roles stays
+   to `MAX_STREAMS`, the camera streams CaptureServer offers in one session: a camera beside the three roles stays
    without one. A role names no track: every stream's LiveKit track is `sensing-<stream id>`, whatever its
    role. `--stream-role STREAM=ROLE` (`ego`, `wrist_left`,
    `wrist_right`; repeatable) gives this start the roles it names that are still free, and stops the start where
