@@ -439,7 +439,7 @@ LOCAL
                           --build-from-source picks that without asking,
                           --wheel PATH installs a wheel you already built.
                           --with-argus builds the optional Jetson Argus
-                          native source when Argus headers are present.
+                          native source; setup fails if it cannot.
 
     loopback CONFIG       Run camera_streamer + camera_viz on 127.0.0.1.
 
@@ -459,7 +459,8 @@ REMOTE (Jetson robot)
                           --no-service stops after deps so you can run
                           the streamer by hand first.
                           --with-argus builds the optional Argus source
-                          on the robot during dependency installation.
+                          on the robot during dependency installation;
+                          deploy fails if it cannot.
                           --streaming-host injects ``--host IP`` into the
                           unit's ExecStart so the sender streams there
                           regardless of streaming.host in the YAML. Same

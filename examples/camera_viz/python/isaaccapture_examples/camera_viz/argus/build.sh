@@ -23,6 +23,10 @@ if ! python -c "import pybind11" 2>/dev/null; then
     echo "build.sh: installing pybind11 into venv..." >&2
     uv pip install pybind11
 fi
+if ! command -v cmake >/dev/null 2>&1; then
+    echo "build.sh: installing cmake into venv..." >&2
+    uv pip install cmake
+fi
 
 generator=()
 if command -v ninja >/dev/null 2>&1; then
@@ -34,6 +38,7 @@ cmake -S "${here}" -B "${build_dir}" "${generator[@]}" \
     "-UCUDAToolkit_*" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCUDAToolkit_ROOT="${CUDA_PATH:-/usr/local/cuda}" \
+    ${MMAPI_ROOT:+"-DMMAPI_ROOT=${MMAPI_ROOT}"} \
     -DPython3_EXECUTABLE="$(command -v python)"
 cmake --build "${build_dir}" --parallel
 

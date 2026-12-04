@@ -90,6 +90,12 @@ if [[ "$MODE" == sender ]]; then
     WITH_RTP=true
 fi
 
+# Jetson Multimedia API root; the Argus source build compiles against it.
+MMAPI_ROOT="${MMAPI_ROOT:-/usr/src/jetson_multimedia_api}"
+if $WITH_ARGUS && [[ ! -d "$MMAPI_ROOT/argus" ]]; then
+    die "--with-argus: the Jetson Multimedia API headers are missing ($MMAPI_ROOT/argus) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
+fi
+
 # Select the toolkit CuPy will discover, without guessing from the driver.
 cuda_info=$(python3 "$HERE/check_cuda.py" --detect) || die "CUDA toolkit detection failed"
 IFS=$'\t' read -r cuda_root cuda_major cuda_minor cupy_cuda_path <<< "$cuda_info"
@@ -495,6 +501,7 @@ EXTRAS=()
 $WITH_V4L2 && EXTRAS+=(v4l2)
 $WITH_OAKD && EXTRAS+=(oakd)
 $WITH_RTP  && EXTRAS+=(rtp)
+$WITH_ARGUS && EXTRAS+=(argus)
 $WITH_ZED  && EXTRAS+=(zed)
 step "camera_viz setup — ${MODE} mode"
 note "venv    $VENV_DIR"
@@ -659,16 +666,15 @@ if $WITH_V4L2; then
         || die "V4L2 capture is unavailable — see the diagnostics above"
 fi
 
-# Native Argus camera source. Jetson-only and opt-in; failures are non-fatal
-# because some Jetson images may still lack matching libargus/CUDA headers.
-ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
-if $WITH_ARGUS && [[ -d "$ARGUS_DIR" && -d /usr/src/jetson_multimedia_api/argus ]]; then
-    echo "==> building native Argus source"
+# Native Argus camera source. Jetson-only and opt-in. The build can still fail
+# on images without matching libargus/CUDA libraries; that is fatal, since
+# --with-argus asked for it.
+if $WITH_ARGUS; then
+    step "building native Argus source"
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
-    if ! "$ARGUS_DIR/build.sh"; then
-        echo "_install_deps.sh: Argus source build failed - type: argus will be unavailable" >&2
-    fi
+    MMAPI_ROOT="$MMAPI_ROOT" "$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus/build.sh" \
+        || die "--with-argus: the native Argus source build failed (see above) — fix it and re-run, or re-run without --with-argus"
     deactivate
 fi
 
