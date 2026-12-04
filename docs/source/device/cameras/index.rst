@@ -5,7 +5,7 @@ Cameras
 =======
 
 Camera plugins publish image and frame data through DeviceIO. For transmitting
-camera feeds to clients, see :doc:`/references/televiz_cameras`.
+camera feeds to clients, see :doc:`/references/televiz`.
 
 .. toctree::
    :maxdepth: 1
