@@ -19,12 +19,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import logging
-import os
 import signal
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 from typing import List, Optional
 
@@ -42,7 +39,6 @@ from .controls import (
 )
 from .dashboard import Dashboard
 from .pipeline import VizRunner
-from .pipeline.runner import SourcesStuckError
 from .sources import (
     resolve_scene_paths,
     resolve_video_paths,
@@ -247,7 +243,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     launcher = launch_ctx.__enter__()
     stop_launcher = True
-    stuck_sources: tuple[str, ...] = ()
     try:
         controls_cfg = controls_config_from_yaml(cfg.get("display", {}))
         # Window mode has no controllers, so don't ask for their extensions.
@@ -375,19 +370,16 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Vulkan / CUDA handles. Non-daemon thread keeps the process alive;
             # OS reaps at exit. Leave the CloudXR runtime up too (see the
             # launch_ctx comment above).
-            outcome = runner.stop()
-            stuck_sources = outcome.stuck_sources
-            # Unhook first: a source thread that outlives stop() would
-            # otherwise notify into a panel that has closed.
-            set_notify_sink(None)
-            dashboard.close()
-            if stuck_sources:
-                # A stop() still running may be inside the camera's CUDA
-                # teardown, so the session is left for the process exit
-                # below to reclaim.
-                if not outcome.workers_exited:
-                    stop_launcher = False
-            elif outcome.workers_exited:
+            # A SourcesStuckError leaves the session alone too: a source
+            # stop() still running may be inside the camera's CUDA teardown.
+            try:
+                clean = runner.stop()
+            finally:
+                # Unhook first: a source thread that outlives stop() would
+                # otherwise notify into a panel that has closed.
+                set_notify_sink(None)
+                dashboard.close()
+            if clean:
                 if controls is not None:
                     controls.__exit__(None, None, None)
                 session.destroy()
@@ -408,19 +400,4 @@ def main(argv: Optional[list[str]] = None) -> int:
         # launch, and keeping it on disk for the run makes the settings
         # actually in force inspectable while the runtime is up.
         settings_stack.close()
-        if stuck_sources or isinstance(sys.exc_info()[1], SourcesStuckError):
-            # Not a normal exit: interpreter shutdown can run native
-            # destructors that wait on the same stuck stop. That also skips
-            # printing the exception unwinding main(), if any, so print it here.
-            if sys.exc_info()[1] is not None:
-                traceback.print_exc()
-            print(
-                "camera_viz: error: exiting without finishing teardown",
-                file=sys.stderr,
-                flush=True,
-            )
-            logging.shutdown()
-            sys.stdout.flush()
-            sys.stderr.flush()
-            os._exit(1)
     return 0

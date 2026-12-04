@@ -19,7 +19,6 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
 from typing import Callable, Iterable, Optional, Sequence
 
 import isaaccapture.viz as viz
@@ -69,23 +68,20 @@ LIVE_STATS_PERIOD_S = 0.5
 # stop-check granularity (~one display period).
 STOP_CHECK_INTERVAL_S = 0.5
 
-
-@dataclass(frozen=True)
-class StopResult:
-    """The outcome of ``VizRunner.stop()``."""
-
-    # Both worker threads exited within the join budget.
-    workers_exited: bool
-    # Sources whose stop() had not returned within the source stop timeout.
-    stuck_sources: tuple[str, ...]
+# A source's stop() can block indefinitely (a native camera waiting on a
+# sensor that never delivered a frame). Past this bound the source is left
+# running and SourcesStuckError is raised, so teardown always finishes.
+SOURCE_STOP_TIMEOUT_S = 10.0
 
 
 class SourcesStuckError(RuntimeError):
-    """``start()`` failed, and stopping the sources it had started timed out."""
+    """Sources whose stop() had not returned within SOURCE_STOP_TIMEOUT_S."""
 
-    def __init__(self, stuck_sources: tuple[str, ...]) -> None:
-        super().__init__("start() failed and its rollback left sources stopping")
-        self.stuck_sources = stuck_sources
+    def __init__(self, names: Sequence[str]) -> None:
+        super().__init__(
+            f"did not stop within {SOURCE_STOP_TIMEOUT_S:g}s: "
+            + ", ".join(repr(name) for name in names)
+        )
 
 
 class VizRunner:
@@ -107,7 +103,6 @@ class VizRunner:
         dashboard: Optional[Dashboard] = None,
         header: str = "",
         notes: Optional[Sequence[str]] = None,
-        source_stop_timeout_s: float = 10.0,
     ) -> None:
         if len(sources) != len(layers):
             raise ValueError(
@@ -153,10 +148,6 @@ class VizRunner:
         # Per-source submit counters (submit thread writes, stats print
         # reads — plain ints under the GIL, approximate reads are fine).
         self._submit_counts = [0] * len(self._layers)
-        # A source's stop() can block indefinitely (a native camera waiting on
-        # a sensor that never delivered a frame). Past this bound the source is
-        # left running and reported, so teardown always finishes.
-        self._source_stop_timeout_s = source_stop_timeout_s
 
     def start(self) -> None:
         if self._submit_thread is not None or self._render_thread is not None:
@@ -164,7 +155,7 @@ class VizRunner:
         self._stop.clear()
         # Roll back started sources on any failure so the runner doesn't
         # leak producer threads. Bounded like stop(): if a source does not
-        # stop, SourcesStuckError carries the start error as its cause.
+        # stop, SourcesStuckError is raised from the start error.
         started: list[FrameSource] = []
         try:
             for s in self._sources:
@@ -196,17 +187,18 @@ class VizRunner:
         with self._data_cond:
             self._data_cond.notify_all()
 
-    def stop(self) -> StopResult:
-        """Stop both worker threads, then every source.
+    def stop(self) -> bool:
+        """Stop both worker threads, then every source. Returns True iff both
+        worker threads exited within the join budget.
 
-        Callers MUST NOT destroy the VizSession unless ``workers_exited`` —
-        otherwise a thread is still inside session.render() / layer.submit()
-        and tearing the session down under it is a use-after-free on Vulkan /
-        CUDA handles. The non-daemon thread keeps the process alive until
+        Callers MUST NOT destroy the VizSession on False — a thread is
+        still inside session.render() / layer.submit() and tearing the
+        session down under it is a use-after-free on Vulkan / CUDA
+        handles. The non-daemon thread keeps the process alive until
         it exits; the OS reaps the session at process exit.
 
-        A source whose stop() has not returned within the source stop
-        timeout is left running and named in the result.
+        Raises SourcesStuckError if a source's stop() has not returned
+        within SOURCE_STOP_TIMEOUT_S; that source is left running.
         """
         self.request_stop()
         # Bounded joins so a wedged session.render() / source doesn't
@@ -230,7 +222,9 @@ class VizRunner:
                     self._submit_thread = None
         finally:
             stuck = self._stop_sources(self._sources)
-        return StopResult(workers_exited=clean, stuck_sources=stuck)
+            if stuck:
+                raise SourcesStuckError(stuck)
+        return clean
 
     def _stop_sources(self, sources: Iterable[FrameSource]) -> tuple[str, ...]:
         """Stop each source in turn; return the names of those still stopping."""
@@ -241,22 +235,15 @@ class VizRunner:
             try:
                 source.stop()
             except Exception:
-                logger.exception("source.stop() raised")
+                logger.exception("source %r: stop() raised", source.spec.name)
 
         # Daemon, so a stop() that never returns cannot hold up the exit.
         thread = threading.Thread(
             target=run, name=f"camera_viz_stop_{source.spec.name}", daemon=True
         )
         thread.start()
-        thread.join(timeout=self._source_stop_timeout_s)
-        if thread.is_alive():
-            logger.warning(
-                "source %r did not stop within %gs",
-                source.spec.name,
-                self._source_stop_timeout_s,
-            )
-            return False
-        return True
+        thread.join(timeout=SOURCE_STOP_TIMEOUT_S)
+        return not thread.is_alive()
 
     def wait(self, health_check: Optional[Callable[[], None]] = None) -> None:
         """Block until the render thread exits, then re-raise any captured
