@@ -17,7 +17,7 @@ import {
   UNSTAMPED_WRIST_FILES_FIXTURE,
   fakePicture,
   fakeStationRegistry,
-  staysUnnamed,
+  choiceNeeded,
   type FakeCalibrationFiles,
   type FakeRegistryOptions,
 } from "./settingsTestDoubles";
@@ -86,10 +86,12 @@ describe("a Delete question left open while its station is put in use", () => {
     expect(backend.previewSelect).toHaveBeenCalledWith("tok", null);
     await settle();
     expect(backend.deleteStation).not.toHaveBeenCalled();
-    expect(lines("deleting Desk C")).toEqual([`${staysUnnamed(LEFT, "wrist_left", false)}.`]);
+    // A file here names no camera and a deletion carries no answer: the dry run refuses, and Delete is held.
+    expect(lines("deleting Desk C")).toEqual([]);
+    expect(within(region("deleting Desk C")).getByText(`${choiceNeeded([LEFT])}.`)).toBeTruthy();
     expect(within(rows()[2]).getAllByRole("button").map((control) => control.textContent)).toEqual(["Delete Desk C", "Keep"]);
-    fireEvent.click(button("Delete Desk C"));
-    await waitFor(() => expect(backend.deleteStation).toHaveBeenCalledWith("tok", "st_3"));
+    expect(button("Delete Desk C").disabled).toBe(true);
+    expect(backend.deleteStation).not.toHaveBeenCalled();
   });
 
   it("still deletes a station that is not in use on Delete and Keep alone", async () => {

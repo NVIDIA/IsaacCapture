@@ -314,6 +314,12 @@ interface FakePlan extends RolesPreview {
   files: FakeCalibrationFiles;
 }
 
+/** The backend's refusal of a change that leaves a question about a file that names no camera unanswered. */
+export function choiceNeeded(files: readonly string[]): string {
+  const names = files.length > 1 ? `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}` : files[0];
+  return `${names} ${files.length === 1 ? "names" : "name"} no camera, so it cannot be told which camera each belongs to. Choose for each whether it moves with the camera that had its role or stays where it is; the change is saved once that is chosen`;
+}
+
 /** One question as the backend sends it: with the file's kind, and the answer the request gave for it. */
 type FakeAsk = UnnamedAsk & { kind: "lens" | "head_position"; answer: "stay" | "follow" };
 
@@ -321,8 +327,8 @@ type FakeAsk = UnnamedAsk & { kind: "lens" | "head_position"; answer: "stay" | "
 const ASK_ORDER = ["ego", "wrist_left", "wrist_right"];
 
 /** Plan a change of the roles in effect over the made-up files, by the backend's rule. A file that names no camera
- * under a role that changes hands is asked about, and `unnamed` holds the answers: with "stay", the default, it
- * stays as it is; with "follow" it is first recorded as the lens, or head position, of the camera that had the
+ * under a role that changes hands is asked about, and `unnamed` holds the answers: with none the change is refused;
+ * with "stay" it stays as it is; with "follow" it is first recorded as the lens, or head position, of the camera that had the
  * role. Then a stamped lens file follows its camera, one whose camera fills no role is set aside when another
  * camera takes its role, a spare copy of a lens the camera's role already holds is set aside too, and the head
  * position file stays where it is. A file that still names no camera never moves, and refuses a file that would
@@ -333,7 +339,7 @@ function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string
   const alone = (camera: string) => quotedCamera(camera, labels);
   /** The camera a file names, as it follows the file's name in brackets. */
   const of = (camera: string) => (labels[camera] === undefined ? `(camera '${camera}')` : `(camera '${camera}', port label '${labels[camera]}')`);
-  // Absent, null and {} all leave every file where it is; anything else must be an object of the two words.
+  // Absent, null and {} answer nothing; anything else must be an object of the two words.
   const given = (unnamed ?? {}) as Record<string, unknown>;
   if (typeof given !== "object" || Array.isArray(given) || Object.values(given).some((word) => word !== "stay" && word !== "follow")) throw new SettingsHttpError(UNNAMED_SHAPE_FIXTURE, 400);
   const answers = given as UnnamedAnswers;
@@ -432,6 +438,9 @@ function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string
   }
   // A refusal by the files still carries the questions: answering "follow" may lift it.
   if (refusal !== null) return { will: [], did: [], refusal, asks, touches: false, files };
+  // A question with no answer refuses the change, as the backend does: nothing is assumed for such a file.
+  const open = asks.filter((ask) => answers[ask.file] === undefined).map((ask) => ask.file);
+  if (open.length > 0) return { will: [], did: [], refusal: choiceNeeded(open), asks, touches: false, files };
   // The head position file keeps its state unless the change recorded its camera.
   const { head: _stamped, headUnstamped: _unstamped, ...rest } = files;
   const position = headStamp !== null ? { head: headStamp } : files.headUnstamped === true ? { headUnstamped: true } : {};
