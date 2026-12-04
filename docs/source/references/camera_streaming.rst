@@ -444,8 +444,10 @@ The repository includes :code-file:`configs/argus_shw5g.yaml
 <examples/camera_viz/configs/argus_shw5g.yaml>` for a SENSING SHW5G stereo pair on Jetson AGX
 Thor. Its tested settings use independent Argus sessions for sensors ``0`` and ``1``,
 ``repeat_capture: true`` for lower request latency, ``pair_emit_mode: both`` to avoid duplicate
-stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some SENSING driver
-stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
+stereo submits, and ``swap_uv: true``, which the SHW5G color layout of the Jetson AGX Thor
+JetPack 7 SENSING driver needs; the JetPack 6.2 SENSING driver on Jetson AGX Orin needs
+``swap_uv: false``. Some SENSING driver stacks also require running ``nvargus-daemon`` with
+``enableCamInfiniteTimeout=1``. For XR on Orin, see :ref:`camera-streaming-troubleshooting`.
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
 ``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
@@ -622,8 +624,8 @@ panoramic sources look better on a curved surface: set ``shape`` per camera unde
        on the operator and follows them everywhere.
 
 Curved shapes exist only in XR mode — the viewer exits with an error in window mode. Stereo
-sources render per-eye textures on the same surface, and ``stereo_baseline_mm`` adds a per-eye
-pose shift (no effect on the equirect sphere at its default infinite radius).
+sources render per-eye textures on the same surface, and ``stereo_plane_distance_cm`` adds a
+per-eye pose shift (no effect on the equirect sphere at its default infinite radius).
 
 Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see

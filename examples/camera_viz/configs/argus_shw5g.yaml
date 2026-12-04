@@ -50,4 +50,3 @@ display:
     shw5g:                        # size defaults to 1.0 m wide × aspect-derived height
       lock_mode: lazy
       distance: 0.5
-      stereo_baseline_mm: 50.0
