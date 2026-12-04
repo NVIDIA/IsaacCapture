@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+cameras:
+  head:
+    backend: zed
+    resolution: hd720
+    fps: 30
+    memory: gpu
+    gpu: 0
