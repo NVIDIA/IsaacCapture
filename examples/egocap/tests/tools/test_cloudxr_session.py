@@ -1269,3 +1269,89 @@ def test_start_ends_by_saying_that_the_headsets_browser_must_be_in_front(station
         "If the headset shows another application, it does not connect: bring its browser with the CloudXR "
         "page to the front. The service waits for that as long as it takes, and status says what it waits for."
     )
+
+
+# --- for how long it has not streamed, and a status that will not come ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("episode_ago", "stream_ago", "said"),
+    [
+        # Two hours of streaming, then the stream stopped five seconds ago: five seconds, not two hours.
+        (7200, 5, " for 5 s"),
+        # A failure after the last stream set the episode anew: the later of the two again.
+        (40, 3600, " for 40 s"),
+        # Never streamed: the episode's time alone.
+        (14 * 60, None, " for 14 min"),
+        # The episode's time is no time: the stream's alone.
+        (None, 90, " for 1 min"),
+        # The later one is not in the past: no duration, rather than the older one's.
+        (7200, -5, ""),
+    ],
+)
+def test_not_streaming_is_counted_from_the_later_of_the_last_stream_and_the_last_change(
+    station, episode_ago, stream_ago, said
+):
+    process = station.service()
+    times = {
+        "episodeStartedAt": None if episode_ago is None else 100000.0 - episode_ago,
+        "lastStreamAt": None if stream_ago is None else 100000.0 - stream_ago,
+    }
+    _status_of(station, process, state="ACTIVE", reason="Browser is retrying the stream", **times)
+    line = cs.headset_line(cs.find_session(station.install), now=100000.0)
+    assert line == f"not streaming{said} (ACTIVE: Browser is retrying the stream)"
+
+
+@pytest.mark.parametrize("unusable", [None, "soon", True, float("nan"), float("inf"), 10**400])
+def test_with_no_usable_time_at_all_no_duration_is_said_and_nothing_is_raised(station, capsys, unusable):
+    process = station.service()
+    _status_of(station, process, state="WAITING_FOR_AWAKE", episodeStartedAt=unusable, lastStreamAt=unusable)
+    line = cs.headset_line(cs.find_session(station.install), now=1000.0)
+    assert line == "not streaming (WAITING_FOR_AWAKE). Put the headset on, or wake it: it is asleep."
+    # The command itself ends as for any service that is running.
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == line
+
+
+def test_a_time_too_large_to_be_one_leaves_the_other_time_to_say_how_long(station):
+    process = station.service()
+    _status_of(station, process, state="ACTIVE", episodeStartedAt=10**400, lastStreamAt=960.0)
+    assert cs.headset_line(cs.find_session(station.install), now=1000.0) == "not streaming for 40 s (ACTIVE)"
+
+
+@pytest.mark.parametrize("version", [2, "1", None])
+def test_a_status_of_another_version_is_said_to_be_unreadable_and_not_to_be_on_its_way(station, capsys, version):
+    # Started with the headset setup, so that without the version it would read "not reported yet".
+    assert station.tool("start") == 0
+    capsys.readouterr()
+    status = {"schemaVersion": version, "writerPid": station.detached_pid(), "state": "ACTIVE", "streaming": True}
+    (station.install / "run" / "oob_status.json").write_text(json.dumps(status))
+    assert station.tool("status") == 0
+    line = _headset(capsys.readouterr().out)
+    assert line == f"not readable (the service wrote its status as version {version}; this tool reads version 1)"
+    assert "ask again" not in line
+    # Another service's file of another version says nothing of this one: still on its way.
+    status["writerPid"] = station.detached_pid() + 1
+    (station.install / "run" / "oob_status.json").write_text(json.dumps(status))
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == cs.HEADSET_NOT_YET
+
+
+def test_a_service_that_holds_its_headset_setup_back_is_not_said_to_be_setting_it_up(station, capsys):
+    install = station.install
+    argv = [sys.executable, "-m", MODULE, "run", "--cloudxr-install-dir", str(install)]
+    process = station.spawn([*argv, "--setup-oob", "--defer-oob-connect"])
+    assert until(lambda: cs.runtime_answers(install / "run"))
+    assert station.tool("status") == 0
+    line = _headset(capsys.readouterr().out)
+    assert line == (
+        "not reported (the service was started with --defer-oob-connect: it sets up the headset, and tells of "
+        "it, only once it is asked to connect)"
+    )
+    assert "ask again" not in line
+    # Once it was asked and has written its status, that is what is said.
+    _status_of(station, process, state="WAITING_FOR_AWAKE")
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == (
+        "not streaming (WAITING_FOR_AWAKE). Put the headset on, or wake it: it is asleep."
+    )
