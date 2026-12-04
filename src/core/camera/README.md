@@ -93,6 +93,8 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
 - **`next` returns nothing on timeout** and throws `CameraDisconnected` when the plugin is
   gone. A camera that stops delivering while its plugin runs is a timeout as well: the
   reader decides how long without a frame set is too long, and the plugin's log says why.
+  The loop above ends at the first second without one. A camera that went away comes back
+  on the same reader, so a reader that is to go on with it calls `next` again.
   Called by a reader that already holds its window's worth, it throws
   `CameraWindowExhausted` at once, because no frame set could arrive.
 - **Opening checks the plugin's answer.** It fails with a `CameraReaderError` that says why:
@@ -368,6 +370,8 @@ the plugin that publishes a camera
 ([How a reader finds its camera](#how-a-reader-finds-its-camera)); none of them links a camera
 SDK. [`camera_synthetic`](../../plugins/camera_synthetic) is the plugin that needs no hardware
 and the one to copy; see [Writing a camera plugin](#writing-a-camera-plugin).
+[`camera_zed`](../../plugins/camera_zed) and [`camera_oak`](../../plugins/camera_oak) are
+plugins for a vendor's SDK.
 
 `run_camera_plugin` is everything a plugin's `main` does. It reads the arguments, chooses the
 cameras, takes the endpoint, opens the cameras through the plugin's backend, serves until
@@ -412,6 +416,29 @@ plugins. A file that names cameras, but none for this plugin's backend, stops th
 an error that names the file and lists its cameras with their backends. That is how a
 misspelt backend shows.
 
+**A camera that is not there, or goes away.** A plugin runs with whichever of its cameras
+are there, also with none. Every two seconds it looks again for each camera that is not
+running, and it serves a camera from when it is first opened; until then a reader that asks
+for it is told that no plugin publishes it, and asks again. Why a camera is not served is
+logged once, and again when the reason changes.
+
+A camera that goes away while the plugin runs, unplugged or no longer answering, is let go
+of and looked for like the others. Its readers stay connected. They get no frame set while it
+is away (`next` returns nothing), and neither does a reader that opens it meanwhile: what the
+camera saw before it left is not handed out. When it is back its frame sets go on, in the next
+generation, and the samples of its inertial sensor go on in their numbering. A camera that
+comes back with other streams than it had, another size or format, or without the inertial
+sensor it had, is not taken back, because its readers have the memory of the camera it was;
+the log says so, and the plugin has to be started again for it. The plugin takes a camera
+that comes back under an id for the one that left: the description stays as it was first
+given, the camera's parameters with it. So a camera whose options leave the device to its
+backend, the first one found, stays that device for as long as the plugin runs: while it is
+away the plugin waits for it and does not take another in its place.
+
+A plugin that serves what it finds plugged in also finds a camera that is plugged in later.
+What is wrong with the configuration as written still stops a plugin: an option a backend
+does not accept, a file without a camera for its backend.
+
 **Where it listens.** On `camera-<instance>.sock` in the user's endpoint directory
 ([Where a plugin listens](#where-a-plugin-listens)). A plugin's instance name is the name of
 its backend, so the synthetic plugin listens on `camera-synthetic.sock`. A second plugin of
@@ -436,7 +463,8 @@ accepted and not used. A plugin can also be run by hand or from a service. A rea
 starts it ([Reading cameras](#reading-cameras)).
 
 A misspelt argument, option or setting is an error, not something ignored. `SIGINT` and
-`SIGTERM` stop the plugin cleanly; readers see their connection close. `--help` prints the
+`SIGTERM` stop the plugin cleanly, also while it is still opening its cameras; readers see
+their connection close. `--help` prints the
 arguments under the name of the executable.
 
 Every ten seconds the plugin logs, per camera, how many frame sets it published. It warns
@@ -453,15 +481,26 @@ function that returns a `Backend` (`camera_source.hpp`):
 - a `name`: what a camera's configuration says in `backend:`, and the plugin's instance name;
 - a `description`: a short phrase without a full stop, which the plugin's `--help` shows
   after the backend's name;
-- `open`, which is called once with every camera the plugin is to serve and returns one
-  `CameraSource` per camera. What the SDK has open is the backend's, not a camera's: an SDK
-  that serves a whole rig from one object, or keeps state for the process, opens it once in
-  that call and lets the sources share it;
+- `open`, which is given cameras and returns one entry per camera: its `CameraSource`, or
+  for a camera that is not there (not plugged in, held by another process) the reason. What
+  the SDK has open is the backend's, not a camera's: an SDK that serves a whole rig from one
+  object, or keeps state for the process, opens it once in that call and lets the sources
+  share it. The plugin calls `open` with all its cameras first, and then every two seconds
+  with the ones that are not running, so the call returns promptly for a camera that is not
+  there and does not log. An option the backend does not accept is an error, which stops the
+  plugin;
 - optionally `discover`, which returns the cameras that are plugged in, for a plugin that is
   not told which to serve.
 
 Each source publishes one group. It reads its options through `OptionReader` and calls
 `finish()`, so a misspelt option is refused.
+
+A source says when its camera is gone (`lost()`): it ends its thread, and the plugin stops
+it, lets go of it and asks `open` for the camera again until it is back. The camera then goes
+on in its group, so the source that `open` returns for it is the same device, also when the
+backend chose it, and describes the streams it had.
+Sources that share what the SDK has open say so together, so that it is opened once for all
+of them. A backend has no reconnect loop of its own.
 
 A source gets the slot for an image through its `FrameOutput` in one of two ways:
 
@@ -1020,10 +1059,14 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   the command line is the plugin's backend's; a plugin takes its own cameras from a file it
   shares with other plugins; a file with cameras and none for the plugin's backend is refused
   with what it names. The host with a camera that publishes on demand, with one whose SDK owns
-  the buffers, with one that cannot start, and across a camera restart. `run_camera_plugin` on
+  the buffers, with one that cannot start, across a camera restart, and with a camera that
+  is added while it serves, is lost and is taken back. `run_camera_plugin` on
   a thread, stopped with the signal a plugin process is stopped with: the instance name is the
-  backend's unless it is given; the backend is opened once with all its cameras; what is
-  served without arguments; what ends a plugin with an error; what is answered with the usage.
+  backend's unless it is given; the backend is opened once with all its cameras; a camera
+  that is not there is waited for and served when it comes; one that goes away and comes
+  back goes on for its readers; a camera found after the plugin started; what is served
+  without arguments; what ends a plugin with an error; a stop signal that another thread of
+  the process is handed; what is answered with the usage.
 
   Camera parameters and inertial samples: a description with them is encoded and read back
   as it was, and refused when a number in it cannot be; a lens model of a newer plugin
