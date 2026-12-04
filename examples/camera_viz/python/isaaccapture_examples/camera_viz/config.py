@@ -327,12 +327,27 @@ def build_rtp_entries(cfg: dict, is_xr: bool) -> List[SourceEntry]:
     return entries
 
 
-def check_shapes_are_displayable(cfg: dict, effective_mode: str) -> None:
-    """Shaped layers are composited by the OpenXR runtime, so they need XR
-    mode. Checked here, before the runtime is launched, rather than as a
-    failure part-way through building the session."""
+def check_shapes_are_displayable(
+    cfg: dict, effective_mode: str, *, is_orin: bool = False
+) -> None:
+    """Reject unsupported surfaces/compositors before starting the runtime."""
     placements_cfg = cfg.get("display", {}).get("placements", {})
     for cam in _enabled_cameras(cfg):
+        pspec = placements_cfg.get(cam["name"]) or {}
+        if (
+            is_orin
+            and effective_mode == "xr"
+            and str(pspec.get("compositor", "openxr")).lower()
+            not in ("builtin", "televiz")
+        ):
+            raise SystemExit(
+                f"camera_viz: display.placements.{cam['name']}.compositor "
+                "must be builtin on Jetson Orin in XR mode. OpenXR composition "
+                "can crash the CloudXR runtime or leave camera planes black. "
+                "Set compositor: builtin and shape: quad for every enabled camera. "
+                "See https://nvidia.github.io/IsaacCapture/main/development/"
+                "visualization.html#orin-openxr-composition"
+            )
         shape = _shape_for(cam["name"], placements_cfg)[0]
         if shape != "quad" and effective_mode != "xr":
             raise SystemExit(
