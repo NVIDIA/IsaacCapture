@@ -22,7 +22,8 @@ exit status is then 1. What the launcher and its helpers print is also written t
 directory, named in its first line. A start is refused, before anything is deployed or started, while a port
 the stack listens on is already taken. A start with real capture also says whether a CloudXR service, which
 CaptureServer attaches to, is already running, and names the tool that stops or starts one
-(``tools/cloudxr_session.py``); the launcher itself starts and stops none.
+(``tools/cloudxr_session.py``); the launcher itself starts and stops none. ``--no-cloudxr`` leaves that look
+out, for a station whose tracking does not come through CloudXR.
 
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture checkout and tracking hardware)
@@ -604,6 +605,8 @@ def stream_sizes(
 
     The sensor size the launcher assumes for a profile's only stream is one camera's. Among several streams
     none is assumed: each states its size, or --width and --height together give the size of all that do not.
+    A stream that states its size keeps it beside one the flags size; only where every stream states one do
+    the flags have nothing to size, and one that contradicts a stream is refused as for a single stream.
     """
     for index, size in enumerate(settings.sizes):
         # Said here, where the stream's place is known: ``frame_size`` is given a size alone.
@@ -616,12 +619,15 @@ def stream_sizes(
             raise StartupError(
                 f"the sender config must set streams[{index}].output.width and height: with more than one "
                 "stream, every stream's output.width and height state the size of its own picture; or pass "
-                "--width and --height when every camera sends the same size"
+                "--width and --height, the size of every stream that states none"
             )
-    return [
-        (name, *frame_size(size, width, height, scale_div))
-        for name, size in zip(settings.stream_ids, settings.sizes, strict=True)
-    ]
+    several_with_one_unsized = len(settings.sizes) > 1 and (None, None) in settings.sizes
+    sizes = []
+    for name, size in zip(settings.stream_ids, settings.sizes, strict=True):
+        # The flags are the size of the streams that state none: they are not held against one that does.
+        flags = (None, None) if several_with_one_unsized and size != (None, None) else (width, height)
+        sizes.append((name, *frame_size(size, *flags, scale_div)))
+    return sizes
 
 
 def mock_sender_command(
@@ -2043,6 +2049,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release", default="egocap-start", help="release name for the Orin deploy")
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
+        "--no-cloudxr",
+        action="store_true",
+        help="this station's tracking does not come through a CloudXR service: do not look for one before the "
+        "start, and say nothing of one (by default a start with real capture looks and says what it found)",
+    )
+    parser.add_argument(
         "--sender-config",
         type=Path,
         default=DEFAULT_SENDER_CONFIG,
@@ -2053,15 +2065,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--width",
         type=int,
         help="sensor width when the profile sets no output size (default 2560 for a profile's only stream; among "
-        "several, of every stream that sets none); the receiver expects it and the descriptor declares it divided "
-        "by the bridge shrink, or the rectified width",
+        "several, of every stream that sets none, and a stream that sets its size keeps it); the receiver expects "
+        "it and the descriptor declares it divided by the bridge shrink, or the rectified width",
     )
     parser.add_argument(
         "--height",
         type=int,
         help="sensor height when the profile sets no output size (default 1984 for a profile's only stream; "
-        "among several, of every stream that sets none); the receiver expects it and the descriptor declares it "
-        "divided by the bridge shrink, or the rectified height",
+        "among several, of every stream that sets none, and a stream that sets its size keeps it); the receiver "
+        "expects it and the descriptor declares it divided by the bridge shrink, or the rectified height",
     )
     parser.add_argument(
         "--stream-role",
@@ -2334,7 +2346,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.chrony_cmd_port if args.orin else None,
             )
         )
-        if not args.mock:
+        if not args.mock and not args.no_cloudxr:
             # Real capture attaches to a CloudXR service; the launcher starts and stops none.
             report_cloudxr()
         token_file = workdir / "publisher-token.txt"

@@ -128,8 +128,8 @@ async def select_station(request: Request) -> JSONResponse:
 async def update_station(request: Request, station_id: str) -> JSONResponse:
     """Change the named fields of one station. A change of the roles in effect may carry ``unnamed``, file
     name to "stay" or "follow": what becomes of each file that names no camera under a role that changes
-    hands. A file with no answer stays as it is, and an answer for a file the change does not ask about
-    refuses it."""
+    hands. A file with no answer refuses the change until it is given one, and so does an answer for a file
+    the change does not ask about."""
     return await _change(request, lambda service, body: service.update(station_id, body))
 
 

@@ -228,8 +228,8 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
 - **Each stream states its size.** The sensor size the launcher assumes for a one-stream profile is the head
   camera's; among several streams none is assumed, so set `output.width` and `output.height` on each (the SIPL
-  backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height` when all three
-  cameras send the same size.
+  backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height`, which give
+  the size of every stream that states none; a stream that states its size keeps it.
 - **The station's roles on the page** (Settings, Station) name cameras by their stream ids; the launcher, the
   calibration tools, the Devices checklist and the camera grid all go by them.
 - **The station file** names no CaptureServer camera in `video_sources` when all the video comes from the Orin,
@@ -303,7 +303,7 @@ calibrate again.
   lens (or the head position) of the camera now in its role. Confirming writes that camera's name into the
   file, after keeping the file as it was in the calibration history; it names the camera the question showed,
   and confirms nothing when another camera fills the role by then. If unsure, calibrate instead.
-- **A change of hands asks about such a file, and the file stays unless the answer is that it follows.** When
+- **A change of hands asks about such a file, and is not saved until the question is answered.** When
   a role's camera becomes another camera, or none, while the role's lens file (for the head role, also the head
   position) names no camera, two things can be true and software cannot tell them apart: the camera was moved
   to another role, and the file is that camera's; or the cameras were assigned the wrong way round, and the file
@@ -312,7 +312,11 @@ calibrate again.
   follow that camera: it is recorded as that camera's lens and goes where the camera goes. If the cameras were
   only assigned the wrong way round and the file was right for the left wrist role all along, leave it where it
   is*.
-  - **Left where it is**, which is also what applies when nothing is answered: no byte of the file changes. It
+  Neither answer is chosen for the operator. Until each such file is answered the page holds the change and
+  says: *left_wrist_camera_intrinsics.json names no camera, so it cannot be told which camera each belongs to.
+  Choose for each whether it moves with the camera that had its role or stays where it is; the change is saved
+  once that is chosen*.
+  - **Left where it is**: no byte of the file changes. It
     stays under its role's name, names no camera, and keeps its warning on the Station tab, in the checklist and
     at each start: *left_wrist_camera_intrinsics.json names no camera: it stays under the left wrist role, with
     no camera recorded in it, and keeps its warning*.
@@ -338,7 +342,8 @@ calibrate again.
   save of the roles, and with *Confirm* and *Cancel* before another station is put in use, before *No station*,
   and before the station in use is deleted. The question about a file that names no camera is asked there.
   Where the change would be refused, the reason is shown and it cannot be confirmed as it stands. Deleting the
-  station in use asks nothing: every such file stays.
+  station in use cannot carry an answer: over such a file it is held, and the choice is made by putting
+  another station, or none, in use first.
 - **All or nothing.** Every file a move replaces, takes from a role's name or writes a camera into is first kept
   in the calibration history, and the move is noted in `role_change_journal.json` in the calibration directory
   until it is complete. While the note is there no take is recorded, no change of the roles and no calibration
