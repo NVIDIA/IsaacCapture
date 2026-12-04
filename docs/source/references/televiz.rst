@@ -579,33 +579,52 @@ file, in the format of :code-file:`configs/calibrations/calibration_params.yaml
 
 .. _televiz-camera-lists:
 
-Camera lists, and cameras that are not tracked
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Tracked or untracked: which one a config runs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-A config in the second form is a ``cameras`` list with its ``display.placements``
-(:ref:`televiz-list-configuration`). It is the form of the ``camera_viz`` example of earlier
-releases, whose configs run here unchanged (in a headset on a Jetson Orin each camera needs
-``compositor: builtin``), and of every config in
-:code-dir:`examples/televiz/cameras/configs/ <examples/televiz/cameras/configs>`:
+There are two kinds of config, and the same command runs both:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 39 39
+
+   * -
+     - Tracked config
+     - Camera list
+   * - Where
+     - :code-dir:`examples/televiz/configs/ <examples/televiz/configs>`
+     - :code-dir:`examples/televiz/cameras/configs/ <examples/televiz/cameras/configs>`
+   * - Holds
+     - One stereo camera under ``source.camera``
+     - Any number of cameras under ``cameras``
+   * - Shown
+     - Tracked: the picture stays where the camera looks
+     - Untracked: one surface per camera in front of you
+   * - Keys
+     - :ref:`televiz-configuration`
+     - :ref:`televiz-list-configuration`
+
+A camera list is the form of the ``camera_viz`` example of earlier releases; its configs run
+here unchanged (in a headset on a Jetson Orin each camera needs ``compositor: builtin``):
 
 .. code-block:: bash
 
    python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/multi_camera.yaml
 
-- A list of **one stereo camera** on a flat plane (a ZED, an OAK-D in a stereo mode, the drawn
-  room) is tracked, if cuVSLAM is installed.
-- **Anything else** is shown untracked, one surface per camera: several cameras, a single-view
-  camera, a camera received over RTP, a cylinder or a panorama.
-- ``pose: {type: none}`` in the file shows any list untracked. Any other tracker section
-  (``pose``, ``corrections``, ``viewpoint``, ``bindings``, ``controls``) asks for tracking,
-  and a list that cannot be tracked is then an error that says why.
-- ``--check`` says which of the two runs a file, and why. An untracked list takes ``--mode
-  xr`` or ``window``; ``--mode none`` and ``--stats`` belong to the tracked view.
+One exception: a camera list that holds **exactly one stereo camera** on a flat plane (a ZED,
+an OAK-D in a stereo mode, the drawn room) is tracked too, if cuVSLAM is installed. Add
+``pose: {type: none}`` to the file to show it untracked.
+
+``--check`` says which of the two a file runs, and why. The untracked view takes ``--mode xr``
+or ``window``; ``--mode none`` and ``--stats`` belong to the tracked view.
 
 .. _camera-streaming-live-camera:
 
-Cameras for the untracked view
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Untracked: USB, OAK-D, ZED and Jetson cameras
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These run from a camera list, in :code-dir:`examples/televiz/cameras/configs/
+<examples/televiz/cameras/configs>`.
 
 Attach the camera, keep ``source: local``, and edit the config's device, resolution and frame
 rate to match it. ``v4l2.yaml`` defaults to a ZED Mini's 2560×720 UVC mode; list what your
