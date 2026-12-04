@@ -592,7 +592,8 @@ reads which board it is on from <code class="docutils literal notranslate"><span
 the board, in about a minute on an Orin. For another combination, such as an Orin with
 JetPack 7, the release has no SDK, and the command says so.</p></li>
 <li><p><strong>In the headset</strong>, the CloudXR runtime on an Orin needs <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> and
-H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>.</p></li>
+H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. The example does not start a headset run on an
+Orin without that setting, and says so.</p></li>
 </ul>
 <p>These steps were run on a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with
 JetPack 7.2.1, whose CUDA 13.2 runs the files cuVSLAM built for CUDA 13.0.</p>
