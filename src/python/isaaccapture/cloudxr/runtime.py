@@ -83,6 +83,15 @@ def _is_tegra_t234() -> bool:
     return "tegra234" in _read_text(_DEVICE_TREE_COMPATIBLE)
 
 
+def is_jetson_orin() -> bool:
+    """Return True on a Jetson Orin, also from inside a container.
+
+    For code outside this module that behaves differently there, such as an
+    example that picks the compositor the CloudXR runtime on an Orin can show.
+    """
+    return _is_tegra_t234()
+
+
 def _should_use_exp() -> bool:
     """Return True when the experimental CloudXR runtime should be used."""
     raw = os.environ.get(_CLOUDXR_EXP_ENV, "").strip().lower()

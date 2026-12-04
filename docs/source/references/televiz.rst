@@ -124,8 +124,9 @@ The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with
   H.264; see :ref:`televiz-troubleshooting`. The example does not start a tracked headset run
   on an Orin without that setting, and says so.
 
-These steps were run on a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with
-JetPack 7.2.1, whose CUDA 13.2 runs the files cuVSLAM built for CUDA 13.0.
+On a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with JetPack 7.2.1, whose CUDA
+13.2 runs the files cuVSLAM built for CUDA 13.0, these were run: the setup, ``--check``, and the
+run without a display. A headset session and the window were not run on either board.
 
 .. _televiz-setup-own-environment:
 
