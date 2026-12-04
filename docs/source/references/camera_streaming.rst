@@ -37,7 +37,8 @@ In split mode every camera entry must pin ``width``, ``height``, and ``fps`` in 
 receiver sizes its decoder from the config, not from the wire.
 
 The workstation needs the RTP dependencies, which ``setup`` does not install by default — re-run
-it with ``--with-rtp`` if you provisioned for direct mode first. The robot side is handled by
+it with ``--with-rtp`` if you provisioned for direct mode first, and with
+``--build-from-source`` again if the first setup had it. The robot side is handled by
 ``deploy``, which implies the flag.
 
 Set ``source: rtp`` in the config, export the robot/streaming credentials once per shell, then
@@ -74,6 +75,23 @@ interactively keeps it out of shell history and the command line.
 across unplug, SDK errors, and network blips. Operate the installed unit with:
 
 .. code-block:: bash
+
+By hand on the robot
+^^^^^^^^^^^^^^^^^^^^
+
+Without ``deploy``, install and start the sender yourself, from the camera package's directory
+(``examples/televiz/cameras`` in a checkout, or the copy ``deploy`` makes):
+
+.. code-block:: bash
+
+   scripts/_install_deps.sh --sender-only --jetson       # the sender's environment, .venv
+   .venv/bin/python -m isaaccapture_examples.televiz_cameras.camera_streamer \
+       configs/v4l2.yaml --host 10.0.0.42                # the workstation's address
+
+The sender reads the ``cameras`` list and each camera's ``rtp`` keys. ``source:`` is the
+viewer's key: the sender streams a config whether it says ``local`` or ``rtp``. On a Jetson
+the sender encodes with GStreamer's hardware encoder; the native codec is for a workstation.
+
 
    ./cameras.sh service-status
    ./cameras.sh service-logs
