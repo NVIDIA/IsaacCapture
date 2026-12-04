@@ -169,6 +169,11 @@ _STORAGE_PROBLEMS = {
 
 #: The recorder's note on a take during which its session's beat stopped for a reader's watch time or longer.
 BEAT_STOPPED_NOTE = "session beat stopped during the take"
+#: The note kept on a take that was written under one set of checking rules and judged under another: the
+#: recorder stopped between the two and the settings or the software were changed before it was finished.
+JUDGED_LATER_NOTE = (
+    "judged by later settings: they were changed after the take was recorded and before it was checked"
+)
 
 
 def _is_under(name: Any, root: str) -> bool:
@@ -1118,15 +1123,44 @@ class RecordingService:
         return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
-        """Whether this service may finish the take.
+        """Whether this service may finish the take: its data is laid out as this configuration lays it out.
 
-        A SEALED take is still to be judged by the current capture policy, so the whole configuration must match.
-        A CHECKED take already carries its decision and the policy that made it, so only the layout-affecting parts
-        must match: a new capture policy or algorithm cannot strand it.
+        Only the layout-affecting parts must match, so a new capture policy, a changed quarantine switch or a
+        newer checking algorithm cannot strand a take that is completely written. A CHECKED take already carries
+        its decision and the policy that made it. A SEALED take is still to be judged, and it is judged by the
+        policy in force now, exactly as it would have been had nothing stopped the recorder; its record then names
+        that policy (see ``_judged_under``).
         """
+        layout = _layout_digest(self._config)
+        if manifest.layout_digest is not None:
+            return manifest.layout_digest == layout
+        # Written before the layout digest existed: only a take recorded with no capture policy has it as its
+        # one digest. A sealed one recorded under a policy can still be told to match when nothing changed.
         if manifest.storage_phase == "CHECKED":
-            return (manifest.layout_digest or manifest.config_digest) == _layout_digest(self._config)
-        return manifest.config_digest == _digest(self._config)
+            return manifest.config_digest == layout
+        return manifest.config_digest in (layout, _digest(self._config))
+
+    def _settings_changed(self, manifest: EpisodeManifest) -> bool:
+        """Whether a take still to be judged was recorded under other checking rules than the ones in force."""
+        return manifest.storage_phase == "SEALED" and manifest.config_digest != _digest(self._config)
+
+    def _judged_under(self, manifest: EpisodeManifest) -> dict[str, Any]:
+        """What a take's record says about the rules that judge it, for the checkpoint that holds the verdict.
+
+        The record names the configuration and the capture policy the verdict was made under. For a take judged
+        when it stopped these are the ones it was created with and nothing changes. For one finished after the
+        settings or the software changed they are today's, and a note says so, so that nobody reads the verdict
+        against the policy that was in force while the take was recorded.
+        """
+        if not self._settings_changed(manifest):
+            return {}
+        capture = self._config.qc.capture
+        return {
+            "config_digest": _digest(self._config),
+            "layout_digest": _layout_digest(self._config),
+            "capture_policy": policy_to_dict(capture) if capture else None,
+            "issues": [*manifest.issues, JUDGED_LATER_NOTE],
+        }
 
     def _add_pending(self, manifest: EpisodeManifest, issues: tuple[str, ...] = ()) -> None:
         """Record an unresolved episode of the open session and whether a safe recovery step exists for it."""
@@ -1180,6 +1214,7 @@ class RecordingService:
             manifest.discard_requested,
             found_in is not None,
             manifest.session_id if found_in is not None else "",
+            same_config and self._settings_changed(manifest),
         )
 
     def _root(self, relative: str) -> Path:
@@ -1225,7 +1260,8 @@ class RecordingService:
             sources=self._source_declarations(),
             pending_path=pending_name,
             final_path=final_name,
-            # Frozen when the take is created, so interrupted checking resumes under this exact policy.
+            # The policy the take is recorded under. It is the one that judges the take unless the settings
+            # change before an interrupted take is finished; the record is then given the policy that did.
             capture_policy=policy_to_dict(self._config.qc.capture) if self._config.qc.capture else None,
             # The studio is decided now, so a later change of task cannot reroute a take waiting for QC.
             studio=resolve_studio(task, self._config.routing) if self._config.routing is not None else None,
@@ -1407,6 +1443,7 @@ class RecordingService:
                     return await self._retain(take, "capture quality check errored: " + "; ".join(capture.issues))
                 await self._checkpoint(
                     take,
+                    **self._judged_under(m),
                     quality=report_to_dict(report),
                     capture_quality=report_to_dict(capture) if capture else None,
                     qc_decision=decision.value,
