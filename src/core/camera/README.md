@@ -25,6 +25,8 @@ What is in it, included as `<camera/NAME.hpp>` from the target `camera::camera`:
   device, shared the same way.
 - `dmabuf_pool.hpp`: `DmabufPool` and `DmabufPoolView`, one stream's slots as hardware
   buffers, one DMA-BUF per slot, which a Jetson has.
+- `counter_clock.hpp`: `CounterClock`, which places a time on a board's counter, where a
+  Jetson's camera SDKs stamp an image's start of frame, on the host's clock.
 - `message_socket.hpp`: `MessageListener` and `MessageSocket`, the connection between the
   processes.
 - `endpoint_path.hpp`: where a camera plugin listens.
@@ -611,6 +613,15 @@ SDK is handed them the second way: `slot_dmabuf()` is a slot's buffer as a DMA-B
 `acquire()` is not for such a stream. The SDK writes into the buffer a reader reads, so
 nothing is copied between the sensor and a reader, or a reader's encoder.
 
+**A camera whose SDK fills only buffers it allocated itself** brings them: it describes each
+stream from one of its buffers (`describe_dmabuf_stream()` with the buffer's descriptor), and
+when the camera is first published the library asks it for a copy of each slot's descriptor
+(`CameraSource::own_dmabufs()`), with the number of slots the stream has. The pool is then
+of the camera's buffers, and readers see no difference. Such a camera knows its buffers
+itself: the slot-free callback tells it which one nobody holds, and `claim()` says which one
+the SDK filled. It keeps the buffers for as long as its plugin runs, since a camera that is
+lost and comes back is not asked again and its readers still read the ones it left with.
+
 ### Writing a camera plugin
 
 [`src/plugins/camera_synthetic`](../../plugins/camera_synthetic) is the template. For a
@@ -853,6 +864,12 @@ What differs from the other pools:
   stream that is described in another way, and a reader imports each buffer from the
   description it was sent: the planes, the buffer's size, and for blocks their heights.
   A reader checks the buffer's size against what the kernel says the descriptor holds.
+- **A pool of buffers a camera brings.** `DmabufPool(stream, descriptors)` takes a copy of
+  each buffer's descriptor instead of allocating: for an SDK that fills only buffers it made
+  itself. The stream is described from one of the buffers, in the process that has it
+  (`describe_dmabuf_stream(stream, descriptor)`), and the buffer decides the layout. The
+  pool checks that each descriptor holds a slot, as a reader does, and gives CUDA nothing:
+  the SDK fills these buffers.
 - **Rows have CUDA addresses, blocks have none.** The reader gives each buffer in rows to
   CUDA once, when it opens the camera, and for reading only. A buffer in blocks is not
   given to CUDA at all, so a reader of such a camera starts no CUDA.
@@ -1205,7 +1222,9 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   with a library built there. The board lays a stream out in rows and in blocks; a view sees what
   the owner writes, keeps the buffers when the pool is gone, and gives its descriptors
   back; a buffer in blocks has a descriptor and no address; a camera whose SDK is handed
-  the buffers is read by the buffer the SDK filled; and a reader gets the buffers of a
+  the buffers is read by the buffer the SDK filled; a pool is made of buffers a camera
+  brings, a camera that brings them publishes in them and keeps them when it comes back, and
+  buffers that are not what their camera says are refused; and a reader gets the buffers of a
   plugin in another process and reads them in place. What needs no board runs everywhere:
   the description's rules, the codec, the endpoint sending a descriptor per slot only to
   readers that know of it, and what the library says where there is no Jetson.
