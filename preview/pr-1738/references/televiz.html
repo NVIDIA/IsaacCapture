@@ -586,7 +586,7 @@ no camera and no headset.</p></li>
 <li><p><strong>Step 1</strong> needs JetPack’s CUDA development components
 (<a class="reference internal" href="camera_streaming.html#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>). JetPack 6 is Ubuntu 22.04, whose <code class="docutils literal notranslate"><span class="pre">cmake</span></code> is too
 old, as under Requirements.</p></li>
-<li><p><strong>Step 3</strong> applies to a Thor: JetPack 7 has CUDA 13.</p></li>
+<li><p><strong>Step 3</strong> applies wherever JetPack 7 is installed, which has CUDA 13.</p></li>
 <li><p><strong>Step 4</strong> takes cuVSLAM’s files for the board. The 17.0.1 release has one SDK for an Orin,
 for CUDA 12 on Ubuntu 22.04, and one for a Thor, for CUDA 13 on Ubuntu 24.04. The command
 reads which board it is on from <code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> (<code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or
@@ -597,8 +597,9 @@ JetPack 7, the release has no SDK, and the command says so.</p></li>
 H.264; see <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>. The example does not start a headset run on an
 Orin without that setting, and says so.</p></li>
 </ul>
-<p>These steps were run on a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with
-JetPack 7.2.1, whose CUDA 13.2 runs the files cuVSLAM built for CUDA 13.0.</p>
+<p>On a Jetson AGX Orin with JetPack 6.2 and on a Jetson AGX Thor with JetPack 7.2.1, whose CUDA
+13.2 runs the files cuVSLAM built for CUDA 13.0, these were run: the setup, <code class="docutils literal notranslate"><span class="pre">--check</span></code>, and the
+run without a display. A headset session and the window were not run on either board.</p>
 </section>
 </section>
 <section id="command-overview">
