@@ -341,7 +341,7 @@ def check_shapes_are_displayable(
             not in ("builtin", "televiz")
         ):
             raise SystemExit(
-                f"camera_viz: display.placements.{cam['name']}.compositor "
+                f"televiz_cameras: display.placements.{cam['name']}.compositor "
                 "must be builtin on Jetson Orin in XR mode. OpenXR composition "
                 "can crash the CloudXR runtime or leave camera planes black. "
                 "Set compositor: builtin and shape: quad for every enabled camera. "
