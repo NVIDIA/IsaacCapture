@@ -3,8 +3,6 @@
 
 // The CameraReader camera input against a Publisher with host pools behind an Endpoint on a socket of the test's own.
 
-#include "fake_camera_input.hpp"
-
 #include <camera/endpoint.hpp>
 #include <camera/endpoint_path.hpp>
 #include <camera/host_pool.hpp>
@@ -17,6 +15,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <pose_camera_input/camera_input.hpp>
 #include <pose_camera_reader/camera_reader_input.hpp>
+#include <pose_provider_testing/fake_camera_input.hpp>
 
 #include <algorithm>
 #include <array>
