@@ -234,8 +234,10 @@ def test_a_recenter_read_after_its_new_map_is_shown_asks_for_no_other_map():
     assert vp.anchor_epoch == seated
 
 
-@pytest.mark.parametrize("on_first_pose, seats", [(True, 1), (False, 0)])
-def test_a_new_map_nobody_asked_for_is_seated_as_the_config_says(on_first_pose, seats):
+@pytest.mark.parametrize("on_first_pose, seats", [(True, 0), (False, 0)])
+def test_a_new_map_nobody_asked_for_leaves_the_picture_where_it_is(
+    on_first_pose, seats
+):
     """A recording that started over."""
     vp = Viewpoint(
         ViewpointConfig(recenter_on_first_pose=on_first_pose), actions=ActionStream()

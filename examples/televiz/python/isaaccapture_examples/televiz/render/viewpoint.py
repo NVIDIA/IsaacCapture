@@ -324,7 +324,7 @@ class Viewpoint:
                 "viewpoint: latch gravity, but the tracker does not certify "
                 "the map's vertical (no IMU gravity alignment ran). The camera "
                 "is assumed level at start; if it was tilted, the world is "
-                "tilted by that much and no recenter corrects it"
+                "tilted by that much, until a recenter with the camera held level"
             )
         if T_map_from_cam is not None:
             self._T_map_from_cam = np.asarray(T_map_from_cam, dtype=np.float64)
@@ -438,10 +438,10 @@ class Viewpoint:
     def _seat_in_the_new_map(self, asked: bool) -> None:
         """The tracker began a new map, whose origin is where the camera
         was then: seat its first pose as the first tracked pose is seated.
-        Always when the operator's recenter asked for the map, which the
-        map's poses say (PoseFlags.RECENTERED); a recording that started
-        over follows the config."""
-        if asked or self._config.recenter_on_first_pose:
+        When the operator's recenter asked for the map, which the map's
+        poses say (PoseFlags.RECENTERED). A map nobody asked for, as of a
+        recording that started over, leaves the picture where it is."""
+        if asked:
             self._first_pose_recenter_pending = True
 
     # The head pose a runtime reports before a headset connects. The viz
