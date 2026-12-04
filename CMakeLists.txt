@@ -79,6 +79,7 @@ option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interf
 option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the RemotePluginSession library for remote device bridge clients (Teleop::remote_plugin_session: wire codec, TCP transport, session; POSIX sockets, skipped on Windows)" ON)
 option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)
 option(BUILD_EXAMPLES "Build examples" ON)
+option(BUILD_EXAMPLE_REALHAND_HANDS "Build the optional RealHand L6/O6/L20 hand example and tests" OFF)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
 option(BUILD_OVXR_CAMERA_QUADS "Build optional application-owned OVXR camera quad support" OFF)
