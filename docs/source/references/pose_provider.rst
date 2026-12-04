@@ -198,7 +198,8 @@ camera's group ``head``:
 
    Subscribed to camera group 'head', session ...: left eye 'head/left', right eye ...
    Ready: streams 'head/left' and 'head/right', session '...', Body left_optical; left eye
-   'head/left' as stream 0: BT.601 luma from BGRA8, copied, field of view 53.1 x 31.4 deg; ...
+   'head/left' (GLOBAL shutter, capture moment EXPOSURE_END) as stream 0: BT.601 luma from BGRA8,
+   copied, field of view 53.1 x 31.4 deg; ...
    Running
 
 **Terminal 3 — the poses.** Read the collection:
@@ -271,7 +272,8 @@ image is undistorted for cuVSLAM:
 .. code-block:: text
    :class: code-100col
 
-   Ready: ... left eye 'head/left' as stream 0: undistorted by factor ..., field of view ...
+   Ready: ... left eye 'head/left' (GLOBAL shutter, capture moment EXPOSURE_END) as stream 0:
+   undistorted by factor ..., field of view ...
 
 ``se3_printer pose_run1`` prints ``[tracking lost]`` for the first samples, then positions in
 meters once the engine tracks:
@@ -366,7 +368,10 @@ What a sample means:
   origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.
 - **Validity:** ``is_valid`` is true only while the engine reports that it tracks. Other samples
   carry an identity pose. A valid pose can still be wrong; see `Tracking`_.
-- **Time:** a recorded sample's time is the capture time of its left image.
+- **Time:** a recorded sample's time is its left image's capture time as the camera gives it. The
+  left stream's capture moment, in the ``Ready`` line and the run log, says which moment of the
+  exposure that is, the end of exposure for the OAK-D and the synthetic camera; a camera may leave
+  it unknown.
 
 .. _pose-provider-launch:
 
@@ -545,8 +550,9 @@ says where to look:
   An OAK-D calibrated in the fisheye model fails the same way, with "... has OpenCV's fisheye lens
   model, which has no form here". The reason names the stream.
 - **"Run failed (CameraInput)"** while running — the camera plugin stopped or restarted, or sent
-  no frame for a while. Stop Pose Provider before the camera plugin; check the cable and, for an
-  OAK-D, that it is on USB 3.
+  no usable frame set for a while. If frame sets kept coming, the reason says why none was usable:
+  they had no capture time, or the camera SDK flagged them as suspect. Stop Pose Provider before
+  the camera plugin; check the cable and, for an OAK-D, that it is on USB 3.
 - **"Run failed (Engine): engine fatal error: cuVSLAM lost tracking at image group N"** — see
   `Tracking`_; start a new run.
 - **"Run failed (Engine): engine fatal error: cuVSLAM's pose at image group N moved faster than a
