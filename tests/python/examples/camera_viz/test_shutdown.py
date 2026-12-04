@@ -187,6 +187,67 @@ def test_stuck_source_and_stuck_render_thread_are_both_reported(camera_viz_child
     assert "session.destroy" not in child.events
 
 
+RENDER_STUCK_LEFT_ALIVE = (
+    "camera_viz: worker thread did not exit; leaving VizSession, "
+    "the controller session and the CloudXR runtime alive to avoid "
+    "use-after-free. Process will keep running until the stuck thread completes."
+)
+
+
+def test_signal_with_stuck_render_thread_still_stops_every_source(camera_viz_child):
+    # render() never returns: a signal still gets the bounded worker join, its
+    # warning, and every source stopped once; the session and the launcher are
+    # left, and the stuck non-daemon thread keeps the process alive.
+    child = camera_viz_child("sources", env=_env(CHILD_RENDER_STUCK="1"))
+    child.wait_for("EVENT render.stuck")
+    child.send_signal(signal.SIGINT)
+    child.wait_for("Process will keep running", deadline_s=WORKER_JOIN_S + EXIT_SLACK_S)
+    alive = child.running()
+    child.kill()
+
+    assert alive, child.output
+    assert child.lines.count(RENDER_STUCK_WARNING) == 1, child.output
+    assert child.events == [
+        "launcher.enter",
+        "cam_a.start",
+        "cam_b.start",
+        "cam_c.start",
+        "render",
+        "render.stuck",
+        "cam_a.stop",
+        "cam_a.stopped",
+        "cam_b.stop",
+        "cam_b.stopped",
+        "cam_c.stop",
+        "cam_c.stopped",
+    ], child.output
+    assert " ".join(child.output.split()).count(RENDER_STUCK_LEFT_ALIVE) == 1
+    assert TRACEBACK not in child.lines
+
+
+def test_signal_with_stuck_render_thread_and_stuck_source_exits_1(camera_viz_child):
+    child = camera_viz_child(
+        "sources", env=_env(CHILD_STUCK="cam_b", CHILD_RENDER_STUCK="1")
+    )
+    child.wait_for("EVENT render.stuck")
+    sent = time.monotonic()
+    child.send_signal(signal.SIGINT)
+    code = child.finish(deadline_s=WORKER_JOIN_S + STOP_TIMEOUT_S + EXIT_SLACK_S)
+    elapsed = time.monotonic() - sent
+
+    assert code == STUCK_EXIT_STATUS, child.output
+    assert elapsed < WORKER_JOIN_S + STOP_TIMEOUT_S + EXIT_SLACK_S, child.output
+    lines = child.lines
+    assert lines.count(RENDER_STUCK_WARNING) == 1, child.output
+    assert lines.index(RENDER_STUCK_WARNING) < lines.index(TRACEBACK), child.output
+    assert child.lines.count(TRACEBACK) == 1, child.output
+    assert _stuck_lines(child) == [_stuck_line("cam_b")], child.output
+    assert lines[-1] == _stuck_line("cam_b"), child.output
+    assert "cam_c.stopped" in child.events
+    assert "launcher.exit" not in child.events
+    assert "session.destroy" not in child.events
+
+
 def test_repeat_signals_do_not_cut_a_healthy_teardown_short(camera_viz_child):
     # A second and third Ctrl-C while slow sources stop must neither skip the
     # session / launcher cleanup nor change the exit status.

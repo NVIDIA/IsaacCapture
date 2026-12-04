@@ -73,6 +73,9 @@ STOP_CHECK_INTERVAL_S = 0.5
 # running and SourcesStuckError is raised, so teardown always finishes.
 SOURCE_STOP_TIMEOUT_S = 10.0
 
+# How long stop() waits for each worker thread to exit.
+WORKER_JOIN_TIMEOUT_S = 5.0
+
 
 class SourcesStuckError(RuntimeError):
     """Sources whose stop() had not returned within SOURCE_STOP_TIMEOUT_S."""
@@ -135,6 +138,9 @@ class VizRunner:
         self._submit_thread: Optional[threading.Thread] = None
         self._render_thread: Optional[threading.Thread] = None
         self._stats_thread: Optional[threading.Thread] = None
+        # What _join_workers() found, once it has run: True iff both worker
+        # threads exited. It runs at most once per start().
+        self._workers_clean: Optional[bool] = None
         # Submit thread bumps the version + notifies after each publish;
         # render thread compares versions under the lock, so wakeups
         # can't be lost.
@@ -153,6 +159,7 @@ class VizRunner:
         if self._submit_thread is not None or self._render_thread is not None:
             raise RuntimeError("VizRunner already started")
         self._stop.clear()
+        self._workers_clean = None
         # Roll back started sources on any failure so the runner doesn't
         # leak producer threads. Bounded like stop(): if a source does not
         # stop, SourcesStuckError is raised from the start error.
@@ -201,29 +208,43 @@ class VizRunner:
         within SOURCE_STOP_TIMEOUT_S; that source is left running.
         """
         self.request_stop()
-        # Bounded joins so a wedged session.render() / source doesn't
-        # block Ctrl-C. Sources always get stop()ped (camera / gst
-        # handles) even if a thread is stuck.
-        clean = True
+        # Sources always get stop()ped (camera / gst handles) even if a
+        # thread is stuck.
         try:
-            if self._render_thread is not None:
-                self._render_thread.join(timeout=5.0)
-                if self._render_thread.is_alive():
-                    logger.warning("render thread did not exit within 5s")
-                    clean = False
-                else:
-                    self._render_thread = None
-            if self._submit_thread is not None:
-                self._submit_thread.join(timeout=5.0)
-                if self._submit_thread.is_alive():
-                    logger.warning("submit thread did not exit within 5s")
-                    clean = False
-                else:
-                    self._submit_thread = None
+            clean = self._join_workers()
         finally:
             stuck = self._stop_sources(self._sources)
             if stuck:
                 raise SourcesStuckError(stuck)
+        return clean
+
+    def _join_workers(self) -> bool:
+        """Join both worker threads, each bounded so a wedged
+        session.render() / layer.submit() doesn't block Ctrl-C. Returns True
+        iff both exited. Joins only once per start(): a later call returns
+        the first result without waiting again."""
+        if self._workers_clean is not None:
+            return self._workers_clean
+        clean = True
+        if self._render_thread is not None:
+            self._render_thread.join(timeout=WORKER_JOIN_TIMEOUT_S)
+            if self._render_thread.is_alive():
+                logger.warning(
+                    "render thread did not exit within %gs", WORKER_JOIN_TIMEOUT_S
+                )
+                clean = False
+            else:
+                self._render_thread = None
+        if self._submit_thread is not None:
+            self._submit_thread.join(timeout=WORKER_JOIN_TIMEOUT_S)
+            if self._submit_thread.is_alive():
+                logger.warning(
+                    "submit thread did not exit within %gs", WORKER_JOIN_TIMEOUT_S
+                )
+                clean = False
+            else:
+                self._submit_thread = None
+        self._workers_clean = clean
         return clean
 
     def _stop_sources(self, sources: Iterable[FrameSource]) -> tuple[str, ...]:
@@ -246,19 +267,24 @@ class VizRunner:
         return not thread.is_alive()
 
     def wait(self, health_check: Optional[Callable[[], None]] = None) -> None:
-        """Block until the render thread exits, then re-raise any captured
-        thread error. Polls so SIGINT is delivered and optional external
-        dependencies can report failure on the main thread."""
-        while self._render_thread is not None and self._render_thread.is_alive():
+        """Block until a stop is requested (by request_stop(), a thread error
+        or the render loop ending), give both worker threads the bounded join
+        stop() gives them, then re-raise any captured thread error. Polls so
+        SIGINT is delivered and optional external dependencies can report
+        failure on the main thread.
+
+        Returns even if a worker thread is still stuck, so the caller's
+        stop() still stops the sources; stop() then returns False without
+        joining the thread again."""
+        while not self._stop.is_set() and (
+            self._render_thread is not None and self._render_thread.is_alive()
+        ):
             self._render_thread.join(timeout=0.1)
             if health_check is not None:
                 health_check()
-        # The submit thread may still be running (it exits on _stop set
-        # by render's exit / signal handler / record_error). Give it the
-        # same poll-loop courtesy so its error has a chance to land
-        # before we re-raise.
-        while self._submit_thread is not None and self._submit_thread.is_alive():
-            self._submit_thread.join(timeout=0.1)
+        # The submit thread exits on _stop. Joining it here too lets its
+        # error land before we re-raise.
+        self._join_workers()
         with self._error_lock:
             err = self._error
         if err is not None:

@@ -92,6 +92,16 @@ class CameraVizChild:
             self.output += line
         return code
 
+    def running(self):
+        return self._proc.poll() is None
+
+    def kill(self):
+        """Kill a child that cannot exit on its own and collect its output."""
+        self._proc.kill()
+        self._proc.wait()
+        while (line := self._lines.get(timeout=CHILD_DEADLINE_S)) is not None:
+            self.output += line
+
     @property
     def lines(self):
         return self.output.splitlines()

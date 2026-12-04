@@ -15,10 +15,10 @@ tests wait on is printed as an ``EVENT <name>`` line. Environment:
   CHILD_START_FAIL      the source whose start() raises
   CHILD_HEALTH_FAIL     the launcher health check raises after the first render
   CHILD_RENDER_STUCK    session.render() never returns after the first render
+                        (EVENT render.stuck)
   CHILD_ARGUS_FRAMES    the fake Argus camera delivers frames
 """
 
-import contextlib
 import os
 import runpy
 import sys
@@ -61,13 +61,20 @@ class Launcher:
         parser.add_argument("--cloudxr-env-config", default=None)
 
     @staticmethod
-    @contextlib.contextmanager
     def launch_context(args):
+        return LaunchContext()
+
+
+class LaunchContext:
+    """A class, as the real launcher's context is: it exits only when
+    __exit__ is called, never when garbage collection drops it."""
+
+    def __enter__(self):
         event("launcher.enter")
-        try:
-            yield types.SimpleNamespace(health_check=health_check)
-        finally:
-            event("launcher.exit")
+        return types.SimpleNamespace(health_check=health_check)
+
+    def __exit__(self, *exc):
+        event("launcher.exit")
 
 
 def _module(name, **attributes):
@@ -138,6 +145,7 @@ class Session:
             event("render")
             rendered.set()
         elif render_stuck:
+            event("render.stuck")
             threading.Event().wait()  # a render that never returns
         time.sleep(RENDER_PERIOD_S)
 
