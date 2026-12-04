@@ -548,8 +548,11 @@ uv run python tools/cloudxr_session.py restart   # stop, then start
 - **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
   earlier run left behind. Its `headset:` line says whether the headset is streaming, in the service's own words.
   In the few seconds after a start the service has not reported yet, and the line says "not reported yet ...
-  ask again in a few seconds"; a service started without `--setup-oob` never reports. While the service waits
-  for something done at the headset the line says what, and for how long nothing has changed: "Put the headset
+  ask again in a few seconds"; a service started without `--setup-oob` never reports, one started with
+  `--defer-oob-connect` reports only once it is asked to connect, and a status written in a version this tool
+  does not read is said to be unreadable. While the service waits for something done at the headset the line
+  says what, and for how long it has not streamed, counted from the last time it streamed or from the last
+  change of the headset's situation, whichever is later: "Put the headset
   on and bring its browser with the CloudXR page to the front (leave any other application)" while it verifies
   or opens the browser, to put it on or wake it while it sleeps, and to connect the cable and accept the USB
   debugging prompt while the headset is not seen over USB. The service waits in these states for as long as it
