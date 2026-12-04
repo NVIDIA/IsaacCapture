@@ -31,7 +31,10 @@ if(NOT _pybind11_rc EQUAL 0)
 endif()
 find_package(pybind11 REQUIRED CONFIG)
 
-list(APPEND CMAKE_MODULE_PATH "/usr/src/jetson_multimedia_api/argus/cmake")
+set(MMAPI_ROOT "/usr/src/jetson_multimedia_api" CACHE PATH
+    "Jetson Multimedia API root")
+
+list(APPEND CMAKE_MODULE_PATH "${MMAPI_ROOT}/argus/cmake")
 find_package(Argus QUIET)
 find_package(EGL QUIET)
 
@@ -51,8 +54,8 @@ endif()
 
 if(NOT ARGUS_INCLUDE_DIRS)
   find_path(ARGUS_INCLUDE_DIRS Argus/Argus.h
-    PATHS "/usr/src/jetson_multimedia_api/argus/include"
-          "/usr/src/jetson_multimedia_api/include"
+    PATHS "${MMAPI_ROOT}/argus/include"
+          "${MMAPI_ROOT}/include"
   )
 endif()
 if(NOT ARGUS_LIBRARIES)

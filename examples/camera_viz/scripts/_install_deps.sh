@@ -126,21 +126,11 @@ EOF
     esac
 }
 
-ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
-ARGUS_HEADERS="${ARGUS_HEADERS:-/usr/src/jetson_multimedia_api/argus}"
-
-check_argus_deps() {
-    $WITH_ARGUS || return 0
-    [[ -d "$ARGUS_HEADERS" ]] \
-        || die "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
-    [[ -d "$ARGUS_DIR" ]] \
-        || die "--with-argus: the Argus source is missing ($ARGUS_DIR)"
-    # build.sh runs the system cmake; the wheel build's isolated one is not on PATH.
-    if ! command -v cmake >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
-        install_system_packages "Argus native source" cmake
-    fi
-}
-check_argus_deps
+# Jetson Multimedia API root; the Argus source build compiles against it.
+MMAPI_ROOT="${MMAPI_ROOT:-/usr/src/jetson_multimedia_api}"
+if $WITH_ARGUS && [[ ! -d "$MMAPI_ROOT/argus" ]]; then
+    die "--with-argus: the Jetson Multimedia API headers are missing ($MMAPI_ROOT/argus) — install nvidia-l4t-jetson-multimedia-api and re-run, or re-run without --with-argus"
+fi
 
 check_system_deps() {
     if ! $WITH_RTP; then
@@ -679,10 +669,10 @@ fi
 # on images without matching libargus/CUDA libraries; that is fatal, since
 # --with-argus asked for it.
 if $WITH_ARGUS; then
-    echo "==> building native Argus source"
+    step "building native Argus source"
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
-    "$ARGUS_DIR/build.sh" \
+    MMAPI_ROOT="$MMAPI_ROOT" "$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus/build.sh" \
         || die "--with-argus: the native Argus source build failed (see above) — fix it and re-run, or re-run without --with-argus"
     deactivate
 fi
