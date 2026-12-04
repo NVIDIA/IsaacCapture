@@ -335,7 +335,7 @@ the address, the bucket, the region, and the folders for kept takes and for flag
 | `aligned_folder` | The folder for time-aligned copies. Empty: none are uploaded | Empty |
 | `addressing_style` | `path` (the bucket in the path) or `virtual` (the bucket in the host name) | `path` |
 | `ca_pem` | The text of a certificate authority file, for a storage whose certificate this computer's own list does not vouch for | This computer's list |
-| `proxy` | `none`, `system` (this computer's), or a proxy's address | `none` |
+| `proxy` | `none`, `system` (this computer's, with its list of hosts reached without a proxy, such as `NO_PROXY`), or a proxy's address | `none` |
 | `connect_timeout_s`, `read_timeout_s` | How long to wait to connect, and for an answer, in seconds | 10, 120 |
 | `part_size_mb`, `parts_at_once` | The size of each part of a large file in megabytes, and how many are sent at once | 16, 4 |
 | `speed_limit_mb_s` | The most megabytes a second to send; 0 is no limit | 0 |
@@ -775,7 +775,8 @@ and from a keychain held in memory by the tests.
 - **How fast uploading pauses for a take.** It asks a few times a second and lets parts in flight finish; on a
   slow link one part can take longer than that.
 - **Lowering the uploader's priority** works on Linux only and was tested with the call replaced.
-- **The proxy setting "this computer's"** maps the system's proxy settings; only the mapping was tested.
+- **The proxy setting "this computer's"** maps the system's proxy settings and its list of hosts reached without
+  a proxy; only the mapping was tested.
 - **A browser's password manager.** The key's boxes are text boxes drawn as dots, in no form a browser could
   submit, so that no browser takes them for a login (see [The key's boxes](#the-keys-boxes)). In the installed
   Chrome run headless, the boxes were drawn as dots, the browser's password manager logged no password form and
