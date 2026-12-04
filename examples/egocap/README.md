@@ -385,6 +385,14 @@ IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only th
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
 
+At a station with gloves, set `EGOCAP_CAPTURE_PLUGINS=manus` for the launcher. The backend inherits it and asks
+capture for the glove plugin, and the launcher then gives CaptureServer and the backend the folder of the operators'
+glove calibration files (`--glove-calibration-dir`, by default `gloves/` under the calibration directory):
+
+```bash
+EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
+```
+
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
 the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`.
 It is not in this tree (it is added by the camera_streamer mock-sender change, PR #1476), so give its path with
