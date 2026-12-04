@@ -17,6 +17,13 @@ sources of ``camera_viz`` and draws with the :doc:`visualization module
 </development/visualization>` (``isaaccapture.viz``). This page is the primary user guide for the
 example: setup, a first run without a camera, real cameras, configuration, and troubleshooting.
 
+.. figure:: ../_static/televiz_headset.gif
+   :alt: Televiz in a headset: a camera's picture that turns as the camera turns
+   :width: 360px
+   :class: no-image-zoom
+
+   ``televiz`` in a headset — the picture follows where the camera on a robot's head looks.
+
 .. contents:: On this page
    :local:
    :depth: 2
