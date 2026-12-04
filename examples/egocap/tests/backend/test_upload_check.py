@@ -191,6 +191,29 @@ def test_a_storage_that_fails_part_way_ends_the_test_at_that_check(stand_in: Sta
     assert stand_in.parts == {} or failed_check == "stopping"
 
 
+@pytest.mark.parametrize("may_delete", [True, False])
+def test_a_test_that_failed_after_it_had_written_removes_its_files_where_the_key_may(
+    stand_in: StandIn, may_delete
+):
+    stand_in.keys[STAND_IN_KEY_ID].may = frozenset(UPLOAD_ONLY | ({"delete"} if may_delete else set()))
+    stand_in.fail(1, status=503, code="SlowDown", matches=_on("PUT", "/damaged"))
+    outcome, _seen = _run(stand_in)
+    # The result is the failed check's alone: the removal is no check, and no right is concluded from it.
+    assert not outcome.passed and outcome.kind == client.BUSY and _failed(outcome)["id"] == "damage"
+    assert _states(outcome)["rights"] == "waiting" and not outcome.may_delete
+    assert (stand_in.names(STAND_IN_BUCKET) == []) is may_delete
+
+
+def test_a_storage_that_stopped_answering_is_asked_once_to_remove_the_test_files(stand_in: StandIn):
+    stand_in.keys[STAND_IN_KEY_ID].may = frozenset(UPLOAD_ONLY | {"delete"})
+    stand_in.fail(1, status=503, code="SlowDown", matches=_on("PUT", "/damaged"))
+    stand_in.fail(1, status=503, code="SlowDown", matches=lambda sent, path: sent == "DELETE")
+    outcome, _seen = _run(stand_in)
+    assert not outcome.passed and _failed(outcome)["id"] == "damage"
+    # The first removal was refused, so the others were not tried: every file written is still there.
+    assert len(stand_in.names(STAND_IN_BUCKET)) >= 2
+
+
 def test_a_file_in_parts_that_cannot_be_abandoned_still_ends_the_test_cleanly(stand_in: StandIn):
     stand_in.keys[STAND_IN_KEY_ID].may = frozenset({"put", "list"})
     stand_in.fail(1, status=503, code="SlowDown", matches=_on("PUT", "partNumber=1"))

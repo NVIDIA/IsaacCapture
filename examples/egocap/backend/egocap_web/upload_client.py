@@ -194,6 +194,9 @@ def _proxies(settings: UploadSettings) -> dict[str, str]:
     if settings.proxy == "none" or urlsplit(settings.endpoint).scheme != "https":
         return {}
     if settings.proxy == "system":
+        # This computer's settings also say which hosts are reached without its proxy; the storage may be one.
+        if urllib.request.proxy_bypass(urlsplit(settings.endpoint).hostname or ""):
+            return {}
         found = urllib.request.getproxies()
         return {scheme: found[scheme] for scheme in ("http", "https") if scheme in found}
     return {"http": settings.proxy, "https": settings.proxy}
