@@ -507,6 +507,7 @@ def main(argv: Optional[list] = None) -> int:
             window.open()
         except RuntimeError as exc:
             log.error("%s", exc)
+            window.close()  # what a failed open had begun
             return 1
 
     try:
