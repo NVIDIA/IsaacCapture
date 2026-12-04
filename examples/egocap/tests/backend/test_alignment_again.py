@@ -74,7 +74,11 @@ async def test_a_take_that_used_up_its_attempts_starts_over_when_asked_again(tmp
     assert len(_stub_calls(stub_tool)) == 1 and _state(aligner, tmp_path, "crash", 0)["next_try_at"] is None
 
     await aligner.align_again("crash", 0)
-    await _until(lambda: len(_stub_calls(stub_tool)) == 2 and read_failure(final) is not None)
+    # Until the attempt is filed and the worker has let the take go: the record is written a moment before
+    # that, and a look in between still finds the take in hand.
+    await _until(
+        lambda: len(_stub_calls(stub_tool)) == 2 and read_failure(final) is not None and aligner._current is None
+    )
     # The count starts over: this was the first attempt since the operator asked.
     state = _state(aligner, tmp_path, "crash", 0)
     assert (state["state"], state["attempts"]) == (FAILED, 1) and state["next_try_at"] is not None
