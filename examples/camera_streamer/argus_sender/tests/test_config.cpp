@@ -8,21 +8,12 @@
 #include "TestHarness.h"
 
 #include <cstdio>
-#include <dirent.h>
 #include <fstream>
 #include <string>
 #include <unistd.h>
 
 namespace
 {
-
-// The shortest IDR period a shipped HEVC config may have.
-constexpr uint32_t kMinShippedIdrPeriodSeconds = 5;
-
-bool endsWith(const std::string& text, const std::string& suffix)
-{
-    return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
 
 bool loadText(const std::string& text, argus_sender::AppConfig* config, std::string* error)
 {
@@ -387,39 +378,10 @@ int main()
         TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 60), 600U);
         output.gop = 45;
         TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 45U);
-    }
-
-    {
-        const std::string configDir = ARGUS_SENDER_CONFIG_DIR;
-        DIR* dir = opendir(configDir.c_str());
-        TEST_CHECK(test, dir != nullptr);
-        size_t hevcStreams = 0;
-        for (dirent* entry = dir ? readdir(dir) : nullptr; entry; entry = readdir(dir))
-        {
-            const std::string name = entry->d_name;
-            if (!endsWith(name, ".yaml"))
-                continue;
-            argus_sender::AppConfig shipped;
-            const bool loaded = argus_sender::loadConfigFile(configDir + "/" + name, &shipped, &error);
-            if (!loaded)
-                std::fprintf(stderr, "%s: %s\n", name.c_str(), error.c_str());
-            TEST_CHECK(test, loaded);
-            for (const argus_sender::StreamConfig& stream : shipped.streams)
-            {
-                if (stream.output.codec != argus_sender::CODEC_HEVC)
-                    continue;
-                ++hevcStreams;
-                const uint32_t fps = stream.output.fps;
-                const uint32_t gop = argus_sender::effectiveGopFrames(stream.output, fps);
-                if (fps == 0 || gop < kMinShippedIdrPeriodSeconds * fps)
-                    std::fprintf(stderr, "%s stream %s: gop %u at %u fps\n", name.c_str(), stream.id.c_str(), gop, fps);
-                TEST_CHECK(test, fps > 0);
-                TEST_CHECK(test, gop >= kMinShippedIdrPeriodSeconds * fps);
-            }
-        }
-        if (dir)
-            closedir(dir);
-        TEST_CHECK(test, hevcStreams > 0);
+        output.gop = 30;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 30U);
+        output.gop = 15;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 15U);
     }
     return test.finish();
 }

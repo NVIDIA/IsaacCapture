@@ -224,8 +224,7 @@ bool parseStream(const YAML::Node& node, size_t index, StreamConfig* stream, std
     return true;
 }
 
-// TCP is lossless and every session starts with an IDR, so a periodic IDR only bounds recovery after a receiver
-// decode fault, and each IDR costs one late frame.
+// Used when `gop` is 0; see "IDR period" in README.md.
 constexpr uint32_t kDefaultIdrPeriodSeconds = 10;
 
 } // namespace

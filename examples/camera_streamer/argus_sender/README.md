@@ -213,28 +213,10 @@ prints a bandwidth warning when the configured raw payload estimate exceeds
 
 ### IDR period
 
-An IDR frame takes longer to encode than a P-frame, so it leaves the encoder
-late and the frame after it leaves early: each IDR shows as one late frame
-followed by an early one. Capture timing is not affected. A longer GOP makes
-this rarer, not smaller.
-
-Measured on an AGX Orin encoding one 2560x1984 camera at 30 fps, HEVC at
-30 Mbps, over TCP to an x86 receiver, 120 s per row:
-
-| `gop` | IDR period | Late frames in 120 s | IDR late at encoder output | IDR late at consumer |
-|---|---|---|---|---|
-| 30 | 1 s | 120 | 9.8 ms | 11.8 ms |
-| 90 | 3 s | 40 | 10.8 ms | 20.3 ms |
-| 300 | 10 s | 12 | 10.9 ms | 14.0 ms |
-
-An IDR took 33.9 ms to encode there, against 17-22 ms for a P-frame.
-
-`gop: 0` selects 10 s of frames at the stream's resolved FPS. Each receiver
-connection starts with an IDR and TCP delivers every frame, so a periodic IDR
-matters only after a decode error in the receiver: the receiver keeps the same
-decoder, and the picture can stay corrupted until the next IDR, which is up to
-one GOP away. Set a shorter `gop` when that recovery time matters more than the
-late frames.
+Each IDR takes longer to encode than a P-frame, so that frame leaves the
+encoder late and the next one leaves early. A longer GOP makes this rarer, not
+smaller. `gop: 0` selects 10 s of frames at the stream's resolved FPS. A
+shorter `gop` shortens the wait for the next IDR if a receiver ever needs one.
 
 ## Capture and latency model
 
