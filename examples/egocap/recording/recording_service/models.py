@@ -302,6 +302,10 @@ class PendingEpisode:
     # ``written_for`` is the session the record names, and no command acts on it.
     misplaced: bool = False
     written_for: str = ""
+    # True for a recoverable take that is still to be judged and was recorded under other checking rules than
+    # the ones in force (thresholds, the quarantine switch, the checking algorithm): a recovery judges it by
+    # today's and its record then names them.
+    settings_changed: bool = False
 
 
 @dataclass(frozen=True)
