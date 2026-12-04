@@ -564,10 +564,7 @@ def _check_untracked(listed: dict, mode: str) -> None:
         raise ValueError(f"source must be local|rtp, got {source!r}")
     # On an Orin the viewer refuses a headset run without the built-in
     # compositor, so the check refuses it too.
-    cameras.viewer_config().check_shapes_are_displayable(
-        listed, mode, is_orin=mode == "xr" and _on_jetson_orin()
-    )
-    cameras.controls().controls_config_from_yaml(listed.get("display") or {})
+    cameras.check_display(listed, mode, is_orin=mode == "xr" and _on_jetson_orin())
     if mode == "xr":
         # A tracked list's display.cloudxr is checked as this example's own.
         cameras.cloudxr_env().env_from_yaml(listed.get("display") or {})

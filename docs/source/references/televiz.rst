@@ -238,8 +238,9 @@ The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with
   untracked there.
 - **On an Orin, set the built-in compositor before a headset run.** The CloudXR runtime there
   needs ``render.composition: builtin`` (in a camera list, ``compositor: builtin`` on every
-  camera) and H.264 as **Video Codec** in the CloudXR web client, or H.265 if the client then
-  says Running and shows no image; see :ref:`televiz-troubleshooting`. No shipped config sets it, and the
+  camera, as :code-file:`cameras/configs/synthetic_orin.yaml
+  <examples/televiz/cameras/configs/synthetic_orin.yaml>` has it) and H.264 as **Video Codec** in the CloudXR web client, or H.265 if the client then
+  says Running and shows no image; see :ref:`televiz-troubleshooting`. No other shipped config sets it, and the
   example refuses a headset run without it, and ``--check`` of such a config too. Add
   ``--mode none`` to check a shipped config as it is.
 
@@ -991,6 +992,7 @@ Argus support is for Jetson-local capture with minimum camera-to-display latency
    stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
    Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
+   ``synthetic_orin.yaml`` (for a headset on a Jetson Orin),
    ``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
    ``multi_camera.yaml`` in
    :code-dir:`configs/ <examples/televiz/cameras/configs>`.

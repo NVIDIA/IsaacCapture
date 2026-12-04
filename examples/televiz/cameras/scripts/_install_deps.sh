@@ -549,9 +549,8 @@ if [[ ! -d "$VENV_DIR" ]]; then
     step "creating venv"
     # Strict venv isolation: no --system-site-packages. PyGObject + every
     # other Python dep is installed into the venv via uv below. Sender mode
-    # still defaults to system python3 because Jetson images sometimes
-    # don't have a uv-managed Python build for the JetPack arch+libc combo
-    # — but the venv itself stays isolated.
+    # takes the system python3 where the package runs on it, and a Python
+    # that uv manages where it does not (run on JetPack 6, Python 3.10).
     if [[ "$MODE" == sender ]]; then
         sys_py="$(sender_system_python)"
         if [[ -n "$sys_py" ]]; then

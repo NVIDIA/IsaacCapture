@@ -80,10 +80,13 @@ def setup_records():
     return _part("cuda_env")
 
 
-def check_display(listed: dict, mode: str) -> None:
+def check_display(listed: dict, mode: str, *, is_orin: bool = False) -> None:
     """What the viewer checks of a camera list's ``display`` section before
     it opens a camera, by its own code, for a run in ``mode``. Raises as
     the viewer does. The one place these checks are named: both a list the
-    viewer shows and one that is tracked here go through it."""
-    viewer_config().check_shapes_are_displayable(listed, mode)
+    viewer shows and one that is tracked here go through it. ``is_orin``
+    is for a headset run on a Jetson Orin, where the viewer shows a camera
+    with the built-in compositor alone; a tracked camera's is this
+    example's own setting, and checked there."""
+    viewer_config().check_shapes_are_displayable(listed, mode, is_orin=is_orin)
     controls().controls_config_from_yaml(listed.get("display") or {})

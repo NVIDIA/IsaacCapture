@@ -57,6 +57,7 @@ CAMERA_PACKAGE_PLANS = [
     ("realsense.yaml", False, "camera 'cam' is not a stereo camera"),
     ("replay.yaml", False, "camera 'replay' is not a stereo camera"),
     ("synthetic.yaml", False, "camera 'synth' is not a stereo camera"),
+    ("synthetic_orin.yaml", False, "camera 'synth' is not a stereo camera"),
     ("synthetic_stereo.yaml", False, "camera 'synth' is not a stereo camera"),
     ("argus_shw5g.yaml", False, "camera 'shw5g' is not a stereo camera"),
 ]
@@ -662,6 +663,16 @@ def test_check_takes_the_viewer_s_word_for_what_it_cannot_show(
     assert "requires XR mode" in caplog.text
 
 
+def test_the_shipped_orin_list_passes_the_check_on_an_orin(viewer, capsys, monkeypatch):
+    monkeypatch.setattr(televiz, "_on_jetson_orin", lambda: True)
+    shipped = str(CAMERA_PACKAGE_CONFIGS / "synthetic_orin.yaml")
+    assert televiz.main([shipped, "--check"]) == 0
+    assert "check ok" in capsys.readouterr().out
+    assert (
+        televiz.main([str(CAMERA_PACKAGE_CONFIGS / "synthetic.yaml"), "--check"]) == 2
+    )
+
+
 def test_on_an_orin_check_refuses_an_untracked_list_as_the_run_would(
     tmp_path, viewer, caplog, capsys, monkeypatch
 ):
@@ -704,7 +715,7 @@ def test_check_refuses_what_the_viewer_would_refuse_before_opening_a_camera(
 def test_a_bug_in_the_viewer_s_checks_is_not_reported_as_a_config_mistake(
     tmp_path, viewer, monkeypatch
 ):
-    def broken(listed, mode):
+    def broken(listed, mode, **how):
         raise AttributeError("'NoneType' object has no attribute 'get'")
 
     monkeypatch.setattr(cameras, "check_display", broken)
