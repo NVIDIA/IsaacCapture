@@ -1,0 +1,1240 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Pose Provider &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/pose_provider';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="MCAP Recording &amp; Replay" href="mcap_record_replay.html" />
+    <link rel="prev" title="Camera Streaming" href="camera_streaming.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.8.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Pose Provider</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="pose-provider">
+<h1>Pose Provider<a class="headerlink" href="#pose-provider" title="Link to this heading">#</a></h1>
+<p>Pose Provider is a plugin that tracks a stereo camera: it reads the camera’s images and publishes
+the camera’s 6-DoF pose for each frame the engine tracks, for any Isaac Capture application to
+read. The pose is estimated by an interchangeable pose estimation engine; this guide uses
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM" rel="noopener noreferrer" target="_blank">cuVSLAM</a>, whose adapter is part of the plugin’s source.</p>
+<p>Use it for a camera on something that moves, such as a headset, a robot’s head or a hand-held
+rig, when you need to know where that camera was for each frame.</p>
+<p>The plugin lives at <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/pose_provider" rel="noopener noreferrer" target="_blank">src/plugins/pose_provider/</a>. This page
+is its user guide: setup, a first run without a camera, real cameras, reading the poses, the run
+log, and troubleshooting. The engine interface, the camera input contract and how to add another
+engine are in its <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/README.md" rel="noopener noreferrer" target="_blank">README</a>.</p>
+<nav class="contents local" id="on-this-page">
+<p class="topic-title">On this page</p>
+<ul class="simple">
+<li><p><a class="reference internal" href="#how-it-fits-together" id="id2">How it fits together</a></p></li>
+<li><p><a class="reference internal" href="#requirements" id="id3">Requirements</a></p></li>
+<li><p><a class="reference internal" href="#setup" id="id4">Setup</a></p></li>
+<li><p><a class="reference internal" href="#command-overview" id="id5">Command overview</a></p></li>
+<li><p><a class="reference internal" href="#first-run-a-synthetic-camera-no-hardware-required" id="id6">First run — a synthetic camera, no hardware required</a></p></li>
+<li><p><a class="reference internal" href="#running-with-a-real-camera" id="id7">Running with a real camera</a></p>
+<ul>
+<li><p><a class="reference internal" href="#oak-d" id="id8">OAK-D</a></p></li>
+<li><p><a class="reference internal" href="#choosing-the-camera" id="id9">Choosing the camera</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#reading-the-poses" id="id10">Reading the poses</a></p>
+<ul>
+<li><p><a class="reference internal" href="#launching-it-from-an-application" id="id11">Launching it from an application</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#tracking" id="id12">Tracking</a></p>
+<ul>
+<li><p><a class="reference internal" href="#smaller-images-for-the-engine" id="id13">Smaller images for the engine</a></p></li>
+<li><p><a class="reference internal" href="#engine-settings" id="id14">Engine settings</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#run-log" id="id15">Run log</a></p></li>
+<li><p><a class="reference internal" href="#troubleshooting" id="id16">Troubleshooting</a></p></li>
+<li><p><a class="reference internal" href="#how-it-works" id="id17">How it works</a></p></li>
+<li><p><a class="reference internal" href="#tests" id="id18">Tests</a></p></li>
+<li><p><a class="reference internal" href="#cuvslam" id="id19">cuVSLAM</a></p></li>
+<li><p><a class="reference internal" href="#external-materials" id="id20">External materials</a></p></li>
+</ul>
+</nav>
+<section id="how-it-fits-together">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">How it fits together</a><a class="headerlink" href="#how-it-fits-together" title="Link to this heading">#</a></h2>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>camera plugin               camera_oak or camera_synthetic
+    |  stereo frames
+    v
+pose_provider_plugin        the engine adapter: cuVSLAM
+    |  poses                ---&gt; run log: pose_metadata.mcap (optional)
+    v
+se3_tracker collection      over OpenXR, through the CloudXR runtime
+    |
+    v
+Se3Tracker readers          your application, se3_printer, an MCAP recording
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>A <strong>camera plugin</strong> owns the camera and serves its frames to several readers on the same
+machine. Pose Provider is one of those readers, so another application can show or record the
+same camera at the same time.</p></li>
+<li><p><strong>Pose Provider</strong> prepares each stereo pair for the engine, runs the engine, and publishes each
+pose as an <code class="docutils literal notranslate"><span class="pre">se3_tracker</span></code> sample on a collection that you name.</p></li>
+<li><p>An application reads the poses with an <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> on that collection, like any other
+<a class="reference internal" href="../device/trackers/index.html"><span class="doc">spatial tracker</span></a>.</p></li>
+</ul>
+<p>One launch of the plugin is one <strong>run</strong>: it waits for the camera, starts the engine, tracks until
+you stop it, and exits. Each run has its own map.</p>
+</section>
+<section id="requirements">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Requirements</a><a class="headerlink" href="#requirements" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p>Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
+<a class="reference internal" href="requirements.html"><span class="doc">system requirements</span></a>. The cuVSLAM SDK that setup downloads
+exists for those platforms only.</p></li>
+<li><p>The tools and prerequisites for a source build of Isaac Capture, listed in
+<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>. The plugin is not part of the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>
+wheel.</p></li>
+<li><p><strong>Camera — optional:</strong> an OAK-D stereo camera, attached to the machine that runs Pose
+Provider; see <a class="reference internal" href="#pose-provider-cameras"><span class="std std-ref">Running with a real camera</span></a>. The synthetic camera plugin stands
+in for one in the first run.</p></li>
+<li><p>An <strong>OpenXR runtime</strong> for the poses to go through. This guide uses the
+<a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR service</span></a>. No headset is needed.</p></li>
+</ul>
+</section>
+<section id="setup">
+<span id="pose-provider-setup"></span><h2><a class="toc-backref" href="#id4" role="doc-backlink">Setup</a><a class="headerlink" href="#setup" title="Link to this heading">#</a></h2>
+<p>Run every command from the repository root.</p>
+<ol class="arabic">
+<li><p><strong>Isaac Capture.</strong> Build it from source and install its wheel into <code class="docutils literal notranslate"><span class="pre">.venv</span></code>, following
+<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> through
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4</span></a>. The wheel gives you the CloudXR service.</p></li>
+<li><p><strong>cuVSLAM.</strong> It is not part of Isaac Capture. Read <a class="reference internal" href="#pose-provider-cuvslam"><span class="std std-ref">cuVSLAM</span></a> first, which
+says what this command downloads and under which license. <code class="docutils literal notranslate"><span class="pre">--prefix</span></code> names a directory
+outside this checkout; on a machine with the CUDA 12 Toolkit, add <code class="docutils literal notranslate"><span class="pre">--cuda=12</span></code>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>src/plugins/pose_provider/engines/cuvslam/build_cuvslam.sh<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--accept-license<span class="w"> </span>--prefix<span class="o">=</span><span class="nv">$HOME</span>/cuvslam
+</pre></div>
+</div>
+</li>
+<li><p><strong>The plugins.</strong> Turn on Pose Provider with the cuVSLAM adapter, and the camera plugin for
+your camera, in the same build directory:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_POSE_PROVIDER<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-DPOSE_ENGINE_CUVSLAM<span class="o">=</span>ON<span class="w"> </span>-DCUVSLAM_ROOT<span class="o">=</span><span class="nv">$HOME</span>/cuvslam
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--target<span class="w"> </span>pose_provider_plugin<span class="w"> </span>camera_synthetic_plugin<span class="w"> </span>se3_printer
+</pre></div>
+</div>
+<p>For an OAK-D, add <code class="docutils literal notranslate"><span class="pre">-DBUILD_PLUGIN_CAMERA_OAK=ON</span></code> and the target <code class="docutils literal notranslate"><span class="pre">camera_oak_plugin</span></code>; it
+needs DepthAI 3 installed, which CMake finds through <code class="docutils literal notranslate"><span class="pre">depthai_DIR</span></code> or <code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code>.
+Without it, the camera plugin is skipped with a warning at configuration.</p>
+</li>
+<li><p><strong>Check the setup.</strong> Run the <a class="reference internal" href="#pose-provider-first-run"><span class="std std-ref">first run</span></a> below, which needs no
+camera.</p></li>
+</ol>
+<p>The executables are in the build tree:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 70.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Executable</p></th>
+<th class="head"><p>Path</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Pose Provider</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">build/src/plugins/pose_provider/pose_provider_plugin</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>Camera plugins</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">build/src/plugins/camera_synthetic/app/camera_synthetic_plugin</span></code>, and <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code>
+in the same layout</p></td>
+</tr>
+<tr class="row-even"><td><p>Pose printer</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">build/examples/schemaio/se3_printer</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="command-overview">
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Command overview</a><a class="headerlink" href="#command-overview" title="Link to this heading">#</a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pose_provider_plugin<span class="w"> </span>--camera-source<span class="o">=</span>SOURCE<span class="w"> </span>--output-collection<span class="o">=</span>ID<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+</pre></div>
+</div>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 32.0%" />
+<col style="width: 68.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Option</p></th>
+<th class="head"><p>Effect</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--camera-source=SOURCE</span></code></p></td>
+<td><p>Required. The camera to track; see <a class="reference internal" href="#pose-provider-camera-source"><span class="std std-ref">Choosing the camera</span></a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--output-collection=ID</span></code></p></td>
+<td><p>Required. The collection that receives the poses, 1 to 255 bytes. Use a new one for each
+run.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--episode-dir=DIR</span></code></p></td>
+<td><p>Write the <a class="reference internal" href="#pose-provider-run-log"><span class="std std-ref">run log</span></a> into <code class="docutils literal notranslate"><span class="pre">DIR</span></code>, an existing directory given
+as an absolute path. Use a new one for each run.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--downscale=K</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1</span></code> (default), <code class="docutils literal notranslate"><span class="pre">2</span></code>, <code class="docutils literal notranslate"><span class="pre">3</span></code> or <code class="docutils literal notranslate"><span class="pre">4</span></code>: the engine receives images <code class="docutils literal notranslate"><span class="pre">K</span></code> times smaller on
+each side; see <a class="reference internal" href="#pose-provider-downscale"><span class="std std-ref">Smaller images for the engine</span></a>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--engine-settings=TEXT</span></code></p></td>
+<td><p>Settings passed to the engine adapter; see <a class="reference internal" href="#pose-provider-engine-settings"><span class="std std-ref">Engine settings</span></a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--startup-timeout=S</span></code></p></td>
+<td><p>Seconds allowed from launch until the run starts, camera included. Default 30.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--drain-timeout=S</span></code></p></td>
+<td><p>Seconds allowed, after a stop request, for the engine to finish the frames it accepted.
+Default 5.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--plugin-root-id=ID</span></code></p></td>
+<td><p>Set by the plugin launcher; see <a class="reference internal" href="#pose-provider-launch"><span class="std std-ref">Launching it from an application</span></a>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--help</span></code> prints them. <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code> (SIGINT) or SIGTERM ends the run. The exit status is 0 when the
+run finished, 1 when it failed, with the reason in the log, and 2 for a usage error.</p>
+</section>
+<section id="first-run-a-synthetic-camera-no-hardware-required">
+<span id="pose-provider-first-run"></span><h2><a class="toc-backref" href="#id6" role="doc-backlink">First run — a synthetic camera, no hardware required</a><a class="headerlink" href="#first-run-a-synthetic-camera-no-hardware-required" title="Link to this heading">#</a></h2>
+<p>The synthetic camera plugin publishes stereo frames whose content is a fixed byte pattern. The
+engine cannot track that, so this run checks the setup, the camera connection and the pose
+output, not the tracking. Use three terminals, each with <code class="docutils literal notranslate"><span class="pre">.venv</span></code> active.</p>
+<p><strong>Terminal 1 — the OpenXR runtime and the camera.</strong> Start the CloudXR service, which keeps running
+in the background (<code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> is needed on the first start only), and load its environment:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+<span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+</pre></div>
+</div>
+<p>The service’s default device profile, <code class="docutils literal notranslate"><span class="pre">Quest3</span></code>, gives the runtime an OpenXR system with no
+headset connected, which is all Pose Provider needs. Then start a synthetic camera called
+<code class="docutils literal notranslate"><span class="pre">head</span></code> at 30 frames per second:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_synthetic/app/camera_synthetic_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera<span class="o">=</span>head:fps<span class="o">=</span><span class="m">30</span>
+</pre></div>
+</div>
+<p><strong>You should see</strong> <code class="docutils literal notranslate"><span class="pre">camera_synthetic_plugin</span> <span class="pre">serves</span> <span class="pre">1</span> <span class="pre">of</span> <span class="pre">1</span> <span class="pre">camera(s)</span> <span class="pre">on</span> <span class="pre">'.../camera-synthetic.sock'</span></code>.</p>
+<p><strong>Terminal 2 — Pose Provider.</strong> Load the CloudXR environment and start the plugin on the
+camera’s group <code class="docutils literal notranslate"><span class="pre">head</span></code>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+./build/src/plugins/pose_provider/pose_provider_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera-source<span class="o">=</span>head<span class="w"> </span>--output-collection<span class="o">=</span>pose_demo
+</pre></div>
+</div>
+<p><strong>You should see</strong> the plugin subscribe to the camera, become ready and start running. The
+<code class="docutils literal notranslate"><span class="pre">Ready</span></code> line says how each image reaches the engine, here converted to gray and copied:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Subscribed to camera group 'head', session ...: left eye 'head/left', right eye ...
+Ready: streams 'head/left' and 'head/right', session '...', Body left_optical; left eye
+'head/left' as stream 0: BT.601 luma from BGRA8, copied, field of view 53.1 x 31.4 deg; ...
+Running
+</pre></div>
+</div>
+<p><strong>Terminal 3 — the poses.</strong> Read the collection:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+./build/examples/schemaio/se3_printer<span class="w"> </span>pose_demo
+</pre></div>
+</div>
+<p><strong>You should see</strong> one line per pose, each <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code>: a pose is valid only while the
+engine tracks, and the synthetic pattern gives it nothing to track.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Sample 0 [tracking lost]
+Sample 1 [tracking lost]
+</pre></div>
+</div>
+<p>Stop in this order with <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code>: the printer (it also stops by itself after 1000 samples), then
+Pose Provider, then the camera plugin. <strong>You should see</strong> Pose Provider drain and exit with 0:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Draining: up to 5000 ms for the camera input to end and the engine to drain
+Camera input ended; cutoff before capture number 390; 0 later frames released unread
+Finished; frames lost 0, frames dropped 0; ...
+</pre></div>
+</div>
+<p>The CloudXR service keeps running for the next run; <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture.cloudxr.service</span> <span class="pre">stop</span></code>
+stops it.</p>
+</section>
+<section id="running-with-a-real-camera">
+<span id="pose-provider-cameras"></span><h2><a class="toc-backref" href="#id7" role="doc-backlink">Running with a real camera</a><a class="headerlink" href="#running-with-a-real-camera" title="Link to this heading">#</a></h2>
+<p>Pose Provider reads one stereo pair, the left and the right image of each capture, with the
+calibration that the camera plugin publishes. Start the camera plugin first, then Pose Provider,
+then your reader; stop them in the reverse order.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 22.0%" />
+<col style="width: 34.0%" />
+<col style="width: 44.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Camera</p></th>
+<th class="head"><p>Camera plugin command</p></th>
+<th class="head"><p>Notes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>OAK-D on USB 3</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">camera_oak_plugin</span> <span class="pre">--camera=head:width=1280,height=800,fps=30</span></code></p></td>
+<td><p>The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM.</p></td>
+</tr>
+<tr class="row-odd"><td><p>None</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">camera_synthetic_plugin</span> <span class="pre">--camera=head:fps=30</span></code></p></td>
+<td><p>The <a class="reference internal" href="#pose-provider-first-run"><span class="std std-ref">first run</span></a>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>With the CloudXR environment loaded, as in the first run, name the camera plugin and track its
+group <code class="docutils literal notranslate"><span class="pre">head</span></code>, here with a run log:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="nv">$HOME</span>/pose_runs/run1
+./build/src/plugins/pose_provider/pose_provider_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera-source<span class="o">=</span>head:instance<span class="o">=</span>oak<span class="w"> </span>--output-collection<span class="o">=</span>pose_run1<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--episode-dir<span class="o">=</span><span class="nv">$HOME</span>/pose_runs/run1
+</pre></div>
+</div>
+<p>Aim the camera at a textured scene, hold it still for about a second while the engine starts,
+then move it. <strong>You should see</strong> the plugin reach <code class="docutils literal notranslate"><span class="pre">Running</span></code>; its <code class="docutils literal notranslate"><span class="pre">Ready</span></code> line says that each
+image is undistorted for cuVSLAM:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Ready: ... left eye 'head/left' as stream 0: undistorted by factor ..., field of view ...
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">se3_printer</span> <span class="pre">pose_run1</span></code> prints <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code> for the first samples, then positions in
+meters once the engine tracks:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Sample 429 pos=[-0.001, -0.000, -0.001] quat(xyzw)=[0.001, -0.000, 0.001, 1.000]
+</pre></div>
+</div>
+<p>Each camera plugin’s README has its options, such as the size and the frame rate:
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_oak/README.md" rel="noopener noreferrer" target="_blank">camera_oak</a> and
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_synthetic/README.md" rel="noopener noreferrer" target="_blank">camera_synthetic</a>.</p>
+<section id="oak-d">
+<h3><a class="toc-backref" href="#id8" role="doc-backlink">OAK-D</a><a class="headerlink" href="#oak-d" title="Link to this heading">#</a></h3>
+<p>The machine needs the Luxonis udev rule, or DepthAI cannot open the device. Install it once, then
+unplug and reconnect the camera:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">echo</span><span class="w"> </span><span class="s1">'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="p">|</span><span class="w"> </span>sudo<span class="w"> </span>tee<span class="w"> </span>/etc/udev/rules.d/80-movidius.rules
+sudo<span class="w"> </span>udevadm<span class="w"> </span>control<span class="w"> </span>--reload-rules<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>udevadm<span class="w"> </span>trigger
+</pre></div>
+</div>
+<p>The camera plugin warns when the device is not on USB 3, where it drops frames; use another port
+or cable.</p>
+</section>
+<section id="choosing-the-camera">
+<span id="pose-provider-camera-source"></span><h3><a class="toc-backref" href="#id9" role="doc-backlink">Choosing the camera</a><a class="headerlink" href="#choosing-the-camera" title="Link to this heading">#</a></h3>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>--camera-source=GROUP[:OPTION,...]
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">GROUP</span></code> is the camera group, which the camera plugin names after the camera: <code class="docutils literal notranslate"><span class="pre">head</span></code> in the
+commands above. The options come in any order:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">instance=NAME</span></code> reads from the camera plugin of that instance name: <code class="docutils literal notranslate"><span class="pre">oak</span></code> or
+<code class="docutils literal notranslate"><span class="pre">synthetic</span></code> by default. <code class="docutils literal notranslate"><span class="pre">endpoint=PATH</span></code> names its socket instead. Without either, Pose
+Provider asks every camera plugin of this user for the group.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">left=STREAM</span></code> and <code class="docutils literal notranslate"><span class="pre">right=STREAM</span></code> name the left and right streams, by default
+<code class="docutils literal notranslate"><span class="pre">GROUP/left</span></code> and <code class="docutils literal notranslate"><span class="pre">GROUP/right</span></code>.</p></li>
+</ul>
+<p>Either plugin may start first: Pose Provider waits for the camera plugin and its first frame set
+within <code class="docutils literal notranslate"><span class="pre">--startup-timeout</span></code>, and logs what it is waiting for. Once Pose Provider has subscribed, a
+camera plugin that stops fails the run; from the first frame set on, so does a camera restart or
+no frame for ten frame periods (at least 1 s). Stop Pose Provider before the camera plugin.</p>
+<p>Pose Provider takes <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code> and <code class="docutils literal notranslate"><span class="pre">bgra8</span></code> streams in host memory. It does not take
+<code class="docutils literal notranslate"><span class="pre">nv12</span></code>, frames on a GPU, IMU samples, or more than one camera.</p>
+</section>
+</section>
+<section id="reading-the-poses">
+<h2><a class="toc-backref" href="#id10" role="doc-backlink">Reading the poses</a><a class="headerlink" href="#reading-the-poses" title="Link to this heading">#</a></h2>
+<p>Pose Provider publishes one <code class="docutils literal notranslate"><span class="pre">se3_tracker</span></code> sample for each pose the engine returns on the
+<code class="docutils literal notranslate"><span class="pre">--output-collection</span></code> collection. A frame that the run skips or drops gets no sample, so match
+samples to frames by time. Read it with an <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> on the same collection ID, in C++ as
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/schemaio/se3_printer.cpp" rel="noopener noreferrer" target="_blank">se3_printer</a> does, or in Python:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio_session</span><span class="w"> </span><span class="kn">import</span> <span class="n">DeviceIOSession</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio_trackers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Se3Tracker</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.oxr</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenXRSession</span>
+
+<span class="n">tracker</span> <span class="o">=</span> <span class="n">Se3Tracker</span><span class="p">(</span><span class="s2">"pose_run1"</span><span class="p">)</span>
+<span class="n">extensions</span> <span class="o">=</span> <span class="n">DeviceIOSession</span><span class="o">.</span><span class="n">get_required_extensions</span><span class="p">([</span><span class="n">tracker</span><span class="p">])</span>
+<span class="k">with</span> <span class="n">OpenXRSession</span><span class="p">(</span><span class="s2">"PoseReader"</span><span class="p">,</span> <span class="n">extensions</span><span class="p">)</span> <span class="k">as</span> <span class="n">oxr_session</span><span class="p">:</span>
+    <span class="k">with</span> <span class="n">DeviceIOSession</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="n">tracker</span><span class="p">],</span> <span class="n">oxr_session</span><span class="o">.</span><span class="n">get_handles</span><span class="p">())</span> <span class="k">as</span> <span class="n">session</span><span class="p">:</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="n">session</span><span class="o">.</span><span class="n">update</span><span class="p">()</span>
+            <span class="n">sample</span> <span class="o">=</span> <span class="n">tracker</span><span class="o">.</span><span class="n">get_data</span><span class="p">(</span><span class="n">session</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">sample</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">sample</span><span class="o">.</span><span class="n">is_valid</span><span class="p">:</span>
+                <span class="n">position</span> <span class="o">=</span> <span class="n">sample</span><span class="o">.</span><span class="n">pose</span><span class="o">.</span><span class="n">position</span>
+                <span class="nb">print</span><span class="p">(</span><span class="n">position</span><span class="o">.</span><span class="n">x</span><span class="p">,</span> <span class="n">position</span><span class="o">.</span><span class="n">y</span><span class="p">,</span> <span class="n">position</span><span class="o">.</span><span class="n">z</span><span class="p">)</span>
+            <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>To record the collection to MCAP and replay it, see <a class="reference internal" href="mcap_record_replay.html"><span class="doc">MCAP Recording &amp; Replay</span></a>.</p>
+<p>What a sample means:</p>
+<ul class="simple">
+<li><p><strong>The pose</strong> is the camera’s left optical frame (+X right, +Y down, +Z forward) in the run’s
+map frame, in meters. It is not the OpenXR session space.</p></li>
+<li><p><strong>The map frame</strong> is the left optical frame at the first tracked pose, so a run starts at the
+origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.</p></li>
+<li><p><strong>Validity:</strong> <code class="docutils literal notranslate"><span class="pre">is_valid</span></code> is true only while the engine tracks. Other samples carry an
+identity pose.</p></li>
+<li><p><strong>Time:</strong> a sample’s time is the capture time of its left image.</p></li>
+</ul>
+<section id="launching-it-from-an-application">
+<span id="pose-provider-launch"></span><h3><a class="toc-backref" href="#id11" role="doc-backlink">Launching it from an application</a><a class="headerlink" href="#launching-it-from-an-application" title="Link to this heading">#</a></h3>
+<p>The build places <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/plugin.yaml" rel="noopener noreferrer" target="_blank">plugin.yaml</a> next to the
+executable, so <code class="docutils literal notranslate"><span class="pre">build/src/plugins</span></code> works as a plugin search path. A <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> starts it
+like any other plugin:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">PluginConfig</span>
+
+<span class="n">pose_provider</span> <span class="o">=</span> <span class="n">PluginConfig</span><span class="p">(</span>
+    <span class="n">plugin_name</span><span class="o">=</span><span class="s2">"pose_provider_plugin"</span><span class="p">,</span>
+    <span class="n">plugin_root_id</span><span class="o">=</span><span class="s2">"camera_pose"</span><span class="p">,</span>
+    <span class="n">search_paths</span><span class="o">=</span><span class="p">[</span><span class="n">Path</span><span class="p">(</span><span class="s2">"build/src/plugins"</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()],</span>
+    <span class="n">plugin_args</span><span class="o">=</span><span class="p">[</span>
+        <span class="s2">"--camera-source=head:instance=oak"</span><span class="p">,</span>
+        <span class="s2">"--output-collection=pose_run1"</span><span class="p">,</span>
+    <span class="p">],</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>The launcher passes <code class="docutils literal notranslate"><span class="pre">--plugin-root-id</span></code>, under which the plugin reports its device status:
+unknown while the run prepares and after it finishes, connected from Ready until the run ends,
+and failed with the reason when it fails. An
+<code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code> passed this way must be an absolute path, because the launcher starts the plugin
+in its own directory. The OpenXR runtime must have a system before the plugin starts, which a
+<code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> ensures by creating its own session first.</p>
+</section>
+</section>
+<section id="tracking">
+<h2><a class="toc-backref" href="#id12" role="doc-backlink">Tracking</a><a class="headerlink" href="#tracking" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><strong>Start-up.</strong> The engine reports that it is initializing, and the samples are not valid, until
+cuVSLAM has given a trustworthy pose for 15 image pairs in a row, about half a second at 30
+frames per second. Hold the camera still and aim it at a textured scene meanwhile.</p></li>
+<li><p><strong>Lost tracking ends the run.</strong> Once tracking has started, the run fails when cuVSLAM loses
+tracking, for example with the lenses covered, or when a pose jumps faster than a camera moves
+(7 m/s or 1000 degrees per second). The plugin exits with status 1 and nothing restarts it; start
+a new run, which starts a new map.</p></li>
+<li><p><strong>Drift.</strong> cuVSLAM runs as visual odometry without loop closure, so the pose drifts with the
+distance traveled. Move steadily, and give the camera light: a blurred image tracks poorly.</p></li>
+</ul>
+<section id="smaller-images-for-the-engine">
+<span id="pose-provider-downscale"></span><h3><a class="toc-backref" href="#id13" role="doc-backlink">Smaller images for the engine</a><a class="headerlink" href="#smaller-images-for-the-engine" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--downscale=K</span></code> averages each <code class="docutils literal notranslate"><span class="pre">K</span></code> x <code class="docutils literal notranslate"><span class="pre">K</span></code> block of pixels into one before the engine sees the
+image, and scales the calibration to match. It saves engine and preparation time at the cost of
+detail. Other readers of the camera still get full-size frames. The start-up check was measured at
+full size: with <code class="docutils literal notranslate"><span class="pre">K</span></code> above 1, a start with covered lenses can be taken as tracking before they
+are uncovered.</p>
+</section>
+<section id="engine-settings">
+<span id="pose-provider-engine-settings"></span><h3><a class="toc-backref" href="#id14" role="doc-backlink">Engine settings</a><a class="headerlink" href="#engine-settings" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--engine-settings</span></code> passes <code class="docutils literal notranslate"><span class="pre">key=value</span></code> pairs, separated by <code class="docutils literal notranslate"><span class="pre">;</span></code>, to the engine adapter. The
+cuVSLAM adapter takes:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 25.0%" />
+<col style="width: 15.0%" />
+<col style="width: 60.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">image_capacity</span></code></p></td>
+<td><p>2</p></td>
+<td><p>Image pairs the adapter holds: one being tracked and the rest waiting. A frame that finds
+them all in use is dropped and counted.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pose_capacity</span></code></p></td>
+<td><p>16</p></td>
+<td><p>Poses the adapter holds until the plugin publishes them.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>For example: <code class="docutils literal notranslate"><span class="pre">--engine-settings='image_capacity=8;pose_capacity=32'</span></code>.</p>
+</section>
+</section>
+<section id="run-log">
+<span id="pose-provider-run-log"></span><h2><a class="toc-backref" href="#id15" role="doc-backlink">Run log</a><a class="headerlink" href="#run-log" title="Link to this heading">#</a></h2>
+<p>With <code class="docutils literal notranslate"><span class="pre">--episode-dir=DIR</span></code>, the run writes <code class="docutils literal notranslate"><span class="pre">DIR/pose_metadata.mcap</span></code>: what the camera stated,
+what the engine received, and what happened to each frame taken while running. It holds no
+images and no poses; the
+poses are on the collection. The directory must exist and must not hold a run log already.</p>
+<p>The file is MCAP with one JSON message per record, on these topics:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 18.0%" />
+<col style="width: 82.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Topic</p></th>
+<th class="head"><p>Holds</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">setup</span></code></p></td>
+<td><p>Once the run is ready: the camera source and the camera’s description of each stream
+(size, format, frame rate, shutter, capture moment, calibration), and what the engine
+receives (prepared size and calibration, gray conversion, copy or undistortion), with the
+engine’s identity, the downscale factor and the timeouts.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">frame</span></code></p></td>
+<td><p>Each frame taken while running: capture number, times, and the captures lost just before
+it.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">admission</span></code></p></td>
+<td><p>The engine’s answer to each image pair.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">loss</span></code></p></td>
+<td><p>Each report of missing captures while running.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">estimate</span></code></p></td>
+<td><p>Each published pose: tracking state and times. It matches its pose on the collection by
+time.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">summary</span></code></p></td>
+<td><p>Once, at the end: finished or failed, with the reason; frame, loss and drop counts.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Any MCAP reader opens it, for example the <code class="docutils literal notranslate"><span class="pre">mcap</span></code> Python package:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">mcap.reader</span><span class="w"> </span><span class="kn">import</span> <span class="n">make_reader</span>
+
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"pose_metadata.mcap"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">stream</span><span class="p">:</span>
+    <span class="n">reader</span> <span class="o">=</span> <span class="n">make_reader</span><span class="p">(</span><span class="n">stream</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">message</span> <span class="ow">in</span> <span class="n">reader</span><span class="o">.</span><span class="n">iter_messages</span><span class="p">(</span><span class="n">topics</span><span class="o">=</span><span class="p">[</span><span class="s2">"summary"</span><span class="p">]):</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">message</span><span class="o">.</span><span class="n">data</span><span class="p">))</span>
+</pre></div>
+</div>
+<p>A file without a <code class="docutils literal notranslate"><span class="pre">summary</span></code> comes from a run that did not end normally, such as one that was
+killed. The run log holds the camera’s calibration; treat it like the rest of your recordings.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/README.md" rel="noopener noreferrer" target="_blank">README</a> describes every field.</p>
+</section>
+<section id="troubleshooting">
+<span id="pose-provider-troubleshooting"></span><h2><a class="toc-backref" href="#id16" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<p>A failed run logs <code class="docutils literal notranslate"><span class="pre">Run</span> <span class="pre">failed</span> <span class="pre">(COMPONENT):</span> <span class="pre">REASON</span></code> and then <code class="docutils literal notranslate"><span class="pre">Finished:</span> <span class="pre">failed</span></code>. The component
+says where to look:</p>
+<ul class="simple">
+<li><p><strong>“Waiting for camera group ‘head’: no camera plugin … publishes group ‘head’”</strong>, then
+<strong>“Run failed (CameraInput): no camera source description within the startup timeout”</strong> — start
+the camera plugin, and check that the group and <code class="docutils literal notranslate"><span class="pre">instance=</span></code> in <code class="docutils literal notranslate"><span class="pre">--camera-source</span></code> match it.
+The waiting line says what is missing: a camera plugin that is not running, or a group that no
+plugin publishes.</p></li>
+<li><p><strong>“Run failed (CameraInput): … has stream ‘head/left’ outside host memory”</strong> — the camera
+plugin publishes on the GPU. Give its camera <code class="docutils literal notranslate"><span class="pre">memory=host</span></code>.
+A stream in a format Pose Provider does not take, or a stream name that the group lacks, fails
+the same way at start, and the message names it.</p></li>
+<li><p><strong>“Run failed (Output): … Environment variable NV_CXR_RUNTIME_DIR is not set”</strong> — load
+<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/run/cloudxr.env</span></code> in the plugin’s terminal.</p></li>
+<li><p><strong>“Run failed (Output): … XR_ERROR_FORM_FACTOR_UNAVAILABLE”</strong> — the runtime has no OpenXR
+system yet. Right after <code class="docutils literal notranslate"><span class="pre">service</span> <span class="pre">start</span></code> it may still be starting: run the plugin again. A
+device profile named <code class="docutils literal notranslate"><span class="pre">auto-*</span></code> has no system until a headset connects; use a fixed one, such as
+the default <code class="docutils literal notranslate"><span class="pre">Quest3</span></code>.</p></li>
+<li><p><strong>“Run failed (Setup): the engine rejected the setup: cuVSLAM settings: …”</strong> — a key or value
+in <code class="docutils literal notranslate"><span class="pre">--engine-settings</span></code> is wrong; see <a class="reference internal" href="#pose-provider-engine-settings"><span class="std std-ref">Engine settings</span></a>. It is checked only
+once the camera is up, not at launch.</p></li>
+<li><p><strong>“Run failed (Setup)”</strong>, otherwise — the camera’s description lacks something the engine needs,
+such as a stream’s shutter, lens or pose: an OAK-D that was never calibrated publishes no lens.
+The reason names the stream.</p></li>
+<li><p><strong>“Run failed (CameraInput)”</strong> while running — the camera plugin stopped or restarted, or sent
+no frame for a while. Stop Pose Provider before the camera plugin; check the cable and, for an
+OAK-D, that it is on USB 3.</p></li>
+<li><p><strong>“Run failed (Engine): engine fatal error: cuVSLAM lost tracking at image group N”</strong> — see
+<a class="reference internal" href="#tracking">Tracking</a>; start a new run.</p></li>
+<li><p><strong>“Run failed (Engine): engine fatal error: cuVSLAM’s pose at image group N moved faster than a
+camera can”</strong> — the engine’s pose jumped. Start a new run with the camera still at start.</p></li>
+<li><p><strong>“Run failed (RunLog): run log ‘…’ could not be created”</strong> — <code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code> does not
+exist or already holds a <code class="docutils literal notranslate"><span class="pre">pose_metadata.mcap</span></code>; give each run a new directory.</p></li>
+<li><p><strong>“… must be an absolute path”</strong> for <code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code> — a usage error, exit status 2: give
+the full path.</p></li>
+<li><p><strong>The printer shows only “[tracking lost]”</strong> — the engine has not started tracking: aim at a
+textured, well-lit scene and hold still. With the synthetic camera this is expected.</p></li>
+<li><p><strong>The printer prints nothing after its start-up lines</strong> — its collection ID differs from
+<code class="docutils literal notranslate"><span class="pre">--output-collection</span></code>, or Pose Provider is not running.</p></li>
+<li><p><strong>The printer stops with “Environment variable NV_CXR_RUNTIME_DIR is not set”</strong> — load
+<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/run/cloudxr.env</span></code> in its terminal.</p></li>
+<li><p><strong>“POSE_ENGINE_CUVSLAM is ON, but … which libcuvslam.so names, is not in …”</strong> at
+configuration — CMake did not find a CUDA library that cuVSLAM needs. Point <code class="docutils literal notranslate"><span class="pre">CUDAToolkit_ROOT</span></code>
+at a CUDA Toolkit that has it, or <code class="docutils literal notranslate"><span class="pre">CUVSLAM_</span><wbr><span class="pre">CUDA_</span><wbr><span class="pre">LIBRARY_</span><wbr><span class="pre">DIR</span></code> at a directory holding it; see
+the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/README.md" rel="noopener noreferrer" target="_blank">README</a>.</p></li>
+</ul>
+</section>
+<section id="how-it-works">
+<h2><a class="toc-backref" href="#id17" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
+<p>A run goes through five states: <strong>Preparing</strong> (waiting for the camera, then setting up the
+engine), <strong>Ready</strong>, <strong>Running</strong>, <strong>Draining</strong> (after a stop request, the engine finishes the frames
+it accepted) and <strong>Finished</strong>. The plugin starts the run as soon as the engine is ready.</p>
+<p>For each stereo pair while running, Pose Provider converts color to gray, downscales if asked,
+copies or undistorts each image into the form the engine takes, and offers the pair to the engine.
+When the engine is busy and its image slots are full, the pair is dropped and counted.</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>src/plugins/pose_provider/
+├── app/            — the plugin executable: command line, signals, the run loop
+├── camera_input/   — the camera input interface
+├── camera_reader/  — the camera input over the camera plugins' reader
+├── core/           — one run: states, setup, input preparation, OpenXR output, run log
+├── engine_api/     — the engine interface that every adapter implements
+├── engines/
+│   ├── cuvslam/    — the cuVSLAM adapter and its tracking checks
+│   └── stub/       — an adapter with no engine, for tests and as a template
+└── undistort/      — undistortion to a pinhole for engines that take no lens model
+</pre></div>
+</div>
+<p>To add another engine, follow “Write an adapter” in the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/README.md" rel="noopener noreferrer" target="_blank">README</a>.</p>
+</section>
+<section id="tests">
+<h2><a class="toc-backref" href="#id18" role="doc-backlink">Tests</a><a class="headerlink" href="#tests" title="Link to this heading">#</a></h2>
+<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/tests/cpp/plugins/pose_provider" rel="noopener noreferrer" target="_blank">tests/cpp/plugins/pose_provider</a> runs without a
+camera. With the cuVSLAM adapter, <code class="docutils literal notranslate"><span class="pre">pose_</span><wbr><span class="pre">provider_</span><wbr><span class="pre">cuvslam_</span><wbr><span class="pre">tests</span></code> adds cases that run cuVSLAM on
+synthetic stereo images; they need a GPU, and <code class="docutils literal notranslate"><span class="pre">-L</span> <span class="pre">gpu</span></code> selects them. Leave that target out of a
+build without the adapter:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>pose_provider_tests<span class="w"> </span>pose_provider_cuvslam_tests
+ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-L<span class="w"> </span>pose_provider<span class="w"> </span>--output-on-failure
+</pre></div>
+</div>
+</section>
+<section id="cuvslam">
+<span id="pose-provider-cuvslam"></span><h2><a class="toc-backref" href="#id19" role="doc-backlink">cuVSLAM</a><a class="headerlink" href="#cuvslam" title="Link to this heading">#</a></h2>
+<p>The command in <a class="reference internal" href="#pose-provider-setup"><span class="std std-ref">Setup</span></a> downloads the cuVSLAM
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1" rel="noopener noreferrer" target="_blank">17.0.1</a> C++ SDK release for the
+selected CUDA major version (13 by default), checks its SHA-256 and unpacks it into <code class="docutils literal notranslate"><span class="pre">--prefix</span></code>.</p>
+<p>cuVSLAM is not part of Isaac Capture and is not distributed with it; the plugin links it from that
+directory, and nothing installs or packages it. It is licensed under the
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE" rel="noopener noreferrer" target="_blank">NVIDIA Community License</a>, dated
+February 25, 2026, which includes a restriction to NVIDIA Platforms; <code class="docutils literal notranslate"><span class="pre">--accept-license</span></code> accepts
+it. The Apache-2.0 license of Isaac Capture does not apply to cuVSLAM. Read
+<a class="reference internal" href="#pose-provider-external-materials"><span class="std std-ref">External materials</span></a> before running the script.</p>
+</section>
+<section id="external-materials">
+<span id="pose-provider-external-materials"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">External materials</a><a class="headerlink" href="#external-materials" title="Link to this heading">#</a></h2>
+<p>The cuVSLAM script retrieves software from its own project, which keeps its own license; the
+Apache-2.0 license of Isaac Capture does not apply to it.</p>
+<p>NOTICE AND DISCLAIMER: This software automatically retrieves, accesses, or interacts with external
+materials. These materials are not distributed with the software and are governed by their own
+terms, conditions, and licenses. You are solely responsible for identifying, reviewing, and
+complying with those requirements, and for verifying the security, integrity, and suitability of
+the materials for your use case.</p>
+<p>This software is provided “AS IS”, without warranty of any kind. The author makes no
+representations or warranties regarding external materials and assumes no liability for any
+losses, damages, liabilities, or legal consequences arising from your use of, or inability to use,
+the software or those materials. Use the software and external materials at your own risk.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="camera_streaming.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Camera Streaming</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="mcap_record_replay.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">MCAP Recording &amp; Replay</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-fits-together">How it fits together</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#requirements">Requirements</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#setup">Setup</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#command-overview">Command overview</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#first-run-a-synthetic-camera-no-hardware-required">First run — a synthetic camera, no hardware required</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#running-with-a-real-camera">Running with a real camera</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#oak-d">OAK-D</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#choosing-the-camera">Choosing the camera</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reading-the-poses">Reading the poses</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#launching-it-from-an-application">Launching it from an application</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tracking">Tracking</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#smaller-images-for-the-engine">Smaller images for the engine</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#engine-settings">Engine settings</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-log">Run log</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-works">How it works</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tests">Tests</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cuvslam">cuVSLAM</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#external-materials">External materials</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
