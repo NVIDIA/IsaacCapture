@@ -564,6 +564,10 @@ says where to look:
   ``--output-collection``, or Pose Provider is not running.
 - **The printer stops with "Environment variable NV_CXR_RUNTIME_DIR is not set"** — load
   ``~/.cloudxr/run/cloudxr.env`` in its terminal.
+- **camera_oak_plugin fails to start with "symbol lookup error: ... undefined symbol: ..."** — a
+  ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on ``LD_LIBRARY_PATH``,
+  ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
+  sourced.
 - **"POSE_ENGINE_CUVSLAM is ON, but ... which libcuvslam.so names, is not in ..."** at
   configuration — CMake did not find a CUDA library that cuVSLAM needs. Point ``CUDAToolkit_ROOT``
   at a CUDA Toolkit that has it, or ``CUVSLAM_CUDA_LIBRARY_DIR`` at a directory holding it; see
