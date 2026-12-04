@@ -171,6 +171,8 @@ def test_the_bridge_is_given_a_stream_and_a_rectify_step_for_each_camera_with_it
         f"right_wrist:rectify={workdir / 'rectify_wrist_right.icrmap'}",
         "--fps",
         "30",
+        "--nvenc-preset",
+        "4",
         "--timestamp-basis",
         "capture_monotonic_us",
         "--chrony-sender",
@@ -179,8 +181,9 @@ def test_the_bridge_is_given_a_stream_and_a_rectify_step_for_each_camera_with_it
         "C000020A",
         "--chrony-pc-port",
         "12301",
-        "--source-full-range",
     ]
+    # No range flag: the bridge reads each stream's range and matrix from the receiver's catalog.
+    assert "--source-full-range" not in _child(recorded_main, "bridge").command
 
 
 def test_each_cameras_table_is_the_plan_of_its_own_calibration_its_own_size_and_its_own_saved_view(
@@ -230,11 +233,43 @@ def test_the_receiver_config_lists_every_stream_in_the_senders_order_with_its_ow
                 "height": size[1],
                 "output_format": "nv12",
                 "ring_depth": 6,
+                # Every stream states its colour, which the bridge refuses to start without: SIPL pictures
+                # are full range, BT.709.
+                "full_range": True,
+                "color_matrix": "bt709",
                 "ipc": {"mono": name},
             }
             for index, (name, size, _role) in enumerate(STREAMS)
         ],
     }
+
+
+@pytest.mark.parametrize("scale_div", [1, 2])
+def test_the_scale_divisor_sizes_every_camera_published_as_received_and_no_rectified_one(
+    recorded_main, station_calibration, tmp_path: Path, scale_div
+):
+    # Only the head camera is rectified: its plan sets its size. The wrists are published as received, at the
+    # divisor asked for, in the bridge's arguments, the descriptor and the streams state alike.
+    _calibrate_all(station_calibration)
+    _save_plan(station_calibration, {"ego": PLAN["ego"]})
+    assert ss.main(_argv(_profile(tmp_path), "--bridge-scale-div", str(scale_div))) == 0
+    workdir = recorded_main.workdir
+    bridge = _child(recorded_main, "bridge").command
+    streams = [bridge[place + 1] for place, flag in enumerate(bridge) if flag == "--stream"]
+    assert streams == [
+        "head=sensing-head:1",
+        f"left_wrist=sensing-wrist-left:{scale_div}",
+        f"right_wrist=sensing-wrist-right:{scale_div}",
+    ]
+    declared = yaml.safe_load((workdir / "streams.yaml").read_text())["livekit"]["streams"]
+    assert [(one["width"], one["height"]) for one in declared] == [
+        (480, 360),
+        (640 // scale_div, 480 // scale_div),
+        (640 // scale_div, 496 // scale_div),
+    ]
+    cameras = json.loads((workdir / ss.STREAMS_STATE_FILE).read_text())["cameras"]
+    assert [cameras[name]["divisor"] for name, _size, _role in STREAMS] == [1, scale_div, scale_div]
+    assert cameras["left_wrist"]["published_size_wh"] == [640 // scale_div, 480 // scale_div]
 
 
 def test_the_descriptor_declares_each_camera_under_its_own_track_at_the_size_it_is_published_at(
@@ -443,7 +478,17 @@ def test_the_mock_chain_sends_and_bridges_all_three_streams_in_the_profiles_orde
     ]
     bridge = _child(recorded_main, "bridge").command
     assert bridge.count("--stream") == 3 and bridge.count("--gpu-step") == 3
-    assert bridge[bridge.index("--fps") :] == ["--fps", "30", "--timestamp-basis", "monotonic_us"]
+    assert bridge[bridge.index("--fps") :] == [
+        "--fps",
+        "30",
+        "--nvenc-preset",
+        "4",
+        "--timestamp-basis",
+        "monotonic_us",
+    ]
+    # The mock sender's pictures are limited range, BT.601, and the receiver's config says so of each stream.
+    received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
+    assert [(one["full_range"], one["color_matrix"]) for one in received] == [(False, "bt601")] * 3
     out = capsys.readouterr().out
     assert (
         "mock sender: 30 fps streams 'head', 'left_wrist', 'right_wrist', timestamps are frame-ready time\n" in out
@@ -1536,6 +1581,8 @@ streams:
   height: 1984
   output_format: nv12
   ring_depth: 6
+  full_range: true
+  color_matrix: bt709
   ipc:
     mono: head
 """
@@ -1550,7 +1597,7 @@ ONE_CAMERA_DESCRIPTOR = """livekit:
     track: sensing-head
     width: 1280
     height: 992
-    fps: 30
+    fps: 60
 """
 
 
@@ -1569,7 +1616,7 @@ def test_a_one_stream_start_writes_the_files_and_says_the_lines_it_did_before_th
     # Where the launcher's own log is comes first; what it says of the start follows as it always did.
     assert out[0] == f"launcher log: {workdir / ss.LAUNCHER_LOG} (everything printed here is written there too)"
     assert out[1] == "stream 'head': published as received; no rectification is switched on for it"
-    assert out[2] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 30 fps, 4 Mbit/s, release egocap-start"
+    assert out[2] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 60 fps, 4 Mbit/s, release egocap-start"
     assert out[3].startswith("the Orin sender stops after 3600 s (about ")
     # Nothing a several-stream start adds: no line for the stream's role and track.
     assert not any(line.startswith("stream 'head': ego") for line in out)
