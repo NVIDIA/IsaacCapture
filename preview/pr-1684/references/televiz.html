@@ -501,9 +501,11 @@ example: setup, a first run without a camera, real cameras, configuration, and t
 <ul class="simple">
 <li><p>Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
 <a class="reference internal" href="requirements.html"><span class="doc">system requirements</span></a>.</p></li>
-<li><p>The tools for a source build of Isaac Capture: git, a C++ compiler, CMake, and make
-(<code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt</span> <span class="pre">install</span> <span class="pre">git</span> <span class="pre">build-essential</span> <span class="pre">cmake</span></code>), plus the prerequisites listed in
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>.</p></li>
+<li><p>The tools for a source build of Isaac Capture: git, a C++ compiler, CMake 3.24 or newer, and
+make (<code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt</span> <span class="pre">install</span> <span class="pre">git</span> <span class="pre">build-essential</span> <span class="pre">cmake</span></code>; the <code class="docutils literal notranslate"><span class="pre">cmake</span></code> of Ubuntu 22.04 is too
+old), plus the prerequisites listed in <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>. They
+include what the visualization module is built from, the Vulkan headers among them
+(<code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt</span> <span class="pre">install</span> <span class="pre">libvulkan-dev</span></code>).</p></li>
 <li><p><strong>Camera — optional:</strong> a stereo camera from <a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Running with a real camera</span></a>.
 <code class="docutils literal notranslate"><span class="pre">configs/synthetic.yaml</span></code> draws one, so the first run needs none.</p></li>
 <li><p>For the headset view, an XR headset to connect as the CloudXR client — follow the
@@ -521,8 +523,10 @@ and <a class="reference internal" href="../teleop/quick_start.html#whitelist-fir
 <li><p><strong>Isaac Capture.</strong> Build it from source with the visualization module (<code class="docutils literal notranslate"><span class="pre">BUILD_VIZ</span></code>, on when
 Vulkan and the CUDA Toolkit are detected) and install its wheel into <code class="docutils literal notranslate"><span class="pre">.venv</span></code>, following
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> through
-<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4</span></a>. Activate that environment in every terminal
-you install or run from:</p>
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4</span></a>. The configure step must print
+<code class="docutils literal notranslate"><span class="pre">--</span> <span class="pre">BUILD_VIZ:</span> <span class="pre">ON</span></code>: with <code class="docutils literal notranslate"><span class="pre">OFF</span></code> the module is left out and the example cannot run, and
+the same line shows which of Vulkan and the CUDA Toolkit was not found. Activate that
+environment in every terminal you install or run from:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>.venv/bin/activate
 </pre></div>
 </div>
@@ -636,7 +640,8 @@ pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age   
 EULA on first launch, or pass <code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code>), and waits for the headset. Connect the headset
 as in <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>.</p>
 <p><strong>You should see</strong> an image plane 2 m in front of you. After two seconds it starts to swing left
-and right, nodding a little, as the drawn camera turns.</p>
+and right, nodding a little, as the drawn camera turns. The log warns that the camera is assumed
+level at start; the drawn camera has no IMU, and it is level.</p>
 <section id="first-session-checklist">
 <h3><a class="toc-backref" href="#id6" role="doc-backlink">First-session checklist</a><a class="headerlink" href="#first-session-checklist" title="Link to this heading">#</a></h3>
 <ul class="simple">
@@ -692,13 +697,17 @@ runs on the mono pair; the picture is the colour camera’s, mono, at 45 fps.</p
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/zed.yaml
 </pre></div>
 </div>
+<p>In the headset mode the camera and the tracker start once the headset has connected. To check a
+camera before putting the headset on, run its config once without a display, as in the
+<a class="reference internal" href="#televiz-first-run"><span class="std std-ref">first run</span></a>: <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span> <span class="pre">--max-runtime</span> <span class="pre">10</span> <span class="pre">--stats</span> <span class="pre">5</span></code>.</p>
 <p><strong>You should see</strong> an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
 IMU, the log first asks you to hold the camera still for two seconds while it measures gravity,
-so that the world is level whatever the camera’s tilt at start.</p>
+so that the world is level whatever the camera’s tilt at start. No picture is shown meanwhile: it
+appears with the first tracked pose.</p>
 <p>A camera that stops delivering ends the run with an error: three seconds without an image, or
-fifteen at start. When the tracker loses tracking, the picture holds its last pose and the log
-says so, and again when tracking is back.</p>
+fifteen at start. When the tracker loses tracking, the picture stays where it is and goes on
+showing the camera’s image; the log says so, and again when tracking is back.</p>
 <section id="zed">
 <h3><a class="toc-backref" href="#id8" role="doc-backlink">ZED</a><a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
 <p>Install the ZED SDK on the machine, then its Python API into the environment. The SDK’s
@@ -790,8 +799,14 @@ is held; copy its <code class="docutils literal notranslate"><span class="pre">b
 <p>Inputs are named by role: <code class="docutils literal notranslate"><span class="pre">left_</span></code> or <code class="docutils literal notranslate"><span class="pre">right_</span></code> followed by <code class="docutils literal notranslate"><span class="pre">squeeze</span></code>, <code class="docutils literal notranslate"><span class="pre">trigger</span></code>,
 <code class="docutils literal notranslate"><span class="pre">primary</span></code>, <code class="docutils literal notranslate"><span class="pre">secondary</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick</span></code>, and <code class="docutils literal notranslate"><span class="pre">left_menu</span></code>. The word <code class="docutils literal notranslate"><span class="pre">none</span></code> leaves an action
 without a controller input.</p>
-<p>The view also recenters by itself onto the first tracked pose, and when the headset’s own origin
-jumps, which is what a recenter on the client looks like to the example.</p>
+<p>The view also recenters by itself onto the first tracked pose.</p>
+<p>A recenter that you ask for also starts the tracker over: a new map, and with an IMU the up
+direction measured again, over half a second instead of the two at start. That clears drift and a
+tilted world. Keep the camera still for a moment while you recenter.</p>
+<p>A recenter on the headset itself moves the headset’s own origin, and the picture with it; recenter
+the example afterwards. With <code class="docutils literal notranslate"><span class="pre">viewpoint.auto_relatch:</span> <span class="pre">true</span></code> the example does so by itself when
+that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
+looks the same.</p>
 </section>
 </section>
 <section id="cuvslam">
@@ -831,7 +846,8 @@ with the drawn room, and a recenter puts the picture back in front of you.</p></
 <h2><a class="toc-backref" href="#id16" role="doc-backlink">Configuration</a><a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
 <p>A single YAML drives the example. Every key is shown with its default; a section or key left out
 keeps it. An unknown key is an error, so a typo fails at startup instead of being ignored, and a
-relative path is resolved against the config file’s directory.</p>
+relative path is resolved against the config file’s directory. The keys of <code class="docutils literal notranslate"><span class="pre">source.camera</span></code> are
+the exception: they are <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>’s, which ignores one it does not know.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">xr</span><span class="w">                   </span><span class="c1"># xr | window | none</span>
 <span class="w">  </span><span class="nt">window_width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span><span class="w">         </span><span class="c1"># window mode</span>
@@ -876,7 +892,7 @@ relative path is resolved against the config file’s directory.</p>
 <span class="w">  </span><span class="nt">lazy_translation_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.10</span><span class="w">   </span><span class="c1"># &lt;= 0 ignores translation</span>
 <span class="w">  </span><span class="nt">lazy_delay_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.3</span>
 <span class="w">  </span><span class="nt">lazy_transition_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.1</span><span class="w">     </span><span class="c1"># &lt;= 0 snaps</span>
-<span class="w">  </span><span class="nt">auto_relatch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">         </span><span class="c1"># recenter when the headset's origin jumps</span>
+<span class="w">  </span><span class="nt">auto_relatch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">        </span><span class="c1"># true: recenter when the headset's origin jumps</span>
 <span class="w">  </span><span class="nt">auto_recenter_threshold_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
 <span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># recenter when the head stays farther than</span>
 <span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># this from the anchor; 0</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">off</span>
@@ -982,11 +998,12 @@ false”</strong> — set <code class="docutils literal notranslate"><span class
 <li><p><strong>“display.mode window needs a desktop session”</strong> — <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> needs a local display;
 run on the machine you are sitting at.</p></li>
 <li><p><strong>“tracking lost: the picture holds its last pose until tracking is back”</strong> — the tracker lost
-the scene, for example with the lens covered or pointed at a blank wall. The picture resumes
-when tracking is back.</p></li>
-<li><p><strong>The world is tilted</strong> — the log warns when the camera moved while gravity was measured.
-Restart with the camera still for the first two seconds. A camera without an IMU is taken to be
-level at start.</p></li>
+the scene, for example with the lens covered or pointed at a blank wall. The picture stays
+live where it was and turns with the camera again when tracking is back. If the world is tilted
+afterwards, recenter.</p></li>
+<li><p><strong>The world is tilted</strong> — recenter with the camera still: that measures gravity again. The log
+warns when the camera moved while it was measured. A camera without an IMU is taken to be
+level at start and at each recenter.</p></li>
 <li><p><strong>The plane is black in the headset</strong> — a runtime that shows a native quad layer black needs
 <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
@@ -1237,7 +1254,7 @@ materials. Use this software and the retrieved materials at your own risk.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 03, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
       <br/>
     
   </p>
