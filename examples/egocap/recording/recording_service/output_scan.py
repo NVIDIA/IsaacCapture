@@ -302,8 +302,8 @@ class OutputScan:
             return [], None
         # The value judged quiet, taken before the files are read: a recorder that opens the session while they
         # are leaves another, and the session is then read again. None for a session that holds nothing to
-        # know it by: one no recorder ever locked, and one whose lock file is empty or a link, which the
-        # look at the beat reads through and ``session_lock_value`` does not.
+        # know it by: one no recorder ever locked or whose lock is no file of its own, and one whose lock file
+        # is empty, which the look at the beat reads as it is and ``session_lock_value`` as no value.
         beat = self._watches[session_path.name].beat
         held = None if beat is None else beat[0]
         if held != session_lock_value(session_path):
