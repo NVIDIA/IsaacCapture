@@ -398,18 +398,15 @@ like any other plugin:
        ],
    )
 
-The launcher passes ``--plugin-root-id``, under which the plugin reports its device status:
-unknown while the run prepares and after it finishes, connected from Ready until the run ends,
-and failed with the reason when it fails. An
-``--episode-dir`` passed this way must be an absolute path, because the launcher starts the plugin
-in its own directory. The OpenXR runtime must have a system before the plugin starts, which a
-``TeleopSession`` ensures by creating its own session first.
+An ``--episode-dir`` passed this way must be an absolute path, because the launcher starts the
+plugin in its own directory. The OpenXR runtime must have a system before the plugin starts, which
+a ``TeleopSession`` ensures by creating its own session first.
 
-A run ends once, and nothing restarts it. When the plugin exits, the session reports provider
-``plugin/camera_pose`` as failed, with reason ``process_exited`` and the exit status, 0 when the
-run finished; device ``camera_pose/se3_tracker/pose_provider`` then becomes unavailable.
-:doc:`/references/device_provider_monitoring` shows how to read both. To track again, start a new
-run on a new collection, read by a new ``Se3Tracker`` in a new session.
+A run ends once, and nothing restarts it. When it fails, the plugin exits with status 1 and
+``session.step()`` raises ``PluginCrashException``. When it finishes, the plugin exits with 0 and
+the session goes on without new poses. A ``TeleopSession`` does not show this plugin in
+``get_status()``. To track again, start a new run on a new collection, read by a new
+``Se3Tracker`` in a new session.
 
 Tracking
 --------
