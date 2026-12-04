@@ -96,9 +96,6 @@ class ArgusSource(FrameSource):
 
         self._lock = threading.Lock()
         self._start_refs = 0
-        # Set by the first frame after each start; _helpers' polled sources
-        # also announce "streaming" again after every restart.
-        self._streaming = False
         self._cached_view = None
         self._paired_consumed_sequence = 0
         self._eye_consumed_sequence = {"left": 0, "right": 0}
@@ -149,7 +146,7 @@ class ArgusSource(FrameSource):
                 except Exception:
                     self._start_refs = 0
                     raise
-                notify(self._kind, f"{self._spec.name} started")
+                notify(self._kind, f"{self._spec.name} connected")
             self._start_refs += 1
 
     def _release_start_ref(self) -> None:
@@ -159,7 +156,6 @@ class ArgusSource(FrameSource):
             self._start_refs -= 1
             if self._start_refs == 0:
                 self._camera.stop()
-                self._streaming = False
                 self._cached_view = None
                 self._paired_consumed_sequence = 0
                 self._eye_consumed_sequence = {"left": 0, "right": 0}
@@ -196,8 +192,7 @@ class ArgusSource(FrameSource):
         view = self._camera.latest()
         if view is None:
             return None
-        if not self._streaming:
-            self._streaming = True
+        if self._cached_view is None:
             notify(self._kind, f"{self._spec.name} streaming")
         self._cached_view = view
         return view
