@@ -186,22 +186,52 @@ def test_a_sample_without_a_tracked_pose_says_nothing_of_the_vertical(caplog):
     assert "does not certify" in caplog.text
 
 
+ASKED = CERT | PoseFlags.RECENTERED  # a pose of a map the recenter asked for
+
+
 def test_the_new_map_the_operator_s_recenter_asked_for_is_seated_again():
     """The recenter starts the tracker over, and the new map's origin is
-    where the camera was then: its first pose is seated like the first."""
-    actions = ActionStream()
-    vp = Viewpoint(ViewpointConfig(recenter_on_first_pose=False), actions=actions)
+    where the camera was then: its first pose is seated like the first.
+    The tracker can take long over it, with a covered lens or a camera that
+    moves while the up direction is measured."""
+    actions, now = ActionStream(), [0.0]
+    vp = Viewpoint(
+        ViewpointConfig(recenter_on_first_pose=False),
+        actions=actions,
+        clock=lambda: now[0],
+    )
     eyes, old = _eyes(yaw=0.4), _cam(yaw=0.7)
     vp.update(eyes, old, CERT, 0)
     actions.post(Action.RECENTER, "controller")
     vp.update(eyes, old, CERT, 0)  # at once, in the old map
     assert _camera_looks_deg(vp, old) == pytest.approx(_head_looks_deg(eyes))
-    vp.update(eyes, old, PoseFlags.NONE, 0)  # held while the tracker starts over
+    for _ in range(3):
+        now[0] += 60.0
+        vp.update(eyes, old, PoseFlags.NONE, 0)  # held while it starts over
     seated = vp.anchor_epoch
     new = _cam()
-    vp.update(eyes, new, CERT, 1)
+    vp.update(eyes, new, ASKED, 1)
     assert vp.anchor_epoch == seated + 1
     assert _camera_looks_deg(vp, new) == pytest.approx(_head_looks_deg(eyes))
+    vp.update(eyes, new, ASKED, 1)
+    assert vp.anchor_epoch == seated + 1  # once
+
+
+def test_a_recenter_read_after_its_new_map_is_shown_asks_for_no_other_map():
+    """The tracker reads the recenter on its own thread and can have the
+    new map on display before the view reads the same press."""
+    actions = ActionStream()
+    vp = Viewpoint(ViewpointConfig(recenter_on_first_pose=False), actions=actions)
+    eyes = _eyes()
+    vp.update(eyes, _cam(yaw=0.7), CERT, 0)
+    actions.post(Action.RECENTER, "controller")
+    # Not read yet: update() takes the image's pose before the actions.
+    new = _cam()
+    vp.update(eyes, new, ASKED, 1)
+    vp.update(eyes, new, ASKED, 1)
+    seated = vp.anchor_epoch
+    vp.update(eyes, _cam(yaw=0.3), CERT, 2)  # a recording that started over
+    assert vp.anchor_epoch == seated
 
 
 @pytest.mark.parametrize("on_first_pose, seats", [(True, 1), (False, 0)])
