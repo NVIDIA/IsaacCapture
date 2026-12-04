@@ -452,26 +452,26 @@
 than the CloudXR runtime. <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> pushes the plugin’s samples
 into the runtime on its behalf, so applications read the data as if the plugin
 were local.</p>
+<p>On this page the <em>workstation</em> runs the CloudXR runtime and the applications,
+and the <em>device machine</em> is the machine the device is attached to. <em>Schema
+samples</em> are the FlatBuffer samples a plugin pushes through its session’s
+schema channel; device data other than hand joints travels this way.</p>
 <figure class="align-default" id="id1">
-<a class="reference external image-reference" href="../_static/remote-device-bridge-overview.svg"><img alt="Two device plugins started with --remote, each on its own device machine, each open one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified." src="../_images/remote-device-bridge-overview.svg" style="width: 100%;" />
+<a class="reference external image-reference" href="../_static/remote-device-bridge-overview.svg"><img alt="Two device plugins started with --remote, each on its own device machine, each opening one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified." src="../_images/remote-device-bridge-overview.svg" style="width: 100%;" />
 </a>
 <figcaption>
-<p><span class="caption-text">Each device plugin runs with <code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;</span></code> on the machine its device is
-attached to and opens one plain TCP connection to <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code>,
-which you start on the workstation (<code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span></code>). Each connection carries hand
-joints and schema samples (any FlatBuffer sample a plugin pushes through its
-session’s schema channel, which is a <code class="docutils literal notranslate"><span class="pre">SchemaPusher</span></code> in local mode) to the
-bridge and, to a plugin that asks for them, wrist poses back; each hand is
-accepted from one plugin at a time.
-The bridge runs one child process per plugin (up to 8 by default), and that
-child holds the OpenXR session the plugin would open itself in local mode
-(dashed box). The CloudXR runtime and the application are not modified.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
+<p><span class="caption-text">Each device plugin runs with <code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;</span></code> on its device machine and
+opens one plain TCP connection to <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code>, which you start
+on the workstation (<code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span></code>). The bridge runs one child
+process per plugin (up to 8 by default); the child holds the OpenXR session
+the plugin would open itself in local mode (dashed box). Each connection
+carries hand joints and schema samples to the bridge and, for a plugin that
+asks for them, wrist poses back. The CloudXR runtime and the application are
+not modified.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
 </figcaption>
 </figure>
-<p>On this page the <em>workstation</em> runs the CloudXR runtime and the applications,
-and the <em>device machine</em> is the machine the device is attached to. Only plugins
-with a <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, such as <a class="reference internal" href="../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a>, can use
-the bridge.</p>
+<p>Only plugins with a <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, such as
+<a class="reference internal" href="../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a>, can use the bridge.</p>
 <div class="admonition important">
 <p class="admonition-title">Important</p>
 <p>The link is plain TCP, with no authentication and no encryption. Anything
@@ -499,9 +499,10 @@ network only. The bridge and <code class="docutils literal notranslate"><span cl
 </nav>
 <section id="build-and-install">
 <h2><a class="toc-backref" href="#id2" role="doc-backlink">Build and install</a><a class="headerlink" href="#build-and-install" title="Link to this heading">#</a></h2>
-<p>Build both machines from the same source (see <a class="reference internal" href="#wire-protocol">Wire protocol</a>). The CMake
-option <code class="docutils literal notranslate"><span class="pre">BUILD_</span><wbr><span class="pre">PLUGIN_</span><wbr><span class="pre">REMOTE_</span><wbr><span class="pre">DEVICE_</span><wbr><span class="pre">BRIDGE</span></code> (default <code class="docutils literal notranslate"><span class="pre">ON</span></code>) builds the bridge,
-the library behind a plugin’s <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, and
+<p>Build both machines from the same source, as both ends need the same protocol
+version (see <a class="reference internal" href="#wire-protocol">Wire protocol</a>). The CMake option
+<code class="docutils literal notranslate"><span class="pre">BUILD_</span><wbr><span class="pre">PLUGIN_</span><wbr><span class="pre">REMOTE_</span><wbr><span class="pre">DEVICE_</span><wbr><span class="pre">BRIDGE</span></code> (default <code class="docutils literal notranslate"><span class="pre">ON</span></code>) builds the bridge, the
+library behind a plugin’s <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, and
 <code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code>. See <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>
 for the prerequisites.</p>
 <p>On the workstation, from the repository root:</p>
@@ -510,8 +511,10 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 cmake<span class="w"> </span>--install<span class="w"> </span>build<span class="w"> </span>--component<span class="w"> </span>remote_device_bridge
 </pre></div>
 </div>
-<p>The bridge lands in <code class="docutils literal notranslate"><span class="pre">install/plugins/remote_device_bridge/</span></code>;
-<code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code> stays in <code class="docutils literal notranslate"><span class="pre">build/bin/</span></code>.</p>
+<p>The first configure downloads the CloudXR SDK and other dependencies, which
+can take several minutes. The bridge lands in
+<code class="docutils literal notranslate"><span class="pre">install/plugins/remote_device_bridge/</span></code>; <code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code>
+stays in <code class="docutils literal notranslate"><span class="pre">build/bin/</span></code>.</p>
 <p>On the device machine, build and install the plugin as its device page
 describes. For MANUS, <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span> <span class="pre">build</span> <span class="pre">--component</span> <span class="pre">manus</span></code> installs
 <code class="docutils literal notranslate"><span class="pre">install/plugins/manus/manus_hand_plugin</span></code>. The default build includes
@@ -531,11 +534,13 @@ the ones <code class="docutils literal notranslate"><span class="pre">cloudxr.en
 <p>The bridge listens on TCP port 47500 on all IPv4 interfaces.</p>
 <p><strong>Step 2 (optional) — Check the bridge without hardware</strong></p>
 <p><code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code> stands in for a hand plugin and connects to
-<code class="docutils literal notranslate"><span class="pre">127.0.0.1:47500</span></code> by default. Run it on the workstation; no headset is
-needed:</p>
+<code class="docutils literal notranslate"><span class="pre">127.0.0.1:47500</span></code> by default. Run it in a second terminal on the
+workstation while the bridge keeps running; no headset is needed:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/remote_hand_sender_synthetic<span class="w"> </span>--duration-s<span class="o">=</span><span class="m">30</span>
 </pre></div>
 </div>
+<p>The status line appears in the bridge’s terminal; see <strong>What healthy looks
+like</strong>.</p>
 <p><strong>Step 3 — Start the plugin on the device machine</strong></p>
 <p>Give <code class="docutils literal notranslate"><span class="pre">--remote</span></code> the workstation’s address (<code class="docutils literal notranslate"><span class="pre">192.0.2.10</span></code> here):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--remote<span class="o">=</span><span class="m">192</span>.0.2.10:47500
@@ -590,9 +595,7 @@ poses back.</p></td>
 </tbody>
 </table>
 </div>
-<p>The bridge child holds the OpenXR session the plugin would open in local mode,
-pushes that plugin’s samples through it, and sends the wrist poses back.
-The bridge is a standalone executable, not a device plugin: start it by hand,
+<p>The bridge is a standalone executable, not a device plugin: start it by hand,
 or from your own service, before the plugins.</p>
 </section>
 <section id="options">
@@ -629,7 +632,8 @@ check off.</p></td>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max-schema-bytes=&lt;n&gt;</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">32768</span></code></p></td>
 <td><p>Largest schema sample size a plugin may open a channel for, at least 1.
-The default is the largest size known to work.</p></td>
+The default is the largest size known to work. Whatever this is set
+to, a plugin sends no schema sample larger than 8388564 bytes.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--clock-source=two-way|one-way</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">two-way</span></code></p></td>
@@ -660,13 +664,12 @@ flags with their defaults and ranges.</p>
 <section id="behavior-and-limits">
 <h2><a class="toc-backref" href="#id6" role="doc-backlink">Behavior and limits</a><a class="headerlink" href="#behavior-and-limits" title="Link to this heading">#</a></h2>
 <ul class="simple">
-<li><p>Each plugin holds one TCP connection, served by its own bridge child. The
-bridge serves up to <code class="docutils literal notranslate"><span class="pre">--max-clients</span></code> plugins at once and refuses further
-ones. A plugin that exits ends only its own bridge child, and a plugin that
-connects again after that child has exited is admitted at once.</p></li>
-<li><p>Each hand has one owner. A plugin that opens a hand already pushed by another
-plugin, through the bridge or locally on the workstation, is refused that
-hand; its other channels keep streaming.</p></li>
+<li><p>The bridge serves up to <code class="docutils literal notranslate"><span class="pre">--max-clients</span></code> plugins at once and refuses
+further ones. A plugin that exits ends only its own bridge child, and a
+plugin that connects again after that child has exited is admitted at once.</p></li>
+<li><p>A left or right hand is accepted from one plugin at a time, through the
+bridge or locally on the workstation: a second plugin that sends the same
+hand keeps its other data streaming, but that hand is refused.</p></li>
 <li><p>A schema channel whose sample size is above <code class="docutils literal notranslate"><span class="pre">--max-schema-bytes</span></code> is
 refused; the plugin’s other channels keep streaming.</p></li>
 <li><p>The bridge maps each sample’s timestamp to the workstation clock, pushes
@@ -752,7 +755,8 @@ sample was checked.</p></td>
 </section>
 <section id="add-remote-to-a-plugin">
 <span id="remote-device-bridge-add-remote"></span><h2><a class="toc-backref" href="#id9" role="doc-backlink">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a><a class="headerlink" href="#add-remote-to-a-plugin" title="Link to this heading">#</a></h2>
-<p>These steps follow the MANUS plugin;
+<p>This section is for plugin authors who want to give their own plugin a
+<code class="docutils literal notranslate"><span class="pre">--remote</span></code> option. These steps follow the MANUS plugin;
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> lists the build
 limits.</p>
 <ol class="arabic simple">
@@ -776,10 +780,9 @@ the workstation cannot use them over the bridge.</p>
 </section>
 <section id="wire-protocol">
 <h2><a class="toc-backref" href="#id10" role="doc-backlink">Wire protocol</a><a class="headerlink" href="#wire-protocol" title="Link to this heading">#</a></h2>
-<p>Each plugin holds one TCP connection to the bridge. A frame is a 24-byte
-header followed by a payload; every integer and float is little-endian. The
-protocol version is 1, and both ends must be built from the same source. On a
-mismatch the plugin logs
+<p>A frame is a 24-byte header followed by a payload; every integer and float is
+little-endian. The protocol version is 1, and both ends must be built from the
+same source. On a mismatch the plugin logs
 <code class="docutils literal notranslate"><span class="pre">protocol:</span> <span class="pre">peer</span> <span class="pre">speaks</span> <span class="pre">protocol</span> <span class="pre">version</span> <span class="pre">&lt;v&gt;,</span> <span class="pre">this</span> <span class="pre">build</span> <span class="pre">speaks</span> <span class="pre">version</span> <span class="pre">&lt;n&gt;;</span> <span class="pre">rebuild</span> <span class="pre">the</span> <span class="pre">sender</span> <span class="pre">and</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">from</span> <span class="pre">the</span> <span class="pre">same</span> <span class="pre">source</span></code>.
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> describes the frame layout,
 the frame types and the handshake.</p>
@@ -807,7 +810,8 @@ local mode. Use <code class="docutils literal notranslate"><span class="pre">--r
 <tr class="row-odd"><td><p>The application shows no hand movement, while the bridge’s status
 line shows <code class="docutils literal notranslate"><span class="pre">applied</span></code> above 0.</p></td>
 <td><p>The runtime has no wrist pose, so the MANUS plugin marks the joints as
-not tracked. Connect a headset or controllers to the runtime.</p></td>
+not tracked (see <a class="reference internal" href="#wrist-poses">Wrist poses</a>). Connect a headset or controllers to
+the runtime.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stale</span></code> stays above 0 on every bridge status line.</p></td>
 <td><p>Samples reach the bridge, or wait for a push, longer than

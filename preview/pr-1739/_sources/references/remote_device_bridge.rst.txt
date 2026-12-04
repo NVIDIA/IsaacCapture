@@ -9,26 +9,27 @@ than the CloudXR runtime. ``remote_device_bridge`` pushes the plugin's samples
 into the runtime on its behalf, so applications read the data as if the plugin
 were local.
 
+On this page the *workstation* runs the CloudXR runtime and the applications,
+and the *device machine* is the machine the device is attached to. *Schema
+samples* are the FlatBuffer samples a plugin pushes through its session's
+schema channel; device data other than hand joints travels this way.
+
 .. figure:: /_static/remote-device-bridge-overview.svg
-   :alt: Two device plugins started with --remote, each on its own device machine, each open one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.
+   :alt: Two device plugins started with --remote, each on its own device machine, each opening one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.
    :width: 100%
    :target: ../_static/remote-device-bridge-overview.svg
 
-   Each device plugin runs with ``--remote=<host>`` on the machine its device is
-   attached to and opens one plain TCP connection to ``remote_device_bridge``,
-   which you start on the workstation (``<host>``). Each connection carries hand
-   joints and schema samples (any FlatBuffer sample a plugin pushes through its
-   session's schema channel, which is a ``SchemaPusher`` in local mode) to the
-   bridge and, to a plugin that asks for them, wrist poses back; each hand is
-   accepted from one plugin at a time.
-   The bridge runs one child process per plugin (up to 8 by default), and that
-   child holds the OpenXR session the plugin would open itself in local mode
-   (dashed box). The CloudXR runtime and the application are not modified.
+   Each device plugin runs with ``--remote=<host>`` on its device machine and
+   opens one plain TCP connection to ``remote_device_bridge``, which you start
+   on the workstation (``<host>``). The bridge runs one child
+   process per plugin (up to 8 by default); the child holds the OpenXR session
+   the plugin would open itself in local mode (dashed box). Each connection
+   carries hand joints and schema samples to the bridge and, for a plugin that
+   asks for them, wrist poses back. The CloudXR runtime and the application are
+   not modified.
 
-On this page the *workstation* runs the CloudXR runtime and the applications,
-and the *device machine* is the machine the device is attached to. Only plugins
-with a ``--remote`` option, such as :doc:`/device/hand_tracking/manus`, can use
-the bridge.
+Only plugins with a ``--remote`` option, such as
+:doc:`/device/hand_tracking/manus`, can use the bridge.
 
 .. important::
 
@@ -44,9 +45,10 @@ the bridge.
 Build and install
 -----------------
 
-Build both machines from the same source (see `Wire protocol`_). The CMake
-option ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` (default ``ON``) builds the bridge,
-the library behind a plugin's ``--remote`` option, and
+Build both machines from the same source, as both ends need the same protocol
+version (see `Wire protocol`_). The CMake option
+``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` (default ``ON``) builds the bridge, the
+library behind a plugin's ``--remote`` option, and
 ``remote_hand_sender_synthetic``. See :doc:`/development/build_from_source/index`
 for the prerequisites.
 
@@ -58,8 +60,10 @@ On the workstation, from the repository root:
    cmake --build build --target remote_device_bridge remote_hand_sender_synthetic -j
    cmake --install build --component remote_device_bridge
 
-The bridge lands in ``install/plugins/remote_device_bridge/``;
-``remote_hand_sender_synthetic`` stays in ``build/bin/``.
+The first configure downloads the CloudXR SDK and other dependencies, which
+can take several minutes. The bridge lands in
+``install/plugins/remote_device_bridge/``; ``remote_hand_sender_synthetic``
+stays in ``build/bin/``.
 
 On the device machine, build and install the plugin as its device page
 describes. For MANUS, ``cmake --install build --component manus`` installs
@@ -86,12 +90,15 @@ The bridge listens on TCP port 47500 on all IPv4 interfaces.
 **Step 2 (optional) — Check the bridge without hardware**
 
 ``remote_hand_sender_synthetic`` stands in for a hand plugin and connects to
-``127.0.0.1:47500`` by default. Run it on the workstation; no headset is
-needed:
+``127.0.0.1:47500`` by default. Run it in a second terminal on the
+workstation while the bridge keeps running; no headset is needed:
 
 .. code-block:: bash
 
    ./build/bin/remote_hand_sender_synthetic --duration-s=30
+
+The status line appears in the bridge's terminal; see **What healthy looks
+like**.
 
 **Step 3 — Start the plugin on the device machine**
 
@@ -143,8 +150,6 @@ Architecture
        :doc:`/teleop/teleop_session`
      - Reads the data as if the plugin were local.
 
-The bridge child holds the OpenXR session the plugin would open in local mode,
-pushes that plugin's samples through it, and sends the wrist poses back.
 The bridge is a standalone executable, not a device plugin: start it by hand,
 or from your own service, before the plugins.
 
@@ -175,7 +180,8 @@ An unknown flag or a bad value stops ``remote_device_bridge`` with exit status
    * - ``--max-schema-bytes=<n>``
      - ``32768``
      - Largest schema sample size a plugin may open a channel for, at least 1.
-       The default is the largest size known to work.
+       The default is the largest size known to work. Whatever this is set
+       to, a plugin sends no schema sample larger than 8388564 bytes.
    * - ``--clock-source=two-way|one-way``
      - ``two-way``
      - How plugin timestamps are mapped to the workstation clock. ``two-way``
@@ -201,13 +207,12 @@ flags with their defaults and ranges.
 Behavior and limits
 -------------------
 
-- Each plugin holds one TCP connection, served by its own bridge child. The
-  bridge serves up to ``--max-clients`` plugins at once and refuses further
-  ones. A plugin that exits ends only its own bridge child, and a plugin that
-  connects again after that child has exited is admitted at once.
-- Each hand has one owner. A plugin that opens a hand already pushed by another
-  plugin, through the bridge or locally on the workstation, is refused that
-  hand; its other channels keep streaming.
+- The bridge serves up to ``--max-clients`` plugins at once and refuses
+  further ones. A plugin that exits ends only its own bridge child, and a
+  plugin that connects again after that child has exited is admitted at once.
+- A left or right hand is accepted from one plugin at a time, through the
+  bridge or locally on the workstation: a second plugin that sends the same
+  hand keeps its other data streaming, but that hand is refused.
 - A schema channel whose sample size is above ``--max-schema-bytes`` is
   refused; the plugin's other channels keep streaming.
 - The bridge maps each sample's timestamp to the workstation clock, pushes
@@ -279,7 +284,8 @@ every 5 s, it logs one status line per plugin; counts cover the last 5 s.
 Add ``--remote`` to a plugin
 ----------------------------
 
-These steps follow the MANUS plugin;
+This section is for plugin authors who want to give their own plugin a
+``--remote`` option. These steps follow the MANUS plugin;
 :code-file:`src/plugins/remote_device_bridge/README.md` lists the build
 limits.
 
@@ -304,10 +310,9 @@ the workstation cannot use them over the bridge.
 Wire protocol
 -------------
 
-Each plugin holds one TCP connection to the bridge. A frame is a 24-byte
-header followed by a payload; every integer and float is little-endian. The
-protocol version is 1, and both ends must be built from the same source. On a
-mismatch the plugin logs
+A frame is a 24-byte header followed by a payload; every integer and float is
+little-endian. The protocol version is 1, and both ends must be built from the
+same source. On a mismatch the plugin logs
 ``protocol: peer speaks protocol version <v>, this build speaks version <n>; rebuild the sender and the bridge from the same source``.
 :code-file:`src/plugins/remote_device_bridge/README.md` describes the frame layout,
 the frame types and the handshake.
@@ -331,7 +336,8 @@ Quoted messages are the identifying part of each log line.
    * - The application shows no hand movement, while the bridge's status
        line shows ``applied`` above 0.
      - The runtime has no wrist pose, so the MANUS plugin marks the joints as
-       not tracked. Connect a headset or controllers to the runtime.
+       not tracked (see `Wrist poses`_). Connect a headset or controllers to
+       the runtime.
    * - ``stale`` stays above 0 on every bridge status line.
      - Samples reach the bridge, or wait for a push, longer than
        ``--max-sample-age-ms``; ``age_ms`` shows how long. Use a faster or

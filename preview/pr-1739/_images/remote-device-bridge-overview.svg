@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 436" width="900" height="436" role="img" aria-labelledby="rdb-title">
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<title id="rdb-title">Two device plugins started with --remote, each on its own device machine, each open one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.</title>
+<title id="rdb-title">Two device plugins started with --remote, each on its own device machine, each opening one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.</title>
 <rect x="0" y="0" width="900" height="436" fill="#ffffff"/>
 <rect x="12" y="90" width="188" height="98" rx="12" fill="none" stroke="#5f6368" stroke-width="2"/>
 <text x="32" y="113" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="16" font-weight="bold" fill="#1a1a1a" text-anchor="start">Device machine</text>
