@@ -97,6 +97,8 @@ void require_same(const GroupDescription& actual, const GroupDescription& expect
         }
         REQUIRE(a.shutter == e.shutter);
         REQUIRE(a.capture_moment == e.capture_moment);
+        REQUIRE(a.color_range == e.color_range);
+        REQUIRE(a.color_matrix == e.color_matrix);
         REQUIRE(a.pose.has_value() == e.pose.has_value());
         if (e.pose)
         {
@@ -530,6 +532,10 @@ TEST_CASE("a camera's parameters and its inertial sensor are described as they w
     group.streams[0].shutter = Shutter::GLOBAL;
     group.streams[0].capture_moment = CaptureMoment::EXPOSURE_END;
     group.streams[1].shutter = Shutter::ROLLING;
+    // And one that says how its luma and chroma values are to be read, and one that says half.
+    group.streams[0].color_range = ColorRange::FULL;
+    group.streams[0].color_matrix = ColorMatrix::BT709;
+    group.streams[1].color_range = ColorRange::LIMITED;
     group.imu = ImuDescription{ 400.0, 800, Pose{ { 0.06, 0.01, 0.0 }, { 0.0, 0.0, 0.0, 1.0 } } };
     require_same(round_trip(encoder, response_with({ group })).groups[0].group, group);
     REQUIRE(problem_with(group).empty());
@@ -549,6 +555,8 @@ TEST_CASE("a camera's parameters and its inertial sensor are described as they w
     REQUIRE_FALSE(plain.streams[0].pose.has_value());
     REQUIRE(plain.streams[0].shutter == Shutter::UNKNOWN);
     REQUIRE(plain.streams[0].capture_moment == CaptureMoment::UNKNOWN);
+    REQUIRE(plain.streams[0].color_range == ColorRange::UNKNOWN);
+    REQUIRE(plain.streams[0].color_matrix == ColorMatrix::UNKNOWN);
     REQUIRE_FALSE(plain.imu.has_value());
 }
 
