@@ -27,28 +27,24 @@ const HUB_TOKEN = 'oob-hub-test-token';
 const ROUTE = 'sim/isaaclab';
 const HUB_QUERY = 'oobEnable=1&serverIP=127.0.0.1&port=48322';
 
-/**
- * Starts the hub; `registrations()` counts authenticated registrations: transitions from no
- * connected headset to one, so heartbeat snapshots of one session are not counted twice.
- */
+/** Starts the hub; `registrations()` and `rejections()` count the hub's REGISTER lines. */
 async function startHub() {
-  const proc = spawn('python3', [HUB_SCRIPT], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn('python3', [HUB_SCRIPT, '--report-registrations'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let registrations = 0;
-  let wasConnected = false;
+  let rejections = 0;
   const port = await new Promise((resolve, reject) => {
     proc.once('error', reject);
     proc.once('exit', code => reject(new Error(`hub exited early (${code})`)));
     createInterface({ input: proc.stdout }).on('line', line => {
       const ready = /^READY (\d+)$/.exec(line);
       if (ready) resolve(Number(ready[1]));
-      if (line.startsWith('SNAPSHOT ')) {
-        const isConnected = JSON.parse(line.slice(9)).headsets.some(h => h.connected);
-        if (isConnected && !wasConnected) registrations += 1;
-        wasConnected = isConnected;
-      }
+      if (line === 'REGISTER accepted') registrations += 1;
+      if (line === 'REGISTER rejected') rejections += 1;
     });
   });
-  return { proc, port, registrations: () => registrations };
+  return { proc, port, registrations: () => registrations, rejections: () => rejections };
 }
 
 /** Bridges the page's wss://…/oob/v1/ws to the plain-ws hub. */
@@ -107,6 +103,6 @@ test('a legacy query token authenticates and is stripped', async ({ page }) => {
 test('without a token the hub rejects the headset', async ({ page }) => {
   await bridgeHub(page, hub.port);
   await page.goto(`http://localhost:8082/?${HUB_QUERY}#/${ROUTE}`);
-  await page.waitForTimeout(5000);
+  await expect.poll(() => hub.rejections(), { timeout: 20000 }).toBeGreaterThanOrEqual(1);
   expect(hub.registrations()).toBe(0);
 });
