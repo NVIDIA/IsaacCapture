@@ -134,9 +134,22 @@ class ConnectionTest:
             self._write()
             self.outcome.passed = True
         except _Ended:
-            pass
+            self._tidy()
         self.outcome.checks = self.rows()
         return self.outcome
+
+    def _tidy(self) -> None:
+        """Take away what a test that ended early had written, where the key may.
+
+        Nothing of the result depends on it: no check is made of it and no right is concluded from it. It stops
+        at the first file the storage does not remove, so a storage that stopped answering is asked once more
+        and a key that may not delete is refused once.
+        """
+        for name in self._written:
+            try:
+                self._storage.delete(name)
+            except client.StorageError:
+                return
 
     def _reach_and_ask(self) -> None:
         """The first group: the address, its certificate, the clock and the key."""
