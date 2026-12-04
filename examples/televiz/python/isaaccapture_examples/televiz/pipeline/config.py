@@ -147,6 +147,9 @@ class PoseConfig:
     # correction arrives a few frames later. True runs it on the tracking
     # thread: same-frame corrections, and a longer call when a loop closes.
     sync: bool = False
+    # In a file with a `cameras` list: the name of the camera that is
+    # tracked. Left out, a single camera that can be tracked is.
+    camera: str = ""
 
     def __post_init__(self) -> None:
         if self.type not in ("cuvslam", "none"):
@@ -181,6 +184,20 @@ class CorrectionsConfig:
 #: What installs the camera_viz example, whose cameras, placements and
 #: controls this one uses. The guide's "Setup" gives the same line.
 CAMERA_VIZ_INSTALL = cameras.INSTALL
+
+#: The camera_viz example's controller layout, with the stabilization on
+#: the button that cycles its shapes. A camera list whose camera is tracked
+#: gets it unless the file binds its own.
+CAMERA_VIZ_LAYOUT = {
+    "recenter": "right_thumbstick",
+    "lock_mode": "right_primary",
+    "mono_stereo": "right_secondary",
+    "reset": "left_secondary",
+    "stabilization": "left_primary",
+    "size": "left_thumbstick_x",
+    "height": "left_thumbstick_y",
+    "stereo_gap": "right_thumbstick_x",
+}
 
 #: How the picture follows the operator (render/placement.py).
 LOCK_MODES = ("world", "head", "gimbal", "lazy")
@@ -461,19 +478,19 @@ class AppConfig:
 
     @staticmethod
     def load(path: str | Path, display_mode: Optional[str] = None) -> "AppConfig":
-        """``display_mode`` replaces ``display.mode``, as ``--mode`` on the
+        """A file in this example's form: one camera, in ``source.camera``.
+        ``display_mode`` replaces ``display.mode``, as ``--mode`` on the
         command line does, before the rules that span sections apply."""
         path = Path(path)
-        try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            raise ConfigError(f"config not found: {path}") from None
-        except yaml.YAMLError as exc:
-            raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise ConfigError(f"{path}: top level must be a mapping")
+        return AppConfig.from_mapping(read_mapping(path), path, display_mode)
+
+    @staticmethod
+    def from_mapping(
+        raw: dict, path: str | Path, display_mode: Optional[str] = None
+    ) -> "AppConfig":
+        """The config that ``raw`` holds, the sections of a file read from
+        ``path``, which its relative paths are resolved against."""
+        path = Path(path)
         unknown = set(raw) - set(_SECTIONS)
         if unknown:
             raise ConfigError(
@@ -514,6 +531,21 @@ class AppConfig:
             for f in fields(section):
                 lines.append(f"    {f.name}: {getattr(section, f.name)}")
         return "\n".join(lines)
+
+
+def read_mapping(path: Path) -> dict:
+    """The mapping at the top of the YAML file ``path``."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"config not found: {path}") from None
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: top level must be a mapping")
+    return raw
 
 
 def _resolve(base: Path, p: str) -> Path:
@@ -557,5 +589,7 @@ def validate_cross_section(cfg: AppConfig, path) -> None:
     if cfg.display.mode != "none" and cfg.pose.type == "none":
         raise ConfigError(
             f"{path}: display.mode {cfg.display.mode} needs a tracker "
-            "(pose.type cuvslam): a frame is shown once it has its pose"
+            "(pose.type cuvslam): a frame is shown once it has its pose. To "
+            "show a camera without tracking it, write it as a `cameras` list "
+            "(the guide, 'Camera lists, and cameras that are not tracked')"
         )
