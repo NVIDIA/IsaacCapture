@@ -70,9 +70,10 @@ struct Script
     bool drains = true;
     std::chrono::milliseconds initialize_time{ 0 };
     std::deque<uint64_t> estimates; // Group IDs of the estimates try_get_next_pose() returns, in order.
-    // Each estimate carries this state and pose, and its group's anchor.
+    // Each estimate carries this state, pose and map correction, and its group's anchor.
     TrackingState tracking_state = TrackingState::Initializing;
     Transform pose;
+    std::optional<MapCorrection> map_correction;
     std::optional<uint64_t> estimate_when_drained; // Queued as input_drained() first returns true.
     int estimates_taken = 0;
     EnqueueResult admission = EnqueueResult::Accepted; // What on_image_group() returns.
@@ -168,7 +169,8 @@ public:
         {
             return false;
         }
-        out = EnginePose{ script_->estimates.front(), {}, script_->pose, script_->tracking_state };
+        out =
+            EnginePose{ script_->estimates.front(), {}, script_->pose, script_->tracking_state, script_->map_correction };
         for (const EngineImageGroup& group : script_->offered)
         {
             if (group.group_id == out.group_id)
@@ -2901,12 +2903,14 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     topics.push_back("frame");
 
     script->tracking_state = TrackingState::Tracking;
+    script->map_correction = MapCorrection{ 0.25, 1.5 };
     script->estimates = { 1 };
     const int64_t before = now_ns();
     provider.update();
     const int64_t after = now_ns();
     // Published in Draining, as the engine reports drained.
     script->tracking_state = TrackingState::Lost;
+    script->map_correction.reset();
     script->estimate_when_drained = 3;
     provider.request_finish();
     camera->push(fake_frame(16)); // After the cutoff: counted, not recorded.
@@ -2976,6 +2980,8 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     CHECK_THAT(estimates[0], Catch::Matchers::StartsWith("{\"group_id\":1,\"tracking_state\":\"Tracking\","
                                                          "\"local_common_clock_ns\":1099999999,"
                                                          "\"raw_device_clock_ns\":99999999,\"publication_time_ns\":"));
+    CHECK_THAT(
+        estimates[0], Catch::Matchers::EndsWith("\"map_correction\":{\"translation_m\":0.25,\"rotation_deg\":1.5}}"));
     CHECK(number_after(estimates[0], "publication_time_ns") >= before);
     CHECK(number_after(estimates[0], "publication_time_ns") <= after);
     const RunLogRecord& first_estimate = records[std::find(topics.begin(), topics.end(), "estimate") - topics.begin()];
@@ -2984,9 +2990,11 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     CHECK_THAT(estimates[1], Catch::Matchers::StartsWith("{\"group_id\":3,\"tracking_state\":\"Lost\","
                                                          "\"local_common_clock_ns\":1266666664,"
                                                          "\"raw_device_clock_ns\":266666664,"));
+    CHECK_THAT(estimates[1], Catch::Matchers::EndsWith("\"map_correction\":null}"));
     CHECK(records.back().json ==
           "{\"outcome\":\"finished\",\"finish_requested\":true,\"failed_component\":null,\"failure_reason\":null,"
-          "\"published_estimates\":2,\"last_published\":{\"group_id\":3,\"local_common_clock_ns\":1266666664,"
+          "\"published_estimates\":2,\"map_corrections\":1,\"last_published\":{\"group_id\":3,"
+          "\"local_common_clock_ns\":1266666664,"
           "\"raw_device_clock_ns\":266666664},\"frames_lost\":3,\"frames_dropped\":1,\"next_sequence\":16,"
           "\"frames_after_cutoff\":1,\"engine_health\":{\"dropped_image_groups\":0,\"dropped_imu_samples\":0,"
           "\"imu_gaps\":0,\"invalid_input_rejections\":0,\"not_running_rejections\":0,\"output_stalls\":0,"
@@ -3012,7 +3020,8 @@ TEST_CASE("The run log's summary has the run's final outcome", "[unit][pose_prov
         summary_start =
             R"({"outcome":"failed","finish_requested":false,"failed_component":"Setup",)"
             R"("failure_reason":"the engine rejected the setup: unsupported \"rate\" \\ 30\u000aHz",)"
-            R"("published_estimates":0,"last_published":null,"frames_lost":0,"frames_dropped":0,"next_sequence":null,)";
+            R"("published_estimates":0,"map_corrections":0,"last_published":null,"frames_lost":0,"frames_dropped":0,)"
+            R"("next_sequence":null,)";
     }
     SECTION("a plugin session that cannot open")
     {
@@ -3037,8 +3046,9 @@ TEST_CASE("The run log's summary has the run's final outcome", "[unit][pose_prov
         REQUIRE(provider.finished());
         summary_start = R"({"outcome":"failed","finish_requested":false,"failed_component":"CameraInput",)"
                         R"("failure_reason":"the camera input failed: no such device",)"
-                        R"("published_estimates":0,"last_published":null,"frames_lost":0,"frames_dropped":0,)"
-                        R"("next_sequence":null,"frames_after_cutoff":0,"engine_health":{"dropped_image_groups":0,)"
+                        R"("published_estimates":0,"map_corrections":0,"last_published":null,"frames_lost":0,)"
+                        R"("frames_dropped":0,"next_sequence":null,"frames_after_cutoff":0,)"
+                        R"("engine_health":{"dropped_image_groups":0,)"
                         R"("dropped_imu_samples":0,"imu_gaps":0,"invalid_input_rejections":0,"not_running_rejections":0,)"
                         R"("output_stalls":0,"fatal_error":true,"fatal_reason":"tracker diverged"}})";
     }

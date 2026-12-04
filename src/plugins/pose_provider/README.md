@@ -235,6 +235,10 @@ image's capture time as the camera gives it. The left stream's capture moment, i
 `Ready:` log line and the run log, says which moment of the exposure that is; a camera may
 leave it unknown.
 
+An engine that corrects its map can move the pose within the map frame in one step that the
+camera did not make. A sample does not mark such a step; the run log's `estimate` record gives
+its size.
+
 With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
 [`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
 while it prepares and once it has finished, `CONNECTED` from Ready until the run ends, and
@@ -267,8 +271,8 @@ output collection and its device-clock time.
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
-| `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time |
-| `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates and the last one's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
+| `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time; how far a map correction moved the pose since the previous `Tracking` estimate, in meters and degrees, or `null` when none did |
+| `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates, how many a map correction moved, and the last published estimate's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
 
 A frame or loss report that fails its checks gets no record; the run fails with
 `InputPreparation`, and the `summary` gives the reason. Each message's sequence number

@@ -1043,6 +1043,20 @@ void transform_field(std::string& out, std::string_view key, const Transform& tr
     out += '}';
 }
 
+// A map correction's size, or null.
+void map_correction_field(std::string& out, std::string_view key, const std::optional<MapCorrection>& correction)
+{
+    if (!correction)
+    {
+        field(out, key, std::nullopt);
+        return;
+    }
+    open_value(out, key, '{');
+    field(out, "translation_m", correction->translation_m);
+    field(out, "rotation_deg", correction->rotation_deg);
+    out += '}';
+}
+
 // A pinhole lens: focal lengths, principal point and distortion.
 void lens_fields(std::string& out,
                  double fx,
@@ -1465,6 +1479,7 @@ private:
     uint32_t sequence_ = 0; // Across channels, so it gives the order of every record.
     std::string json_; // Reused for each record.
     uint64_t published_ = 0;
+    uint64_t map_corrections_ = 0; // Published estimates that a map correction moved.
     std::optional<EnginePose> last_published_;
     bool error_taken_ = false;
 };
@@ -1614,9 +1629,14 @@ void RunLog::estimate(const EnginePose& pose, int64_t publication_time_ns)
     field(json_, "local_common_clock_ns", pose.anchor.local_common_clock_ns);
     field(json_, "raw_device_clock_ns", pose.anchor.raw_device_clock_ns);
     field(json_, "publication_time_ns", publication_time_ns);
+    map_correction_field(json_, "map_correction", pose.map_correction);
     json_ += '}';
     write(estimate_channel_);
     ++published_;
+    if (pose.map_correction)
+    {
+        ++map_corrections_;
+    }
     last_published_ = pose;
 }
 
@@ -1632,6 +1652,7 @@ std::optional<std::string> RunLog::finish(const ProviderStatus& status,
           status.failed_component ? std::optional(component_name(*status.failed_component)) : std::nullopt);
     field(json_, "failure_reason", status.failed ? std::optional(status.failure_reason) : std::nullopt);
     field(json_, "published_estimates", published_);
+    field(json_, "map_corrections", map_corrections_);
     if (last_published_)
     {
         open_value(json_, "last_published", '{');
