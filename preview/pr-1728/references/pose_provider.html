@@ -716,12 +716,14 @@ then your reader; stop them in the reverse order.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>OAK-D on USB 3</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">camera_oak_plugin</span> <span class="pre">--camera=head:width=1280,height=800,fps=30</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">./build/src/plugins/camera_oak/app/camera_oak_plugin</span></code>
+<code class="docutils literal notranslate"><span class="pre">--camera=head:width=1280,height=800,fps=30</span></code></p></td>
 <td><p>The mono stereo pair, global shutter. Pose Provider undistorts each image for cuVSLAM; a
 calibration in the fisheye lens model is not supported.</p></td>
 </tr>
 <tr class="row-odd"><td><p>None</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">camera_synthetic_plugin</span> <span class="pre">--camera=head:fps=30</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">./build/src/plugins/camera_synthetic/app/camera_synthetic_plugin</span></code>
+<code class="docutils literal notranslate"><span class="pre">--camera=head:fps=30</span></code></p></td>
 <td><p>The <a class="reference internal" href="#pose-provider-first-run"><span class="std std-ref">first run</span></a>.</p></td>
 </tr>
 </tbody>
