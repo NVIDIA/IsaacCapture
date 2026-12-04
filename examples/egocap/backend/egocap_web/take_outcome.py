@@ -246,6 +246,15 @@ def _reasons(
 #: What a row of the pending list is, when it is not an ordinary interrupted take. Each is also the sentence for
 #: the recorder's own note of that state.
 _DISCARD_UNFINISHED = "A discard of this take was started and did not finish."
+#: A take that was checked after the settings changed says which rules judged it: the later ones.
+_JUDGED_LATER = (
+    "The settings were changed after this take was recorded and before it was checked. It was checked by the "
+    "later settings."
+)
+_RECOVER_BY_TODAYS = (
+    "The settings were changed after this take was recorded. Recover checks it by the settings in force now and "
+    "finishes it."
+)
 _REJECTED_DATA_KEPT = "This take failed its integrity check; its data was kept on disk."
 _RECORD_MISPLACED = "This take's record was written for another session: its folder was copied or renamed by hand."
 
@@ -270,6 +279,7 @@ _NOTE_KINDS = (
     ("start failed", "The take failed to start; see the backend log."),
     ("interrupted while writing", "The recorder stopped while this take was being written."),
     ("recorded with a different configuration", "This take was recorded under different settings."),
+    ("judged by later settings", _JUDGED_LATER),
     ("group totals were not refreshed", "The folder's totals were not refreshed; the next take recomputes them."),
     (
         "session beat stopped",
@@ -552,7 +562,11 @@ def _recover_note(pending: PendingEpisode, cameras_known: bool) -> str:
     if not pending.recoverable:
         return NEEDS_SAME_SETUP if cameras_known else SETUP_NOT_KNOWN_YET
     if pending.storage_phase == "SEALED":
-        return "Recover runs the checks on this take and finishes it."
+        return (
+            _RECOVER_BY_TODAYS
+            if pending.settings_changed
+            else "Recover runs the checks on this take and finishes it."
+        )
     return _ON_RECOVER.get(pending.finalization, "Recover finishes this take.")
 
 
