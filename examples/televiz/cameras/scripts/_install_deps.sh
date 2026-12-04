@@ -253,7 +253,15 @@ check_cuda_symlinks() {
             fi
         fi
     done
-    if ! ldconfig -p 2>/dev/null | grep -q "$lib64"; then
+    # Wired when the loader's cache has this toolkit's libnvrtc, whatever it
+    # calls the directory: JetPack's own entry is the one lib64 links to.
+    local wired=false entry
+    while read -r entry; do
+        if [[ "$(dirname "$entry")" -ef "$lib64" ]]; then
+            wired=true
+        fi
+    done < <(ldconfig -p 2>/dev/null | awk '$1 ~ /^libnvrtc\.so/ {print $NF}')
+    if ! $wired; then
         cmds+=("echo $lib64 | sudo tee /etc/ld.so.conf.d/zz-televiz-cameras-cuda.conf >/dev/null"
                "sudo ldconfig")
     fi
@@ -288,7 +296,7 @@ check_cuda_symlinks() {
                     fi
                 fi
             done
-            if ! ldconfig -p 2>/dev/null | grep -q "$lib64"; then
+            if ! $wired; then
                 echo "$lib64" | sudo tee /etc/ld.so.conf.d/zz-televiz-cameras-cuda.conf >/dev/null
                 sudo ldconfig
                 echo "    registered $lib64 with ldconfig"
