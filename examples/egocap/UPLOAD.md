@@ -123,9 +123,10 @@ and what is finished stays where it went:
 Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes the
 checks below, in order (the folder for time-aligned copies is checked only where one is set), and sends only
 test files: a file of about 6 MB in parts to the folder for kept takes, and one of 1 KB to each folder, in a new
-`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test
-that ran through. An upload-only key cannot, so with such a key every test leaves about 6 MB behind, and so does
-a test that failed after it had written.
+`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test,
+whether it ran through or failed after it had written. An upload-only key cannot, so with such a key every test
+leaves behind what it wrote, about 6 MB for one that ran through; so does a test that ended because the storage
+stopped answering.
 
 - **Reaching the storage:** the settings are where they belong; the address answers; the connection is secure;
   this computer's clock agrees with the storage's; the storage accepts the key.
