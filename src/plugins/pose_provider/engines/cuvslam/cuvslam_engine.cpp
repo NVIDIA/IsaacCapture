@@ -1,0 +1,506 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "cuvslam_engine.hpp"
+
+#include "cuvslam_calibration.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace pose_provider
+{
+namespace
+{
+
+std::string trim(std::string_view text)
+{
+    const auto first = text.find_first_not_of(" \t\r");
+    if (first == std::string_view::npos)
+    {
+        return {};
+    }
+    const auto last = text.find_last_not_of(" \t\r");
+    return std::string(text.substr(first, last - first + 1));
+}
+
+bool finite_positive(double value)
+{
+    return std::isfinite(value) && value > 0.0;
+}
+
+bool rigid(const Transform& transform)
+{
+    double norm_squared = 0.0;
+    for (double v : transform.rotation_xyzw)
+    {
+        norm_squared += v * v;
+    }
+    const auto& t = transform.translation_m;
+    return std::isfinite(t[0]) && std::isfinite(t[1]) && std::isfinite(t[2]) && std::isfinite(norm_squared) &&
+           std::abs(norm_squared - 1.0) < 1e-6;
+}
+
+std::string check_stream(const StreamSetup& stream)
+{
+    const std::string name = "stream " + std::to_string(stream.id.value) + ": ";
+    const ImageLayout& layout = stream.layout;
+    if (!canonical_size_bytes(layout) || layout.format != PixelFormat::Gray8 || layout.stride_bytes != layout.width)
+    {
+        return name + "cuVSLAM host input needs packed Gray8 (stride equal to width)";
+    }
+    if (!finite_positive(stream.rate_hz))
+    {
+        return name + "rate must be positive";
+    }
+    const CameraCalibration& calibration = stream.calibration;
+    if (!finite_positive(calibration.fx) || !finite_positive(calibration.fy) || !std::isfinite(calibration.cx) ||
+        !std::isfinite(calibration.cy))
+    {
+        return name + "invalid intrinsics";
+    }
+    if (!cuvslam_supports(calibration.distortion))
+    {
+        return name + "unsupported distortion model";
+    }
+    if (calibration.coefficients.size() != coefficient_count(calibration.distortion) ||
+        !std::all_of(calibration.coefficients.begin(), calibration.coefficients.end(),
+                     [](double v) { return std::isfinite(v); }))
+    {
+        return name + "distortion coefficients are not finite or do not match the model";
+    }
+    if (!rigid(calibration.T_body_camera))
+    {
+        return name + "camera extrinsic is not a rigid transform";
+    }
+    return {};
+}
+
+} // namespace
+
+std::string parse_cuvslam_settings(const std::string& text, CuvslamSettings& out)
+{
+    CuvslamSettings parsed;
+    std::size_t start = 0;
+    while (start < text.size())
+    {
+        const std::size_t end = std::min(text.find_first_of(";\n", start), text.size());
+        const std::string entry = trim(std::string_view(text).substr(start, end - start));
+        start = end + 1;
+        if (entry.empty())
+        {
+            continue;
+        }
+        const std::size_t equals = entry.find('=');
+        if (equals == std::string::npos)
+        {
+            return "cuVSLAM settings: expected key=value, got '" + entry + "'";
+        }
+        const std::string key = trim(std::string_view(entry).substr(0, equals));
+        const std::string value = trim(std::string_view(entry).substr(equals + 1));
+        std::size_t number = 0;
+        const auto [end_of_number, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+        if (value.empty() || error != std::errc() || end_of_number != value.data() + value.size() || number == 0)
+        {
+            return "cuVSLAM settings: '" + key + "' needs a positive integer";
+        }
+        if (key == "image_capacity")
+        {
+            parsed.image_capacity = number;
+        }
+        else if (key == "pose_capacity")
+        {
+            parsed.pose_capacity = number;
+        }
+        else
+        {
+            return "cuVSLAM settings: unknown key '" + key + "'";
+        }
+    }
+    out = parsed;
+    return {};
+}
+
+std::unique_ptr<IPoseEngine> make_pose_engine()
+{
+    return std::make_unique<CuvslamPoseEngine>();
+}
+
+CuvslamPoseEngine::~CuvslamPoseEngine()
+{
+    stop();
+}
+
+EngineCapabilities CuvslamPoseEngine::capabilities() const
+{
+    return EngineCapabilities{
+        { InputMode::Stereo },
+        { MemoryKind::Host },
+        { PixelFormat::Gray8 },
+        { DistortionModel::None, DistortionModel::RadTan5, DistortionModel::Rational8 },
+    };
+}
+
+EngineIdentity CuvslamPoseEngine::identity() const
+{
+    return EngineIdentity{ "pose_engine_cuvslam", "1", "cuVSLAM",
+                           std::string(cuvslam::GetVersion(nullptr, nullptr, nullptr)) };
+}
+
+std::string CuvslamPoseEngine::validate_configuration(const ResolvedPoseSetup& setup) const
+{
+    if (setup.input_mode != InputMode::Stereo || setup.imu)
+    {
+        return "the cuVSLAM adapter supports Stereo mode without IMU only";
+    }
+    if (setup.memory_kind != MemoryKind::Host)
+    {
+        return "unsupported memory kind";
+    }
+    if (setup.engine_identity != identity())
+    {
+        return "the setup was resolved for a different engine";
+    }
+    if (setup.body_frame.empty())
+    {
+        return "the Body frame is not named";
+    }
+    if (setup.streams.size() != 2)
+    {
+        return "stereo input needs exactly two streams";
+    }
+    if (setup.streams[0].id == setup.streams[1].id)
+    {
+        return "stream IDs must differ";
+    }
+    for (const StreamSetup& stream : setup.streams)
+    {
+        if (std::string error = check_stream(stream); !error.empty())
+        {
+            return error;
+        }
+    }
+    CuvslamSettings settings;
+    return parse_cuvslam_settings(setup.engine_settings, settings);
+}
+
+void CuvslamPoseEngine::initialize(const ResolvedPoseSetup& setup)
+{
+    {
+        std::lock_guard lock(mutex_);
+        if (state_ != State::Uninitialized)
+        {
+            throw std::logic_error("CuvslamPoseEngine::initialize() needs an uninitialized engine");
+        }
+    }
+    if (std::string error = validate_configuration(setup); !error.empty())
+    {
+        throw std::invalid_argument(error);
+    }
+    CuvslamSettings settings;
+    parse_cuvslam_settings(setup.engine_settings, settings);
+    // Built here so that a CUDA or rig error fails initialize(), and outside the lock because CUDA start-up is slow
+    // and health() must not block. The caller serializes lifecycle calls, so the state cannot change meanwhile.
+    auto odometry = std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup), cuvslam::Odometry::GetDefaultConfig());
+    std::lock_guard lock(mutex_);
+    odometry_ = std::move(odometry);
+    settings_ = settings;
+    setup_ = setup;
+    state_ = State::Initialized;
+}
+
+void CuvslamPoseEngine::start()
+{
+    std::lock_guard lock(mutex_);
+    if (state_ != State::Initialized)
+    {
+        throw std::logic_error("CuvslamPoseEngine::start() needs an initialized engine");
+    }
+    // The worker waits for this lock, so it sees Running; if the thread cannot start, the state stays Initialized.
+    worker_ = std::thread(&CuvslamPoseEngine::run_worker, this);
+    state_ = State::Running;
+}
+
+bool CuvslamPoseEngine::admitting() const
+{
+    return state_ == State::Running && !stopping_;
+}
+
+bool CuvslamPoseEngine::matches_setup(const EngineImageGroup& group) const
+{
+    if (group.images.size() != setup_.streams.size())
+    {
+        return false;
+    }
+    std::set<StreamId> seen;
+    for (const EngineImage& image : group.images)
+    {
+        const auto stream = std::find_if(setup_.streams.begin(), setup_.streams.end(),
+                                         [&](const StreamSetup& candidate) { return candidate.id == image.stream; });
+        if (stream == setup_.streams.end() || !seen.insert(image.stream).second)
+        {
+            return false;
+        }
+        const HostImage* host = std::get_if<HostImage>(&image.storage);
+        if (host == nullptr || host->layout != stream->layout || host->data == nullptr || !host->hold ||
+            host->size_bytes < canonical_size_bytes(stream->layout).value_or(0))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A rejected or dropped group's holds are released after this returns, outside the lock.
+EnqueueResult CuvslamPoseEngine::on_image_group(EngineImageGroup group)
+{
+    std::lock_guard lock(mutex_);
+    if (!admitting())
+    {
+        ++health_.not_running_rejections;
+        return EnqueueResult::RejectedNotRunning;
+    }
+    if (!matches_setup(group))
+    {
+        ++health_.invalid_input_rejections;
+        return EnqueueResult::RejectedInvalidInput;
+    }
+    if (images_pending_ >= settings_.image_capacity)
+    {
+        ++health_.dropped_image_groups;
+        return EnqueueResult::DroppedBackpressure;
+    }
+    ++images_pending_;
+    inputs_.push_back(std::move(group));
+    input_ready_.notify_one();
+    return EnqueueResult::Accepted;
+}
+
+EnqueueResult CuvslamPoseEngine::on_imu(const EngineImuSample&)
+{
+    std::lock_guard lock(mutex_);
+    if (!admitting())
+    {
+        ++health_.not_running_rejections;
+        return EnqueueResult::RejectedNotRunning;
+    }
+    ++health_.invalid_input_rejections; // Stereo mode only.
+    return EnqueueResult::RejectedInvalidInput;
+}
+
+void CuvslamPoseEngine::finish_input()
+{
+    std::lock_guard lock(mutex_);
+    if (state_ == State::Uninitialized || state_ == State::Initialized)
+    {
+        throw std::logic_error("CuvslamPoseEngine::finish_input() needs a started engine");
+    }
+    if (state_ == State::Running)
+    {
+        state_ = State::Draining;
+    }
+}
+
+bool CuvslamPoseEngine::input_drained() const
+{
+    std::lock_guard lock(mutex_);
+    const bool finished = state_ == State::Draining || state_ == State::Stopped;
+    return finished && inputs_.empty() && !worker_busy_ && !input_discarded_;
+}
+
+bool CuvslamPoseEngine::try_get_next_pose(EnginePose& out)
+{
+    std::lock_guard lock(mutex_);
+    if (poses_.empty())
+    {
+        return false;
+    }
+    out = poses_.front();
+    poses_.pop_front();
+    pose_space_.notify_one();
+    return true;
+}
+
+EngineHealth CuvslamPoseEngine::health() const
+{
+    std::lock_guard lock(mutex_);
+    return health_;
+}
+
+void CuvslamPoseEngine::stop()
+{
+    {
+        std::lock_guard lock(mutex_);
+        if (state_ == State::Stopped)
+        {
+            return;
+        }
+        stopping_ = true;
+    }
+    input_ready_.notify_all();
+    pose_space_.notify_all();
+    if (worker_.joinable())
+    {
+        worker_.join();
+    }
+    // The worker has exited: nothing reads `abandoned`, and the odometry's own threads end here.
+    odometry_.reset();
+    std::deque<EngineImageGroup> abandoned;
+    {
+        std::lock_guard lock(mutex_);
+        input_discarded_ = input_discarded_ || !inputs_.empty();
+        abandoned.swap(inputs_);
+        images_pending_ = 0;
+        state_ = State::Stopped;
+    }
+}
+
+std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group, std::string& failure)
+{
+    cuvslam::Odometry::ImageSet images;
+    for (const EngineImage& image : group.images)
+    {
+        const auto index = std::find_if(setup_.streams.begin(), setup_.streams.end(),
+                                        [&](const StreamSetup& stream) { return stream.id == image.stream; }) -
+                           setup_.streams.begin();
+        const HostImage& host = std::get<HostImage>(image.storage);
+        cuvslam::Image input{};
+        input.pixels = host.data;
+        input.width = int32_t(host.layout.width);
+        input.height = int32_t(host.layout.height);
+        input.pitch = int32_t(host.layout.stride_bytes);
+        input.encoding = cuvslam::ImageData::Encoding::MONO;
+        input.data_type = cuvslam::ImageData::DataType::UINT8;
+        input.is_gpu_mem = false;
+        input.timestamp_ns = group.fusion_time_ns;
+        input.camera_index = uint32_t(index);
+        images.push_back(input);
+    }
+    // Track() is synchronous: it has finished reading the host pixels when it returns.
+    const cuvslam::PoseEstimate estimate = odometry_->Track(images);
+    const Transform pose = estimate.world_from_rig ? from_cuvslam(estimate.world_from_rig->pose) : Transform{};
+    switch (trust_.next(
+        estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose, group.fusion_time_ns))
+    {
+    case CuvslamTrustStep::Restart:
+        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world. A rebuild that throws
+        // leaves none, and the fatal error then discards every later group.
+        odometry_.reset();
+        try
+        {
+            odometry_ =
+                std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup_), cuvslam::Odometry::GetDefaultConfig());
+        }
+        catch (const std::exception& e)
+        {
+            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
+                      ": " + e.what();
+            return std::nullopt;
+        }
+        catch (...)
+        {
+            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
+                      " with an unknown exception";
+            return std::nullopt;
+        }
+        return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
+    case CuvslamTrustStep::Hold:
+        return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
+    case CuvslamTrustStep::Fail:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) +
+                  "; its odometry may continue in a new world frame";
+        return std::nullopt;
+    case CuvslamTrustStep::FailZeroCovariance:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) +
+                  "; its pose covariance is all zero, as cuVSLAM reports for an empty map";
+        return std::nullopt;
+    case CuvslamTrustStep::FailNonFinitePose:
+        failure = "cuVSLAM returned a pose that is not finite at image group " + std::to_string(group.group_id);
+        return std::nullopt;
+    case CuvslamTrustStep::FailJump:
+        failure = "cuVSLAM's pose at image group " + std::to_string(group.group_id) +
+                  " moved faster than a camera can since the previous one";
+        return std::nullopt;
+    case CuvslamTrustStep::Anchor:
+        T_cuvslamworld_slamworld_ = pose;
+        break;
+    case CuvslamTrustStep::Track:
+        break;
+    }
+    return EnginePose{ group.group_id, group.anchor, cuvslam_detail::relative(T_cuvslamworld_slamworld_, pose),
+                       TrackingState::Tracking };
+}
+
+void CuvslamPoseEngine::run_worker()
+{
+    std::unique_lock lock(mutex_);
+    while (true)
+    {
+        input_ready_.wait(lock, [this] { return stopping_ || !inputs_.empty(); });
+        if (stopping_)
+        {
+            return;
+        }
+        EngineImageGroup group = std::move(inputs_.front());
+        inputs_.pop_front();
+        worker_busy_ = true;
+        const bool discard = health_.fatal_error;
+        lock.unlock();
+
+        std::optional<EnginePose> pose;
+        std::string failure;
+        if (!discard)
+        {
+            try
+            {
+                pose = track(group, failure);
+            }
+            catch (const std::exception& e)
+            {
+                failure = std::string("cuVSLAM Track() failed: ") + e.what();
+            }
+            catch (...)
+            {
+                failure = "cuVSLAM Track() failed with an unknown exception";
+            }
+        }
+        // Releases the group's storage after its last read, before the pose is published.
+        group = EngineImageGroup{};
+
+        lock.lock();
+        if (discard)
+        {
+            input_discarded_ = true;
+        }
+        else if (!failure.empty())
+        {
+            health_.fatal_error = true;
+            health_.fatal_reason = failure;
+        }
+        if (pose)
+        {
+            if (poses_.size() >= settings_.pose_capacity)
+            {
+                ++health_.output_stalls;
+                pose_space_.wait(lock, [this] { return stopping_ || poses_.size() < settings_.pose_capacity; });
+            }
+            if (stopping_)
+            {
+                input_discarded_ = true;
+                worker_busy_ = false;
+                return;
+            }
+            poses_.push_back(*pose);
+        }
+        --images_pending_;
+        worker_busy_ = false;
+    }
+}
+
+} // namespace pose_provider

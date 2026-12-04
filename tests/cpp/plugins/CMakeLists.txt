@@ -12,6 +12,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(sharpa_avatar/integration)
     add_subdirectory(spacemouse)
     add_subdirectory(gamepad)
+    # What the tests of the camera plugins share. Headers only.
+    add_subdirectory(camera_support)
     add_subdirectory(camera_synthetic)
 endif()
 
@@ -37,15 +39,15 @@ if(TARGET jmex_plugin_core)
 endif()
 
 # The camera plugins for real cameras: each is defined where its build option is on and its SDK
-# was found, and their tests share camera_support.
-if(TARGET camera_zed_core OR TARGET camera_oak_core)
-    add_subdirectory(camera_support)
-endif()
+# was found.
 if(TARGET camera_zed_core)
     add_subdirectory(camera_zed)
 endif()
 if(TARGET camera_oak_core)
     add_subdirectory(camera_oak)
+endif()
+if(TARGET camera_argus_core)
+    add_subdirectory(camera_argus)
 endif()
 
 if(TARGET Teleop::remote_plugin_session)
