@@ -444,13 +444,10 @@ The repository includes :code-file:`configs/argus_shw5g.yaml
 <examples/camera_viz/configs/argus_shw5g.yaml>` for a SENSING SHW5G stereo pair on Jetson AGX
 Thor. Its tested settings use independent Argus sessions for sensors ``0`` and ``1``,
 ``repeat_capture: true`` for lower request latency, ``pair_emit_mode: both`` to avoid duplicate
-stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some SENSING driver
-stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
-
-The ``swap_uv`` value depends on the camera driver: the Jetson AGX Thor JetPack 7 SENSING driver
-needs ``swap_uv: true``, and the JetPack 6.2 SENSING driver on Jetson AGX Orin needs
-``swap_uv: false``. XR on Orin also needs H.264 in the web client and ``compositor: televiz`` on the
-camera's placement (see :ref:`camera-streaming-troubleshooting`).
+stereo submits, and ``swap_uv: true``, which the SHW5G color layout of the Jetson AGX Thor
+JetPack 7 SENSING driver needs; the JetPack 6.2 SENSING driver on Jetson AGX Orin needs
+``swap_uv: false``. Some SENSING driver stacks also require running ``nvargus-daemon`` with
+``enableCamInfiniteTimeout=1``. For XR on Orin, see :ref:`camera-streaming-troubleshooting`.
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
 ``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and

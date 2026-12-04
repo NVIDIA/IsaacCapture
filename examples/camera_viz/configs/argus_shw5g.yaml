@@ -31,7 +31,7 @@ cameras:
     acquire_timeout_ms: 4294967295  # CUDA_EGL_INFINITE_TIMEOUT
     repeat_capture: true
     full_range: false
-    swap_uv: true  # depends on the driver, see "Jetson Argus / GMSL cameras" in camera_streaming.rst
+    swap_uv: true
     rtp:
       port: 5000
       port_right: 5001
