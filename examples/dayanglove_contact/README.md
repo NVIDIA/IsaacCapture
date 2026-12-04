@@ -45,33 +45,46 @@ existing external DGlove `source_assets.npz` and `mano_faces.npz` resources.
 Those files remain outside this repository under their existing MANO license;
 the demo contains renderer and simulation code rather than bundled model data.
 
-Set the paths for this machine:
+### 1. Set up from the source checkout
+
+Run the commands below from the Isaac Capture repository root. Set
+`ISAAC_SIM_ROOT` to your Isaac Sim installation and `MANO_ASSETS_DIR` to the
+directory containing both MANO files. Install Protobuf in a temporary directory
+for the Isaac Sim Python interpreter.
 
 ```bash
-ISAAC_CAPTURE_ROOT="$HOME/Project/IsaacCapture"
-ISAAC_SIM_ROOT="$HOME/opt/isaacsim"
-MANO_ASSETS_DIR="$HOME/dayan/project/DGlove/src/dglove/assets"
-DEMO_DEPS=/tmp/dayanglove-deps
+ISAAC_SIM_ROOT=/path/to/isaac-sim
+MANO_ASSETS_DIR=/path/to/DGlove/src/dglove/assets
+DEMO_DEPS=$(mktemp -d "${TMPDIR:-/tmp}/dayanglove-deps.XXXXXX")
+"$ISAAC_SIM_ROOT/python.sh" -m pip install --target "$DEMO_DEPS" protobuf==5.29.5
 ```
 
-If Protobuf is absent from the Isaac Sim environment, install only the receiver
-dependency into an isolated directory:
+### 2. Check that the scene starts
+
+Run this bounded, headless check before connecting the glove.
 
 ```bash
-uv pip install --python "$ISAAC_SIM_ROOT/kit/python/bin/python3" \
-  --target "$DEMO_DEPS" protobuf==5.29.5
+"$ISAAC_SIM_ROOT/python.sh" examples/dayanglove_contact/run.py \
+  --python-deps "$DEMO_DEPS" --mano-assets-dir "$MANO_ASSETS_DIR" \
+  --headless --no-hud --steps 120 --summary "$DEMO_DEPS/scene-summary.json"
 ```
 
-Launch the receiver and scene first:
+The terminal prints `DAYANGlove contact demo ready`. The process exits after
+120 physics steps and records `"physics_steps": 120` in `scene-summary.json`.
+
+### 3. Start the interactive scene
+
+Launch the demo from the same terminal. Once the ready message appears, follow
+[Live glove](#live-glove) to connect a right glove or
+[Replay through the actual DGlove inference pipeline](#replay-through-the-actual-dglove-inference-pipeline)
+to use a compatible right-hand recording.
 
 ```bash
-"$ISAAC_SIM_ROOT/python.sh" \
-  "$ISAAC_CAPTURE_ROOT/examples/dayanglove_contact/run.py" \
+"$ISAAC_SIM_ROOT/python.sh" examples/dayanglove_contact/run.py \
   --python-deps "$DEMO_DEPS" --mano-assets-dir "$MANO_ASSETS_DIR" \
   --host 127.0.0.1 --port 50051
 ```
 
-The terminal prints `DAYANGlove contact demo ready` when reception can start.
 The MANO demo bottle defaults to a 0.022 m radius (44 mm diameter). Use
 `--bottle-radius 0.020`, for example, to try a 40 mm diameter bottle. The body,
 shoulder, neck, cap and collision shapes derive their widths from this radius.
@@ -80,8 +93,9 @@ are horizontal relative to the upright bottle. Its smooth white surface uses
 all 778 MANO vertices. A 20-DOF physical articulation follows the inferred pose;
 the skin follows the **measured physical link transforms**, including blocked
 finger motion. It is not rendered independently from the raw target pose.
-`--proxy-hand` explicitly selects the procedural collision-proxy view for
-diagnostics; it is not the default hand appearance.
+To preview the scene with the built-in simplified hand, pass `--proxy-hand`
+in place of `--mano-assets-dir "$MANO_ASSETS_DIR"`. The hand waits for valid
+right-hand pose data before responding.
 
 WASD translates the hand mount:
 
@@ -134,14 +148,13 @@ receiver port; two socket listeners are not a duplication mechanism.
 
 ## Replay through the actual DGlove inference pipeline
 
-The local recording directory is `~/.local/share/GloveStudio/sessions`
-(case-sensitive). A suitable right-hand recording on this machine is:
+Use a completed right-hand `guided.h5` recording. GloveStudio recordings are
+stored under `~/.local/share/GloveStudio/sessions` (case-sensitive).
 
 ```bash
-ISAAC_CAPTURE_ROOT="$HOME/Project/IsaacCapture"
-DGLOVE_ROOT="$HOME/dayan/project/DGlove"
+DGLOVE_ROOT=/path/to/DGlove
 DGLOVE_PY="$DGLOVE_ROOT/.venv/bin/python"
-RECORDING="$HOME/.local/share/GloveStudio/sessions/E855BB0B7A47/R01/W0001/guided_20261031_172125_6f4182/guided.h5"
+RECORDING=/path/to/right-hand/guided.h5
 ```
 
 Use the existing DGlove source environment with its native core already built.
@@ -150,10 +163,10 @@ protocol. Inspect the recording, then start replay in another terminal after the
 scene's ready message:
 
 ```bash
-"$DGLOVE_PY" "$ISAAC_CAPTURE_ROOT/examples/dayanglove_contact/replay_dglove.py" \
+"$DGLOVE_PY" examples/dayanglove_contact/replay_dglove.py \
   --recording "$RECORDING" --list-trials
 
-"$DGLOVE_PY" "$ISAAC_CAPTURE_ROOT/examples/dayanglove_contact/replay_dglove.py" \
+"$DGLOVE_PY" examples/dayanglove_contact/replay_dglove.py \
   --dglove-root "$DGLOVE_ROOT" --recording "$RECORDING" \
   --host 127.0.0.1 --port 50051 --cycles 0 \
   --summary /tmp/dglove-replay-summary.json

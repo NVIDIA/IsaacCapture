@@ -36,6 +36,9 @@ plugin validates the incoming frames and publishes them as FlatBuffers
 
 The operator wears a DAYANGlove to control a simulated MANO hand in Isaac Sim. When the fingers touch the bottle, collision constraints limit further closing. Squeezing harder can increase the contact load within the finger actuators’ torque limits. Contact friction lets the hand grasp and lift the bottle. When the hand opens, the bottle falls under gravity. The tactile map stays fixed on screen as the hand moves. It can show simulated normal contact pressure (kPa), raw tactile readings from the glove (ADC), or changes in ADC relative to an unloaded baseline, so viewers can see how the readings change from light touch to a firm grasp.
 
+See [Run the demo](../../../examples/dayanglove_contact/README.md#requirements-and-source-launch)
+for first-time setup, live glove operation, and recorded replay.
+
 ## Data
 
 - **45** local MANO axis-angle components in radians.
@@ -57,12 +60,5 @@ synthetic tests.
 **Validation:** The plugin was built and tested locally on Linux. An end-to-end
 CloudXR test recovered all 240 synthetic frames. Live hardware validation of
 that CloudXR publisher/reader path remains pending. The direct UDP-to-Isaac-Sim
-demonstration has a separate live check documented in its usage guide.
-
-## Isaac Sim contact demonstration
-
-The [right-hand bottle demonstration](../../../examples/dayanglove_contact/README.md)
-composes reusable pose retargeting, force-limited PhysX hand interaction,
-simulated kPa pressure, a fixed right-palm display and WASD movement. It accepts
-the same DGlove UDP stream directly; an inference replay adapter is provided
-for recorded right-hand sessions when hardware is unavailable.
+demonstration has separate
+[validation results](../../../examples/dayanglove_contact/README.md#validation-and-telemetry).
