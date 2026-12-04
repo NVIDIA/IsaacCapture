@@ -112,6 +112,24 @@ class EpisodeReader:
         values = group[SEQUENCE_FIELD][start:stop]
         return [None if v == UNKNOWN_SEQUENCE else int(v) for v in values]
 
+    def attributes(self) -> dict[str, Any]:
+        """The episode's attributes as plain JSON values."""
+        return dict(self._group.attrs)
+
+    def tracking_skips(self) -> dict[str, Any] | None:
+        """Hand ticks the recorder omitted on purpose, or None when the episode does not say (an older recording).
+
+        An empty ``runs`` list with a zero ``ticks`` is a recorded statement that nothing was omitted; None is
+        unknown, and must not be read as that.
+        """
+        pipeline = (self.attributes().get("capture_session") or {}).get("pipeline") or {}
+        skips = pipeline.get("tracking_skips")
+        return skips if isinstance(skips, dict) else None
+
+    def has_joint_validity(self, source: str, side: str) -> bool:
+        """Whether the source stored the native per-joint validity of ``side``'s hand; False means unknown."""
+        return source in self._group and f"{side}_hand_joint_valid" in self._group[source]
+
     def video_frames(self, source: str, start: int = 0, stop: int | None = None) -> Iterator[VideoFrame]:
         """Yield decoded frames ``[start, stop)`` with their timestamps, converted from BGR to RGB once."""
         group = self._group[source]

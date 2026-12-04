@@ -21,14 +21,15 @@ import egocap
 EGOCAP_ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_ROOT = EGOCAP_ROOT / "recording"
 
-#: The four real importable packages this one "egocap" distribution ships, and where each one's
+#: The real importable packages this one "egocap" distribution ships, and where each one's
 #: actual source lives -- see pyproject.toml's [tool.setuptools.packages.find] comment for why
-#: there are four `where` roots with the package one level down from each.
+#: there is one `where` root per package, with the package one level down from each.
 _SHIPPED_PACKAGE_DIRS = {
     "egocap": EGOCAP_ROOT / "recording" / "egocap",
     "recording_service": EGOCAP_ROOT / "recording" / "recording_service",
     "capture_server": EGOCAP_ROOT / "capture_server" / "capture_server",
     "egocap_web": EGOCAP_ROOT / "backend" / "egocap_web",
+    "batch_processing": EGOCAP_ROOT / "data_quality_toolkit" / "batch_processing",
 }
 
 

@@ -601,6 +601,49 @@ def test_a_version_newer_than_this_reader_is_still_refused(tmp_path: Path) -> No
     assert [m.episode_index for m in found] == [0] and "schema_version" in problems[0]
 
 
+def test_evidence_that_is_not_an_object_reads_as_none_and_a_damaged_block_is_dropped(tmp_path: Path) -> None:
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}, "capture_session": {"b": 2}}
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    assert read_manifest(file).evidence == manifest.evidence
+    data = json.loads(file.read_text())
+    for evidence, expected in [
+        ("damaged", None),
+        ({"timing": [1], "capture_session": {"b": 2}}, {"capture_session": {"b": 2}}),
+    ]:
+        file.write_text(json.dumps({**data, "evidence": evidence}))
+        assert read_manifest(file).evidence == expected
+
+
+def test_a_version_five_record_reads_whichever_of_its_two_writers_wrote_it(tmp_path: Path) -> None:
+    """Version 5 was reached twice, by the capture checks and by the interruption evidence, each adding fields
+    the other did not have. Every such field is optional, so a record of either reads here with the other's
+    fields at their defaults."""
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}}
+    manifest.capture_checks_exempt = True
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    data = json.loads(file.read_text())
+    assert data["schema_version"] == 5
+    # Written with the capture checks and without the evidence.
+    file.write_text(json.dumps({key: value for key, value in data.items() if key != "evidence"}))
+    read = read_manifest(file)
+    assert (read.evidence, read.capture_checks_exempt, read.discard_requested) == (None, True, False)
+    # Written with the evidence and without the capture checks' fields.
+    without = {
+        key: value for key, value in data.items() if key not in ("capture_checks_exempt", "discard_requested")
+    }
+    file.write_text(json.dumps(without))
+    read = read_manifest(file)
+    assert (read.evidence, read.capture_checks_exempt, read.discard_requested) == (
+        {"timing": {"a": 1}},
+        False,
+        False,
+    )
+
+
 # --- a write of the take's data that fails names where it was writing ----------------------------
 
 

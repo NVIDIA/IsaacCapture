@@ -766,7 +766,7 @@ TEST_CASE("the ring of an inertial sensor goes to readers that know of it", "[un
     }
 }
 
-TEST_CASE("a group needs its memory named before readers can ask for it", "[unit][camera]")
+TEST_CASE("a group can be read once its memory is named", "[unit][camera]")
 {
     TemporaryDirectory directory;
     Publisher publisher;
@@ -777,16 +777,21 @@ TEST_CASE("a group needs its memory named before readers can ask for it", "[unit
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor() }), std::invalid_argument);
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head + 1, {}), std::out_of_range);
     endpoint.start();
-    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
-    MessageSocket socket = MessageSocket::connect(directory.socket_path());
-    MessageEncoder encoder;
-    std::vector<std::byte> buffer(MAX_MESSAGE_BYTES);
-    REQUIRE(socket.send(encoder.encode(HandshakeRequest{ .group = "head" })) == SendStatus::SENT);
-    const ReceivedMessage received = socket.receive(buffer, 2s);
-    REQUIRE(received.status == ReceiveStatus::MESSAGE);
-    const ProtocolMessage answer = decode_message({ buffer.data(), received.bytes });
-    REQUIRE_THAT(std::get<HandshakeResponse>(answer).error, ContainsSubstring("no memory a reader can map"));
+    // Until then a reader that asks for it is told what it is told of a camera the plugin
+    // does not have: a camera that is being added is one of those for a moment.
+    {
+        Reader reader(directory.socket_path());
+        REQUIRE_THAT(reader.handshake("head").first.error, ContainsSubstring("publishes no group 'head'"));
+    }
+
+    // It may be named while the endpoint serves, as for a camera that comes then, and once.
+    endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
+    {
+        Reader reader(directory.socket_path());
+        REQUIRE(reader.handshake("head").first.error.empty());
+    }
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
     // Another endpoint cannot take the same path while this one lives.
     REQUIRE_THROWS_AS(Endpoint(publisher, directory.socket_path()), std::system_error);

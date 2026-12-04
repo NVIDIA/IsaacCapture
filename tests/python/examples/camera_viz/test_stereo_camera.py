@@ -29,6 +29,15 @@ from isaaccapture_examples.camera_viz.sources import zed as zed_source
 from isaaccapture_examples.camera_viz.sources._helpers import CaptureMailbox
 
 ZED = {"name": "head", "type": "zed", "stereo": True, "width": 1280, "height": 720}
+ROOM = {
+    "name": "room",
+    "type": "synthetic",
+    "stereo": True,
+    "scene": "room",
+    "width": 640,
+    "height": 360,
+    "fps": 120,
+}
 
 
 def _cuda_available() -> bool:
@@ -55,6 +64,8 @@ requires_gpu = pytest.mark.skipif(
     [
         ZED,
         {"name": "clip", "type": "video", "stereo": True, "path": "clip.mp4"},
+        ROOM,
+        {**ROOM, "scene": "worlds/lab.xml"},
     ],
 )
 def test_a_stereo_camera_passes_the_check(entry):
@@ -69,7 +80,7 @@ def test_a_stereo_camera_passes_the_check(entry):
         ({"name": "cam", "type": "v4l2"}, r"gives one image"),
         (
             {"name": "bars", "type": "synthetic", "width": 64, "height": 48},
-            r"it is one view",
+            r"a drawn stereo camera sets `stereo: true`",
         ),
         (
             {
@@ -79,22 +90,12 @@ def test_a_stereo_camera_passes_the_check(entry):
                 "width": 8,
                 "height": 8,
             },
-            r"nothing behind it",
+            r"nothing behind it; `scene: room` draws a room",
         ),
         ({"name": "head", "type": "argus", "stereo": True}, r"`sync_session: true`"),
         (
             {"name": "head", "type": "argus", "stereo": True, "sync_session": True},
             r"not offered as a stereo camera yet",
-        ),
-        (
-            {
-                "name": "oak",
-                "type": "oakd",
-                "stereo": True,
-                "width": 640,
-                "height": 400,
-            },
-            r"an oakd camera is not offered as a stereo camera yet",
         ),
     ],
 )
@@ -119,6 +120,15 @@ def test_an_entry_that_is_not_a_stereo_camera_is_refused_with_the_reason(entry, 
         ({**ZED, "fps": "fast"}, r"'head': width, height, fps and serial_number"),
         ({**ZED, "bus_type": "pcie"}, r"bus_type is usb or gmsl, got 'pcie'"),
         (
+            {**ROOM, "scene": "forest"},
+            r"'room': unknown scene 'forest' \(scenes: room, or the path of an MJCF",
+        ),
+        ({**ROOM, "fps": "fast"}, r"'room': width, height and fps are numbers"),
+        ({**ROOM, "fps": 0}, r"'room': fps must be a finite number above 0"),
+        ({**ROOM, "fps": float("inf")}, r"'room': fps must be a finite number"),
+        ({**ROOM, "width": 0}, r"'room': width and height must be above 0"),
+        ({**ROOM, "height": float("inf")}, r"'room': width, height and fps are"),
+        (
             {"name": "clip", "type": "video", "stereo": True, "path": "c", "fps": "x"},
             r"'clip': width, height and fps are numbers",
         ),
@@ -131,13 +141,14 @@ def test_a_malformed_entry_is_refused(entry, message):
 
 def test_a_stereo_camera_is_described_before_it_is_opened():
     clip = {"name": "clip", "type": "video", "stereo": True, "path": "clip.mp4"}
-    # (stores its calibration, hands out rectified images)
+    # (stores its calibration, hands out rectified images, has a picture)
     for entry, traits in (
-        (ZED, (True, True)),
-        (clip, (False, False)),
+        (ZED, (True, True, False)),
+        (ROOM, (True, True, False)),
+        (clip, (False, False, False)),
     ):
         described = describe_stereo_camera(entry)
-        assert (described.calibrated, described.rectified) == traits
+        assert (described.calibrated, described.rectified, described.picture) == traits
     with pytest.raises(ValueError, match=r"is not a stereo camera"):
         describe_stereo_camera({"name": "cam", "type": "v4l2"})
 
@@ -145,6 +156,7 @@ def test_a_stereo_camera_is_described_before_it_is_opened():
 def test_a_calibration_names_a_lens_model_that_is_known():
     from isaaccapture_examples.camera_viz.pipeline import (
         DISTORTION_MODELS,
+        PictureCalibration,
         StereoCalibration,
     )
 
@@ -155,6 +167,8 @@ def test_a_calibration_names_a_lens_model_that_is_known():
         StereoCalibration(
             8, 8, eye, none, eye, none, eye, none, distortion_model="equidistant"
         )
+    with pytest.raises(ValueError, match=r"unknown distortion_model 'pinhole'"):
+        PictureCalibration(8, 8, eye, none, eye, distortion_model="pinhole")
 
 
 def test_a_calibration_is_read_only_and_compared_by_identity():

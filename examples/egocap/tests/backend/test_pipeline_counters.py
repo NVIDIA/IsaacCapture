@@ -74,6 +74,19 @@ async def test_offers_after_an_overflow_are_not_counted():
     assert (ingress.offered, ingress.rejected) == (2, 1)
 
 
+# --- per-source counters -------------------------------------------------------------
+
+
+async def test_offers_are_counted_per_source_with_their_unit_and_rejections_stay_on_their_source():
+    ingress = _ingress(queue_capacity=2)
+    cam = SimpleNamespace(source="cam_a", image=np.zeros(1, dtype=np.uint8))
+    assert ingress.offer(cam) and ingress.offer(cam)
+    assert not ingress.offer(cam)
+    counters = ingress.counters()
+    assert counters["by_source"] == {"cam_a": {"unit": "camera_frames", "offered": 3, "rejected": 1}}
+    assert (counters["offered"], counters["rejected"]) == (3, 1)
+
+
 # --- LiveKit source sequence -------------------------------------------------------
 
 
@@ -175,12 +188,18 @@ async def _pipeline_blocks(tmp_path: Path, monkeypatch, source, takes: int) -> l
 async def test_the_pipeline_block_includes_the_receiver_loss_when_the_source_reports_it(tmp_path, monkeypatch):
     loss = {"cam": {"received": 3, "missing_frames": 1}}
     (facts,) = await _pipeline_blocks(tmp_path, monkeypatch, _LossSource([loss]), 1)
-    assert facts["pipeline"] == {"ingress": {"offered": 0}, "livekit_receiver": loss}
+    pipeline = facts["pipeline"]
+    assert pipeline["livekit_receiver"] == loss
+    assert pipeline["ingress"]["offered"] == 0 and pipeline["status"] == "complete"
+    assert pipeline["tracking_skips"]["ticks"] == 0
 
 
 async def test_the_pipeline_block_omits_the_receiver_when_the_source_reports_no_loss(tmp_path, monkeypatch):
     (facts,) = await _pipeline_blocks(tmp_path, monkeypatch, _LossSource([None]), 1)
-    assert facts["pipeline"] == {"ingress": {"offered": 0}}
+    assert "livekit_receiver" not in facts["pipeline"]
+    assert facts["pipeline"]["ingress"]["offered"] == 0
+    # A LiveKit source that reports no loss is a stage whose counters are missing, never a clean one.
+    assert facts["pipeline"]["status"] == "partial" and facts["pipeline"]["unavailable"] == ["livekit_receiver"]
 
 
 async def test_one_takes_pipeline_evidence_is_not_reused_for_the_next(tmp_path, monkeypatch):
