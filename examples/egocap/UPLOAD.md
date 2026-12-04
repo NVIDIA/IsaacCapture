@@ -106,8 +106,8 @@ One station login has one destination and one key, used for every take recorded 
 and what is finished stays where it went:
 
 - A take that was uploaded whole is not sent again. It lies where the settings pointed when it was uploaded.
-  The page does not say so when the destination changes: the record of what was uploaded says what left this
-  station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
+  The Upload tab says so under "what goes where"; it does not list which takes lie at an earlier destination:
+  the record of what was uploaded says what left this station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
   record (`.egocap/uploads/<session>.json` under the recording output) and start it again: a batch with no
   record is one whose takes all wait.
 - A take that was part-way is sent to the new place whole, from its first file. What it had sent is recorded for
