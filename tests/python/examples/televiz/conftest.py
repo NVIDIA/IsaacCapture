@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+
 _tests_python = Path(__file__).resolve().parents[2]
 if str(_tests_python) not in sys.path:
     sys.path.insert(0, str(_tests_python))
@@ -44,3 +45,13 @@ def no_viewer_is_started(monkeypatch):
 
     guarded.real = real  # for the test of which module the viewer is
     monkeypatch.setattr(cameras, "viewer", guarded)
+
+
+@pytest.fixture(autouse=True)
+def not_on_a_jetson_orin(monkeypatch):
+    """The app refuses some headset runs on a Jetson Orin. The tests give the
+    same result on every machine, an Orin among them: one that is about that
+    rule says which board it runs on."""
+    from isaaccapture_examples.televiz import app
+
+    monkeypatch.setattr(app, "_on_jetson_orin", lambda: False)
