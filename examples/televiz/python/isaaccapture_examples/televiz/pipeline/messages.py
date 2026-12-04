@@ -64,6 +64,10 @@ class PoseFlags(enum.Flag):
     #: The tracker has a pose for this frame, but the up direction is still
     #: being measured, so the sample repeats the pose last published.
     UP_PENDING = enum.auto()
+    #: The map this pose is in began at the operator's recenter, which
+    #: starts the tracker over. A map without it began by itself: the first
+    #: one, or that of a recording that started over.
+    RECENTERED = enum.auto()
 
 
 @dataclass(frozen=True)

@@ -121,10 +121,6 @@ RECENTER_MIN_TRANS_VEL_MPS = 5.0
 RECENTER_MIN_DT_S = 0.005
 # Consecutive frames over the threshold before a drift recenter fires.
 AUTO_RECENTER_DEBOUNCE_FRAMES = 10
-#: How long after the operator's recenter a new map counts as the one it
-#: asked for. The tracker needs a frame, and with an IMU the window its up
-#: direction is measured over.
-NEW_MAP_WAIT_S = 5.0
 
 
 def is_recenter_jump(dpos_m: float, dyaw_deg: float, dt_s: float) -> bool:
@@ -310,9 +306,6 @@ class Viewpoint:
         # before it. A pose of another map is seated like the first one.
         self._map_seen: Optional[int] = None
         self._tracked_seen = False
-        # When the operator last recentered, which starts the tracker over
-        # with a new map (stages/pose_cuvslam.py).
-        self._operator_recenter_at: Optional[float] = None
 
         # Lazy-lock state.
         self._lazy_enabled = bool(self._config.lazy_enabled)
@@ -390,7 +383,10 @@ class Viewpoint:
                 )
         if tracked and of_the_image and pose_restarts is not None:
             if self._map_seen is not None and pose_restarts != self._map_seen:
-                self._seat_in_the_new_map()
+                self._seat_in_the_new_map(
+                    asked=pose_flags is not None
+                    and bool(pose_flags & PoseFlags.RECENTERED)
+                )
             self._map_seen = pose_restarts
         if (
             self._gravity_latch()
@@ -522,20 +518,15 @@ class Viewpoint:
                     source = RecenterSource.EXTERNAL
                 COORDINATOR.note(source)
                 self._recenter_requested = True
-                self._operator_recenter_at = self._clock()
             elif event.action is Action.LAZY_TOGGLE:
                 self.set_lazy(not self._lazy_enabled)
 
-    def _seat_in_the_new_map(self) -> None:
+    def _seat_in_the_new_map(self, asked: bool) -> None:
         """The tracker began a new map, whose origin is where the camera
         was then: seat its first pose as the first tracked pose is seated.
-        Always after the operator's recenter, which asked for the new map;
-        a recording that started over follows the config."""
-        asked = (
-            self._operator_recenter_at is not None
-            and self._clock() - self._operator_recenter_at <= NEW_MAP_WAIT_S
-        )
-        self._operator_recenter_at = None
+        Always when the operator's recenter asked for the map, which the
+        map's poses say (PoseFlags.RECENTERED); a recording that started
+        over follows the config."""
         if asked or self._config.recenter_on_first_pose:
             self._first_pose_recenter_pending = True
 
