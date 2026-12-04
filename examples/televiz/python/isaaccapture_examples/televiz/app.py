@@ -117,6 +117,11 @@ def _cloudxr_settings(config: AppConfig, args, keep: contextlib.ExitStack) -> No
     folder = Path(keep.enter_context(tempfile.TemporaryDirectory()))
     args.cloudxr_env_config = str(settings.write_env_file(env, folder / "cloudxr.env"))
     args.cloudxr_env_written = str(folder)
+    # A runtime that is already serving keeps its own settings. The launcher
+    # then names this file and the variables that differ, so say whose it is.
+    log.info(
+        "display.cloudxr goes to the CloudXR runtime as %s", args.cloudxr_env_config
+    )
 
 
 def _drop_cloudxr_settings(args) -> None:
@@ -540,6 +545,7 @@ def _check_untracked(listed: dict, mode: str) -> None:
         raise ValueError(f"source must be local|rtp, got {source!r}")
     cameras.check_display(listed, mode)
     if mode == "xr":
+        # A tracked list's display.cloudxr is checked as this example's own.
         cameras.cloudxr_env().env_from_yaml(listed.get("display") or {})
 
 
