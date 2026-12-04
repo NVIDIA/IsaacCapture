@@ -744,6 +744,10 @@ uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </s
 <h3><a class="toc-backref" href="#id11" role="doc-backlink">OAK-D</a><a class="headerlink" href="#oak-d" title="Link to this heading">#</a></h3>
 <p>The machine needs the Luxonis udev rule; see <a class="reference internal" href="camera_streaming.html#camera-streaming-oakd-usb"><span class="std std-ref">OAK-D USB permissions</span></a>. depthai itself
 comes with the <code class="docutils literal notranslate"><span class="pre">oakd</span></code> extra of step 2 in <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code> tracks the gray stereo pair and shows the colour camera’s picture
+(<code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo_rgb</span></code>). That needs a model whose colour camera is frame-synced with the pair:
+the OV9782 sensor, in the OAK-D models whose name ends in 97. With another colour sensor the
+example stops and names it. <code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo</span></code> shows the gray pair and runs on any OAK-D.</p>
 </section>
 <section id="a-recording">
 <h3><a class="toc-backref" href="#id12" role="doc-backlink">A recording</a><a class="headerlink" href="#a-recording" title="Link to this heading">#</a></h3>
@@ -1119,6 +1123,7 @@ the exception: they are <code class="docutils literal notranslate"><span class="
 <span class="w">  </span><span class="nt">composition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openxr</span><span class="w">        </span><span class="c1"># openxr: the runtime composites the plane</span>
 <span class="w">                             </span><span class="c1"># builtin: the visualization module draws it,</span>
 <span class="w">                             </span><span class="c1"># for a runtime that shows a native quad black</span>
+<span class="w">                             </span><span class="c1"># (the CloudXR runtime on a Jetson Orin)</span>
 
 <span class="nt">viewpoint</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">recenter_on_first_pose</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
@@ -1253,6 +1258,10 @@ warns when the camera moved while it was measured. A camera without an IMU is ta
 level at start and at each recenter.</p></li>
 <li><p><strong>The plane is black in the headset</strong> — a runtime that shows a native quad layer black needs
 <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>.</p></li>
+<li><p><strong>On a Jetson Orin, the plane is black, or the CloudXR runtime exits a few seconds after the
+headset connects</strong> — set <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>, and select <strong>H.264</strong> as
+<strong>Video Codec</strong> in the CloudXR web client before you connect. The runtime on an Orin needs
+both; see <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
 once at start. The room is still drawn; judge by the rates that follow.</p></li>
 <li><p><strong>The picture hitches every few seconds</strong> — the config sets <code class="docutils literal notranslate"><span class="pre">pose.sync:</span> <span class="pre">true</span></code>, which closes
