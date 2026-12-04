@@ -32,6 +32,9 @@ step() { echo "${_C_STEP}▸ $*${_C_RESET}"; }
 note() { echo "${_C_DIM}  $*${_C_RESET}"; }
 warn() { echo "${_C_WARN}warning:${_C_RESET} $*" >&2; }
 die()  { echo "${_C_ERR}error:${_C_RESET} $*" >&2; exit 1; }
+# Whether there is a terminal to ask on. /dev/tty exists without one (over
+# ssh with no tty, in a script), and reading it then fails with a message.
+have_tty() { ( : </dev/tty ) 2>/dev/null; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TELEVIZ_CAMERAS_DIR="$(cd "$HERE/.." && pwd)"
@@ -120,7 +123,7 @@ The exact command:
 EOF
 
     local ans=""
-    if ( : </dev/tty ) 2>/dev/null; then
+    if have_tty; then
         read -r -p "Run those apt-get commands now? [y/N] " ans </dev/tty || ans=""
     fi
     case "$ans" in
@@ -292,7 +295,7 @@ check_cuda_symlinks() {
     } >&2
 
     local ans=""
-    if [[ -e /dev/tty ]]; then
+    if have_tty; then
         read -r -p "Run those now? [y/N] " ans </dev/tty || ans=""
     fi
     case "${ans,,}" in
@@ -352,7 +355,7 @@ The exact commands:
 EOF
 
     local ans=""
-    if [[ -e /dev/tty ]]; then
+    if have_tty; then
         read -r -p "Install the OAK-D udev rule now? [y/N] " ans </dev/tty || ans=""
     fi
     case "${ans,,}" in
@@ -397,7 +400,7 @@ The exact command:
   sudo apt-get install -y --no-install-recommends curl
 EOF
             curl_ans=""
-            if [[ -e /dev/tty ]]; then
+            if have_tty; then
                 read -r -p "Run those apt-get commands now? [y/N] " curl_ans </dev/tty || curl_ans=""
             fi
             case "${curl_ans,,}" in
@@ -504,7 +507,7 @@ EOF
 
     if ! $BUILD_FROM_SOURCE; then
         local ans=""
-        if [[ -e /dev/tty ]]; then
+        if have_tty; then
             # As with the apt prompt: do NOT redirect stderr, ``read -p`` writes
             # the prompt there.
             read -r -p "Build isaaccapture from source now? [y/N] " ans </dev/tty || ans=""
@@ -512,6 +515,7 @@ EOF
         case "$ans" in
             y|Y|[yY][eE][sS]) ;;
             *)
+                have_tty || die "no terminal to ask on — pass --build-from-source to build without the question"
                 die "aborted — pass --build-from-source to skip this prompt";;
         esac
     fi
@@ -759,9 +763,10 @@ if [[ "$MODE" == full ]]; then
     # Absolute paths: setup may be invoked from anywhere (repo root, the sample
     # dir, or over ssh), and a bare ``./cameras.sh`` only resolves in the
     # sample dir. Don't hand out a command that depends on the reader's cwd.
-    note "cd $TELEVIZ_CAMERAS_DIR"
-    note "./cameras.sh run configs/synthetic.yaml --mode window"
-    note "a tracked picture also needs cuVSLAM: step 2 of 'Setup' in the Televiz guide"
+    note "next, for the tracked view: cuVSLAM (step 2 of 'Setup' in the Televiz guide),"
+    note "then the guide's 'First run', which needs no display"
+    note "the cameras without tracking, in a desktop window:"
+    note "  cd $TELEVIZ_CAMERAS_DIR && ./cameras.sh run configs/synthetic.yaml --mode window"
 else
     note "sender ready — start it with:"
     note "$PY -m isaaccapture_examples.televiz_cameras.camera_streamer <config>"

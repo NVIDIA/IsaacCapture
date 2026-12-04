@@ -340,6 +340,25 @@ def test_a_camera_that_never_delivers_ends_the_run(monkeypatch):
         stage.step()
 
 
+def test_a_run_that_ends_before_the_camera_delivered_says_so(monkeypatch, caplog):
+    now = [100.0]
+    stage, _, _ = _stage(monkeypatch, Camera(), clock=lambda: now[0])
+    now[0] += 10.0  # a short run: the start allowance has not passed
+    assert stage.step() is False
+    with caplog.at_level("WARNING", logger=sc.log.name):
+        stage.teardown()
+    assert "camera 'head' delivered no frame in the 10 s it was open" in caplog.text
+
+
+def test_a_run_stopped_at_once_says_nothing_of_the_camera(monkeypatch, caplog):
+    now = [100.0]
+    stage, _, _ = _stage(monkeypatch, Camera(), clock=lambda: now[0])
+    now[0] += 0.5
+    with caplog.at_level("WARNING", logger=sc.log.name):
+        stage.teardown()
+    assert "delivered no frame" not in caplog.text
+
+
 def test_a_camera_that_delivers_another_pixel_format_is_refused(monkeypatch):
     with pytest.raises(ConfigError, match=r"'head' delivers nv12 images.*reads rgba8"):
         _stage(monkeypatch, Camera(pixel_format="nv12"))
@@ -1335,3 +1354,28 @@ def test_the_drawn_room_goes_from_the_camera_package_to_a_frame_with_its_own_cal
 
 def test_the_guide_gives_the_install_line_the_error_names():
     assert sc._INSTALL in GUIDE.read_text(encoding="utf-8")
+
+
+def _replay_config(tmp_path, calibration="calib.yaml", **camera):
+    entry = {"name": "clip", "type": "video", "stereo": True, "path": "sbs.mp4"}
+    entry.update(camera)
+    return _write(
+        tmp_path, f"source:\n  camera: {entry!r}\n  calibration: {calibration}\n"
+    )
+
+
+def test_a_recording_of_its_calibration_s_size_loads(tmp_path):
+    _write_recording(tmp_path, [np.zeros((240, 640, 3), np.uint8)] * 2)
+    AppConfig.load(_replay_config(tmp_path))
+
+
+def test_a_recording_of_another_size_than_its_calibration_fails_at_load(tmp_path):
+    _write_recording(tmp_path, [np.zeros((240, 640, 3), np.uint8)] * 2)
+    with pytest.raises(
+        ConfigError,
+        match=r"the recording is 320x240 per eye but the calibration .* is for 2560x1984",
+    ):
+        AppConfig.load(_replay_config(tmp_path, calibration=str(CALIBRATION)))
+    # The entry's own size is what the camera package plays it at.
+    with pytest.raises(ConfigError, match=r"the recording is 160x120 per eye"):
+        AppConfig.load(_replay_config(tmp_path, width=160, height=120))

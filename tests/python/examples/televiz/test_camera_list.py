@@ -662,6 +662,22 @@ def test_check_takes_the_viewer_s_word_for_what_it_cannot_show(
     assert "requires XR mode" in caplog.text
 
 
+def test_on_an_orin_check_refuses_an_untracked_list_as_the_run_would(
+    tmp_path, viewer, caplog, capsys, monkeypatch
+):
+    monkeypatch.setattr(televiz, "_on_jetson_orin", lambda: True)
+    path = write(tmp_path, {"cameras": [MONO]})
+    with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
+        assert televiz.main([path, "--check"]) == 2
+    assert "placements.cam.compositor must be builtin on a Jetson Orin" in caplog.text
+    # The window is composited here, and the built-in compositor is allowed.
+    assert televiz.main([path, "--check", "--mode", "window"]) == 0
+    placements = {"cam": {"compositor": "builtin"}}
+    path = write(tmp_path, {"cameras": [MONO], "display": {"placements": placements}})
+    assert televiz.main([path, "--check"]) == 0
+    assert viewer.argv is None
+
+
 @pytest.mark.parametrize(
     "extra, complaint",
     [
