@@ -181,6 +181,20 @@ std::chrono::milliseconds stall_limit(double frame_rate)
     return std::chrono::milliseconds(std::llround(ms));
 }
 
+// The stall failure's account of why the frame sets skipped since the last usable one were not usable.
+std::string skipped_cause(bool without_capture_time, bool flagged)
+{
+    if (without_capture_time && flagged)
+    {
+        return ": its frame sets have no capture time, or the camera SDK flags them as suspect";
+    }
+    if (flagged)
+    {
+        return ": the camera SDK flags its frame sets as suspect";
+    }
+    return without_capture_time ? ": its frame sets have no capture time" : "";
+}
+
 // Fills @p out's description and stream places for the configured pair of @p group, or returns why it cannot be read
 // here. The source declares no backend or device, so those stay absent.
 std::string describe(const camera::GroupDescription& group, const CameraSource& source, Connection& out)
@@ -507,7 +521,8 @@ std::optional<CameraEvent> CameraReaderInput::take()
     {
         const char* const sent =
             skipping_ || skipping_flagged_ ? " sent no usable frame set for " : " sent no frame set for ";
-        return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" };
+        return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" +
+                            skipped_cause(skipping_, skipping_flagged_) };
     }
     return std::nullopt;
 }

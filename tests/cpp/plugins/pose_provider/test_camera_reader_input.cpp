@@ -777,7 +777,7 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
         quiet_from = std::chrono::steady_clock::now();
         plugin.publish(camera::TIME_UNKNOWN);
         expect<SourceDescription>(*input);
-        reason = "camera group 'head' sent no usable frame set for 1000 ms";
+        reason = "camera group 'head' sent no usable frame set for 1000 ms: its frame sets have no capture time";
     }
 
     CHECK(failure(*input) == reason);
@@ -785,11 +785,17 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
     idle(*input);
 }
 
-TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[unit][pose_provider]")
+TEST_CASE("Frame sets that the input skips do not hold off its stall limit, and its failure says why",
+          "[unit][pose_provider]")
 {
-    // Without a capture time, or with both images flagged as suspect by the camera SDK.
-    const auto [capture_ns, flag] = GENERATE(table<int64_t, uint32_t>(
-        { { camera::TIME_UNKNOWN, 0 }, { 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING) } }));
+    // Without a capture time, with both images flagged as suspect by the camera SDK, or the two in turn.
+    const auto [first_ns, first_flag, second_ns, second_flag, cause] =
+        GENERATE(table<int64_t, uint32_t, int64_t, uint32_t, std::string>(
+            { { camera::TIME_UNKNOWN, 0, camera::TIME_UNKNOWN, 0, ": its frame sets have no capture time" },
+              { 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING), 0,
+                static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING), ": the camera SDK flags its frame sets as suspect" },
+              { camera::TIME_UNKNOWN, 0, 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING),
+                ": its frame sets have no capture time, or the camera SDK flags them as suspect" } }));
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
@@ -800,14 +806,15 @@ TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[u
 
     // One every 100 ms until the input has an event, which would not come if each restarted the stall limit.
     std::optional<CameraEvent> event;
-    while (!event && std::chrono::steady_clock::now() - quiet_from < kWait)
+    for (bool first = true; !event && std::chrono::steady_clock::now() - quiet_from < kWait; first = !first)
     {
-        plugin.publish(capture_ns, { 0, 0 }, { flag, flag });
+        const uint32_t flag = first ? first_flag : second_flag;
+        plugin.publish(first ? first_ns : second_ns, { 0, 0 }, { flag, flag });
         event = event_within(*input, 100ms);
     }
     REQUIRE(event.has_value());
     REQUIRE(std::holds_alternative<InputFailed>(*event));
-    CHECK(std::get<InputFailed>(*event).reason == "camera group 'head' sent no usable frame set for 1000 ms");
+    CHECK(std::get<InputFailed>(*event).reason == "camera group 'head' sent no usable frame set for 1000 ms" + cause);
     CHECK(std::chrono::steady_clock::now() - quiet_from >= 1s);
 }
 

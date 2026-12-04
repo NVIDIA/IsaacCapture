@@ -138,12 +138,13 @@ contains `,`, and the group contains no `:`.
 - **Times:** both eyes' common-clock time is the frame set's capture time; each eye's
   device-clock time is its image's camera SDK timestamp, in a clock that each camera
   plugin's README names. A frame set without a capture time is skipped, and its capture is
-  reported as lost before the next frame; skipped frame sets do not hold off the stall limit.
+  reported as lost before the next frame; skipped frame sets do not hold off the stall limit,
+  and the failure at that limit says they have no capture time.
 - **Suspect images:** a frame set with an image that its camera SDK flags as suspect
   (`IMAGE_FLAG_SDK_WARNING`) is skipped too, and its capture is reported as lost before the
   next frame; a warning marks where a run of them starts. Like other skipped frame sets, it
   does not hold off the stall limit, so a camera whose SDK flags every frame set fails the run
-  with `CameraInput`.
+  with `CameraInput`, and the reason says that the camera SDK flags its frame sets as suspect.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
