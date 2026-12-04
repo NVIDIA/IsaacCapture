@@ -22,19 +22,19 @@ installs on a robot without the rest.
 `cameras/cameras.sh setup` builds the example's environment. The
 [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
 is the primary documentation for setup, the first run without a camera,
-supported cameras, display modes, configuration, and troubleshooting, and
-[Cameras and Streaming](https://nvidia.github.io/IsaacCapture/main/references/televiz_cameras.html)
-is its second half, for cameras that are not tracked.
+supported cameras, display modes, configuration, and troubleshooting.
+[Camera Streaming](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html)
+covers cameras streamed from a robot to a workstation.
 
 The guide sources ([televiz.rst](../../docs/source/references/televiz.rst),
-[televiz_cameras.rst](../../docs/source/references/televiz_cameras.rst)) are
+[camera_streaming.rst](../../docs/source/references/camera_streaming.rst)) are
 included in this checkout for offline reading and documentation updates.
 Sample configurations are in [configs/](configs/) and
 [cameras/configs/](cameras/configs/).
 
 ## External materials
 
-Setup runs `fetch_cuvslam`, which downloads cuVSLAM
+The guide's setup has you run `fetch_cuvslam`, which downloads cuVSLAM
 [17.0.1](https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1): its
 wheel where the release has one for your Python and system, and otherwise its
 C++ SDK and source, from which it builds the Python package.

@@ -16,11 +16,12 @@ It is a package of its own because the sender runs on a robot without
 `cameras.sh run` starts.
 
 The [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
-and its second half,
-[Cameras and Streaming](https://nvidia.github.io/IsaacCapture/main/references/televiz_cameras.html),
-are the primary documentation for setup, commands, supported cameras, configuration,
-controller bindings, deployment, and troubleshooting.
+is the primary documentation for setup, commands, supported cameras, configuration,
+controller bindings, and troubleshooting.
+[Camera Streaming](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html)
+covers deployment to a robot and streaming from it.
 
-The [guide source](../../../docs/source/references/televiz_cameras.rst) is included
+The guide sources ([televiz.rst](../../../docs/source/references/televiz.rst),
+[camera_streaming.rst](../../../docs/source/references/camera_streaming.rst)) are included
 in this checkout for offline reading and documentation updates. Sample configurations
 are in [configs/](configs/).

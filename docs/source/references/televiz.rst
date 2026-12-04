@@ -38,6 +38,14 @@ and the setup script are the camera package inside it,
 :doc:`visualization module </development/visualization>`. It does not send robot commands or
 record demonstrations; see `Next steps`_ for those.
 
+.. note::
+
+   **Coming from** ``camera_viz``? This example replaces it. The script
+   ``examples/camera_viz/camera_viz.sh`` is now ``examples/televiz/cameras/cameras.sh``, the
+   module ``isaaccapture_examples.camera_viz`` is now ``isaaccapture_examples.televiz``, and
+   ``deploy`` copies the sender to ``~/televiz_cameras`` on the robot, no longer ``~/camera_viz``.
+   Your configs are read as before.
+
 .. contents:: On this page
    :local:
    :depth: 2
@@ -225,11 +233,13 @@ The steps are the same on a Jetson Orin with JetPack 6 and on a Jetson Thor with
   and a wheel for a Thor, for CUDA 13 on Ubuntu 24.04. On a Thor with Python 3.12 the command
   installs the wheel; otherwise it builds cuVSLAM's Python package on the board, in about a
   minute on an Orin. For another combination, such as an Orin with JetPack 7, the release has
-  no SDK, and the command says so. :ref:`Camera lists <televiz-camera-lists>` are shown
+  no SDK, and the command says so. On such a board skip this command and the tracked first
+  run, and start with :ref:`recorded-camera-streaming`: :ref:`camera lists <televiz-camera-lists>` are shown
   untracked there.
 - **On an Orin, set the built-in compositor before a headset run.** The CloudXR runtime there
   needs ``render.composition: builtin`` (in a camera list, ``compositor: builtin`` on every
-  camera) and H.264; see :ref:`televiz-troubleshooting`. No shipped config sets it, and the
+  camera) and H.264 as **Video Codec** in the CloudXR web client, or H.265 if the client then
+  says Running and shows no image; see :ref:`televiz-troubleshooting`. No shipped config sets it, and the
   example refuses a headset run without it, and ``--check`` of such a config too. Add
   ``--mode none`` to check a shipped config as it is.
 
@@ -850,7 +860,8 @@ Camera lists, and cameras that are not tracked
 
 The example also runs a config in the second form: a ``cameras`` list with its
 ``display.placements``, as :ref:`televiz-list-configuration` describes it. This is the form
-of the ``camera_viz`` example of earlier releases, whose configs run here unchanged, and of
+of the ``camera_viz`` example of earlier releases, whose configs run here unchanged (in a
+headset on a Jetson Orin each camera needs ``compositor: builtin``; see :ref:`televiz-jetson`), and of
 every config in :code-dir:`examples/televiz/cameras/configs/ <examples/televiz/cameras/configs>`:
 
 .. code-block:: bash
@@ -1758,8 +1769,9 @@ Troubleshooting
   under :ref:`camera-streaming-troubleshooting`.
 - **On a Jetson Orin, the plane is black, or the CloudXR runtime exits a few seconds after the
   headset connects** — set ``render.composition: builtin``, and select **H.264** as
-  **Video Codec** in the CloudXR web client before you connect. The runtime on an Orin needs
-  both; see :ref:`Jetson Orin, XR <orin-openxr-composition>`.
+  **Video Codec** in the CloudXR web client before you connect. If the client then says
+  Running and shows no image, try **H.265** and reconnect. See
+  :ref:`Jetson Orin, XR <orin-openxr-composition>`.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
 - **The picture hitches every few seconds** — the config sets ``pose.sync: true``, which closes

@@ -701,6 +701,18 @@ def test_check_refuses_what_the_viewer_would_refuse_before_opening_a_camera(
     assert viewer.argv is None
 
 
+def test_a_bug_in_the_viewer_s_checks_is_not_reported_as_a_config_mistake(
+    tmp_path, viewer, monkeypatch
+):
+    def broken(listed, mode):
+        raise AttributeError("'NoneType' object has no attribute 'get'")
+
+    monkeypatch.setattr(cameras, "check_display", broken)
+    path = write(tmp_path, {"cameras": [MONO]})
+    with pytest.raises(AttributeError):
+        televiz.main([path, "--check"])
+
+
 def test_a_tracked_list_runs_this_example_s_pipeline(tmp_path, viewer, capsys):
     path = write(tmp_path, {"cameras": [ZED], "pose": {"mode": "vo"}})
     assert televiz.main([path, "--check", "--mode", "none"]) == 0
