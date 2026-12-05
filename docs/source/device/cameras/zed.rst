@@ -96,7 +96,8 @@ What a camera publishes
   a frame set once the device has finished writing it.
 - **Parameters.** Each stream is an ideal pinhole, ``fx``, ``fy``, ``cx``, ``cy`` for the
   resolution that is published, with no distortion. The reference frame is the left eye's,
-  and the right eye is the baseline to its right.
+  and the right eye is the baseline to its right. ``shutter`` is rolling for the ZED, ZED
+  Mini, ZED 2 and ZED 2i, global for the ZED X and ZED X Mini, and unknown for other models.
 - **Times.** ``capture_ns`` is the SDK's time for the image, which is one or two frame
   times after the exposure, so ``capture_moment`` is unknown. ``sdk_ready_ns`` is when the
   SDK handed the frame over.
