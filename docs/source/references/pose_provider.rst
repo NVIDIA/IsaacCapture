@@ -6,8 +6,9 @@ Pose Provider
 
 Pose Provider is a plugin that tracks a stereo camera: it reads the camera's images and publishes
 the camera's 6-DoF pose for each frame the engine tracks, for any Isaac Capture application to
-read. The pose is estimated by an interchangeable pose estimation engine; this guide uses
-`cuVSLAM`_, whose adapter is part of the plugin's source.
+read. The pose comes from a pose estimation engine, which Pose Provider runs through an adapter, so
+any engine works once it has one. The supported engine is `cuVSLAM`_: its adapter comes with the
+plugin, and this guide uses it.
 
 Use it for a camera on something that moves, such as a headset, a robot's head or a hand-held
 rig, when you need to know where that camera was for each frame.
@@ -21,13 +22,13 @@ How it fits together
 --------------------
 
 .. figure:: /_static/pose-provider-flow.svg
-   :alt: A camera plugin serves stereo frames to Pose Provider and to other readers. Pose Provider runs cuVSLAM and publishes poses on an se3_tracker collection over OpenXR, optionally writing a run log. Applications, se3_printer and MCAP recordings read the poses.
+   :alt: A camera plugin serves stereo frames to Pose Provider and to other readers. Pose Provider runs a pose engine through its adapter and publishes poses on an se3_tracker collection over OpenXR, optionally writing a run log. Applications, se3_printer and MCAP recordings read the poses.
    :width: 100%
 
 - A **camera plugin** owns the camera and serves its frames to several readers on the same
   machine, so another application can show or record the camera while Pose Provider tracks it.
-- **Pose Provider** prepares each stereo pair for the engine, runs the engine, and publishes each
-  pose as an ``se3_tracker`` sample on a collection that you name.
+- **Pose Provider** prepares each stereo pair for the engine, runs the engine through its adapter,
+  and publishes each pose as an ``se3_tracker`` sample on a collection that you name.
 - An application reads the poses with an ``Se3Tracker`` on that collection, like any other
   :doc:`spatial tracker </device/trackers/index>`.
 
@@ -57,9 +58,10 @@ Run every command from the repository root.
    :doc:`/development/build_from_source/index` through
    :ref:`step 4 <build-from-source-install-package>`. The wheel gives you the CloudXR service.
 
-2. **cuVSLAM.** It is not part of Isaac Capture and is not distributed with it. This command
-   downloads the cuVSLAM C++ SDK release, checks its SHA-256 and unpacks it into ``--prefix``, a
-   directory outside this checkout; on a machine with the CUDA 12 Toolkit, add ``--cuda=12``:
+2. **The pose engine.** Install cuVSLAM, the engine whose adapter comes with Pose Provider. It is
+   not part of Isaac Capture and is not distributed with it. This command downloads its C++ SDK
+   release, checks its SHA-256 and unpacks it into ``--prefix``, a directory outside this checkout;
+   on a machine with the CUDA 12 Toolkit, add ``--cuda=12``:
 
    .. code-block:: bash
 
@@ -246,17 +248,19 @@ What a sample means:
 Tracking
 --------
 
-- **Start-up.** The samples are not valid until cuVSLAM has given a trustworthy pose for about half
-  a second. Hold the camera still and aim it at a textured scene meanwhile.
-- **Lost tracking ends the run.** Once tracking has started, the run fails when cuVSLAM reports
-  lost tracking, or when a pose jumps faster than a camera moves. Nothing restarts it; start a new
-  run, which starts a new map.
-- **Not every loss is reported.** After a gap of a fraction of a second in the frames, or on a
-  dark, noisy image, cuVSLAM can keep returning a pose it reports as tracked. The samples stay
-  valid and the poses can stay off for the rest of the run. An application that must catch this
-  needs its own check on the poses.
-- **Drift.** cuVSLAM runs as visual odometry without loop closure, so the pose drifts with the
-  distance traveled. Move steadily, and give the camera light: a blurred image tracks poorly.
+How well a run tracks depends on the engine and on what the camera sees.
+
+- **Start-up.** Samples are not valid until the engine reports that it tracks. Hold the camera
+  still and aim it at a textured, well-lit scene while it starts.
+- **Lost tracking can end the run.** The run fails on an engine error, and on whatever else the
+  adapter treats as one; the cuVSLAM adapter fails it when tracking is lost or a pose jumps faster
+  than a camera moves. Nothing restarts a run; start a new one, which starts a new map.
+- **A valid pose can still be wrong.** An engine can keep reporting that it tracks when its poses
+  are off, for example after a short gap in the frames or on a dark, noisy image, and they can stay
+  off for the rest of the run. An application that must catch this needs its own check on the
+  poses.
+- **Drift.** Unless the engine closes loops, the pose drifts with the distance traveled. Move
+  steadily: a blurred image tracks poorly.
 
 With ``--episode-dir``, the run also writes ``pose_metadata.mcap``, a record of what the camera
 stated, what the engine received and what happened to each frame, ending with a summary of the
