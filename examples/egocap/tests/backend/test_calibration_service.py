@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import dataclasses
 import errno
 import json
@@ -33,7 +34,9 @@ from egocap.calibration.frames import R_OPENXR_FROM_FLU
 from egocap.calibration.grading import field_of_view_line, grade_calibration
 from egocap.calibration.guidance import CaptureGuide
 from egocap.calibration.rectification_files import RECORD_UNREADABLE, TAKE_RECORDED_CORRECTED, write_plan
-from egocap_web import calibration_common, calibration_service
+from egocap.recording import episode_store
+from egocap_web import app as app_module
+from egocap_web import calibration_common, calibration_moves, calibration_service, take_outcome
 from egocap_web.calibration_common import (
     INSTALLED_UNLOGGED,
     NO_OPERATOR,
@@ -62,10 +65,13 @@ from egocap_web.calibration_service import (
     SOLVE_FAILED,
     TAKE_DAMAGED,
     TAKE_INTERRUPTED,
+    TAKE_NEEDS_RESTART,
+    TAKE_NOT_STARTED,
     VIEWS_NOT_COUNTED,
     CalibrationService,
     LiveTracking,
     head_track,
+    interrupted_take_waits,
     live_tracking,
     parse_recording_request,
     stored_camera_roles,
@@ -74,6 +80,9 @@ from egocap_web.calibration_service import (
 from egocap_web.capture_preview import TRACKING_HISTORY_SECONDS, LatestPreviewCache, TrackingSlot
 from egocap_web.operator_settings import OperatorSettingsStore
 from egocap_web.recording_command import (
+    DISCARD_BEFORE_NEW_BATCH,
+    DISCARD_BEFORE_RECORDING,
+    RESTART_BEFORE_RECORDING,
     RecordingContext,
     handle_recording_command,
     normalize_operator,
@@ -86,7 +95,8 @@ from egocap_web.rectification_service import (
     STREAMS_UNREAD_NOTE,
     declared_divisor,
 )
-from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES
+from egocap_web.station_service import StationService, session_adapter
+from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES, StationError, StationStore
 from egocap_web.streams_state import (
     LENS_CHANGED,
     SESSION_FILE_MISSING,
@@ -114,6 +124,7 @@ from recording_service import (
     SourceCounts,
     StateError,
     VideoSample,
+    VideoSourceSpec,
     storage_problem,
 )
 from tests.backend import test_setup_checks as day_checks
@@ -230,6 +241,10 @@ class Recorder:
         #: Set to make a stop or discard wait, as a take being finalized would.
         self.hold: asyncio.Event | None = None
         self.started = 0
+
+    def pending_takes(self) -> tuple:
+        """The takes that wait, as the coordinator lists them: none here, so no take is one a restart must free."""
+        return ()
 
     def snapshot(self):
         service = None
@@ -376,7 +391,20 @@ class World:
         self.sizes: dict[str, tuple[int, int]] = {HEAD: (640, 480), LEFT: (640, 480)}
         self.roles: dict[str, str | None] = {"ego": HEAD, "wrist_left": LEFT, "wrist_right": None}
         self.station: SimpleNamespace | None = SimpleNamespace(camera_roles=self.roles, camera_type=None)
-        self.stations = SimpleNamespace(registry=SimpleNamespace(selected=self.station))
+        #: What the station service answers an install that asks it to hold the roles: why nothing may be
+        #: installed now, and whether the roles are held at this moment.
+        self.half_done: str | None = None
+        self.roles_are_held = False
+
+        @contextlib.asynccontextmanager
+        async def roles_held():
+            self.roles_are_held = True
+            try:
+                yield self.half_done
+            finally:
+                self.roles_are_held = False
+
+        self.stations = SimpleNamespace(registry=SimpleNamespace(selected=self.station), roles_held=roles_held)
         self.stored_roles: dict[str, str | None] = {}
         self.stored_camera_type: str | None = None
         self.gate = Gate()
@@ -452,8 +480,8 @@ async def world(tmp_path):
     await made.service.aclose()
 
 
-@pytest.fixture
-async def real(tmp_path):
+@contextlib.asynccontextmanager
+async def real_station(tmp_path, video_sources: tuple[VideoSourceSpec, ...] = ()):
     """A station over the real recording coordinator and recording context, wired as the application wires
     them: every session copies whichever calibration files exist, and the page settles the tool first."""
 
@@ -462,7 +490,9 @@ async def real(tmp_path):
         return ServiceConfig(
             output_root=tmp_path / "recordings",
             numeric_sources=(NUMERIC,),
-            video_sources=(),
+            video_sources=video_sources,
+            # Short, for the station whose recorder is left holding an encoder: its close waits this long.
+            close_deadline_seconds=1.0,
             calibration_assets=tuple(
                 CalibrationAsset(name, tmp_path / "calibration" / name, required=False) for name in files
             ),
@@ -473,9 +503,60 @@ async def real(tmp_path):
     context = RecordingContext(coordinator=coordinator, control_token=TOKEN)
     made = World(tmp_path, context=context)
     context.settle_tools = made.service.settle
-    yield made
-    await made.service.aclose()
-    await coordinator.close(final=True)
+    try:
+        yield made
+    finally:
+        await made.service.aclose()
+        await coordinator.close(final=True)
+
+
+@pytest.fixture
+async def real(tmp_path):
+    """The real station with no camera recorded."""
+    async with real_station(tmp_path) as made:
+        yield made
+
+
+#: Two cameras the recorder encodes, for what an encoder that does not stop leaves behind.
+RECORDED_CAMERAS = tuple(VideoSourceSpec(name, 64, 48, 30.0, "opencv_mp4v", False) for name in ("cam_a", "cam_b"))
+
+
+class EncoderExitsAbnormally:
+    """A real video writer whose release finishes the file and then reports that the encoder failed, as an
+    encoder that exits abnormally does. Asked to stop for a take that is not kept, it is simply over."""
+
+    def __init__(self, writer):
+        self._writer = writer
+
+    def write(self, frame) -> None:
+        """Pass a frame on to the real writer."""
+        self._writer.write(frame)
+
+    def release(self) -> None:
+        """Finish the file, then fail."""
+        self._writer.release()
+        raise RuntimeError("encoder exited abnormally")
+
+    def abandon(self) -> bool:
+        """Stop the real writer and say what it found: nothing is left."""
+        return self._writer.abandon()
+
+
+class EncoderSurvivesTheKill(EncoderExitsAbnormally):
+    """The same writer, reported as still running after it was killed. The real one is stopped, so no process
+    is left behind by the test."""
+
+    def abandon(self) -> bool:
+        """Stop the real writer, and report the encoder as still there."""
+        self._writer.abandon()
+        return False
+
+
+@pytest.fixture
+async def real_with_cameras(tmp_path):
+    """The real station recording two cameras."""
+    async with real_station(tmp_path, RECORDED_CAMERAS) as made:
+        yield made
 
 
 def page_command(world: World, action: str, **payload):
@@ -1267,6 +1348,149 @@ async def test_the_camera_guide_follows_the_live_picture_and_draws_what_it_found
     # The guidance stays to be read once the take ended; the picture is not sent again.
     ended = await world.service.stop_recording()
     assert ended["guide"]["views"] == 2 and ended["preview"] is None
+
+
+#: A picture as large as a station's camera sends: the tests' board, enlarged.
+STATION_SIZE = (1920, 1080)
+
+
+def station_picture(place: float = 0.1) -> np.ndarray:
+    return cv2.resize(board_picture(place), STATION_SIZE, interpolation=cv2.INTER_CUBIC)
+
+
+@pytest.mark.parametrize("fed", [False, True], ids=["delivered as a JPEG", "fed decoded over LiveKit"])
+async def test_a_large_live_picture_is_sent_shrunk_while_the_guide_looks_at_all_of_it(world, fed):
+    picture = station_picture()
+    if fed:
+        world.roles["ego"] = REMOTE
+        world.feed(REMOTE, picture)
+    else:
+        world.show(HEAD, picture)
+    world.track()
+    status = await world.service.start_recording(CAMERA_TAKE)
+    guide, preview = status["guide"], status["preview"]
+    # The guide found the board in the camera's own picture, and reports its corners in that picture's pixels.
+    assert guide["image_size_wh"] == list(STATION_SIZE) and guide["corners"] > 6
+    assert max(x for x, _ in guide["corner_points"]) > calibration_common.LIVE_PREVIEW_SIDE
+    # What the page is sent is that picture at the size a page draws it, in its own shape, with the overlay on.
+    shown = image_of(preview["jpeg"])
+    assert (preview["width"], preview["height"]) == (960, 540) == (shown.shape[1], shown.shape[0])
+    plain = cv2.resize(picture, (960, 540), interpolation=cv2.INTER_AREA)
+    overlaid = np.abs(shown.astype(int) - plain.astype(int))
+    assert overlaid.max() > 60 and np.median(overlaid) < 12
+    # A corner is marked where the board's corner is in the shrunk picture, not where it is in the camera's.
+    x, y = (round(n / 2) for n in guide["corner_points"][0])
+    assert overlaid[y - 4 : y + 5, x - 4 : x + 5].max() > 60
+    # A picture several times the size costs a reply no more than a few tens of kilobytes.
+    assert len(json.dumps(status)) < 120_000
+    await world.service.cancel_recording()
+
+
+@pytest.mark.parametrize("fed", [False, True], ids=["delivered as a JPEG", "fed decoded over LiveKit"])
+async def test_the_guide_is_handed_the_cameras_whole_picture_and_only_the_page_the_shrunk_one(
+    world, monkeypatch, fed
+):
+    # The library's guide reports what it finds in the full picture's pixels whatever size it is fed, so what
+    # the service reports cannot tell which picture the guide looked at. What it is handed can.
+    real, built, looked_at = CaptureGuide, [], []
+
+    class Guide:
+        def __init__(self, board, size_wh, **options):
+            built.append(tuple(size_wh))
+            self._guide = real(board, size_wh, **options)
+
+        def observe(self, frame, *arguments, **options):
+            looked_at.append(frame.shape[:2])
+            return self._guide.observe(frame, *arguments, **options)
+
+    monkeypatch.setattr(calibration_service, "CaptureGuide", Guide)
+    if fed:
+        world.roles["ego"] = REMOTE
+        world.feed(REMOTE, station_picture())
+    else:
+        world.show(HEAD, station_picture())
+    world.track()
+    status = await world.service.start_recording(CAMERA_TAKE)
+    world.now += 1.5
+    (world.feed(REMOTE, station_picture(0.3)) if fed else world.show(HEAD, station_picture(0.3)))
+    await world.service.poll_recording()
+    # Built for the camera's size, and shown every one of its pixels at every look: the solve will pick its
+    # views from the same pictures, so a board too small to find in a shrunk one must still be found here.
+    assert built == [STATION_SIZE]
+    assert looked_at == [(1080, 1920), (1080, 1920)]
+    # The page, meanwhile, was sent the shrunk picture.
+    assert (status["preview"]["width"], status["preview"]["height"]) == (960, 540)
+    await world.service.cancel_recording()
+
+
+def test_a_live_picture_is_shrunk_to_the_size_it_is_sent_at_and_never_enlarged():
+    large = np.zeros((1080, 1920, 3), np.uint8)
+    shrunk, scale = calibration_common.live_preview(large)
+    assert (shrunk.shape, scale) == ((540, 960, 3), 0.5)
+    # A portrait picture is held to the same length along its longer side.
+    tall, scale = calibration_common.live_preview(np.zeros((1920, 1080, 3), np.uint8))
+    assert (tall.shape, scale) == ((960, 540, 3), 0.5)
+    # A picture no larger than that is sent as it is: the very array, not a copy and not an enlargement.
+    for size in [(480, 640, 3), (540, 960, 3)]:
+        small = np.zeros(size, np.uint8)
+        same, scale = calibration_common.live_preview(small)
+        assert same is small and scale == 1.0
+
+
+async def test_the_live_picture_is_drawn_and_encoded_in_a_worker_thread_never_on_the_event_loop(
+    world, monkeypatch
+):
+    loop_thread = threading.current_thread()
+    threads: dict[str, threading.Thread] = {}
+
+    def noting(name, work):
+        def noted(*args, **kwargs):
+            threads[name] = threading.current_thread()
+            return work(*args, **kwargs)
+
+        return noted
+
+    for name in ("jpeg_text", "annotate", "live_preview", "decoded_jpeg"):
+        monkeypatch.setattr(calibration_service, name, noting(name, getattr(calibration_service, name)))
+    world.show(HEAD, station_picture())
+    world.track()
+    await world.service.start_recording(CAMERA_TAKE)
+    world.now += 0.2
+    world.show(HEAD, station_picture(0.3))
+    await world.service.poll_recording()
+    assert sorted(threads) == ["annotate", "decoded_jpeg", "jpeg_text", "live_preview"]
+    assert all(thread is not loop_thread for thread in threads.values())
+    await world.service.cancel_recording()
+
+
+async def test_a_picture_the_page_already_holds_is_named_and_not_sent_again(world):
+    world.show(HEAD, board_picture())
+    world.track()
+    started = await world.service.start_recording(CAMERA_TAKE)
+    first = started["preview"]
+    # Each picture is named by the take's own id and its number in the take.
+    episode = world.service._recording.episode_id
+    assert first["seq"] == f"{episode}:1" and isinstance(first["jpeg"], str)
+    # Asked by a page that holds it, with no newer picture: its name and size, and no JPEG.
+    held = await world.service.poll_recording(first["seq"])
+    assert held["preview"] == {"width": 640, "height": 480, "seq": first["seq"]}
+    # The guide's record and the take's clock are sent all the same.
+    assert held["guide"]["views"] == 1 and held["phase"] == "recording"
+    # A page that holds none, or another, is sent the picture; what the service keeps was not cut for the first.
+    assert (await world.service.poll_recording())["preview"] == first
+    assert (await world.service.poll_recording("another-take:1"))["preview"] == first
+    # A new picture has a new name, and is sent to the page that held the one before.
+    world.now += 1.5
+    world.show(HEAD, board_picture(0.3))
+    newer = (await world.service.poll_recording(first["seq"]))["preview"]
+    assert newer["seq"] == f"{episode}:2" and isinstance(newer["jpeg"], str) and newer["jpeg"] != first["jpeg"]
+    await world.service.cancel_recording()
+    # Another take's pictures are named after that take, so one take's picture is never taken for another's.
+    world.now += 1.0
+    world.show(HEAD, board_picture())
+    again = await world.service.start_recording(CAMERA_TAKE)
+    assert again["preview"]["seq"] == f"{world.service._recording.episode_id}:1" != first["seq"]
+    await world.service.cancel_recording()
 
 
 async def test_the_guide_asks_only_for_what_the_mode_solves(world):
@@ -2943,6 +3167,291 @@ async def test_a_calibration_take_stopped_on_the_recording_page_gives_the_task_b
     assert (await world.service.poll_recording())["phase"] == "saved"
 
 
+async def test_a_tools_take_interrupted_at_its_stop_waits_and_the_pages_discard_frees_the_tool(real, monkeypatch):
+    """The whole path of a calibration take that is interrupted, on the real recorder: how it comes to wait,
+    where it is listed, which of the page's two commands it takes, and that the tool starts again after."""
+    world = real
+    stale = "tracking source is stale or has no sample yet"
+    coordinator = world.context.coordinator
+    started = await world.service.start_recording(CAMERA_TAKE)
+    assert started["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    # A source the take needs goes stale, and the operator stops the take: the recorder keeps no take whose
+    # source it lost, and does not remove it either.
+    monkeypatch.setattr(coordinator, "_readiness_check", lambda: (False, stale))
+    stopped = await world.service.stop_recording()
+    assert (stopped["phase"], stopped["problem"]) == ("failed", TAKE_INTERRUPTED)
+    # The page lists it as the open session's take that holds Record, under the calibration task it was
+    # recorded for, with the recorder's reason; its own task text is back.
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["current_episode_id"]) == ("RECOVERY_REQUIRED", episode_id)
+    assert (
+        snapshot["last_result"]["outcome"] == "interrupted" and snapshot["last_result"]["episode_id"] == episode_id
+    )
+    [waiting] = snapshot["pending_takes"]
+    assert (waiting["episode_id"], waiting["current"], waiting["task"]) == (episode_id, True, CALIBRATION_TASK)
+    # Cut off while it was being written, it can only be discarded, which the row says.
+    assert (waiting["phase"], waiting["recoverable"], waiting["discardable"]) == ("WRITING", False, True)
+    assert waiting["recover_note"].endswith("It can only be discarded.")
+    assert snapshot["task_text"] == "Pour water."
+    # With the source back, the tool is still refused: the take waits, whatever the devices do.
+    monkeypatch.setattr(coordinator, "_readiness_check", lambda: (True, None))
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    # The page's Recover is refused for it in the page's own sentence, and changes nothing.
+    recover = await handle_recording_command(
+        page_command(world, "recover_pending", episode_id=episode_id), world.context
+    )
+    assert recover["outcome"] == "rejected" and "discard it" in recover["reason"]
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    # The page's Discard removes it: the recorder is idle, nothing waits, and no restart was needed.
+    discard = await handle_recording_command(
+        page_command(world, "discard_pending", episode_id=episode_id), world.context
+    )
+    assert (discard["outcome"], discard["snapshot"]["episode_phase"]) == ("ok", "IDLE")
+    assert (
+        discard["snapshot"]["pending_takes"] == [] and discard["snapshot"]["last_result"]["outcome"] == "discarded"
+    )
+    again = await world.service.start_recording(CAMERA_TAKE)
+    assert again["phase"] == "recording"
+    await world.service.cancel_recording()
+
+
+def encoders(monkeypatch, encoder, *, second_camera_opens: bool = True) -> None:
+    """Record each camera through ``encoder`` around the real writer; with ``second_camera_opens`` False only
+    the first camera's encoder opens, so the take fails to start with that one already running."""
+    create, opened = episode_store.create_video_writer, []
+
+    def open_one(*args, **kwargs):
+        """Open one camera's encoder, or fail for every camera after the first."""
+        if opened and not second_camera_opens:
+            raise RuntimeError("camera encoder could not open")
+        opened.append(encoder(create(*args, **kwargs)))
+        return opened[-1]
+
+    monkeypatch.setattr(episode_store, "create_video_writer", open_one)
+
+
+def waiting_row(world: World) -> dict:
+    """The page's row of the one take that waits, which holds Record."""
+    [row] = world.context.snapshot()["pending_takes"]
+    assert row["current"] is True and world.context.snapshot()["episode_phase"] == "RECOVERY_REQUIRED"
+    return row
+
+
+async def page(world: World, action: str, **payload) -> tuple[str, str | None]:
+    """Send one of the recording page's commands; what it answered."""
+    reply = await handle_recording_command(page_command(world, action, **payload), world.context)
+    return reply["outcome"], reply["reason"]
+
+
+async def station_change(world: World) -> str:
+    """What a station change that would start a new batch is refused with."""
+    with pytest.raises(StationError) as said:
+        await app_module._rotate_batch_for_station(world.context.coordinator)
+    return said.value.public_message
+
+
+async def records_again(world: World) -> None:
+    """Nothing waits, and a tool's take and the page's Record both start at once."""
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["pending_takes"]) == ("IDLE", [])
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    await world.service.cancel_recording()
+    assert await page(world, "start_episode") == ("ok", None)
+    episode_id = world.context.snapshot()["current_episode_id"]
+    assert await page(world, "discard_episode", episode_id=episode_id) == ("ok", None)
+
+
+async def held_until_restart(world: World, episode_id: str, monkeypatch) -> None:
+    """The row offers Discard alone and says what is left if it fails. While the encoder outlives every kill, a
+    Discard is tried by the recorder and answered with the sentence that says to restart, Recover is refused
+    without being tried, and a start, a new batch, the tools and a station change all say the same; the take
+    still waits with its data. Once the encoder is gone, the next Discard removes the take."""
+    session, _, take = episode_id.partition("/")
+    for _ in range(2):
+        row = waiting_row(world)
+        assert row["episode_id"] == episode_id
+        assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, True)
+        assert row["blocks_new_batch"] is True and row["recover_note"] == take_outcome.NEEDS_RESTART
+        assert row["reason"].endswith("Discard the take again; if that fails, restart the backend.")
+        assert await page(world, "discard_pending", episode_id=episode_id) == (
+            "rejected",
+            take_outcome.STILL_RUNNING_AFTER_RETRY,
+        )
+        assert await page(world, "recover_pending", episode_id=episode_id) == (
+            "rejected",
+            take_outcome.NOT_RECOVERABLE_ENCODER_RUNNING,
+        )
+        # A new batch is not tried: it could not close the take's session, and would leave the session failed.
+        for action in ("start_episode", "new_batch"):
+            assert await page(world, action) == ("rejected", RESTART_BEFORE_RECORDING)
+        for tool_take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
+            await refused(world.service.start_recording(tool_take), 409, TAKE_NEEDS_RESTART)
+        assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
+        assert await station_change(world) == app_module.RESTART_FOR_INTERRUPTED_TAKE
+        assert (world.root / session / f"{take}.pending").is_dir()
+    assert "Restart the backend" in take_outcome.STILL_RUNNING_AFTER_RETRY
+    # The encoder was only slow to die: the Discard the row still offers removes the take, with no restart.
+    monkeypatch.setattr(EncoderSurvivesTheKill, "abandon", EncoderExitsAbnormally.abandon)
+    assert await page(world, "discard_pending", episode_id=episode_id) == ("ok", None)
+    assert not (world.root / session / f"{take}.pending").exists()
+    await records_again(world)
+
+
+async def test_a_tools_take_discarded_while_its_encoder_exits_abnormally_is_simply_discarded(
+    real_with_cameras, monkeypatch
+):
+    """The operator's discard does not wait on how the encoder ended: nothing waits afterwards, nothing says
+    to restart, and the next take starts at once."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    cancelled = await world.service.cancel_recording()
+    assert (cancelled["phase"], cancelled["problem"]) == ("failed", CANCELLED)
+    assert world.context.snapshot()["last_result"]["outcome"] == "discarded"
+    await records_again(world)
+
+
+async def test_a_tools_take_kept_while_its_encoder_exits_abnormally_waits_and_a_discard_removes_it(
+    real_with_cameras, monkeypatch
+):
+    """Stop and keep with an encoder that did not finish the video: the take is not saved and waits, as before.
+    What is new is that Discard removes it. Until then nothing sends the operator to a restart or a new batch."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    stopped = await world.service.stop_recording()
+    assert (stopped["phase"], stopped["problem"]) == ("failed", TAKE_INTERRUPTED)
+    row = waiting_row(world)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert row["blocks_new_batch"] is True
+    assert row["recover_note"].endswith("Discard removes the take and stops the encoder.")
+    unfinished = "Discard the take; that also stops the encoder."
+    assert world.context.snapshot()["last_result"]["reasons"][-1].endswith(unfinished)
+    # Recover is not offered and is refused; a new batch and a Record say to discard the take, and the session
+    # is not failed by a new batch that could not close it.
+    assert (await page(world, "recover_pending", episode_id=episode_id))[0] == "rejected"
+    for _ in range(2):
+        assert await page(world, "new_batch") == ("rejected", DISCARD_BEFORE_NEW_BATCH)
+        assert await page(world, "start_episode") == ("rejected", DISCARD_BEFORE_RECORDING)
+    assert await station_change(world) == app_module.DISCARD_INTERRUPTED_TAKE
+    # A tool sends the operator to the recording page's buttons, which now work.
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    assert await page(world, "discard_pending", episode_id=episode_id) == ("ok", None)
+    assert world.context.snapshot()["last_result"]["outcome"] == "discarded"
+    # The discarded take's result does not go on telling the operator to discard it.
+    assert not any(unfinished in note for note in world.context.snapshot()["last_result"]["issues"])
+    await records_again(world)
+
+
+async def test_the_first_discard_that_finds_the_encoder_outliving_its_kill_says_to_discard_again(
+    real_with_cameras, monkeypatch
+):
+    """A waiting take whose encoder was never killed is discarded, and the encoder outlives that kill. It was
+    killed once, so the answer says to discard again, as the take's row does, and not that it was killed again
+    and only a restart is left; the second discard that fails says that."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    await world.service.stop_recording()
+    assert waiting_row(world)["needs_restart"] is False
+    monkeypatch.setattr(EncoderExitsAbnormally, "abandon", EncoderSurvivesTheKill.abandon)
+    first = await page(world, "discard_pending", episode_id=episode_id)
+    assert first == ("rejected", take_outcome.STILL_RUNNING_AFTER_KILL)
+    assert first[1].endswith("Discard the take again; if that fails, restart the backend.")
+    assert "again, so" not in first[1] and waiting_row(world)["needs_restart"] is True
+    second = await page(world, "discard_pending", episode_id=episode_id)
+    assert second == ("rejected", take_outcome.STILL_RUNNING_AFTER_RETRY)
+
+
+async def test_a_take_that_fails_to_start_is_shown_as_the_last_take_and_a_discard_removes_it(
+    real_with_cameras, monkeypatch
+):
+    """One camera's encoder opens, the next does not. The first is stopped at once, however it ends, and the
+    take that never started is the last result the page shows, with its Discard."""
+    world = real_with_cameras
+    assert await page(world, "start_episode") == ("ok", None)
+    earlier = world.context.snapshot()["current_episode_id"]
+    assert await page(world, "discard_episode", episode_id=earlier) == ("ok", None)
+    with monkeypatch.context() as one_camera_opens:
+        encoders(one_camera_opens, EncoderExitsAbnormally, second_camera_opens=False)
+        assert (await page(world, "start_episode"))[0] == "rejected"
+    row = waiting_row(world)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert (row["blocks_new_batch"], row["reason"]) == (False, "The take failed to start; see the backend log.")
+    # Not the take discarded before it: the one that failed to start, as an interrupted take with its reason.
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"]) == (row["episode_id"], "interrupted") != (earlier, "discarded")
+    assert last["reasons"] == ["The take failed to start; see the backend log."]
+    assert await page(world, "discard_pending", episode_id=row["episode_id"]) == ("ok", None)
+    await records_again(world)
+
+
+async def test_a_tools_take_whose_encoder_survives_a_kill_at_its_discard_says_everywhere_to_restart_the_backend(
+    real_with_cameras, monkeypatch
+):
+    """The one case a discard cannot end: the encoder is still running after it was killed. No button of this
+    backend ends the take, and the page's row, both commands, a start, a new batch and the tools all say so."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderSurvivesTheKill)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    # The operator discards the take from the tool: the tool says what ends it, not to go to a row with no button.
+    cancelled = await world.service.cancel_recording()
+    assert (cancelled["phase"], cancelled["problem"]) == ("failed", TAKE_NEEDS_RESTART)
+    assert world.context.snapshot()["last_result"]["reasons"] == [waiting_row(world)["reason"]]
+    await held_until_restart(world, episode_id, monkeypatch)
+
+
+async def test_a_take_that_fails_to_start_with_an_encoder_that_survives_a_kill_says_everywhere_to_restart(
+    real_with_cameras, monkeypatch
+):
+    """The same case reached from a start that failed: the take's result says both that it failed to start and
+    that the backend has to be restarted."""
+    world = real_with_cameras
+    with monkeypatch.context() as one_camera_opens:
+        encoders(one_camera_opens, EncoderSurvivesTheKill, second_camera_opens=False)
+        await refused(world.service.start_recording(CAMERA_TAKE), 409, TAKE_NOT_STARTED)
+    row = waiting_row(world)
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"]) == (row["episode_id"], "interrupted")
+    assert last["reasons"] == ["The take failed to start; see the backend log.", row["reason"]]
+    await held_until_restart(world, row["episode_id"], monkeypatch)
+
+
+async def test_a_start_that_is_superseded_and_whose_discard_leaves_the_take_waiting_is_shown_as_that_take(
+    real_with_cameras, monkeypatch
+):
+    """A source goes stale as the take starts, so the start is taken back by discarding the take. When that
+    discard removes it, nothing is said of a take the operator never saw start. When it cannot, the take that
+    waits is published, so the page does not show the take before it beside a take that holds Record."""
+    world = real_with_cameras
+    coordinator = world.context.coordinator
+
+    def ready_until_the_take_records():
+        """Ready, until the recorder has started the take: then a source is stale."""
+        service = coordinator.snapshot().service
+        recording = service is not None and service.phase is RecordingPhase.RECORDING
+        return (not recording, "tracking source is stale or has no sample yet" if recording else None)
+
+    monkeypatch.setattr(coordinator, "_readiness_check", ready_until_the_take_records)
+    assert (await page(world, "start_episode"))[0] == "rejected"
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["pending_takes"], snapshot["last_result"]) == ("IDLE", [], None)
+    encoders(monkeypatch, EncoderSurvivesTheKill)
+    assert (await page(world, "start_episode"))[0] == "rejected"
+    row = waiting_row(world)
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"], last["reasons"]) == (
+        row["episode_id"],
+        "interrupted",
+        [row["reason"]],
+    )
+    assert row["needs_restart"] is True
+
+
 async def test_a_take_started_right_after_a_calibration_take_is_recorded_under_the_operators_task(real):
     world = real
     await world.service.start_recording(CAMERA_TAKE)
@@ -3468,6 +3977,141 @@ async def test_one_install_at_a_time(world, monkeypatch):
     )
     release.set()
     assert (await first)["installed"] == ["head_camera_intrinsics.json"]
+
+
+# --- a solve is installed for the camera it was made for -------------------------------------------------------
+
+
+def _calibration_files(world: World) -> dict[str, bytes]:
+    return {str(path): path.read_bytes() for path in sorted(world.calibration.rglob("*")) if path.is_file()}
+
+
+async def test_a_solve_is_not_installed_once_another_camera_fills_its_role(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    before = _calibration_files(world)
+    # The head role changed hands between the solve and the press of Install.
+    world.roles["ego"] = REMOTE
+    await refused(
+        world.service.install({"operator": "alex", "what": ["intrinsics"]}),
+        409,
+        f"this solve is of camera '{HEAD}', and the head role is filled by '{REMOTE}' now; nothing was installed. "
+        f"Solve a take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    assert _calibration_files(world) == before and world.service.job_status()["installed"] == []
+    # A role left with no camera is said in its own words.
+    world.roles["ego"] = None
+    await refused(
+        world.service.install({"operator": "alex", "what": ["intrinsics"]}),
+        409,
+        f"this solve is of camera '{HEAD}', and the head role has no camera now; nothing was installed. Solve a "
+        f"take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    assert _calibration_files(world) == before
+    # Given back to its camera, the same solve installs: the refusal left it free to be installed.
+    world.roles["ego"] = HEAD
+    job = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert job["installed"] == ["head_camera_intrinsics.json"]
+
+
+async def test_with_no_station_in_use_a_solve_is_held_to_the_camera_setups_roles_as_they_are_saved_now(
+    world, monkeypatch
+):
+    world.station = None
+    world.stations.registry.selected = None
+    world.stored_roles = {"ego": HEAD}
+    await solve_with(world, monkeypatch)
+    # Saved by another page meanwhile: read again at the install, not remembered from the solve.
+    world.stored_roles = {"ego": REMOTE}
+    detail = await refused(world.service.install({"operator": "alex", "what": ["intrinsics"]}), 409)
+    assert detail.startswith(f"this solve is of camera '{HEAD}', and the head role is filled by '{REMOTE}' now")
+    assert not (world.calibration / "head_camera_intrinsics.json").exists()
+
+
+async def test_nothing_is_installed_while_a_move_of_lens_files_is_not_ended(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    before = _calibration_files(world)
+    world.half_done = "the lens files were being moved; no take is recorded until the backend has finished it"
+    await refused(world.service.install({"operator": "alex", "what": ["intrinsics"]}), 409, world.half_done)
+    assert _calibration_files(world) == before and world.service.job_status()["installed"] == []
+    world.half_done = None
+    assert (await world.service.install({"operator": "alex", "what": ["intrinsics"]}))["installed"]
+
+
+async def test_the_roles_are_held_for_as_long_as_an_install_writes_its_files(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    install, seen = station_store.install, []
+
+    def watched(*arguments, **options):
+        seen.append(world.roles_are_held)
+        return install(*arguments, **options)
+
+    monkeypatch.setattr(station_store, "install", watched)
+    await world.service.install({"operator": "alex", "what": ["intrinsics", "extrinsics"]})
+    # Held while each file went in, and let go once they were written.
+    assert seen == [True, True] and world.roles_are_held is False
+
+
+async def test_an_install_asked_for_during_a_change_of_roles_waits_for_it_and_is_then_refused(
+    world, monkeypatch, tmp_path
+):
+    async def rotate() -> None:
+        return None
+
+    # The real station service in place of the stand-in: its lock is what the install and the change share.
+    stations = StationService(
+        StationStore(tmp_path / "state" / "stations.json"),
+        session_adapter(
+            offered_cameras=lambda: None,
+            change_blocked=lambda: None,
+            show_label=lambda label: None,
+            rotate_batch=rotate,
+            renamed=lambda previous, name: None,
+        ),
+        "Deployment",
+        calibration_dir=lambda: world.calibration,
+    )
+    station = await stations.add({"name": "Bench A", "camera_roles": {"ego": HEAD, "wrist_left": LEFT}})
+    await stations.select(station.station_id)
+    world.service._stations = stations
+    await solve_with(world, monkeypatch)
+    # Each camera's lens under its role, so that exchanging the two moves both files.
+    world.calibration.mkdir(exist_ok=True)
+    for name, camera in (("head_camera_intrinsics.json", HEAD), ("left_wrist_camera_intrinsics.json", LEFT)):
+        (world.calibration / name).write_text(json.dumps({"camera": camera, "lens_of": camera}))
+    entered, release = threading.Event(), threading.Event()
+    finish = calibration_moves._finish
+
+    def slow(*arguments, **options):
+        entered.set()
+        assert release.wait(10)
+        return finish(*arguments, **options)
+
+    monkeypatch.setattr(calibration_moves, "_finish", slow)
+    exchanged = {"camera_roles": {"ego": LEFT, "wrist_left": HEAD}}
+    change = asyncio.ensure_future(stations.update(station.station_id, exchanged))
+    await until(entered.is_set)
+    # The move is between its journal and its renames: an install asked for now waits for the whole change.
+    install = asyncio.ensure_future(world.service.install({"operator": "alex", "what": ["intrinsics"]}))
+    await asyncio.sleep(0.1)
+    assert not install.done()
+    release.set()
+    await change
+    await refused(
+        install,
+        409,
+        f"this solve is of camera '{HEAD}', and the head role is filled by '{LEFT}' now; nothing was installed. "
+        f"Solve a take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    # Each role holds the lens of the camera now in it, as the move left it: the solve replaced neither.
+    lenses = {
+        name: json.loads((world.calibration / name).read_text())
+        for name in ("head_camera_intrinsics.json", "left_wrist_camera_intrinsics.json")
+    }
+    assert lenses == {
+        "head_camera_intrinsics.json": {"camera": LEFT, "lens_of": LEFT},
+        "left_wrist_camera_intrinsics.json": {"camera": HEAD, "lens_of": HEAD},
+    }
+    assert stations.half_done is None
 
 
 # --- the overview ---------------------------------------------------------------------------------------------

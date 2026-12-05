@@ -26,6 +26,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from egocap.recording.episode_layout import fsync_dir
+
 from . import provenance
 from .files import (
     HEAD_EXTRINSICS,
@@ -63,6 +65,15 @@ CAMERA_RUN_TOOL = "camera"
 ROLE_KINDS = {"ego": "headset", "wrist_left": "wrist_left_camera", "wrist_right": "wrist_right_camera"}
 #: The longest operator name: the bound the recording controls put on the name a take carries.
 MAX_OPERATOR_LENGTH = 128
+#: The note a move of lens files after a change of the camera roles leaves here until it is whole. The backend
+#: writes and ends it (``egocap_web.calibration_moves``); an install only refuses while it stands.
+ROLE_CHANGE_JOURNAL = "role_change_journal.json"
+#: Why nothing is installed while that note stands: ending the move archives, removes and replaces lens files
+#: by the bytes it found, so a file installed in between would be taken out of its place again.
+INSTALL_HELD = (
+    f"a change of the camera roles is not finished ({ROLE_CHANGE_JOURNAL} stands in the calibration directory), "
+    "so nothing was installed. Start the backend once, which ends the change or says what to do, and install again"
+)
 
 #: The files whose headline quality is a solve's reprojection error.
 _INTRINSICS_FILES = frozenset(ROLE_INTRINSICS.values())
@@ -296,13 +307,50 @@ def _keep_replaced(directory: Path, name: str, destination: Path) -> None:
         # Nothing installed yet, or nothing readable to keep.
         return
     if current != _newest_archived(directory, name):
-        # Once the live file is renamed away nothing else holds this content, so it is synced like every
-        # other write here; the archived copy written next syncs the directory entry. Created, never
-        # overwritten: an existing copy is somebody's only one too.
-        with open(destination, "xb") as handle:
-            handle.write(current)
-            handle.flush()
-            os.fsync(handle.fileno())
+        # The archived copy written next syncs the directory entry.
+        _write_kept(destination, current)
+
+
+def _write_kept(destination: Path, content: bytes) -> None:
+    """Write a kept copy's bytes, synced like every other write here: once the live file is gone nothing else
+    holds this content. Created, never overwritten: an existing copy is somebody's only one too."""
+    with open(destination, "xb") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+@contextmanager
+def holding(directory: Path) -> Iterator[None]:
+    """Hold a station's calibration directory against every install while something other than an install
+    moves, removes or rewrites its files: an install in between would archive or replace half of that."""
+    with _exclusive(Path(directory)):
+        yield
+
+
+def keep_copy(directory: Path, name: str, now: datetime | None = None) -> Path | None:
+    """Keep the installed ``name`` in the history, as an install keeps the file it replaces, before something
+    other than an install removes or rewrites it. Answers with the copy written; None when the history
+    already holds exactly this content as its newest copy.
+
+    Unlike an install, which replaces a file it cannot read all the same, this raises ``OSError`` for a file
+    that cannot be read or kept: its caller is about to remove it. The caller holds the directory (``holding``).
+    """
+    # Only the station's own file names are ever joined to the directory.
+    if name not in CALIBRATION_FILES:
+        raise StationStoreError("that is not a calibration file a station keeps")
+    directory = Path(directory)
+    current = (directory / name).read_bytes()
+    if current == _newest_archived(directory, name):
+        return None
+    moment = now or datetime.now().astimezone()
+    day = directory / HISTORY_DIR / moment.strftime("%Y-%m-%d")
+    day.mkdir(parents=True, exist_ok=True)
+    destination = day / f"{_free_prefix(day, moment.strftime('%H%M%S'), name)}_replaced_{name}"
+    _write_kept(destination, current)
+    # Nothing is written after it here, so the copy's own directory entry is synced now.
+    fsync_dir(day)
+    return destination
 
 
 def _made_at(content: bytes) -> str | None:
@@ -365,6 +413,7 @@ def install(
     moment it became the station's calibration and the file it replaced. ``record`` itself is not changed;
     ``provenance.without_validity`` of the file's content is the record again. Installing the record that is
     already installed writes no file and only notes the ledger, where the entry names the file as unchanged.
+    ``StationStoreError`` (``INSTALL_HELD``), with nothing written, while a move of lens files is not finished.
     """
     # Reachable from a web route: only the station's own file names are ever joined to the directory, and
     # what was sent is not echoed back.
@@ -381,6 +430,10 @@ def install(
     # The page and the command line both install here. What the archive and the ledger hold is read and
     # then added to, so one install finishes before the next begins.
     with _exclusive(directory):
+        # Asked once the directory is held: a move holds it from before its note is written until it is whole,
+        # so a note seen here is one a stopped backend left, and only a backend start ends that move.
+        if os.path.lexists(directory / ROLE_CHANGE_JOURNAL):
+            raise StationStoreError(INSTALL_HELD)
         # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
         # own day. With none given it is read once the directory is held, so an install that waited its turn
         # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken

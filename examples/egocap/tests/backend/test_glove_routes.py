@@ -359,8 +359,8 @@ def test_the_application_loads_the_pair_of_the_operator_whose_take_is_asked_for_
             auth = {"X-Control-Token": context.control_token}
             _capturing(client)
             first = _capture_session(client)
-            # Nobody has asked for a take: no operator is in use, no file is loaded, and the checklist says to
-            # enter a name, to a page with the token and to one without alike.
+            # Nobody has asked for a take: no operator is in use, no file is loaded, and the checklist says
+            # that a take brings the calibration in, to a page with the token and to one without alike.
             assert _gloves(client)["problem"] == pairs.NO_OPERATOR
             _poll(lambda: _glove_check(client)["detail"] == pairs.NO_OPERATOR)
             assert (_glove_check(client)["status"], _glove_check(client, auth)["detail"]) == (
@@ -947,7 +947,8 @@ def test_capture_is_never_restarted_or_given_up_under_a_take_being_recorded_or_o
 ):
     service_snapshot = SimpleNamespace(phase=phase, episode=SimpleNamespace(episode_id="e1") if episode else None)
     coordinator = SimpleNamespace(
-        snapshot=lambda: SimpleNamespace(service=service_snapshot, active_operation=operation)
+        snapshot=lambda: SimpleNamespace(service=service_snapshot, active_operation=operation),
+        pending_takes=lambda: (),
     )
     assert app_module._capture_change_blocked(coordinator) == blocked
     # Before any session was opened there is no take at all.

@@ -18,6 +18,7 @@ from this package's own local ``constants``).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ from zarr.codecs import ZstdCodec
 
 from .episode_layout import fsync_tree, naming_the_file
 from .video_writer_backends import create_video_writer, resolve_video_encoder_options
+
+logger = logging.getLogger(__name__)
 
 #: Per-source timestamp arrays every group carries (seconds, float64).
 TIMESTAMP_FIELDS = ("capture_time", "receive_time")
@@ -189,6 +192,9 @@ class EpisodeStore:
         #: Effective encoder options per camera (empty for encoders without options), for provenance.
         self.encoder_options: dict[str, dict[str, Any]] = {}
         self._release_failures: dict[str, str] | None = None
+        #: Whether :meth:`abandon` found every encoder gone; None until it is called. Once it was called the
+        #: video is not complete whatever a release says, so the store can no longer be sealed.
+        self._abandoned: bool | None = None
         timestamps = (*(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS), FieldSpec(SEQUENCE_FIELD, "int64"))
         for spec in numeric:
             self._numeric[spec.name] = _SourceArrays(
@@ -203,9 +209,9 @@ class EpisodeStore:
     def start_encoders(self) -> None:
         """Start one real encoder per camera, in order.
 
-        If a later camera fails, the encoders already started are released and any release failure is
-        recorded permanently (so :meth:`abort` reports unconfirmed release), then the primary failure is
-        raised with those diagnostics. The store stays valid for the caller to abort.
+        If a later camera fails, nothing of the take is to be kept: the encoders already started are stopped
+        with :meth:`abandon`, not finished, and the primary failure is raised, saying so when one of them could
+        not be stopped. The store stays valid for the caller to abandon again or to abort.
         """
         self._require_open()
         if self._encoders_started:
@@ -226,9 +232,7 @@ class EpisodeStore:
                     source_config=source_config,
                 )
         except BaseException as exc:
-            self._accepting = False
-            failures = self._release_writers()
-            detail = f"; release of already-open encoders failed: {failures}" if failures else ""
+            detail = "" if self.abandon() else "; an encoder that was already started could not be stopped"
             raise RuntimeError(f"video encoder startup failed: {exc}{detail}") from exc
 
     def _require_open(self) -> None:
@@ -320,6 +324,8 @@ class EpisodeStore:
         self._accepting = False
         if self._sealed:
             return self.counts()
+        if self._abandoned is not None:
+            raise RuntimeError("video encoding was abandoned: the encoders were stopped, not finished")
         for source in (*self._numeric.values(), *self._video.values()):
             source.flush()
         failures = self._release_writers()
@@ -332,10 +338,39 @@ class EpisodeStore:
         return self.counts()
 
     def abort(self) -> bool:
-        """Stop the encoders; True only if every one confirmed release.
+        """Finish the encoders of a take whose data is kept; True only if every one confirmed release.
 
-        The pending directory is left on disk for the caller to discard. When this returns False an
-        encoder's release is unconfirmed and the caller must neither delete data nor report release.
+        The pending directory is left on disk. When this returns False an encoder's release is unconfirmed:
+        the video may be incomplete, and the caller must not report release. Nothing is forced here, because
+        what the encoders wrote is still wanted. A caller that is removing the take's data, and only that
+        caller, stops them with :meth:`abandon`; after it, this answers what that found.
         """
         self._accepting = False
+        if self._abandoned is not None:
+            return self._abandoned
         return not self._release_writers()
+
+    def abandon(self) -> bool:
+        """Stop every encoder with no regard for what it wrote; True only when nothing of any is left.
+
+        For a take whose data is being removed, and for nothing else: a discard, and a take that failed to
+        start. There an encoder holds nothing worth protecting, so one that has already ended, however it
+        ended, is over, and one still running is asked to stop, terminated and killed in turn
+        (``VideoWriterBackend.abandon``). A release that failed earlier does not stand in the way: it said the
+        file may be incomplete, and the file is going. False when an encoder cannot be confirmed gone; the
+        caller then keeps the data, and may call again.
+
+        Never for a take that is kept or may be recovered. :meth:`seal` and :meth:`abort` finish those, a
+        failure of theirs stands, and after this was called :meth:`seal` refuses for good.
+        """
+        self._accepting = False
+        gone = True
+        for name, writer in self._writers.items():
+            try:
+                stopped = writer.abandon()
+            except Exception:  # noqa: BLE001 - one encoder that cannot be stopped must not hide the others
+                logger.exception("stopping the encoder of %s failed", name)
+                stopped = False
+            gone = gone and stopped
+        self._abandoned = gone
+        return gone

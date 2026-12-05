@@ -35,7 +35,7 @@ from .extrinsics import (
     solve_with_head_direction_check,
     solve_with_latency_search,
 )
-from .files import FISHEYE, PINHOLE, Intrinsics, intrinsics_from_record
+from .files import FISHEYE, PINHOLE, Intrinsics, camera_stamp, intrinsics_from_record
 from .grading import grade_calibration
 from .intrinsics import MIN_CORNERS, PICTURE_CORNERS, corner_reach, solve_intrinsics, usable_for
 from .take import CalibrationTake
@@ -850,7 +850,7 @@ def run_camera_calibration(
     # At most one of the two is set: without head poses the extrinsics are never attempted.
     problem = head_problem or solve_problem
     # One stamp for both records, so the files of one run can be seen to belong together.
-    stamp = {"calibrated_at": datetime.now().astimezone().isoformat(timespec="seconds"), "camera": camera}
+    stamp = {"calibrated_at": datetime.now().astimezone().isoformat(timespec="seconds"), **camera_stamp(camera)}
     for record in filter(None, (intrinsics, extrinsics)):
         record.update(stamp)
     grade = grade_calibration(intrinsics, extrinsics)

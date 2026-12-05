@@ -14,6 +14,7 @@
  */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { currentTracking } from "./CaptureTree";
+import { NO_HAND_DEVICES, type HandDevice, type HandDevices } from "./deviceHealth";
 import { DRAWN_JOINTS, fitScale, flattenHand, handBones, smoothReach, type FlatPoint, type HandCell, type HandSide } from "./handProjection";
 import { HAND_WRIST, handJointIndex } from "./handJoints";
 import type { HandDisplay } from "./trackingDecoder";
@@ -113,10 +114,13 @@ function fmt(value: number): string {
 /** What both halves show while there is no current sample. */
 const NO_SAMPLE: DrawnHand = { state: "no-sample", points: null, reach: null };
 
-/** Works out what one half shows from the hand in the current sample. */
-function drawHand(hand: HandDisplay, side: HandSide, previousReach: number | null): DrawnHand {
+/** Works out what one half shows from the hand in the current sample and from the hand's tracking device, which
+ * is null when the capture status reports none. */
+function drawHand(hand: HandDisplay, side: HandSide, previousReach: number | null, device: HandDevice | null): DrawnHand {
   // A hand the sample marks absent can still carry leftover joint values; they are not a measurement.
   if (!hand.present) return { state: "silent", points: null, reach: null };
+  // Nor is the pose the capture session goes on sending for a glove that delivers nothing.
+  if (device !== null && !device.delivering) return { state: "silent", points: null, reach: null };
   const flat = flattenHand(hand.joints, side);
   if (flat === null) return { state: "unusable", points: null, reach: null };
   const reach = smoothReach(previousReach, flat.reach);
@@ -190,11 +194,13 @@ export interface HandViewProps {
   trackingSample: AcceptedTracking | null;
   /** Switches the hand view off, exactly as the setting in Settings does. */
   onHide: () => void;
+  /** The hands' tracking devices by the capture status; a hand whose device does not deliver is not drawn. */
+  handDevices?: HandDevices;
 }
 
 /** The hand view panel. It redraws when a new tracking sample arrives and at no other time, apart from a slow
  * tick that lets a sample which has gone stale stop being shown as a live hand. */
-export const HandView = memo(function HandView({ trackingSample, onHide }: HandViewProps) {
+export const HandView = memo(function HandView({ trackingSample, onHide, handDevices = NO_HAND_DEVICES }: HandViewProps) {
   const [, forceTick] = useState(0);
   useEffect(() => {
     // Staleness is a matter of elapsed time: without this, the last pose of a stream that stopped would stay up.
@@ -207,13 +213,14 @@ export const HandView = memo(function HandView({ trackingSample, onHide }: HandV
   const reaches = useRef<Record<HandSide, number | null>>({ left: null, right: null });
   const tracking = currentTracking(trackingSample, performance.now());
   // One easing step per sample: a render that brings no new sample (the tick above, a parent's render) must draw
-  // the picture it drew before, or the easing rate would follow how often React renders.
+  // the picture it drew before, or the easing rate would follow how often React renders. The devices are one
+  // object until a hand's values change (``useHandDevices``), so they do not undo that.
   const { left, right } = useMemo(
     () => ({
-      left: tracking === null ? NO_SAMPLE : drawHand(tracking.handLeft, "left", reaches.current.left),
-      right: tracking === null ? NO_SAMPLE : drawHand(tracking.handRight, "right", reaches.current.right),
+      left: tracking === null ? NO_SAMPLE : drawHand(tracking.handLeft, "left", reaches.current.left, handDevices.left),
+      right: tracking === null ? NO_SAMPLE : drawHand(tracking.handRight, "right", reaches.current.right, handDevices.right),
     }),
-    [tracking],
+    [tracking, handDevices],
   );
   useEffect(() => {
     reaches.current = { left: left.reach, right: right.reach };

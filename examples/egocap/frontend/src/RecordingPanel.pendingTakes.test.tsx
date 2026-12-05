@@ -9,8 +9,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { deriveRecIndicator } from "./OperatorBar";
 import { RecordingPanel, type RecordingPanelProps } from "./RecordingPanel";
-import { RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeResult } from "./recordingTestDoubles";
+import { DISCARD_STOPS_ENCODER, RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 import type { RecordingActions, RecordingCommandResult } from "./recordingTypes";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 
@@ -268,5 +269,56 @@ describe("where the last take's outcome is drawn", () => {
     panel({ recordingSnapshot: recordingSnapshot({ pendingTakes: [earlierTake()] }), onReviewEarlier });
     fireEvent.click(button("Review in End of day"));
     expect(onReviewEarlier).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a take whose video encoder did not stop", () => {
+  const RESTART = "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend";
+
+  it("offers Discard for a take whose encoder a discard stops, and holds New batch until it is discarded", () => {
+    const given = actions();
+    panel({ recordingSnapshot: heldSnapshot(takeWithVideoInDoubt()), actions: given });
+    expect(screen.getByText(DISCARD_STOPS_ENCODER)).toBeTruthy();
+    expect(button("Discard take 1").disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /^Recover take/ })).toBeNull();
+    // A new batch could not close the take's session; the reason says what would let it.
+    expect([button(/new batch \(r\)/i).disabled, button(/new batch \(r\)/i).title]).toEqual([true, "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session"]);
+    fireEvent.keyDown(window, { key: "r" });
+    expect(given.onNewBatch).not.toHaveBeenCalled();
+    // Record is held in the header's words for a take that can only be discarded: nothing says to recover it,
+    // and nothing says to restart.
+    expect(button(/record \(s\)/i).title).toBe("An interrupted take is holding Record -- discard it");
+    expect(document.body.textContent).not.toContain("restart");
+  });
+
+  it("gives Record the header's sentence for an interrupted take, whether it can be recovered or only discarded", () => {
+    for (const [take, said] of [
+      [SEALED, "An interrupted take is holding Record -- recover or discard it"],
+      [takeWithVideoInDoubt(), "An interrupted take is holding Record -- discard it"],
+    ] as const) {
+      const snapshot = heldSnapshot(take);
+      panel({ recordingSnapshot: snapshot });
+      // One sentence in both places: the header's hint is what the button gives as its reason.
+      expect(deriveRecIndicator(snapshot, true).hint).toBe(said);
+      expect(button(/record \(s\)/i).title).toBe(said);
+      cleanup();
+    }
+  });
+
+  it("holds Record and New batch for a take whose encoder outlived a kill, sends neither by key, and offers Discard", () => {
+    const given = actions();
+    panel({ recordingSnapshot: heldSnapshot(takeHeldByEncoder()), actions: given });
+    // A new batch cannot close the session of such a take: the backend would refuse it and fail the session.
+    for (const name of [/record \(s\)/i, /new batch \(r\)/i]) expect([button(name).disabled, button(name).title]).toEqual([true, RESTART]);
+    for (const key of ["s", "s", "r"]) fireEvent.keyDown(window, { key });
+    expect(given.onStartEpisode).not.toHaveBeenCalled();
+    expect(given.onNewBatch).not.toHaveBeenCalled();
+    expect(button("Discard take 1").disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /^Recover take/ })).toBeNull();
+  });
+
+  it("still offers New batch for an interrupted take that can be resolved", () => {
+    panel({ recordingSnapshot: heldSnapshot(pendingTake()) });
+    expect(button(/new batch \(r\)/i).disabled).toBe(false);
   });
 });

@@ -5,7 +5,8 @@
 """The station registry: the stations an operator can choose between, and which one is in use.
 
 A station is a name plus the hardware that fills its roles: the camera type, which offered camera is the ego view
-and which is on each wrist, the tracking devices it requires, and the host address last given to the headset. The
+and which is on each wrist, the port label the station states for a camera, the tracking devices it requires, and
+the host address last given to the headset. The
 registry is one JSON file beside the operator settings, so every browser sees the same stations and they survive
 a restart. An empty registry is the configuration-free default: nothing is selected, the deployment's own station
 label applies, and no station rule blocks recording.
@@ -33,9 +34,15 @@ from egocap.analytics.station_status_log import StationStatusTracker
 from .operator_settings import (
     CAMERA_ROLES,
     CAMERA_TYPES,
+    MAX_CAMERA_LABELS,
+    MAX_LABEL_CHARS,
     OperatorSettingsError,
+    clean_camera_labels,
     parse_camera_roles,
 )
+
+#: The bounds of a port label are the camera setup's too, and are handed on with the station's own names.
+__all__ = ["MAX_CAMERA_LABELS", "MAX_LABEL_CHARS"]
 
 logger = logging.getLogger("isaaccapture.egocap.stations")
 
@@ -63,7 +70,7 @@ TRACKING_DEVICES = {
 GLOVE_DEVICES = frozenset({"glove_left", "glove_right"})
 
 #: The fields a create or update may carry. ``control_token`` is the legacy body credential, already checked.
-_EDITABLE_FIELDS = ("name", "camera_type", "camera_roles", "headset_address", "required_devices")
+_EDITABLE_FIELDS = ("name", "camera_type", "camera_roles", "camera_labels", "headset_address", "required_devices")
 _IGNORED_FIELDS = ("control_token",)
 
 
@@ -114,6 +121,15 @@ def _clean_headset_address(raw: Any) -> str | None:
         return str(ipaddress.ip_address(raw.strip()))
     except ValueError:
         raise StationError(f"headset_address {raw.strip()!r} is not an IP address") from None
+
+
+def _clean_camera_labels(raw: Any, current: dict[str, str] | None = None) -> dict[str, str]:
+    """The port labels a station states for its cameras, by camera name, with ``raw`` laid over ``current``,
+    refused as a station error so the route reports one error family."""
+    try:
+        return clean_camera_labels(raw, current)
+    except OperatorSettingsError as exc:
+        raise StationError(exc.public_message) from None
 
 
 #: The longest a name this build does not know is kept and echoed, and how many of them one refusal echoes.
@@ -208,6 +224,9 @@ class Station:
     camera_type: str | None = None
     #: Which offered camera fills each role; every role is present, None where unassigned.
     camera_roles: dict[str, str | None] = field(default_factory=lambda: {role: None for role in CAMERA_ROLES})
+    #: The port label the station states for a camera, by camera name: what is printed on its board beside
+    #: the connector the camera is plugged into. Only the cameras somebody labelled are present.
+    camera_labels: dict[str, str] = field(default_factory=dict)
     #: The capture host address last entered in the headset; compared with today's to warn of a change.
     headset_address: str | None = None
     #: The tracking devices, by their :data:`TRACKING_DEVICES` name, that must be delivering before a take. A
@@ -228,6 +247,9 @@ class Station:
             "camera_roles": dict(self.camera_roles),
             "headset_address": self.headset_address,
         }
+        if self.camera_labels:
+            # Written only when a camera is labelled, so a station without labels stores what it always did.
+            record["camera_labels"] = dict(self.camera_labels)
         if self.stored_requirement is not None:
             # Read from the file and not edited since: what a newer build or a hand wrote stays as written.
             record["required_devices"] = json.loads(self.stored_requirement)
@@ -268,6 +290,7 @@ def _parse_station(raw: Any) -> Station:
         name=_clean_name(raw.get("name")),
         camera_type=_clean_camera_type(raw.get("camera_type")),
         camera_roles=_station_roles(raw.get("camera_roles")),
+        camera_labels=_clean_camera_labels(raw.get("camera_labels")),
         headset_address=_clean_headset_address(raw.get("headset_address")),
         # Checked for its size first: what is kept of it below is bounded by that.
         stored_requirement=_stored_requirement_text(raw.get("required_devices")),
@@ -345,6 +368,7 @@ class StationRegistry:
             name=name,
             camera_type=_clean_camera_type(checked.get("camera_type")),
             camera_roles=_station_roles(checked.get("camera_roles")),
+            camera_labels=_clean_camera_labels(checked.get("camera_labels")),
             headset_address=_clean_headset_address(checked.get("headset_address")),
             required_devices=_clean_required_devices(checked.get("required_devices")),
         )
@@ -366,6 +390,11 @@ class StationRegistry:
             if not isinstance(roles, dict):
                 raise StationError("camera_roles must be an object of role to camera name or null")
             merged = replace(merged, camera_roles=_station_roles({**current.camera_roles, **roles}))
+        if "camera_labels" in checked:
+            # Like the roles, a change may name only some cameras; the rest keep their label.
+            merged = replace(
+                merged, camera_labels=_clean_camera_labels(checked["camera_labels"], current.camera_labels)
+            )
         if "headset_address" in checked:
             merged = replace(merged, headset_address=_clean_headset_address(checked["headset_address"]))
         if "required_devices" in checked:

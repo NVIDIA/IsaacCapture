@@ -48,11 +48,13 @@ from .auto_align import AutoAligner
 from .calibration_check import LiveCheckService
 from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
+from .calibration_moves import MoveUnfinished
+from .calibration_moves import recover as recover_moves
 from .calibration_routes import router as calibration_router
 from .calibration_service import (
-    INTERRUPTED_TAKE_WAITS,
     TAKE_BEING_WRITTEN,
     CalibrationService,
+    interrupted_take_waits,
     stored_camera_roles,
     stored_camera_type,
 )
@@ -85,12 +87,13 @@ from .recording_adapter import (
     RecordingAdapterError,
     validate_tracking_descriptor,
 )
-from .recording_command import RecordingContext, interrupted_take
+from .recording_command import RecordingContext, held_by_encoder, interrupted_take
 from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
 from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
+from .session_roles import SessionRoles
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
@@ -100,10 +103,11 @@ from .station_config import (
     ResolvedStation,
     StationConfigError,
     load_station_config,
+    recording_output_root,
     station_config_path_from_env,
 )
 from .station_routes import router as station_router
-from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
+from .station_service import TAKE_IN_PROGRESS, StationService, journal_saver, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
 from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
 from .streams_state import (
@@ -188,9 +192,7 @@ def _recording_output_root(station_data_dir: Path | None = None) -> Path:
     docstring for the same rule applied to capture configuration). Resolves
     from the station YAML's ``recording.data_dir`` when configured, else the
     fixed development default."""
-    if station_data_dir is not None:
-        return station_data_dir
-    return Path("./recordings").expanduser()
+    return recording_output_root(station_data_dir)
 
 
 # Per-station calibration files copied into every new session (and, once there, into each
@@ -320,9 +322,10 @@ def _held_while_capture_changes(
 def _capture_change_blocked(coordinator: RecordingSessionCoordinator) -> str | None:
     """Why capture may not be restarted or given up now, in the calibration tools' own words: a take is being
     recorded, a recording command is still running, or an interrupted take waits to be dealt with."""
+    waits = interrupted_take_waits(coordinator)
+    if waits is not None:
+        return waits
     snapshot = coordinator.snapshot()
-    if interrupted_take(snapshot.service):
-        return INTERRUPTED_TAKE_WAITS
     writing = snapshot.service is not None and snapshot.service.episode is not None
     return TAKE_BEING_WRITTEN if writing or snapshot.active_operation is not None else None
 
@@ -346,6 +349,7 @@ def _recording_config_factory(
     qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
     opens_sessions: bool = True,
     glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
+    roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -367,7 +371,8 @@ def _recording_config_factory(
     ``session_files`` are the files a session carries because this run corrects a camera's video; see
     ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
     calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
-    same two names with nothing to copy.
+    same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
+    record of which camera filled each role (session_roles.py).
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -440,7 +445,8 @@ def _recording_config_factory(
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
-            + (glove_assets() if glove_assets is not None else ()),
+            + (glove_assets() if glove_assets is not None else ())
+            + (roles_record() if roles_record is not None else ()),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -579,8 +585,17 @@ def _station_change_blocked(coordinator: RecordingSessionCoordinator) -> str | N
 
 #: The reason the station is logged down while an interrupted take waits to be recovered or discarded.
 INTERRUPTED_TAKE = "an interrupted take needs recovery"
-#: Why a change that would start a new batch is refused while an interrupted take waits.
+#: Why a change that would start a new batch is refused while an interrupted take waits: what the take asks for.
 RESOLVE_INTERRUPTED_TAKE = "recover or discard the interrupted take first"
+#: The same while this backend holds a video encoder of that take: one a discard of the take stops, or one that
+#: outlived a kill, which another discard may end and a restart of the backend does.
+DISCARD_INTERRUPTED_TAKE = (
+    "discard the interrupted take first: a video encoder of it did not confirm that it stopped"
+)
+RESTART_FOR_INTERRUPTED_TAKE = (
+    "discard the interrupted take again first, and if that fails restart the backend: a video encoder of it "
+    "was still running when it was stopped"
+)
 #: Why a station change is refused while the recording session cannot end its batch, by what stopped it.
 STATION_CHANGE_BUSY = "the recording session is busy; finish the current take before changing stations"
 STATION_CHANGE_REFUSED = "the recording session cannot change stations in its current state"
@@ -596,7 +611,8 @@ _UPLOAD_OBSERVE_SECONDS = 0.25
 #: storage is doing; this bounds the rest.
 _UPLOAD_SHUTDOWN_SECONDS = 2.0
 #: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
-#: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
+#: cameras accepted by now. After the first read a settled session is not opened again; which sessions are
+#: read again every time is the reader's rule (``OutputScan``).
 _PENDING_TAKES_SECONDS = 5.0
 #: How often the glove service carries out what was waiting: a change of calibration files a take held back,
 #: and the end of a guided calibration whose page went away.
@@ -692,9 +708,12 @@ async def _rotate_batch_for_station(coordinator: RecordingSessionCoordinator) ->
     configuration is frozen when it opens, so the label can only change between sessions.
 
     Refused while an interrupted take waits: it belongs to the station that recorded it, and that station is
-    logged as down until the take is recovered or discarded, which the page can do before the change."""
+    logged as down until the take is recovered or discarded, which the page can do before the change. The
+    refusal says what that take asks for: while this backend holds a video encoder of it, a discard, or a
+    restart of the backend."""
     if interrupted_take(coordinator.snapshot().service):
-        raise StationError(RESOLVE_INTERRUPTED_TAKE)
+        held = held_by_encoder(coordinator, DISCARD_INTERRUPTED_TAKE, RESTART_FOR_INTERRUPTED_TAKE)
+        raise StationError(held or RESOLVE_INTERRUPTED_TAKE)
     try:
         await coordinator.new_batch()
     except CoordinatorBusyError as exc:
@@ -822,11 +841,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
+    # A change of the camera roles that an earlier run left half-way through moving the lens files is ended
+    # here, before anything reads a calibration file or a role: finished, since the journal is its commit, or
+    # dropped when it can no longer be finished and changed no file. A journal that stays holds every take,
+    # with the sentence that says what to do.
+    stations_store = StationStore(station_store_path(operator_settings_file))
+    moves_finished: tuple[str, ...] = ()
+    try:
+        moves_finished = recover_moves(
+            calibration_dir(), journal_saver(stations_store, app.state.operator_settings_store)
+        )
+    except MoveUnfinished as unfinished:
+        logger.error("A move of lens files is not ended (the lines above say why): %s", unfinished)
     # What the launcher did to each camera's stream, read once: the bridge takes its arguments only at start.
     streams = streams_state_from_env()
     # The files every session of a run that corrects a camera carries, written here once.
     session_files = SessionFiles(streams, calibration_dir)
     session_files.ensure()
+    # Which camera fills each role, as every session states it; the station service below knows the roles.
+    session_roles = SessionRoles(lambda: station_service.roles_in_effect(), streams)
 
     def recording_config(
         on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
@@ -850,6 +883,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # configuration that only looks names the two files and takes no copy: asking for the copy is how
             # the glove service knows which pair the open session holds.
             glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
+            # Written when a session opens; the configuration that only looks names the file.
+            roles_record=session_roles.session_asset if opens_sessions else session_roles.named,
         )
 
     coordinator = RecordingSessionCoordinator(
@@ -898,6 +933,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_open=lambda: coordinator.snapshot().service is not None,
         # The calibration service below ends a batch the way an installed calibration file does.
         rotate_batch=lambda: calibration.after_install(),
+        # A copy of an operator's files that the page asks for is never written among the recordings.
+        recordings=recording_output_root,
     )
     app.state.gloves = gloves
     # A take that is asked for makes its operator the one in use; the gate then says what holds the take.
@@ -906,7 +943,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
     station_service = StationService(
-        StationStore(station_store_path(operator_settings_file)),
+        stations_store,
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
@@ -917,6 +954,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             renamed=station_uptime.rename,
         ),
         default_label=config.station_label,
+        # What the launcher started each bridged camera as, and what the lens files say of the cameras now
+        # in the roles: the Station tab lists both beside the assignment. The lens files follow their camera
+        # when the roles in effect change, the camera setup's included.
+        streams=streams,
+        calibration_dir=calibration_dir,
+        camera_setup=app.state.operator_settings_store.current,
+        finished=moves_finished,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
@@ -1077,7 +1121,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         ),
         # Its first pass finds what a previous run left behind; it reads manifests, so it stays off the startup
-        # path and off the event loop. Later passes open only the sessions that still hold a take.
+        # path and off the event loop. Later passes leave a settled session closed and read the others again,
+        # by the reader's rule (``OutputScan``): not only the sessions that still hold a take.
         asyncio.create_task(
             _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
         ),

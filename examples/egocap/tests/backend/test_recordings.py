@@ -8,6 +8,7 @@ listing/download behavior, and the real app's page-serving mount."""
 from __future__ import annotations
 
 import importlib
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -412,3 +413,165 @@ def test_a_take_being_written_is_hidden_however_its_name_is_cased(name):
 @pytest.mark.parametrize("name", ["episode_1", "session_a", "pending", "notes.pending.txt"])
 def test_a_finished_take_and_an_ordinary_name_are_not_hidden(name):
     assert not recordings_module._hidden(name)
+
+
+# --- whether a take's video holds the corrected picture ----------------------------------------------------------
+
+HEAD, LEFT, RIGHT = "head_camera", "left_wrist_camera", "right_wrist_camera"
+
+
+def _take(session: Path, index: int = 0, cameras: tuple[str, ...] = (HEAD, LEFT, RIGHT)) -> Path:
+    """A finished take with a video for each camera, in a session folder that carries the recorder's mark."""
+    (session / ".recording").mkdir(parents=True, exist_ok=True)
+    episode = session / f"episode_{index}"
+    episode.mkdir()
+    for camera in cameras:
+        (episode / f"{camera}.mp4").write_bytes(b"video")
+    (episode / "zarr.json").write_text("{}")
+    return episode
+
+
+def _record(holder: Path, cameras: dict) -> None:
+    (holder / "rectification.json").write_text(json.dumps({"version": 1, "cameras": cameras}))
+
+
+def _entries(client: TestClient, path: str) -> dict[str, dict]:
+    return {entry["name"]: entry for entry in client.get(f"/recordings/api/list/{path}").json()["entries"]}
+
+
+def test_a_take_row_says_of_each_camera_whether_it_was_recorded_corrected(monkeypatch, tmp_path):
+    session = tmp_path / "studio" / "session_a"
+    _take(session)
+    _take(session, 1, cameras=(HEAD,))
+    # The run corrected the head and the right wrist camera, and published the left wrist camera as received.
+    _record(session, {HEAD: {"rectified": True, "image_size_wh": [640, 480]}, RIGHT: {"source_model": "fisheye"}})
+    entries = _entries(_client(monkeypatch, enabled=True, root=tmp_path), "studio/session_a")
+    assert entries["episode_0"]["cameras"] == [
+        {"name": HEAD, "recorded": "corrected"},
+        {"name": LEFT, "recorded": "as_received"},
+        {"name": RIGHT, "recorded": "corrected"},
+    ]
+    assert entries["episode_1"]["cameras"] == [{"name": HEAD, "recorded": "corrected"}]
+    # The session's record is a file like any other, and says nothing of itself.
+    assert "cameras" not in entries["rectification.json"] and "recorded" not in entries["rectification.json"]
+
+
+def test_a_take_without_a_record_in_its_session_was_recorded_as_received(monkeypatch, tmp_path):
+    _take(tmp_path / "session_a", cameras=(HEAD, LEFT))
+    entries = _entries(_client(monkeypatch, enabled=True, root=tmp_path), "session_a")
+    assert entries["episode_0"]["cameras"] == [
+        {"name": HEAD, "recorded": "as_received"},
+        {"name": LEFT, "recorded": "as_received"},
+    ]
+
+
+def test_inside_a_take_each_cameras_video_says_how_it_was_recorded(monkeypatch, tmp_path):
+    session = tmp_path / "session_a"
+    _take(session, cameras=(HEAD, LEFT))
+    _record(session, {HEAD: {"rectified": True}})
+    entries = _entries(_client(monkeypatch, enabled=True, root=tmp_path), "session_a/episode_0")
+    assert entries[f"{HEAD}.mp4"]["recorded"] == "corrected"
+    assert entries[f"{LEFT}.mp4"]["recorded"] == "as_received"
+    # Only a camera's video is marked, and only inside a take.
+    assert "recorded" not in entries["zarr.json"]
+    (session / "notes.mp4").write_bytes(b"x")
+    assert "recorded" not in _entries(_client(monkeypatch, enabled=True, root=tmp_path), "session_a")["notes.mp4"]
+
+
+def test_an_offline_corrected_copy_is_marked_by_the_record_it_keeps_inside_the_take(monkeypatch, tmp_path):
+    copies = tmp_path / "session_a_rectified"
+    copies.mkdir()
+    episode = copies / "episode_0"
+    episode.mkdir()
+    for camera in (HEAD, LEFT):
+        (episode / f"{camera}.mp4").write_bytes(b"video")
+    left_alone = {"rectified": False, "reason": "no camera role was given for this video"}
+    _record(episode, {HEAD: {"rectified": True}, LEFT: left_alone})
+    entries = _entries(_client(monkeypatch, enabled=True, root=tmp_path), "session_a_rectified")
+    assert entries["episode_0"]["cameras"] == [
+        {"name": HEAD, "recorded": "corrected"},
+        {"name": LEFT, "recorded": "as_received"},
+    ]
+
+
+@pytest.mark.parametrize("content", ["{not json", "[]", '{"version": 1}', '{"cameras": ["head_camera"]}'])
+def test_a_record_that_cannot_be_read_is_unknown_and_never_as_received_or_corrected(
+    monkeypatch, tmp_path, content
+):
+    session = tmp_path / "session_a"
+    _take(session, cameras=(HEAD,))
+    (session / "rectification.json").write_text(content)
+    client = _client(monkeypatch, enabled=True, root=tmp_path)
+    assert _entries(client, "session_a")["episode_0"]["cameras"] == [{"name": HEAD, "recorded": "unknown"}]
+    assert _entries(client, "session_a/episode_0")[f"{HEAD}.mp4"]["recorded"] == "unknown"
+
+
+def test_a_take_that_is_not_in_a_recorded_session_or_lost_its_record_is_unknown(monkeypatch, tmp_path):
+    # A folder named like a take, with no session of a recorder around it and no record: it has left its session.
+    loose = tmp_path / "copied" / "episode_0"
+    loose.mkdir(parents=True)
+    (loose / f"{HEAD}.mp4").write_bytes(b"video")
+    client = _client(monkeypatch, enabled=True, root=tmp_path)
+    assert _entries(client, "copied")["episode_0"]["cameras"] == [{"name": HEAD, "recorded": "unknown"}]
+    # A session that holds the lens file only a corrected run leaves, and no record of the run.
+    session = tmp_path / "session_a"
+    _take(session, cameras=(HEAD,))
+    (session / "head_camera_lens_intrinsics.json").write_text("{}")
+    assert _entries(client, "session_a")["episode_0"]["cameras"] == [{"name": HEAD, "recorded": "unknown"}]
+
+
+def test_a_take_that_is_a_link_is_not_looked_through_and_one_that_cannot_be_listed_has_no_camera(
+    monkeypatch, tmp_path
+):
+    elsewhere = tmp_path / "elsewhere"
+    _take(elsewhere / "session_b", cameras=(HEAD,))
+    root = tmp_path / "root"
+    session = root / "session_a"
+    _take(session, cameras=(HEAD,))
+    (session / "episode_1").symlink_to(elsewhere / "session_b" / "episode_0")
+    module = _reload(monkeypatch, enabled=True)
+    entries = {
+        entry["name"]: entry for entry in module.directory_listing(root, "session_a", recorded=True)["entries"]
+    }
+    assert "cameras" in entries["episode_0"] and "cameras" not in entries["episode_1"]
+    assert module.take_cameras(session / "episode_9") == []
+    # The Rectification tool's take chooser lists through the same function and asks for no marks.
+    plain = {entry["name"]: entry for entry in module.directory_listing(root, "session_a")["entries"]}
+    assert "cameras" not in plain["episode_0"]
+    inside = module.directory_listing(root, "session_a/episode_0")["entries"]
+    assert all("recorded" not in entry for entry in inside)
+
+
+def test_a_video_whose_name_a_reply_cannot_carry_is_left_out_of_a_takes_cameras(monkeypatch, tmp_path):
+    module = _reload(monkeypatch, enabled=True)
+    episode = _take(tmp_path / "session_a", cameras=(HEAD,))
+    original_iterdir = Path.iterdir
+
+    # macOS refuses these filenames on disk; the directory entry still exercises the filter.
+    def entries(path):
+        found = list(original_iterdir(path))
+        return iter([*found, path / "bad\udcff.mp4"] if path == episode else found)
+
+    monkeypatch.setattr(Path, "iterdir", entries)
+    assert module.take_cameras(episode) == [{"name": HEAD, "recorded": "as_received"}]
+
+
+def test_a_folder_that_cannot_be_resolved_while_it_is_asked_is_unknown(monkeypatch, tmp_path):
+    module = _reload(monkeypatch, enabled=True)
+    episode = _take(tmp_path / "session_a", cameras=(HEAD,))
+
+    def unresolvable(_episode):
+        raise RuntimeError("Symlink loop")
+
+    monkeypatch.setattr(module, "knows_how_recorded", unresolvable)
+    assert module.how_recorded(episode, HEAD) == "unknown"
+
+
+def test_the_words_for_how_a_take_was_recorded_are_the_take_inspections():
+    from egocap_web import take_inspection
+
+    assert (recordings_module.RECORDED_CORRECTED, recordings_module.AS_RECEIVED, recordings_module.UNKNOWN) == (
+        take_inspection.RECORDED_CORRECTED,
+        take_inspection.AS_RECEIVED,
+        take_inspection.UNKNOWN,
+    )

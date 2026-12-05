@@ -9,6 +9,7 @@
   --text-main: #f1f5f9;
   --text-secondary: #b4c0d2;
   --accent: #60a5fa;
+  --positive: #4ade80;
   --critical: #f87171;
   --radius-card: 10px;
   --radius-chip: 6px;
@@ -137,6 +138,34 @@ ul.grid {
 .meta {
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+/* Whether each camera's video in a take holds the corrected picture. Told apart by the words and by a filled
+   against an outlined chip, not by colour alone. */
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.mark {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--text-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mark--corrected {
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--canvas);
+}
+
+.mark--unknown {
+  border-style: dashed;
 }
 
 /* The control-token form, shown until the page has signed in. */

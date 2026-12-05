@@ -251,7 +251,9 @@ def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interrupted_t
         rotations.append("rotated")
 
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch)
+    live.coordinator = SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch, pending_takes=lambda: ()
+    )
     for response in (
         client.post("/api/stations/select", json={"id": cart}, headers=AUTH),
         client.post("/api/stations/select", json={"id": None}, headers=AUTH),
@@ -265,10 +267,14 @@ def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interrupted_t
     listing = client.get("/api/stations").json()
     assert (listing["selected"], listing["label"], rotations) == (bench, "Bench A", [])
     assert StationStore(tmp_path / "stations.json").load().selected.name == "Bench A"
-    # What leaves the batch alone is still allowed: the station's cameras, and another station's record.
-    kept = client.put(f"/api/stations/{bench}", json={"camera_roles": {"wrist_left": None}}, headers=AUTH)
+    # A change of the station's cameras ends the batch too: a session keeps the roles it opened with.
+    cameras = client.put(f"/api/stations/{bench}", json={"camera_roles": {"wrist_left": "cam_x"}}, headers=AUTH)
+    assert cameras.status_code == 400
+    assert cameras.json() == {"detail": "recover or discard the interrupted take first"}
+    # What leaves the batch alone is still allowed: the station's port labels, and another station's record.
+    kept = client.put(f"/api/stations/{bench}", json={"camera_labels": {"cam_a": "J1"}}, headers=AUTH)
     removed = client.delete(f"/api/stations/{cart}", headers=AUTH)
-    assert (kept.status_code, removed.status_code) == (200, 200)
+    assert (kept.status_code, removed.status_code, rotations) == (200, 200, [])
     # Once the take is recovered or discarded the change goes through.
     service.episode = None
     renamed = client.put(f"/api/stations/{bench}", json={"name": "Bench Z"}, headers=AUTH)
@@ -279,7 +285,7 @@ def test_the_first_station_cannot_be_put_in_use_while_an_interrupted_take_waits(
     live = _Live()
     client = _client(tmp_path, live)
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service))
+    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), pending_takes=lambda: ())
     bench = _add(client)  # adding it rotates nothing
     refused = client.post("/api/stations/select", json={"id": bench}, headers=AUTH)
     assert (refused.status_code, refused.json()["detail"]) == (

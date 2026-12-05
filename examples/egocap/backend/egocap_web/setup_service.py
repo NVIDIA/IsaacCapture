@@ -8,7 +8,11 @@ The flow is station, devices, record, wrap-up. The checklist is judged continuou
 there is nothing to run. With a station in use it is the recording gate: a take is refused while any item fails;
 an item that only warns never holds one. A tracking device holds a take only when the station requires it. With
 no stations set up nothing here gates recording, the same configuration-free default the station registry keeps;
-the checklist is then advisory.
+the checklist is then advisory. One thing is not: where the camera setup assigns a camera, a calibration file
+of an assigned role that names another camera than the one in the role holds a take as it does with a station in
+use, since the take would carry it. A file that names no camera only warns, with a station in use or with none.
+A camera setup of one camera is held by that finding alone, and never for a look at the files that has not been
+made yet.
 
 The checklist reads the calibration directory and the recording disk, which can stall on a slow mount, so it is
 judged in a worker thread (:meth:`SetupService.refresh`, run as a background duty and by the route). The gate and
@@ -32,6 +36,7 @@ from .capture_status import CaptureStatusMonitor
 from .config import CaptureStatusConfig
 from .livekit_recording import unrecordable_reason
 from .setup_checks import (
+    CALIBRATION_ITEM,
     FAIL,
     HELD_AT_THE_TAKE,
     SYSTEM,
@@ -62,6 +67,9 @@ _STALE_SECONDS = 10.0
 #: Why a take is held while no current result exists: before the first one, just after the station in use
 #: changed, or while an evaluation is stuck.
 CHECKS_PENDING = "the station checks are being evaluated"
+#: What follows a warning in the Devices step: the finding is named, and it does not stop a take from starting.
+#: Say it of recording: said of takes, "not held" reads as "not kept".
+NOT_BLOCKED = "recording is not blocked"
 
 
 def capture_facts(
@@ -150,10 +158,14 @@ class Evaluation:
     at: float
     #: The tracking devices the station judged required.
     required: tuple[str, ...] = ()
+    #: The camera setup's camera per role whose calibration files were judged, as a comparable value; None
+    #: when they were not asked about: a station in use, or a camera setup that assigns no camera.
+    setup: tuple[tuple[str, str | None], ...] | None = None
 
-    def judged(self, station: Station | None) -> bool:
-        """Whether this is a judgement of ``station`` as it stands now: its cameras and what it requires."""
-        return (self.key, self.required) == _judged_by(station)
+    def judged(self, station: Station | None, setup: Mapping[str, str | None] | None = None) -> bool:
+        """Whether this is a judgement of ``station`` as it stands now, its cameras and what it requires, and
+        with no station in use of the camera setup's roles ``setup`` whose lens files hold a take."""
+        return (self.key, self.required, self.setup) == (*_judged_by(station), _roles_key(setup))
 
 
 def _judged_by(station: Station | None) -> tuple[tuple[tuple[str, str | None], ...] | None, tuple[str, ...]]:
@@ -162,6 +174,17 @@ def _judged_by(station: Station | None) -> tuple[tuple[tuple[str, str | None], .
     if station is None:
         return None, ()
     return tuple(sorted(station.camera_roles.items())), station.required_devices
+
+
+def _roles_key(roles: Mapping[str, str | None] | None) -> tuple[tuple[str, str | None], ...] | None:
+    """A camera per role as a comparable value; None for none."""
+    return None if roles is None else tuple(sorted(roles.items()))
+
+
+#: The items that hold a take with no station in use, where the camera setup assigns several cameras: the
+#: calibration item, which then fails only for a file that names another camera than the one in its role, and
+#: the item that stands for a checklist that could not be evaluated at all. One camera is held by the first.
+_HELD_WITHOUT_A_STATION = frozenset({CALIBRATION_ITEM, "checklist"})
 
 
 class SetupService:
@@ -204,6 +227,14 @@ class SetupService:
         """The station in use, or None."""
         return self._stations.registry.selected
 
+    def _setup_roles(self) -> dict[str, str | None] | None:
+        """The camera setup's roles while their calibration files are asked about: no station is in use and
+        they assign a camera. None otherwise, when nothing is asked of them. From memory."""
+        if self._station() is not None:
+            return None
+        roles = self._stations.roles_in_effect()
+        return roles if any(camera is not None for camera in roles.values()) else None
+
     async def refresh(self) -> Evaluation:
         """Judge the checklist now and keep the result for the synchronous readers.
 
@@ -224,17 +255,17 @@ class SetupService:
         """
         async with self._refreshing:
             latest = self._latest
-            if latest is not None and self._finished > asked and latest.judged(self._station()):
+            if latest is not None and self._finished > asked and self._speaks_now(latest):
                 return latest
-            # Read once: the station in use can change while the files are being read.
-            station = self._station()
+            # Read once: the station in use, and the camera setup, can change while the files are being read.
+            station, setup = self._station(), self._setup_roles()
             key, required = _judged_by(station)
             # Stamped when the facts are sampled, not when the files answer: a stalled disk must age the result.
             sampled = self._monotonic()
             try:
                 # The capture facts are plain memory and belong to the event loop; only the files leave it.
                 facts = self._facts()
-                items = await asyncio.to_thread(self._judged, facts, station, self._gloves())
+                items = await asyncio.to_thread(self._judged, facts, station, self._gloves(), setup)
                 self._last_failure = None
             except Exception as exc:  # noqa: BLE001 -- the gate must hold with a reason, never raise
                 facts = CaptureFacts()
@@ -247,14 +278,23 @@ class SetupService:
                 if repr(exc) != self._last_failure:
                     self._last_failure = repr(exc)
                     logger.exception("The station checklist could not be evaluated")
-            self._latest = Evaluation(key, facts, tuple(items), sampled, required)
+            self._latest = Evaluation(key, facts, tuple(items), sampled, required, _roles_key(setup))
             self._finished += 1
             return self._latest
 
+    def _speaks_now(self, evaluation: Evaluation) -> bool:
+        """Whether an evaluation is of the station in use, or the camera setup, as they stand now."""
+        return evaluation.judged(self._station(), self._setup_roles())
+
     def _judged(
-        self, facts: CaptureFacts, station: Station | None, gloves: GloveFact | None = None
+        self,
+        facts: CaptureFacts,
+        station: Station | None,
+        gloves: GloveFact | None = None,
+        setup: Mapping[str, str | None] | None = None,
     ) -> list[CheckItem]:
-        """The checklist of ``station`` for these facts; blocking file work, run in a worker thread."""
+        """The checklist of ``station`` for these facts, or with no station in use of the camera setup's roles
+        ``setup``; blocking file work, run in a worker thread."""
         return checklist(
             facts,
             dict(station.camera_roles) if station is not None else None,
@@ -264,12 +304,13 @@ class SetupService:
             require_calibration=self._require_calibration(),
             required_devices=station.required_devices if station is not None else (),
             gloves=gloves,
+            setup_roles=setup,
         )
 
     def _current(self) -> Evaluation | None:
         """The last evaluation while it still speaks for the station in use, else None."""
         latest = self._latest
-        if latest is None or not latest.judged(self._station()):
+        if latest is None or not self._speaks_now(latest):
             return None
         return latest if self._monotonic() - latest.at <= _STALE_SECONDS else None
 
@@ -290,13 +331,22 @@ class SetupService:
         devices this take does not record with: a station's requirement of one does not hold it, as a camera
         calibration is not held for a glove. A station problem, a result that is still pending and every
         other item hold it as they hold any take.
+
+        With no station in use the checklist advises, with one exception: where the camera setup assigns a
+        camera, a calibration file of an assigned role that names another camera holds a take, from the last
+        evaluation's reading of the files (``_held_by_the_setup``). A calibration take, which ignores the
+        calibration item, is not held by it: it is what replaces the file.
         """
         blocked = self._stations.block_reason()
         if blocked is not None:
             return blocked
-        # With no station in use the checklist is advisory: the configuration-free default records as before.
         if self._stations.registry.selected is None:
-            return None
+            roles = self._setup_roles()
+            # The configuration-free default and a calibration take record as before: nothing is asked of
+            # the files or of the last evaluation.
+            if roles is None or CALIBRATION_ITEM in ignore:
+                return None
+            return self._held_by_the_setup(roles)
         current = self._current()
         # Held rather than guessed: a take admitted on no result could fill a disk nobody measured.
         if current is None:
@@ -309,6 +359,26 @@ class SetupService:
             if item.id not in ignore | HELD_AT_THE_TAKE and item.device not in unused_devices
         ]
         return first_failure(held_here)
+
+    def _held_by_the_setup(self, roles: Mapping[str, str | None]) -> str | None:
+        """Why the calibration files of the camera setup's roles hold a take while no station is in use, or
+        None. From memory.
+
+        Where several cameras are assigned a take waits for a current look at the files, as with a station
+        in use. A camera setup of one camera waits for no look and for no checklist, as it never did: it is
+        held only by what the last look at these very roles found of its own files, however long ago.
+        """
+        if sum(camera is not None for camera in roles.values()) > 1:
+            judged = self._current()
+            # Held rather than guessed: the files have not been looked at yet, or not lately.
+            if judged is None:
+                return CHECKS_PENDING
+            return first_failure([item for item in judged.items if item.id in _HELD_WITHOUT_A_STATION])
+        latest = self._latest
+        # No look at these roles yet: nothing is known against the one camera's files.
+        if latest is None or not self._speaks_now(latest):
+            return None
+        return first_failure([item for item in latest.items if item.id == CALIBRATION_ITEM])
 
     def status(
         self, *, took_today: bool, saved_count: int, report_saved: bool, headset_address_changed: bool
@@ -373,5 +443,5 @@ class SetupService:
             return _step("devices", "Devices", ATTENTION, failure)
         warning = first_warning(items)
         if warning is not None:
-            return _step("devices", "Devices", DONE, f"{warning}; takes are not held")
+            return _step("devices", "Devices", DONE, f"{warning}; {NOT_BLOCKED}")
         return _step("devices", "Devices", DONE, "all checks pass")

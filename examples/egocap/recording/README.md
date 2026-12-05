@@ -113,7 +113,8 @@ replaced, so the lag comes off only when the take is aligned again into a sessio
 hold it yet (`tools/align_episode.py`). A take whose `latency` already has an entry of that name is refused. An
 episode whose session states a lag for a stated tracking latency, while the take does not say which
 latency it was recorded under, is refused. The session's calibration files, the lens files and
-`rectification.json` among them, are carried into the aligned session as they are. See
+`rectification.json` among them, are carried into the aligned session as they are, and so is
+`camera_roles.json`, the session's record of which camera filled each role. See
 [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-lag-in-aligned-takes). A session file written in a
 layout newer than this software reads raises `NewerLayoutError`, and the aligner tool
 (`tools/align_episode.py`) exits with a status of its own for it: 0 aligned, 1 refused for good, 2 the

@@ -31,7 +31,7 @@ import logging
 import math
 import os
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,11 +133,19 @@ STREAMS_UNREAD_NOTE = (
     "The launcher's report of this run's camera streams could not be read, so what this run applies to each "
     "camera is unknown and no take is recorded. Start the capture stack again."
 )
-ROLE_DISAGREES_NOTE = (
-    "The launcher takes camera {bridged} for the {phrase} and applies that role's correction to it, and the "
-    "station's roles give the {phrase} to {assigned}. The rectification tool shows the launcher's camera for the "
-    "role."
+_ROLE_DISAGREES = (
+    "The launcher takes camera {{bridged}} for the {{phrase}} and applies that role's correction to it, and the "
+    "station's roles give the {{phrase}} to {{assigned}}. The rectification tool shows {shown}. Start the capture "
+    "stack again to apply the station's roles."
 )
+#: A role this run started another camera as than the roles in effect give it, by which camera the tool shows
+#: for the role: the launcher's, where the station's is not bridged; the station's, with that camera's own
+#: stream; or none, where the role is given to no camera and the launcher's camera to another role.
+ROLE_DISAGREES_NOTE = _ROLE_DISAGREES.format(shown="the launcher's camera for the role")
+ROLE_FOLLOWS_STATION_NOTE = _ROLE_DISAGREES.format(
+    shown="the station's camera for the role, with what this run applies to that camera"
+)
+ROLE_SHOWS_NONE_NOTE = _ROLE_DISAGREES.format(shown="no camera for the role")
 
 #: The longer side a preview's pictures are sent at. A picture as the bridge receives it is several megabytes
 #: as a JPEG, and the page shows the two side by side in a dialog.
@@ -282,18 +290,30 @@ def read_plans(directory: Path) -> dict[str, dict[str, Any]]:
 # --- which camera fills a role ---------------------------------------------------------------------------------
 
 
-def bridged_stream(streams: StreamsState, role: str, assigned: str | None) -> CameraStream | None:
-    """The stream the launcher bridges as a role, or None when it bridges none as it.
+def bridged_stream(
+    streams: StreamsState, role: str, assigned: str | None, elsewhere: Collection[str] = ()
+) -> CameraStream | None:
+    """The stream a role's lens file and saved choice are judged for, or None when this run bridges none for it.
 
-    The launcher's report decides: it corrects a stream with the plan and the lens file of the role it took the
-    stream for, whatever the station's own roles say. A stream it reported without a role is the role's when
-    it is of the camera the station assigns the role (``assigned``).
+    The roles in effect decide, as they do at the next start: a lens file follows its camera to the role those
+    roles give it, and the launcher plans that role's choice for that camera's picture. So the stream is the
+    one of the camera the roles give the role (``assigned``), whatever role this run started it as. Only where
+    they give the role no camera, or one this run does not bridge, does the stream the launcher took for the
+    role stand in, as for a profile's only stream taken for the head camera; and not when the roles give that
+    stream's camera to another role (``elsewhere``), where it is shown instead.
     """
-    stated = sorted((stream for stream in streams.cameras.values() if stream.role == role), key=_camera_name)
-    if stated:
-        return stated[0]
-    stream = streams.camera(assigned)
-    return stream if stream is not None and stream.role is None else None
+    own = streams.camera(assigned)
+    if own is not None:
+        return own
+    return _started_as(streams, role, elsewhere)
+
+
+def _started_as(streams: StreamsState, role: str, elsewhere: Collection[str] = ()) -> CameraStream | None:
+    """The stream this run started as a role, leaving out the cameras named in ``elsewhere``; None when it
+    started none as it. Two streams under one role, which only a file written by hand states, give the same
+    one at every read."""
+    stated = (stream for stream in streams.cameras.values() if stream.role == role)
+    return min((stream for stream in stated if stream.camera not in elsewhere), key=_camera_name, default=None)
 
 
 def _camera_name(stream: CameraStream) -> str:
@@ -301,23 +321,37 @@ def _camera_name(stream: CameraStream) -> str:
     return stream.camera
 
 
-def role_camera(streams: StreamsState, role: str, assigned: str | None) -> tuple[str | None, CameraStream | None]:
-    """The camera a role's correction is about, with its stream: the one the launcher bridges as the role,
-    else the one the station assigns it, which has no stream."""
-    stream = bridged_stream(streams, role, assigned)
+def role_camera(
+    streams: StreamsState, role: str, assigned: str | None, elsewhere: Collection[str] = ()
+) -> tuple[str | None, CameraStream | None]:
+    """The camera a role's correction is about, with its stream: the one the roles in effect give the role,
+    with its own stream when this run bridges it; else the one the launcher took for the role (see
+    ``bridged_stream``). ``elsewhere`` names the cameras the roles in effect give to the other roles."""
+    stream = bridged_stream(streams, role, assigned, elsewhere)
     return (assigned if stream is None else stream.camera), stream
 
 
+def _elsewhere(roles: Sequence[tuple[str, str | None]], role: str) -> frozenset[str]:
+    """The cameras the roles in effect give to every role but ``role``."""
+    return frozenset(camera for other, camera in roles if other != role and camera is not None)
+
+
 def _role_notes(roles: Sequence[tuple[str, str | None]], streams: StreamsState) -> list[str]:
-    """A sentence for each role the launcher took another camera for than the station's roles assign it."""
+    """A sentence for each role this run started another camera as than the roles in effect give it, saying
+    which camera the tool shows for the role."""
     notes = []
     for role, assigned in roles:
-        stream = bridged_stream(streams, role, assigned)
-        if stream is None or stream.camera == assigned:
+        started = _started_as(streams, role)
+        if started is None or started.camera == assigned:
             continue
+        shown, _stream = role_camera(streams, role, assigned, _elsewhere(roles, role))
+        if shown == started.camera:
+            note = ROLE_DISAGREES_NOTE
+        else:
+            note = ROLE_SHOWS_NONE_NOTE if shown is None else ROLE_FOLLOWS_STATION_NOTE
         notes.append(
-            ROLE_DISAGREES_NOTE.format(
-                bridged=repr(stream.camera),
+            note.format(
+                bridged=repr(started.camera),
                 phrase=ROLE_PHRASES[role],
                 assigned="no camera" if assigned is None else f"camera {assigned!r}",
             )
@@ -523,10 +557,16 @@ def _installed_calibration(
 
 
 def _role_state(
-    directory: Path, role: str, assigned: str | None, streams: StreamsState, saved: Mapping[str, Any] | None
+    directory: Path,
+    role: str,
+    assigned: str | None,
+    streams: StreamsState,
+    saved: Mapping[str, Any] | None,
+    elsewhere: Collection[str] = (),
 ) -> _Role:
-    """One role of the listing, before the planner is asked about its saved choice; file work."""
-    camera, stream = role_camera(streams, role, assigned)
+    """One role of the listing, before the planner is asked about its saved choice; file work. ``elsewhere``
+    names the cameras the roles in effect give to the other roles."""
+    camera, stream = role_camera(streams, role, assigned, elsewhere)
     name = ROLE_INTRINSICS[role]
     row: dict[str, Any] = {
         "role": role,
@@ -538,6 +578,9 @@ def _role_state(
         "plan": None if saved is None else dict(saved),
         "applied": None,
         "stream": None,
+        # The role this run started the camera's stream as, which is what its track and what the run applies
+        # to it went by: another than this role once the roles changed, none for a camera identified since.
+        "started_as": None if stream is None else stream.role,
     }
     intrinsics = sha256 = None
     # Only a file that is not there is "not installed": one out of reach is installed and has a reason.
@@ -593,6 +636,10 @@ def _waits_for_restart(row: Mapping[str, Any]) -> bool:
     # the planner refuses for it, so that start applies nothing either.
     if saved and (not row["installed"] or row["problems"] or row["plan_problem"] is not None):
         return False
+    # Started as another role, or as none: the next start publishes the camera as this role and applies this
+    # role's choice to it, whatever this run applies to it now.
+    if row["started_as"] != row["role"]:
+        return True
     applied = row["applied"]
     if applied is None:
         return saved
@@ -604,6 +651,18 @@ def streams_reported(streams: StreamsState) -> bool:
     launcher named, or the state holds a camera's stream. A report that names no camera is one too: that run
     bridges none. One that was named and could not be used is not."""
     return not streams_unknown(streams) and (streams.path is not None or bool(streams.cameras))
+
+
+def camera_streams(streams: StreamsState) -> dict[str, dict[str, bool]]:
+    """For each camera the launcher reported it bridges in this run, by camera name: whether the bridge corrects
+    its picture before it is shown and recorded. Empty when the report could not be read or names no camera.
+
+    Read from the report alone, never from the saved plan: a choice that is saved and not applied yet must not
+    be shown as a corrected picture. Answers from memory."""
+    # Unknown is not "as received": nothing is said of any camera of a run whose report could not be read.
+    if streams_unknown(streams):
+        return {}
+    return {name: {"corrected": stream.rectified} for name, stream in streams.cameras.items()}
 
 
 def run_notes(roles: Sequence[tuple[str, str | None]], streams: StreamsState) -> list[str]:
@@ -636,7 +695,10 @@ def _roles(
     """Every role of the listing with the planner's word on its saved choice, and the library's sentence for a
     plan file that cannot be understood; file work and planning, for the planning worker."""
     plans, unusable = _saved_choices(directory)
-    states = [_role_state(directory, role, assigned, streams, plans.get(role)) for role, assigned in roles]
+    states = [
+        _role_state(directory, role, assigned, streams, plans.get(role), _elsewhere(roles, role))
+        for role, assigned in roles
+    ]
     for state in states:
         refused, warnings = _verdict(directory, state)
         # Shown with the card, never among its ``problems``: the calibration is sound, the choice is what the
@@ -661,6 +723,8 @@ def _summary(
         "restart_needed": any(state.row["restart_needed"] for state in states),
         "plan_file_usable": unusable is None,
         "streams_reported": streams_reported(streams),
+        # By camera, not by role: the live tiles name cameras, and a stream may be bridged under no role.
+        "streams": camera_streams(streams),
         "notes": notes,
     }
 
@@ -669,8 +733,9 @@ def standing(directory: Path, roles: Sequence[tuple[str, str | None]], streams: 
     """For each role with the camera its correction is about: its calibration, what is saved for it with the
     planner's refusal or warnings, what this run applies and whether starting the capture stack again would
     change that (``restart_needed``, also for the station as a whole); whether the plan file could be understood
-    and the launcher's report was at hand; and the notes that say so. ``roles`` is the station's assignment of
-    a camera to each role. File work and planning, for the planning worker."""
+    and the launcher's report was at hand; what ``camera_streams`` says of each bridged camera; and the notes
+    that say so. ``roles`` is the station's assignment of a camera to each role. File work and planning, for the
+    planning worker."""
     states, unusable = _roles(directory, roles, streams)
     return _summary(states, unusable, roles, streams)
 
@@ -906,7 +971,7 @@ def _save(
         if entry is None:
             plans.pop(role, None)
             continue
-        camera, stream = role_camera(streams, role, assigned.get(role))
+        camera, stream = role_camera(streams, role, assigned.get(role), _elsewhere(list(assigned.items()), role))
         try:
             plans[role] = _checked_change(directory, role, camera, stream, entry)
         except CalibrationRefusal as refusal:
@@ -1018,7 +1083,9 @@ class RectificationService:
         whether anything saved waits for a restart; and the notes on the plan file, on the launcher's report
         and on a role the launcher and the station fill differently."""
         roles = await self._roles()
-        cameras = [role_camera(self._streams, role, assigned)[0] for role, assigned in roles]
+        cameras = [
+            role_camera(self._streams, role, assigned, _elsewhere(roles, role))[0] for role, assigned in roles
+        ]
         # Asked here: the live pictures belong to the event loop.
         live = {camera: self._live_picture(camera) is not None for camera in cameras if camera is not None}
         return await planned(_listing, self._host.calibration_dir(), roles, self._streams, live, self._output_root)
@@ -1027,8 +1094,8 @@ class RectificationService:
         """Plan one role's rectification for the geometry sent and answer with a picture of its camera before
         and after, the plan's figures and its warnings."""
         role, geometry = parse_preview_request(body)
-        await self._host.refresh_roles()
-        camera, stream = role_camera(self._streams, role, self._host.camera_for(role))
+        roles = await self._roles()
+        camera, stream = role_camera(self._streams, role, dict(roles)[role], _elsewhere(roles, role))
         if camera is None:
             raise CalibrationRefusal(409, f"no camera is assigned to the {ROLE_PHRASES[role]} role")
         slot = self._live_picture(camera)

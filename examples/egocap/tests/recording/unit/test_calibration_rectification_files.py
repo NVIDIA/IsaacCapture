@@ -45,10 +45,13 @@ from egocap.calibration.rectification_files import (
     lens_file_in,
     lies_in_recorded_session,
     plan_path,
+    published_by,
     read_plan,
     read_streams_state,
     record_size_problem,
     recorded_rectification,
+    stamp_stream,
+    stream_stamp,
     take_lens_file,
     take_sessions,
     write_plan,
@@ -346,6 +349,41 @@ def test_a_lens_solved_from_a_published_stream_is_stamped_with_its_divisor_and_s
     json.dumps(state.stamp(HEAD))
     # Without both numbers there is nothing to declare.
     assert state.stamp(WRIST) is None
+
+
+def test_solved_intrinsics_are_stamped_with_the_stream_their_picture_was_published_by():
+    stamp = stream_stamp(2, (1280, 960))
+    # The entry a stream's state gives and the one made from the two numbers are the same entry.
+    assert stamp == StreamsState(cameras={HEAD: head_stream()}).stamp(HEAD)
+    assert published_by(stamp, (640, 480)) and published_by(stamp, [640, 480])
+    assert not published_by(stamp, (1280, 960)) and not published_by(stamp, (640, 496))
+    record = good_record()
+    assert stamp_stream(record, stamp) == (
+        True,
+        "Stream: solved on the 1280x960 picture the camera bridge receives, divided by 2; the calibration "
+        "records that for rectification.",
+    )
+    assert record["stream"] == {"divisor": 2, "source_size_wh": [1280, 960]}
+    # The file holds an entry of its own: what is written later into the stamp it was made from is not in it.
+    stamp["divisor"] = 4
+    assert record["stream"]["divisor"] == 2
+    assert declared_divisor(good_intrinsics(stream=record["stream"])) == 2
+    undivided = good_record()
+    assert stamp_stream(undivided, stream_stamp(1, SIZE))[0] and undivided["stream"]["divisor"] == 1
+
+
+def test_intrinsics_solved_on_another_picture_than_the_streams_are_not_stamped_and_the_log_says_why():
+    record = good_record()
+    assert stamp_stream(record, stream_stamp(2, (1920, 1080))) == (
+        False,
+        "Stream: the take's 640x480 picture is not the 1920x1080 picture the camera bridge receives divided by 2, "
+        "so the calibration records no stream; rectification will take it only for a picture of its own size.",
+    )
+    assert "stream" not in record
+    # A stamp the record already held from an earlier solve is left as it was: nothing is written.
+    kept = good_record(stream={"divisor": 1, "source_size_wh": list(SIZE)})
+    assert not stamp_stream(kept, stream_stamp(3, (1280, 960)))[0]
+    assert kept["stream"] == {"divisor": 1, "source_size_wh": list(SIZE)}
 
 
 def test_a_corrected_stream_gives_no_stamp_since_its_divisor_is_the_plans_oversample():

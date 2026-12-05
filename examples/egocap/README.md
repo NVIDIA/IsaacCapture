@@ -379,7 +379,10 @@ says at its top when a station runs with the rule off or weakened.
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
 ```
 
-It prints the page URL and the recording control token. CaptureServer runs real acquisition, which needs a built
+It prints the page URL and the recording control token, and writes what it and its helpers print to
+`launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
+file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
+end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
 IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
@@ -394,24 +397,62 @@ EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@ori
 ```
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
-the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`.
-It is not in this tree (it is added by the camera_streamer mock-sender change, PR #1476), so give its path with
+the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`,
+`examples/camera_streamer/mock_sender/mock_sender.py` in this repository; give its path with
 `--mock-sender` or `EGOCAP_MOCK_SENDER`; it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The sender release the profile describes, its deploy tool, the
-timesync tool, the LiveKit server and the bridge are not in this tree's base, so pass their paths (or set
-`EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_TIMESYNC_TOOL`, `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`); `--orin` needs the timesync
-tool and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+cut off; the launcher prints the stop time at startup. The sender, its deploy tool, the mock sender, the bridge and
+the timesync tool are all in this repository; a LiveKit server is not. The launcher is told where two programs are
+that it cannot find by itself: the LiveKit server (`--livekit-server` or `EGOCAP_LIVEKIT_SERVER`) and the bridge,
+which is built from `examples/camera_livekit_bridge` (`--bridge` or `EGOCAP_BRIDGE`). The deploy tool is
+`examples/camera_streamer/argus_sender/deploy/deploy_sender.py`, named with `--deploy-script` (or
+`EGOCAP_DEPLOY_SCRIPT`). The timesync tool is `src/core/timesync/tools/timesync_tool.py`, which the launcher uses
+unless `--timesync-tool` (or `EGOCAP_TIMESYNC_TOOL`) names another; `--orin` needs it and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address
 is printed, and a failure leaves the preview up with capture times unavailable (`--require-chrony` makes it fatal). For
 the SIPL backend the launcher also stops `nvargus-daemon` on the Orin before starting the sender, since it holds the
 cameras; it does not restart it.
+
+**Stopping.** Ctrl-C once stops everything: the children last started first, each given its time to finish (the
+backend closes a take that is being recorded), then the sender on the Orin. The stop is carried out to its end
+whatever happens to the terminal. A second Ctrl-C does not abort it: it hurries it, so the children still running
+are killed at once without their time to finish; any further one changes nothing. The launcher waits for each
+child to be gone, asks the Orin's deploy tool to stop the sender and says `the Orin sender is stopped` once that is
+confirmed. Whatever is not known to have stopped is named with the command that ends it, and the exit status is
+then 1: a child by its process group, the sender with the deploy tool's `check` and `stop`.
+
+What the stop does not reach:
+
+- A program one of the children started and moved out of that child's process group is not the launcher's to
+  find: it is neither stopped nor reported.
+- The launcher killed outright (`kill -9`) stops nothing: its children run in sessions of their own.
+- The Orin is given 60 s to answer the request to stop its sender. An answer that never comes is cut off then and
+  reported as not confirmed; nothing pressed shortens that wait.
+- Output piped into a program that stays alive and never reads blocks the launcher once the pipe is full, the
+  stop included, until that program reads or ends. `launcher.log` holds everything printed, so no pipe is needed.
+
+**Before it starts anything** the launcher refuses a start while a port the stack is about to bind is taken. It
+checks each port only when the program that binds it will be started, and on the address that program binds:
+
+| Port | Whose | Checked when | On |
+| --- | --- | --- | --- |
+| `--backend-port`, 8010, TCP | the backend | always | loopback |
+| 8082, TCP | CaptureServer | always | loopback |
+| `EGOCAP_VISER_PORT`, 8085, TCP | the backend's 3D view | unless `EGOCAP_VISER_ENABLED` switches it off | `EGOCAP_VISER_HOST`, loopback unless set |
+| 7880, TCP | LiveKit, signalling | with `--livekit-server` | loopback |
+| 7881, TCP and 7882, UDP | LiveKit, media | with `--livekit-server` | every address of this PC, since LiveKit listens for media on the network interfaces' own addresses |
+| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | loopback |
+| `--chrony-cmd-port`, 12301, UDP | the time-sync follower | with `--orin` | loopback |
+
+The refusal names each port, whose it is and, where the system tells (`ss`, else `lsof`), the program that holds
+it, which is usually a program an earlier run left behind. A port taken after the check is reported by the
+program that fails to bind it, and the stack is stopped. A port outside 1 to 65535 is refused on the command line.
 
 The page needs the frontend built once (`cd frontend && npm install && npm run build`); the launcher refuses to start
 without `frontend/dist`. For the default receiver, the launcher runs the receiver's `setup.sh` (venv, requirements,
@@ -421,7 +462,8 @@ scripts.
 
 The sender settings come from the checked-in profile `configs/default-camera-settings.yaml` (60 fps, 4 Mbit/s HEVC). Pass another file with `--sender-config`, or override single values with
 `--fps`, `--bitrate-mbps` and `--sender-port`; the receiver, bridge and CaptureServer descriptor are
-built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
+built from the same effective values. `--bridge-bitrate-mbps` and `--bridge-idr-period` pass the bridge its own
+bitrate maximum and keyframe period for each LiveKit track; without them the bridge's defaults stand. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
 **Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
@@ -432,10 +474,19 @@ recorded corrected, at the plan's output size, and every session recorded in the
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
-stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as
-received whatever the plan says, which calibrating a camera's lens needs. `--stream-role STREAM=ROLE` names the
-camera role a bridged stream fills (the profile's stream is `ego` by default). The launcher tells the backend what
-it applied through a file named in `EGOCAP_STREAMS_STATE`. See
+stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run
+in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received
+whatever the plan says, which calibrating a camera's lens needs. The camera role of the bridged stream is the
+station's saved assignment (the profile's stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE`
+saves one for a station that has none yet, at a start that goes ahead and not at one that is refused. A start is
+refused when the flag contradicts the saved roles, when saving it would move a camera's lens file, which only the
+page does, and while a move of the lens files that the page began stands unfinished: the launcher then prints what
+ends it (see [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes
+`--stream-role` at every start is refused in the same way once its role crosses a lens file that names its camera:
+drop the flag and assign the cameras on the page. A lens file that names another camera than the stream's stops the
+start; one that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops
+nothing. The launcher writes a camera's name into no file. It tells the backend what it applied
+through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 
@@ -453,7 +504,10 @@ recording admission, recovery and shutdown); until then it is the supported way 
 
 CaptureServer's real mode needs its own Python bindings built in an
 [IsaacCapture](https://github.com/NVIDIA/IsaacCapture) checkout (`ISAAC_ROOT`, the checkout root)
-for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. See
+for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. The bindings have to be built for
+this example's Python, 3.12: configure the checkout with `-DISAAC_TELEOP_PYTHON_VERSION=3.12`, since its default
+is 3.11 and bindings built for another Python are not found when this example imports them. A build directory
+that was already configured for another Python cannot be switched; remove it and configure again. See
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.

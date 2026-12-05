@@ -45,6 +45,9 @@ from egocap.calibration.rectification_files import (
     RECORD_UNREADABLE,
     TAKE_OUTSIDE_SESSION,
     TAKE_RECORDED_CORRECTED,
+    CameraStream,
+    StreamsState,
+    declared_divisor,
     lies_in_recorded_session,
 )
 from egocap.calibration.rectify import OutputGeometry, plan_rectification, read_remap_table, share_text
@@ -1738,6 +1741,31 @@ def test_a_calibration_directory_that_cannot_be_written_exits_1_after_the_solve_
     assert "Traceback" not in err
 
 
+def test_nothing_is_installed_while_a_move_of_lens_files_is_unfinished_and_the_refusal_says_what_to_do(
+    take, tmp_path
+):
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    (calibration / station_store.ROLE_CHANGE_JOURNAL).write_text("{}")
+    code, out, err = _camera(
+        take,
+        "--mode",
+        "intrinsic",
+        "--out",
+        tmp_path / "review",
+        "--calibration-dir",
+        calibration,
+        "--install",
+        "--operator",
+        "Kim",
+    )
+    assert code == 1
+    assert "Intrinsics: excellent" in out and "Installed" not in out
+    assert err.splitlines()[-1] == f"not installed: {station_store.INSTALL_HELD}"
+    assert "Traceback" not in err
+    assert _files(calibration) == [station_store.ROLE_CHANGE_JOURNAL]
+
+
 def test_a_video_that_declares_no_frame_count_still_reports_progress_every_so_many_frames():
     err = io.StringIO()
     progress = cli._Progress()
@@ -2760,3 +2788,141 @@ def test_the_ledger_records_an_operator_under_the_name_the_station_store_gives_w
 def test_no_subcommand_is_an_argument_error():
     code, _, err = _main()
     assert code == 2 and "{camera,rectify,table}" in err
+
+
+# --- the stream a lens was solved on ----------------------------------------------------------------------------
+
+#: The synthetic take's picture as a camera bridge would publish it: received at twice the size, divided by 2.
+RECEIVED = (2 * synthetic.SIZE[0], 2 * synthetic.SIZE[1])
+STREAM = ["--stream-divisor", "2", "--stream-source-size", f"{RECEIVED[0]}x{RECEIVED[1]}"]
+
+
+def _solved_once(head_run, monkeypatch):
+    """Have the tool's solve answer with the shared run's intrinsics, since the solve is not what is looked at."""
+    result = _graded_again(head_run, "intrinsic", {}, with_extrinsics=False)
+    monkeypatch.setattr(cli, "run_camera_calibration", lambda *args, **options: result)
+    return result
+
+
+def test_an_install_with_the_stream_stated_writes_the_entry_the_pages_install_writes(
+    head_run, take, tmp_path, monkeypatch
+):
+    _solved_once(head_run, monkeypatch)
+    calibration = tmp_path / "calibration"
+    code, out, _ = _camera(
+        take,
+        "--mode",
+        "intrinsic",
+        "--out",
+        tmp_path / "review",
+        "--calibration-dir",
+        calibration,
+        "--install",
+        "--operator",
+        "Kim",
+        *STREAM,
+    )
+    assert code == 0
+    said = (
+        f"Stream: solved on the {RECEIVED[0]}x{RECEIVED[1]} picture the camera bridge receives, divided by 2; the "
+        "calibration records that for rectification.\n"
+    )
+    assert said in out and out.index(said) < out.index("Review files:") < out.index("Installed:")
+    installed = json.loads((calibration / HEAD_INTRINSICS).read_text())
+    assert installed["stream"] == {"divisor": 2, "source_size_wh": list(RECEIVED)}
+    # The page stamps a solve with what the launcher reported of the camera's stream: the same entry.
+    reported = CameraStream(CAMERA, "head", "ego", RECEIVED, 2, synthetic.SIZE, None)
+    assert installed["stream"] == StreamsState(cameras={CAMERA: reported}).stamp(CAMERA)
+    # Which is what the launcher scales the lens by when it plans the camera's rectification.
+    assert declared_divisor(load_intrinsics(calibration / HEAD_INTRINSICS)) == 2
+
+
+def test_without_the_stream_options_the_installed_intrinsics_state_no_stream(head_run):
+    installed = json.loads((head_run.calibration / HEAD_INTRINSICS).read_text())
+    assert "stream" not in installed and "Stream:" not in head_run.out
+    assert declared_divisor(load_intrinsics(head_run.calibration / HEAD_INTRINSICS)) == 1
+
+
+def test_the_stream_is_said_and_nothing_is_installed_without_install(head_run, take, tmp_path, monkeypatch):
+    result = _solved_once(head_run, monkeypatch)
+    code, out, _ = _camera(
+        take, "--mode", "intrinsic", "--out", tmp_path / "review", "--calibration-dir", tmp_path / "none", *STREAM
+    )
+    assert code == 0 and "Stream: solved on the" in out and "nstalled:" not in out
+    assert result.intrinsics["stream"]["divisor"] == 2 and not (tmp_path / "none").exists()
+
+
+@pytest.mark.parametrize(
+    ("stated", "numbers"),
+    [
+        (
+            ["--stream-divisor", "2", "--stream-source-size", "1920x1080"],
+            "1920x1080 picture the camera bridge receives divided by 2",
+        ),
+        (["--stream-divisor", "1", "--stream-source-size", f"{RECEIVED[0]}x{RECEIVED[1]}"], "divided by 1"),
+        (["--stream-divisor", "4", "--stream-source-size", f"{RECEIVED[0]}x{RECEIVED[1]}"], "divided by 4"),
+    ],
+)
+def test_a_divisor_that_is_not_the_takes_picture_is_refused_before_the_solve_and_nothing_is_written(
+    take, tmp_path, monkeypatch, stated, numbers
+):
+    asked = _stopped_at_the_solve(monkeypatch)
+    before = synthetic.tree_snapshot(take.parent)
+    code, out, err = _camera(
+        take,
+        "--mode",
+        "intrinsic",
+        "--out",
+        tmp_path / "review",
+        "--calibration-dir",
+        tmp_path / "calibration",
+        "--install",
+        "--operator",
+        "Kim",
+        *stated,
+    )
+    width, height = synthetic.SIZE
+    assert (code, out) == (1, "")
+    assert err.startswith(f"not solved: the take's {width}x{height} picture is not the ") and numbers in err
+    assert err.endswith(
+        "give the stream's own --stream-divisor and --stream-source-size, or leave both out for a take that was "
+        "not recorded from a divided stream\n"
+    )
+    # Refused before the solve was asked for anything, and before a folder was made for it.
+    assert asked == {} and list(tmp_path.iterdir()) == []
+    assert synthetic.tree_snapshot(take.parent) == before
+
+
+@pytest.mark.parametrize(
+    ("options", "said"),
+    [
+        (["--stream-divisor", "2"], "--stream-divisor and --stream-source-size are given together"),
+        (["--stream-source-size", "1280x960"], "--stream-divisor and --stream-source-size are given together"),
+        (
+            ["--mode", "extrinsic", *STREAM],
+            "--stream-divisor applies only when the intrinsics are solved, not with --mode extrinsic",
+        ),
+        (["--stream-divisor", "0", "--stream-source-size", "1280x960"], "is not a whole number of at least 1"),
+        (["--stream-divisor", "2", "--stream-source-size", "1280"], "is not two whole numbers written like 14x9"),
+    ],
+)
+def test_a_stream_that_is_half_stated_misplaced_or_malformed_is_an_argument_error(take, tmp_path, options, said):
+    code, _, err = _camera(
+        take, "--out", tmp_path / "review", "--calibration-dir", tmp_path / "calibration", *options
+    )
+    assert code == 2 and said in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_help_of_the_camera_command_says_when_the_stream_options_are_needed():
+    code, out, _ = _main("camera", "--help")
+    said = " ".join(out.split())
+    assert code == 0
+    assert "--stream-divisor D" in said and "--stream-source-size WxH" in said
+    assert (
+        "Needed when the take was recorded from a bridged camera and the launcher is to rectify with these "
+        "intrinsics: without the entry it takes them only for a picture of their own size and refuses to start "
+        "on a divided one."
+    ) in said
+    assert "Refused when the take's picture is not this size divided by D" in said
+    assert "--stream-divisor D --stream-source-size WxH" in " ".join(cli.__doc__.split())

@@ -5,7 +5,7 @@
 /** The calibration recorder: starting a take, following it, what the guide shows, and ending it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { CalibrationCheck, CalibrationRecorder, CHECK_JOINS_ROOM, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationCheckProps, type CalibrationRecorderProps } from "./CalibrationRecorder";
+import { CalibrationCheck, CalibrationRecorder, CHECK_JOINS_ROOM, CHECK_POLL_MS, HINTS_SHOWN, RECORDER_POLL_MS, RECORDER_RETRY_MS, type CalibrationCheckProps, type CalibrationRecorderProps } from "./CalibrationRecorder";
 import {
   BOARD_FIXTURE,
   CAMERA_GUIDE_FIXTURE,
@@ -18,7 +18,12 @@ import {
   fakeRecorderBackend,
 } from "./calibrationTestDoubles";
 import type { CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
+import type { PendingTakeControls } from "./PendingTakesCard";
+import { earlierTake, pendingTake, rejectedDataTake, takeResult } from "./recordingTestDoubles";
+import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
+import { SECOND_PRESS_MS } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
+import { PendingTakesContext } from "./WaitingTake";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -232,12 +237,13 @@ describe("a take found in progress", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(vi.mocked(props.onRecordingChange).mock.calls).toEqual([[true]]);
     expect(backend.poll).toHaveBeenCalledTimes(1);
-    await settle(RECORDER_POLL_MS - 1);
+    // A read that failed is asked again after the longer pause, not at the pace of the live picture.
+    await settle(RECORDER_RETRY_MS - 1);
     expect(backend.poll).toHaveBeenCalledTimes(1);
     await settle(1);
     expect(backend.poll).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert").textContent).toBe("A take is being recorded, but where it stands could not be read: HTTP 502. Asking again.");
-    await settle(RECORDER_POLL_MS);
+    await settle(RECORDER_RETRY_MS);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
     expect(vi.mocked(props.onRecordingChange).mock.calls).toEqual([[true]]);
@@ -265,6 +271,28 @@ describe("a take found in progress", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(buttons()).toEqual(["Start recording"]);
     expect(props.onRecordingChange).not.toHaveBeenCalled();
+  });
+
+  it("is another tool's when it is of the other camera tool's cameras, and this tool's own when it is of its own", async () => {
+    const wristTake: CalibrationRecording = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", mode: "intrinsic" };
+    // Found from the headset calibration: the wrist camera tool's take, shown so it can be ended and not handed on.
+    const head = await renderRecorder({}, fakeRecorderBackend(wristTake));
+    expect(screen.getByText("This take was started from the wrist camera calibration tool. Stop or discard it before recording here.")).toBeTruthy();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(head.props.onSaved).not.toHaveBeenCalled();
+    expect(buttons()).toEqual(["Start recording"]);
+    cleanup();
+    // Found from the wrist camera tool, set to either wrist camera, it is that tool's own.
+    const wrist = await renderRecorder({ request: { ...CAMERA_REQUEST, role: "wrist_right", mode: "intrinsic" } }, fakeRecorderBackend(wristTake));
+    expect(screen.queryByText(/This take was started from/)).toBeNull();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(wrist.props.onSaved).toHaveBeenCalledWith(SAVED_TAKE);
+    cleanup();
+    // And the head camera's take, found from the wrist camera tool, is the headset calibration's.
+    await renderRecorder({ request: { ...CAMERA_REQUEST, role: "wrist_left", mode: "intrinsic" } }, fakeRecorderBackend(CAMERA_RECORDING_FIXTURE));
+    expect(screen.getByText("This take was started from the headset calibration tool. Stop or discard it before recording here.")).toBeTruthy();
   });
 });
 
@@ -711,9 +739,9 @@ describe("while the take records", () => {
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
   });
 
-  it("asks again about three times a second", async () => {
+  it("asks again a short pause after each answer, so the live picture is several a second", async () => {
     const { backend } = await renderRecording();
-    expect(RECORDER_POLL_MS).toBe(350);
+    expect(RECORDER_POLL_MS).toBe(80);
     const before = backend.poll.mock.calls.length;
     await settle(RECORDER_POLL_MS - 1);
     expect(backend.poll).toHaveBeenCalledTimes(before);
@@ -746,8 +774,53 @@ describe("while the take records", () => {
     await settle(RECORDER_POLL_MS);
     expect(screen.getByText("The guidance is not updating: the backend did not answer in time")).toBeTruthy();
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
-    await settle(RECORDER_POLL_MS);
+    // After a read that failed, the next is not sent at the live picture's pace: a backend in trouble is given room.
+    const asked = backend.poll.mock.calls.length;
+    expect(RECORDER_RETRY_MS).toBe(350);
+    await settle(RECORDER_RETRY_MS - 1);
+    expect(backend.poll).toHaveBeenCalledTimes(asked);
+    await settle(1);
+    expect(backend.poll).toHaveBeenCalledTimes(asked + 1);
     expect(screen.queryByText(/The guidance is not updating/)).toBeNull();
+    // Answered again, it is back to the short pause.
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll).toHaveBeenCalledTimes(asked + 2);
+  });
+
+  it("names the live picture it holds in each read, and goes on showing it when the backend names it back without sending it", async () => {
+    const backend = fakeRecorderBackend();
+    const named = (seq: string, jpeg?: string): CalibrationRecording => ({ ...CAMERA_RECORDING_FIXTURE, preview: { ...(jpeg === undefined ? {} : { jpeg }), width: 960, height: 540, seq } });
+    backend.start.mockImplementation(async () => (backend.recording = named("take-1:1", "Zmlyc3Q=")));
+    await renderRecorder({}, backend);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    const shown = () => (screen.getByRole("img") as HTMLImageElement).src;
+    expect(shown()).toBe("data:image/jpeg;base64,Zmlyc3Q=");
+    // The first read after the start names the picture the start sent.
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal), "take-1:1"]);
+    // Named back and not sent: the picture stays, with whatever else the answer says.
+    backend.recording = { ...named("take-1:1"), elapsed_s: 14 };
+    await settle(RECORDER_POLL_MS);
+    expect(shown()).toBe("data:image/jpeg;base64,Zmlyc3Q=");
+    expect(screen.getByRole("timer").textContent).toBe("0:14");
+    // A newer picture is sent whole, is shown, and is the one named from then on.
+    backend.recording = named("take-1:2", "c2Vjb25k");
+    await settle(RECORDER_POLL_MS);
+    expect(shown()).toBe("data:image/jpeg;base64,c2Vjb25k");
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal), "take-1:2"]);
+    // A picture named that the recorder does not hold has nothing to stand in for it.
+    backend.recording = named("take-1:9");
+    await settle(RECORDER_POLL_MS);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("No live picture")).toBeTruthy();
+  });
+
+  it("names no picture to a backend that names none, and reads as before", async () => {
+    const { backend } = await renderRecording();
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal)]);
+    expect((screen.getByRole("img") as HTMLImageElement).src).toBe("data:image/jpeg;base64,Zm9v");
   });
 
   it("ends the take as lost when the backend no longer knows of it", async () => {
@@ -838,6 +911,91 @@ describe("keyboard focus in the recorder", () => {
     await settle(RECORDER_POLL_MS);
     expect(button("Record again")).toBeTruthy();
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+// The test run is a Node process; only the one call made of it is described, in place of Node's own types.
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("keeping the live picture in view", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+  /** The page's stylesheet, in force until the test ends. */
+  const withStylesheet = () => {
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.appendChild(style);
+    return () => style.remove();
+  };
+
+  it("moves focus to the button that stops the take without letting the browser scroll it into view", async () => {
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    await renderRecorder();
+    const start = button("Start recording");
+    start.focus();
+    focused.mockClear();
+    fireEvent.click(start);
+    await settle();
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    // Every focus the recorder moved by itself asked the browser not to scroll.
+    expect(focused.mock.calls.length).toBeGreaterThan(0);
+    expect(focused.mock.calls).toEqual(focused.mock.calls.map(() => [{ preventScroll: true }]));
+    focused.mockClear();
+    fireEvent.click(button("Discard"));
+    await settle();
+    expect(document.activeElement).toBe(button("Record again"));
+    expect(focused.mock.calls).toEqual([[{ preventScroll: true }]]);
+    focused.mockRestore();
+  });
+
+  it("draws the picture and the buttons that end the take in one column, beside the measures and not under them", async () => {
+    await renderRecording();
+    const stage = document.querySelector(".calib-live-columns > .calib-stage") as HTMLElement;
+    const guide = document.querySelector(".calib-live-columns > .calib-guide") as HTMLElement;
+    expect(stage.querySelector(".calib-picture img")).not.toBeNull();
+    expect(Array.from(stage.querySelectorAll("button")).map((each) => each.textContent)).toEqual(["Stop and keep", "Discard"]);
+    // The buttons come straight after the picture, and nothing of the long list of measures is in their column.
+    expect(stage.querySelector(".calib-preview")?.nextElementSibling).toBe(button("Stop and keep").parentElement);
+    expect(guide.querySelector("button")).toBeNull();
+    expect(stage.querySelector(".calib-measures")).toBeNull();
+    expect(stage.compareDocumentPosition(guide) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says beside the buttons, in the same column, why a take could not be ended", async () => {
+    const { backend } = await renderRecording();
+    backend.stop.mockRejectedValueOnce(new SettingsHttpError("the recorder is busy", 409));
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(document.querySelector(".calib-stage [role='alert']")?.textContent).toBe("Not stopped: the recorder is busy");
+  });
+
+  it("gives the picture's box the picture's own shape, and none where the backend sent no size", async () => {
+    const { backend } = await renderRecording();
+    const box = () => document.querySelector(".calib-picture") as HTMLElement;
+    // The fixture's picture is 640 by 480.
+    expect(Number(box().style.getPropertyValue("--calib-aspect"))).toBeCloseTo(640 / 480);
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, preview: { jpeg: "Zm9v", width: 1920, height: 1080 } };
+    await settle(RECORDER_POLL_MS);
+    expect(Number(box().style.getPropertyValue("--calib-aspect"))).toBeCloseTo(16 / 9);
+    for (const preview of [null, { jpeg: "Zm9v", width: 0, height: 480 }]) {
+      backend.recording = { ...CAMERA_RECORDING_FIXTURE, preview };
+      await settle(RECORDER_POLL_MS);
+      expect(box().style.getPropertyValue("--calib-aspect")).toBe("");
+    }
+  });
+
+  it("pins that column where the dialog scrolls, and draws the picture no taller than the window leaves room for", async () => {
+    const remove = withStylesheet();
+    try {
+      await renderRecording();
+      const stage = getComputedStyle(document.querySelector(".calib-stage") as HTMLElement);
+      expect([stage.position, stage.top]).toEqual(["sticky", "0px"]);
+      // The rule that bounds the picture's height by the window's, through the picture's own shape.
+      expect(stylesheet).toMatch(/\.calib-picture \{[^}]*width: min\(100%, calc\(var\(--calib-room\) \* var\(--calib-aspect, 1\.7778\)\)\);/);
+      expect(stylesheet).toMatch(/\.calib-live \{[^}]*--calib-room: max\(180px, calc\(94vh - 340px\)\);/);
+    } finally {
+      remove();
+    }
   });
 });
 
@@ -1028,6 +1186,370 @@ describe("ending the take", () => {
   });
 });
 
+describe("the take keys", () => {
+  /** Press one key once, the way the keyboard does: on whatever has focus. */
+  const once = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Use a key as an operator does: S twice in quick succession, which is how a start is made; W and A once. */
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    once(key, init);
+    if (key === "s") once(key, init);
+  };
+  /** How often the backend was asked to start, stop and discard. */
+  const asked = (backend: ReturnType<typeof fakeRecorderBackend>) => [backend.start.mock.calls.length, backend.stop.mock.calls.length, backend.cancel.mock.calls.length];
+  /** The keys drawn on the page, each with the button it comes straight after. */
+  const keysBeside = () => Array.from(document.querySelectorAll("kbd.take-key")).map((key) => [key.previousElementSibling?.textContent, key.textContent]);
+  /** The standing line that says the start key takes two presses; null where it is not shown. */
+  const twice = () => screen.queryByText("Press S twice to start");
+
+  it("shows S beside Start recording, and W and A beside Stop and keep and Discard", async () => {
+    await renderRecorder();
+    expect(keysBeside()).toEqual([["Start recording", "s"]]);
+    // The key's two presses are said in words straight after it.
+    expect(twice()?.previousElementSibling?.textContent).toBe("s");
+    expect(button("Start recording").getAttribute("aria-keyshortcuts")).toBe("s");
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(keysBeside()).toEqual([
+      ["Stop and keep", "w"],
+      ["Discard", "a"],
+    ]);
+    // No start key is shown while the take records, so nothing is said about one.
+    expect(twice()).toBeNull();
+    expect([button("Stop and keep").getAttribute("aria-keyshortcuts"), button("Discard").getAttribute("aria-keyshortcuts")]).toEqual(["w", "a"]);
+    // A key adds nothing to its button's name.
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("starts nothing on one press of S, says at the button that a second press starts, and starts on that press", async () => {
+    const { backend } = await renderRecorder();
+    const again = () => screen.queryByText("Press S again to start");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    // Said straight after the key beside Start recording, where the operator is looking.
+    expect(again()?.previousElementSibling?.textContent).toBe("s");
+    // It takes the standing line's place, so nothing beside the button moves.
+    expect(twice()).toBeNull();
+    expect(again()?.getAttribute("role")).toBe("status");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(again()).toBeNull();
+  });
+
+  it("starts nothing when the second press comes too late, or is only the key held down", async () => {
+    const { backend } = await renderRecorder();
+    once("s");
+    await settle(SECOND_PRESS_MS);
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    once("s");
+    for (let n = 0; n < 4; n += 1) once("s", { repeat: true });
+    await settle(SECOND_PRESS_MS);
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("forgets a first press when Start recording is held in between: by a start already on its way, or by the tool's question", async () => {
+    // A click starts the take while a first press waits: the second press must not find a start to make.
+    const backend = fakeRecorderBackend();
+    let answer: (recording: CalibrationRecording) => void = () => undefined;
+    backend.start.mockImplementationOnce(() => new Promise<CalibrationRecording>((resolve) => (answer = resolve)));
+    const { rerender, props } = await renderRecorder({}, backend);
+    once("s");
+    fireEvent.click(button("Start recording"));
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    once("s");
+    await act(async () => answer({ ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "the take held no board" }));
+    // The start came to nothing and Record again is offered: the press made meanwhile was not kept for it.
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    once("s");
+    expect(screen.getByText("Press S again to start")).toBeTruthy();
+    // The tool asks a question of its own between the two presses: the first is forgotten with the question.
+    rerender(<CalibrationRecorder {...props} keysHeld />);
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    rerender(<CalibrationRecorder {...props} keysHeld={false} />);
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("starts on one click of Start recording, as before", async () => {
+    const { backend } = await renderRecorder();
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("starts the take on S before one is recorded, where W and A have no button and do nothing", async () => {
+    const { backend } = await renderRecorder();
+    press("w");
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    press("s");
+    await settle();
+    expect(backend.start).toHaveBeenCalledWith("tok", CAMERA_REQUEST);
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("stops and keeps the take on W while it records, where S has no button and does nothing", async () => {
+    const { backend, props } = await renderRecording();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    press("w");
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+    expect(props.onSaved).toHaveBeenCalledWith(SAVED_TAKE);
+  });
+
+  it("discards the take on A while it records, and records again on S", async () => {
+    const { backend, props } = await renderRecording();
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 1]);
+    expect(screen.getByRole("alert").textContent).toBe("The take was discarded.");
+    expect(props.onSaved).not.toHaveBeenCalled();
+    expect(keysBeside()).toEqual([["Record again", "s"]]);
+    expect(twice()?.previousElementSibling?.textContent).toBe("s");
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([2, 0, 1]);
+  });
+
+  it("does nothing on any key once the take is saved and handed on", async () => {
+    const { backend } = await renderRecording();
+    press("w");
+    await settle();
+    expect(screen.queryByRole("button")).toBeNull();
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("does nothing on any key while a take the dialog knows of is still to be read", async () => {
+    const { backend } = withHeldPolls();
+    await renderRecorder({ takeInProgress: true }, backend);
+    expect(screen.getByRole("status").textContent).toBe("Reading the take that is being recorded…");
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("sends a start once however often S is pressed while it is on its way", async () => {
+    const backend = fakeRecorderBackend();
+    backend.start.mockImplementation(() => new Promise(() => {}));
+    await renderRecorder({}, backend);
+    press("s");
+    press("s");
+    fireEvent.click(button("Starting…"));
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends one end however the keys are pressed while it is on its way, as the held buttons do", async () => {
+    const backend = fakeRecorderBackend();
+    await renderRecording({}, backend);
+    backend.stop.mockImplementation(() => new Promise(() => {}));
+    press("w");
+    press("w");
+    press("a");
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("ends nothing from the keys while another browser is already ending the take", async () => {
+    const { backend } = await renderRecording();
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, phase: "stopping" };
+    await settle(RECORDER_POLL_MS);
+    press("w");
+    press("a");
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("presses nothing from the keys while the tool around it is asking a question of its own, and leaves the buttons as they are", async () => {
+    // Before a take: S starts nothing while the tool asks.
+    const before = await renderRecorder({ keysHeld: true });
+    press("s");
+    await settle();
+    expect(asked(before.backend)).toEqual([0, 0, 0]);
+    cleanup();
+    // While a take records: neither W nor A ends it under the question; the buttons still do.
+    const { backend, rerender, props } = await renderRecording();
+    rerender(<CalibrationRecorder {...props} keysHeld />);
+    press("w");
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect([button("Stop and keep").getAttribute("aria-disabled"), button("Discard").getAttribute("aria-disabled")]).toEqual(["false", "false"]);
+    // The question answered, the keys are the buttons' again.
+    rerender(<CalibrationRecorder {...props} keysHeld={false} />);
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 1]);
+  });
+
+  it("takes no key typed into a text field, pressed with a modifier, or repeated by a held key", async () => {
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    const { backend } = await renderRecorder();
+    field.focus();
+    press("s");
+    field.remove();
+    for (const held of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }]) press("s", held);
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("takes no key while the 3D view owns the keyboard", async () => {
+    const view = document.createElement("iframe");
+    document.body.appendChild(view);
+    const { backend } = await renderRecorder();
+    view.focus();
+    press("s");
+    view.remove();
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("takes the keys with focus on its own sound checkbox", async () => {
+    const { backend } = await renderRecorder();
+    screen.getByRole("checkbox").focus();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("keeps each key from a listener the page added for the same key", async () => {
+    const page = vi.fn();
+    window.addEventListener("keydown", page);
+    const { backend } = await renderRecorder();
+    for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(window, { key });
+    await settle();
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    window.removeEventListener("keydown", page);
+    expect(page).not.toHaveBeenCalled();
+    // One take was started, and then stopped: each press acted once, here.
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+});
+
+describe("a take that holds the recorder", () => {
+  const WAITS = "an interrupted take is waiting; recover or discard it on the recording page first";
+  /** The page's takes and commands around the recorder, as the page provides them around a tool. */
+  function pageWith(takes: PendingTake[], overrides: Partial<Pick<PendingTakeControls, "lastResult" | "blockedReason">> = {}) {
+    const ok: RecordingCommandResult = { outcome: "ok", reason: null };
+    return { takes, lastResult: null, blockedReason: null, recover: vi.fn(async (_take: PendingTake) => ok), discard: vi.fn(async (_take: PendingTake) => ok), ...overrides };
+  }
+  /** The recorder inside a page that hands it those takes. */
+  async function renderInPage(page: PendingTakeControls, backend = fakeRecorderBackend()) {
+    const props = { request: CAMERA_REQUEST, controlToken: "tok", instructions: [], onSaved: vi.fn(), onRecordingChange: vi.fn(), backend };
+    const tree = (controls: PendingTakeControls) => (
+      <PendingTakesContext.Provider value={controls}>
+        <CalibrationRecorder {...props} />
+      </PendingTakesContext.Provider>
+    );
+    const utils = render(tree(page));
+    await settle();
+    return { backend, show: (next: PendingTakeControls) => utils.rerender(tree(next)) };
+  }
+  const waitingTake = () => screen.queryByRole("region", { name: "Take holding the recorder" });
+
+  it("shows the take that would have a start refused, with the page's buttons for it, beside Start recording", async () => {
+    await renderInPage(pageWith([pendingTake()]));
+    expect(within(waitingTake() as HTMLElement).getByRole("heading").textContent).toMatch(/^Take 1 was interrupted and is waiting/);
+    expect(buttons()).toEqual(["Discard take 1", "Start recording"]);
+  });
+
+  it("shows nothing of it without a page around, where no take holds the recorder, and for takes that hold nothing", async () => {
+    await renderRecorder();
+    expect(waitingTake()).toBeNull();
+    cleanup();
+    await renderInPage(pageWith([]));
+    expect(waitingTake()).toBeNull();
+    cleanup();
+    await renderInPage(pageWith([rejectedDataTake(), earlierTake()]));
+    expect(waitingTake()).toBeNull();
+    expect(buttons()).toEqual(["Start recording"]);
+  });
+
+  it("clears the way from the tool: the refused start, the discard through the page's command, and a start that then works", async () => {
+    const backend = fakeRecorderBackend();
+    backend.start.mockRejectedValueOnce(new SettingsHttpError(WAITS, 409));
+    const page = pageWith([pendingTake()], { lastResult: takeResult("interrupted") });
+    const { show } = await renderInPage(page, backend);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    // The refusal sends the operator to the recording page; the same two buttons are right here.
+    expect(screen.getByText(`Not started: ${WAITS}`)).toBeTruthy();
+    fireEvent.click(button("Discard take 1"));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Discard take 1?" })).getByRole("button", { name: "Discard take 1" }));
+    expect(page.discard).toHaveBeenCalledWith(page.takes[0]);
+    await settle();
+    // The page's next snapshot has the take gone; the tool says what became of it and starts its own.
+    show({ ...page, takes: [], lastResult: takeResult("discarded") });
+    expect(within(waitingTake() as HTMLElement).getByRole("heading").textContent).toMatch(/^Take 1 discarded/);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(2);
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+    // While the tool's own take records, nothing is said of takes that wait.
+    expect(waitingTake()).toBeNull();
+  });
+
+  it("shows it again once the tool's own take was interrupted, where Record again is offered", async () => {
+    const page = pageWith([]);
+    const { backend, show } = await renderInPage(page);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on" };
+    show({ ...page, takes: [pendingTake()], lastResult: takeResult("interrupted") });
+    await settle(RECORDER_POLL_MS);
+    expect(screen.getByText(/^The take was not kept: the take was interrupted and waits unfinished/)).toBeTruthy();
+    expect(buttons()).toEqual(["Discard take 1", "Record again"]);
+  });
+
+  it("starts no take of its own, by key or by button, while a Recover it sent for the waiting take is on its way", async () => {
+    const sealed = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: "Recover runs the checks on this take and finishes it." });
+    const page = pageWith([sealed]);
+    let answer: (reply: RecordingCommandResult) => void = () => undefined;
+    page.recover.mockImplementation(() => new Promise<RecordingCommandResult>((resolve) => (answer = resolve)));
+    const { backend } = await renderInPage(page);
+    fireEvent.click(button("Recover take 1"));
+    // The recorder is busy with that take: Start is held, as the page holds every other action meanwhile.
+    expect(button("Start recording").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    // Answered, the start is the tool's again.
+    await act(async () => answer({ outcome: "ok", reason: null }));
+    expect(button("Start recording").getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the take keys to nothing while the discard question is open, and Escape there keeps the take", async () => {
+    const page = pageWith([pendingTake()]);
+    const { backend } = await renderInPage(page);
+    fireEvent.click(button("Discard take 1"));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(page.discard).not.toHaveBeenCalled();
+    // With the question answered, S is Start recording's again.
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.keyDown(document.body, { key: "s" });
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the take's cues", () => {
   /** A browser with a voice; what it was asked to say is returned as it is said. */
   function withVoice() {
@@ -1153,7 +1675,7 @@ describe("the live check of the installed head-camera calibration", () => {
     fireEvent.click(button("Start check"));
     await settle();
     backend.state.status = { ...CHECK_FIXTURE, preview: { jpeg: "AAAA", width: 640, height: 480 }, check: found === null ? null : { ...CHECK_RECORD_FIXTURE, ...found }, ...status };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     return rendered;
   }
   const lead = () => screen.getByRole("status");
@@ -1288,7 +1810,7 @@ describe("the live check of the installed head-camera calibration", () => {
     expect(screen.getByText(CHECK_FIXTURE.note)).toBeTruthy();
     // Stopped, it is not asked about any more.
     const polls = backend.poll.mock.calls.length;
-    await settle(3 * RECORDER_POLL_MS);
+    await settle(3 * CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(polls);
   });
 
@@ -1298,11 +1820,11 @@ describe("the live check of the installed head-camera calibration", () => {
     backend.poll = vi.fn(() => new Promise<LiveCheckStatus>((resolve) => (answer = resolve)));
     const { unmount } = await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
-    await settle(RECORDER_POLL_MS);
-    await settle(5 * RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
+    await settle(5 * CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(1);
     await act(async () => answer(CHECK_FIXTURE));
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(2);
     unmount();
     expect(backend.stop).toHaveBeenCalledWith("tok");
@@ -1341,15 +1863,15 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(screen.queryByRole("alert")).toBeNull();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The check is not updating: the backend did not answer in time");
     // The check goes on being asked about: one read that failed ends nothing.
     expect(buttons()).toEqual(["Stop check"]);
     const polls = backend.poll.mock.calls.length;
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(backend.poll.mock.calls.length).toBeGreaterThan(polls);
   });
 
@@ -1361,7 +1883,7 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("Not started: the backend no longer has this check. Start it again");
     expect(buttons()).toEqual(["Start check"]);
@@ -1375,7 +1897,7 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The check ended because a take started: the two never run together.");
     expect(buttons()).toEqual(["Start check"]);
@@ -1403,11 +1925,11 @@ describe("the live check of the installed head-camera calibration", () => {
     expect(lead().textContent).toBe("Joining the video room to see this camera.");
     expect(lead().className).toContain("calib-lead--go");
     backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: "Pictures are arriving: waiting for the camera sender's clock to be matched to this computer's, so that each picture's time can be placed among the head poses." };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(lead().textContent).toMatch(/^Pictures are arriving: waiting for the camera sender's clock/);
     // In the room and looking: the lead is the check's own again.
     backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: null, check: CHECK_RECORD_FIXTURE };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(lead().textContent).toBe(CHECK_RECORD_FIXTURE.hints[0]);
     // Stopped, the sentence is back for the next start.
     fireEvent.click(button("Stop check"));

@@ -23,6 +23,10 @@ same-site, HTTP-only cookie, since a download link cannot carry a header.
 A request a browser marks as coming from another site is refused whatever
 it carries. The page's own static files stay public: they hold no
 recording, and they are what shows the sign-in.
+
+The page's listing also says, of each camera of a finished take, whether its
+video holds the corrected picture, as the take's own records say it
+(``egocap.calibration.rectification_files``).
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import stat as stat_module
 from pathlib import Path
@@ -38,6 +43,8 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+
+from egocap.calibration.rectification_files import TakeRecordError, knows_how_recorded, recorded_rectification
 
 from .preview_routes import configured_allowed_origins, trusted_hostnames
 from .recording_command import control_token_valid
@@ -48,6 +55,13 @@ router = APIRouter()
 SESSION_COOKIE = "egocap_recordings"
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[2] / "recordings_frontend" / "dist"
+
+#: How a take's video of one camera was recorded, in the words the Rectification tool's take inspection uses.
+RECORDED_CORRECTED, AS_RECEIVED, UNKNOWN = "corrected", "as_received", "unknown"
+#: The name of a finished take's folder; one still being written is hidden from every listing.
+_TAKE_DIR = re.compile(r"episode_\d+")
+#: What a camera's video is named in a take, after the camera.
+_VIDEO_SUFFIX = ".mp4"
 
 
 def _hidden(name: str) -> bool:
@@ -182,9 +196,54 @@ def header_refusal(request: Request) -> JSONResponse | None:
     return _refusal(request, cookie_accepted=False)
 
 
-def directory_listing(base: Path, path: str) -> dict[str, Any] | None:
+def how_recorded(episode: Path, camera: str) -> str:
+    """Whether a take's video of ``camera`` holds the corrected picture, by the take's own records: corrected,
+    as received, or unknown. A take in the session it was recorded in that carries no record was recorded as
+    received. Unknown is never taken for either: a take that has left its session, or whose record cannot be
+    read, says nothing. Reads files."""
+    try:
+        # A take outside its session has left the record of a corrected run behind.
+        if not knows_how_recorded(episode):
+            return UNKNOWN
+        return AS_RECEIVED if recorded_rectification(episode, camera) is None else RECORDED_CORRECTED
+    except (TakeRecordError, OSError, RuntimeError):
+        # A record that cannot be read, or a folder that went away or cannot be resolved while it was asked.
+        return UNKNOWN
+
+
+def take_cameras(episode: Path) -> list[dict[str, str]]:
+    """Each camera whose video a finished take holds, by name, with ``how_recorded`` of it as ``recorded``.
+    Empty for a take that holds no video or cannot be listed. Reads files."""
+    try:
+        videos = sorted(entry.name for entry in episode.iterdir() if entry.name.endswith(_VIDEO_SUFFIX))
+    except OSError:
+        # Renamed away or out of reach since it was listed: it has no camera to speak of.
+        return []
+    cameras = []
+    for video in videos:
+        camera = video[: -len(_VIDEO_SUFFIX)]
+        try:
+            camera.encode("utf-8")
+        except UnicodeEncodeError:
+            # Such a name cannot be sent in a reply; the listing of the take leaves the file out as well.
+            continue
+        cameras.append({"name": camera, "recorded": how_recorded(episode, camera)})
+    return cameras
+
+
+def _is_take(directory: Path) -> bool:
+    """Whether a folder is named as a finished take is. A link is not looked through: it may lead out of the
+    recording output, and a take's records would then be read from there."""
+    return _TAKE_DIR.fullmatch(directory.name) is not None and not directory.is_symlink()
+
+
+def directory_listing(base: Path, path: str, *, recorded: bool = False) -> dict[str, Any] | None:
     """What ``path`` holds under the resolved recording root ``base``, as ``{"path": ..., "entries": [...]}``
     with name/is_dir/size/mtime per entry, directories first; None when there is nothing there to list.
+
+    With ``recorded``, a folder that is a finished take also carries ``cameras`` (``take_cameras``), and a
+    camera's video listed inside a take carries ``recorded`` (``how_recorded``). It costs a read of the take's
+    session record for each camera, so only the page that shows it asks.
 
     Scanned fresh on every call -- new subfolders/files from a session still being written need to appear
     without caching. Hidden entries are left out, a path that leaves the root or passes through a hidden
@@ -204,6 +263,8 @@ def directory_listing(base: Path, path: str) -> dict[str, Any] | None:
         # iterdir() (finalization), or a real permission error -- an
         # ordinary not-found either way, not a 500.
         return None
+    # ``target`` is resolved, so a take reached through a link is read where it really lies, inside the output.
+    in_take = _TAKE_DIR.fullmatch(target.name) is not None
     entries = []
     for entry in raw_entries:
         if _hidden(entry.name):
@@ -222,14 +283,17 @@ def directory_listing(base: Path, path: str) -> dict[str, Any] | None:
             # than fail the whole listing over one entry.
             continue
         is_dir = stat_module.S_ISDIR(info.st_mode)
-        entries.append(
-            {
-                "name": entry.name,
-                "is_dir": is_dir,
-                "size": None if is_dir else info.st_size,
-                "mtime": info.st_mtime,
-            }
-        )
+        listed = {
+            "name": entry.name,
+            "is_dir": is_dir,
+            "size": None if is_dir else info.st_size,
+            "mtime": info.st_mtime,
+        }
+        if recorded and is_dir and _is_take(entry):
+            listed["cameras"] = take_cameras(entry)
+        elif recorded and in_take and not is_dir and entry.name.endswith(_VIDEO_SUFFIX):
+            listed["recorded"] = how_recorded(target, entry.name[: -len(_VIDEO_SUFFIX)])
+        entries.append(listed)
     entries.sort(key=lambda e: (not e["is_dir"], e["name"]))
     return {"path": path, "entries": entries}
 
@@ -265,7 +329,7 @@ if enabled():
         refused = _refusal(request)
         if refused is not None:
             return refused
-        listing = directory_listing(_recording_output_root(request).resolve(), path)
+        listing = directory_listing(_recording_output_root(request).resolve(), path, recorded=True)
         if listing is None:
             return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE_HEADERS)
         return JSONResponse(listing, headers=_NO_STORE_HEADERS)

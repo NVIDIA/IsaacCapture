@@ -45,6 +45,27 @@ class FailingRelease:
         self._real.release()
         raise RuntimeError("encoder exited abnormally")
 
+    def abandon(self):
+        """However the encoder ended, it has ended: the real writer says whether anything is left."""
+        return self._real.abandon()
+
+
+class CannotBeStopped(FailingRelease):
+    """An encoder that is still there after it was killed, until the test says it is gone."""
+
+    still_running = True
+
+    def abandon(self):
+        return False if CannotBeStopped.still_running else self._real.abandon()
+
+
+class AbandonRaises(FailingRelease):
+    """An encoder whose stopping itself fails; the real writer is stopped all the same, so none is leaked."""
+
+    def abandon(self):
+        self._real.abandon()
+        raise OSError("stopping failed")
+
 
 def _manifest(index=0, phase="WRITING") -> EpisodeManifest:
     pending, final = episode_dir_names(index)
@@ -71,23 +92,43 @@ def test_encoder_startup_failure_is_reported_and_the_owner_can_still_abort(tmp_p
     assert store.abort() is True and (tmp_path / "p").is_dir()
 
 
-def test_later_camera_failure_keeps_unconfirmed_release_of_the_first_visible_to_the_owner(tmp_path, monkeypatch):
-    """If camera 2 fails to start and camera 1's encoder cannot confirm release, abort stays unconfirmed."""
+def _second_camera_fails(monkeypatch, first_encoder):
+    """Make the first camera's encoder a ``first_encoder`` around the real one, and the second fail to open."""
     real_create, calls = store_module.create_video_writer, {"n": 0}
 
     def first_ok_second_fails(*args, **kwargs):
         calls["n"] += 1
         if calls["n"] == 2:
             raise OSError("second camera failed")
-        return FailingRelease(real_create(*args, **kwargs))
+        return first_encoder(real_create(*args, **kwargs))
 
     monkeypatch.setattr(store_module, "create_video_writer", first_ok_second_fails)
+
+
+def test_later_camera_failure_stops_the_first_cameras_encoder_however_it_ends(tmp_path, monkeypatch):
+    """If camera 2 fails to start, nothing of the take is kept: camera 1's encoder is stopped, not finished,
+    and one that would fail its release is over all the same."""
+    _second_camera_fails(monkeypatch, FailingRelease)
     store = EpisodeStore(tmp_path / "p", (), (CAMERA, BARE))
-    with pytest.raises(RuntimeError, match="second camera failed.*release of already-open encoders failed"):
+    with pytest.raises(RuntimeError, match="second camera failed$"):
         store.start_encoders()
-    assert store.abort() is False
+    # Stopped already, and confirmed: the owner is told so whichever way it asks.
+    assert store.abort() is True and store.abandon() is True
     with pytest.raises(RuntimeError, match="closed to new samples"):
         store.append_video("cam", FRAME, 1.0, 1.0, np.eye(3))
+
+
+def test_later_camera_failure_says_when_the_first_cameras_encoder_could_not_be_stopped(tmp_path, monkeypatch):
+    """If camera 2 fails to start and camera 1's encoder is still there after a kill, the owner is told, by
+    the failure and by abort, until a later abandon finds it gone."""
+    _second_camera_fails(monkeypatch, CannotBeStopped)
+    monkeypatch.setattr(CannotBeStopped, "still_running", True)
+    store = EpisodeStore(tmp_path / "p", (), (CAMERA, BARE))
+    with pytest.raises(RuntimeError, match="second camera failed; an encoder that was already started could not"):
+        store.start_encoders()
+    assert store.abort() is False and store.abandon() is False
+    monkeypatch.setattr(CannotBeStopped, "still_running", False)
+    assert store.abandon() is True and store.abort() is True
 
 
 def test_video_intrinsics_contract_and_closed_store_rules(tmp_path):
@@ -117,6 +158,62 @@ def test_failed_release_is_permanent_for_seal_and_abort(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="encoder exited abnormally"):
             store.seal()
     assert store.abort() is False
+
+
+def test_abandon_ends_a_store_whose_release_failed_and_never_makes_it_sealable(tmp_path, monkeypatch):
+    """A failed release stands for a take that is kept. For one whose data is going, the encoder that ended
+    badly is over; the video is still not complete, so the store stays unsealable."""
+    real_create = store_module.create_video_writer
+    monkeypatch.setattr(store_module, "create_video_writer", lambda *a, **k: FailingRelease(real_create(*a, **k)))
+    store = EpisodeStore(tmp_path / "p", (), (CAMERA,))
+    store.start_encoders()
+    store.append_video("cam", FRAME, 1.0, 1.0, np.eye(3))
+    with pytest.raises(RuntimeError, match="encoder exited abnormally"):
+        store.seal()
+    assert store.abort() is False
+    assert store.abandon() is True
+    assert store.abort() is True
+    with pytest.raises(RuntimeError, match="abandoned: the encoders were stopped, not finished"):
+        store.seal()
+
+
+def test_abandon_stops_healthy_encoders_and_the_store_can_no_longer_be_sealed(tmp_path):
+    """Abandoning leaves the pending directory in place and its video unfinished: a seal after it refuses."""
+    store = EpisodeStore(tmp_path / "p", (NUMERIC,), (CAMERA, BARE))
+    store.start_encoders()
+    store.append_video("cam", FRAME, 1.0, 1.0, np.eye(3))
+    assert store.abandon() is True and (tmp_path / "p").is_dir()
+    with pytest.raises(RuntimeError, match="closed to new samples"):
+        store.append_video("cam", FRAME, 2.0, 2.0, np.eye(3))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="abandoned: the encoders were stopped, not finished"):
+            store.seal()
+
+
+def test_abandon_of_a_sealed_store_finds_nothing_left_and_the_seal_stands(tmp_path):
+    """A sealed store's encoders finished; abandoning it changes nothing about what was sealed."""
+    store = EpisodeStore(tmp_path / "p", (), (CAMERA,))
+    store.start_encoders()
+    store.append_video("cam", FRAME, 1.0, 1.0, np.eye(3))
+    assert store.seal() == {"cam": 1}
+    assert store.abandon() is True and store.seal() == {"cam": 1}
+
+
+def test_abandon_stops_every_encoder_even_when_stopping_one_fails(tmp_path, monkeypatch, caplog):
+    """One encoder whose stopping raises is reported as not confirmed, and the others are stopped all the same."""
+    real_create, made = store_module.create_video_writer, []
+
+    def create(*args, **kwargs):
+        made.append(real_create(*args, **kwargs))
+        return AbandonRaises(made[-1]) if len(made) == 1 else made[-1]
+
+    monkeypatch.setattr(store_module, "create_video_writer", create)
+    store = EpisodeStore(tmp_path / "p", (), (CAMERA, BARE))
+    store.start_encoders()
+    assert store.abandon() is False and store.abort() is False
+    assert "stopping the encoder of cam failed" in caplog.text
+    # The second camera's encoder was not skipped because the first one's stopping failed.
+    assert all(writer.encoder_pid is None for writer in made)
 
 
 def test_abort_without_failures_confirms_release(tmp_path):

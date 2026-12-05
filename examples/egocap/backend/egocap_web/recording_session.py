@@ -660,14 +660,24 @@ class RecordingSessionCoordinator:
         ready, _ = self._readiness_check()
         if not ready or self._closing:
             raise CoordinatorBusyError("start was superseded while storage was opening")
-        episode = await service.start_episode(
-            frozen_context.task_text,
-            frozen_context.operator,
-            task_details=frozen_context.task_details,
-            exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
-            # Asked now, after the readiness recheck above: the capture session that take's frames come from.
-            synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
-        )
+        before = service.snapshot().last_result
+        try:
+            episode = await service.start_episode(
+                frozen_context.task_text,
+                frozen_context.operator,
+                task_details=frozen_context.task_details,
+                exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
+                # Asked now, after the readiness recheck above: the capture session that take's frames come from.
+                synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
+            )
+        except Exception:
+            # A start that failed after the take's record was written leaves that take waiting to be discarded.
+            # Its result is published like any interrupted take's: otherwise the last result shown would still
+            # be the take before it, beside a take that holds Record.
+            failed = service.snapshot().last_result
+            if failed is not None and failed is not before and failed.disposition is Disposition.RECOVERY_REQUIRED:
+                self._emit_result(failed)
+            raise
         # Recheck readiness AND the service's own phase after the await:
         # start_episode can succeed at the storage level after something
         # else has already superseded this attempt (a source going stale,
@@ -684,8 +694,12 @@ class RecordingSessionCoordinator:
             # A superseded storage-level start must be explicitly settled,
             # not merely raised past -- discard it so the service doesn't
             # retain an orphaned RECORDING take nothing will ever stop.
+            settled = None
             with contextlib.suppress(Exception):
-                await service.discard_episode(episode.episode_id)
+                settled = await service.discard_episode(episode.episode_id)
+            if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
+                # The discard could not remove the take, so it waits. Said, for the same reason as above.
+                self._emit_result(settled)
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
         # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
@@ -1096,8 +1110,9 @@ class RecordingSessionCoordinator:
                     self._last_issue = "an earlier session did not fully release"
                 elif own_beat:
                     # The session was at rest before this process took it, so it is at rest again now: without
-                    # this its own beat would hide the session's other takes for a watch time.
-                    self._output_scan.note_closed(session_path)
+                    # this its own beat would hide the session's other takes for a watch time. In a thread: the
+                    # note reads the lock file and waits for a read of the whole output that is in flight.
+                    await asyncio.to_thread(self._output_scan.note_closed, session_path)
             finally:
                 self._refresh_pending_soon()
         # What the step did is reported without waiting for the read.
@@ -1170,8 +1185,10 @@ class RecordingSessionCoordinator:
 
         Called at backend start, after New batch (which leaves an interrupted take behind), after each
         resolution, and from time to time, since whether a take can be recovered depends on the cameras accepted
-        by now and another recorder's session may have ended. After the first read only the sessions that still
-        hold a take, and the ones that appeared since, are opened again. The file reading runs in a worker thread.
+        by now and another recorder's session may have ended. After the first read a settled session is not
+        opened again; one that still holds a take, one that appeared since, one whose ``config.yaml`` could not
+        be read and one whose lock file says nothing are (``OutputScan``). A session of another station costs
+        its ``config.yaml`` once. The file reading runs in a worker thread.
 
         A session is listed from the second look at it on, once its beat was found unchanged a watch time
         apart: a take a previous run left behind appears a few seconds after the backend starts, not at once.
@@ -1271,8 +1288,9 @@ class RecordingSessionCoordinator:
             self._service = None
             self._status = SessionStatus.CLOSED
             if session is not None:
-                # The beat that just stopped was this process's own, so the session needs no second look.
-                self._output_scan.note_closed(session.session_path)
+                # The beat that just stopped was this process's own, so the session needs no second look. In a
+                # thread, as every other call into the reader: it waits for a read of the output in flight.
+                await asyncio.to_thread(self._output_scan.note_closed, session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
             # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
             # whether or not the output can be read, and without waiting behind a read in flight.

@@ -320,6 +320,16 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
     )
 
 
+def recording_output_root(station_data_dir: Path | None) -> Path:
+    """Where recordings are written: the station file's ``recording.data_dir`` when it names one, else the
+    fixed development default, ``./recordings``, which is relative to the backend's working directory. One
+    rule, for the backend and for the launcher, which starts the backend in the example's directory and finds
+    the saved camera roles under that directory before the backend runs."""
+    if station_data_dir is not None:
+        return station_data_dir
+    return Path("./recordings").expanduser()
+
+
 def load_station_config(path: Path | None) -> ResolvedStation | None:
     """Load and validate the station YAML at *path*.
 

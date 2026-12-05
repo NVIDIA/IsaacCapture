@@ -265,6 +265,8 @@ async def test_an_interrupted_take_is_sent_as_interrupted_and_listed_as_the_one_
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
+        "blocks_new_batch": False,
         "current": True,
         "reason": INTERRUPTED,
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "
@@ -483,6 +485,8 @@ async def test_a_take_left_writing_by_a_killed_recorder_is_listed_after_a_restar
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
+        "blocks_new_batch": False,
         "current": False,
         "reason": "The recorder stopped while this take was being written.",
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "

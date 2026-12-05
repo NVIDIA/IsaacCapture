@@ -17,6 +17,7 @@ export const RIGHT_REFUSED = "the right glove did not accept Alex_right.mcal: a 
 export const SAVED = "Alex's glove calibration is saved for both gloves; capture loads it whenever Alex records";
 export const CANCELLED = "the calibration was cancelled; nothing was saved, and the calibration there was before stays";
 export const STALE_STEP = "that step is no longer the one waiting for you; the page shows the current step";
+export const NOT_MCAL = "the file chosen for the left glove is not a glove calibration file: its name must end in .mcal";
 export const TAKE_FIRST = "finish the take being recorded first";
 export const KEPT = "the capture server could not say which glove calibration files it has now (it did not answer in time); capture keeps the files it loaded, and the capture server is asked again";
 export const RESTARTING = "capture is restarting to load the operator's glove calibration";
@@ -112,6 +113,29 @@ export function fakeGloves(initial: GloveState = GLOVES_MISSING): FakeGloves {
       fake.state = withRun({ phase: "starting", step: null, offered: [], gloves: [] }, fake.state);
     })(),
   );
+  fake.giveFiles = vi.fn((_token: string, _operator: string, _left: File, _right: File) =>
+    changed(() => {
+      // Stored and looked for: the operator now has a pair to load.
+      fake.state = { ...fake.state, found: true, problem: null };
+    })(),
+  );
+  fake.download = vi.fn(async (_token: string, operator: string) => {
+    const refusal = fake.refuse;
+    if (refusal !== null) {
+      fake.refuse = null;
+      throw refusal;
+    }
+    return (["left", "right"] as const).map((side) => ({ side, name: `${operator}_${side}.mcal`, bytes: new TextEncoder().encode(`${side} file`) as Uint8Array<ArrayBuffer> }));
+  });
+  fake.saveInBrowser = vi.fn();
+  fake.copy = vi.fn(async (_token: string, operator: string, folder: string, _replace: boolean) => {
+    const refusal = fake.refuse;
+    if (refusal !== null) {
+      fake.refuse = null;
+      throw refusal;
+    }
+    return { folder, left: `${operator}_left.mcal`, right: `${operator}_right.mcal` };
+  });
   fake.confirm = vi.fn((_token: string, _operator: string, _calibration: string, _stepToken: string) => changed(() => undefined)());
   fake.cancel = vi.fn((_token: string, _operator: string, _calibration: string, _leaving?: boolean) =>
     changed(() => {
@@ -124,6 +148,6 @@ export function fakeGloves(initial: GloveState = GLOVES_MISSING): FakeGloves {
 }
 
 /** A refusal as the backend sends one, with the state beside it. */
-export function refusal(message: string, status = 409, gloves: GloveState | null = null): GloveRefusal {
-  return new GloveRefusal(message, status, gloves);
+export function refusal(message: string, status = 409, gloves: GloveState | null = null, exists: readonly GloveSide[] = []): GloveRefusal {
+  return new GloveRefusal(message, status, gloves, exists);
 }

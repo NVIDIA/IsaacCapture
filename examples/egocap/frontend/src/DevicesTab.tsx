@@ -14,7 +14,7 @@
  */
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { sentence } from "./sentence";
-import { CAMERA_TYPE_LABELS, type OperatorSettings, type ToolInfo } from "./settingsApi";
+import { CAMERA_TYPE_LABELS, ROLE_LABELS, type OperatorSettings, type ToolInfo } from "./settingsApi";
 import { Card, LoadState, TokenHint, useAction, type Loaded } from "./settingsParts";
 import type { CheckGroup, CheckItem, CheckStatus, SetupStatus } from "./setupApi";
 import { useSetup } from "./useSetup";
@@ -58,6 +58,13 @@ function CheckRow({ item }: { item: CheckItem }) {
         {/* An advisory row says so in view, below; said here as well it would be read out twice. */}
         {!advisory && <span className="visually-hidden"> {outcome.word}</span>}
       </span>
+      {/* The capture session's own name for the device, by which the side panel lists it. */}
+      {typeof item.reported_as === "string" && (
+        <span className="check-source">
+          <span className="visually-hidden">, which the capture session calls </span>
+          {item.reported_as}
+        </span>
+      )}
       {item.detail !== null && <span className="check-detail">{sentence(item.detail)}</span>}
       {advisory && <span className="check-detail check-advisory">{ADVISORY_NOTE}</span>}
     </li>
@@ -102,6 +109,12 @@ function Checklist({ checks }: { checks: readonly CheckItem[] }) {
   );
 }
 
+/** What each position of the calibration requirement means, shown under its box for the position the box is in. */
+export const REQUIREMENT_HELP = {
+  on: "On: recording is held while calibration this station needs is missing.",
+  off: "Off: missing calibration is shown as a warning and does not hold recording.",
+} as const;
+
 /** The deployment's choice of whether a missing calibration file holds recording or only warns. */
 function CalibrationRequirement({
   required,
@@ -122,14 +135,16 @@ function CalibrationRequirement({
     setPending(next);
     run(() => save(next).finally(() => setPending(null)));
   };
+  // The position the box is drawn in; the help line describes that one, so the two cannot disagree.
+  const shown = pending ?? required;
   return (
     <Card title="Calibration requirement">
       <label className="settings-check">
-        <input type="checkbox" checked={pending ?? required} disabled={controlToken === null || busy} aria-describedby="require-calibration-help" onChange={(e) => change(e.target.checked)} />
+        <input type="checkbox" checked={shown} disabled={controlToken === null || busy} aria-describedby="require-calibration-help" onChange={(e) => change(e.target.checked)} />
         Require calibration files before recording
       </label>
       <p className="settings-note" id="require-calibration-help">
-        Off: missing calibration files are shown as a warning and takes are allowed.
+        {shown ? REQUIREMENT_HELP.on : REQUIREMENT_HELP.off}
       </p>
       {failure !== null && <p className="settings-note tone-warning">Not saved: {failure}</p>}
       <TokenHint controlToken={controlToken} />
@@ -138,7 +153,17 @@ function CalibrationRequirement({
 }
 
 /** What the tab reads from the dialog's station setup: the tools, and the settings they and the checklist go by. */
-type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "require_calibration"> }>;
+type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "camera_roles" | "require_calibration"> }>;
+
+/** Why a tool that calibrates cameras cannot run at this station, as the end of its line in the list; null when
+ * the station assigns a camera to one of the tool's roles, and for a tool that is not about one camera. */
+export function noCameraReason(tool: ToolInfo, cameraRoles: Record<string, string | null>): string | null {
+  const roles = tool.camera_roles ?? [];
+  if (roles.length === 0 || roles.some((role) => typeof cameraRoles[role] === "string")) return null;
+  const named = roles.map((role) => ROLE_LABELS[role] ?? role);
+  const which = named.length === 1 ? `the ${named[0]} role` : `the ${named.slice(0, -1).join(", ")} or the ${named[named.length - 1]} role`;
+  return `this station assigns no camera to ${which}; assign one on the Station tab to use this tool`;
+}
 
 /** The calibration tools this build knows about, each opened from here, and why an unavailable one cannot be.
  * The Open button of `focusTool` takes focus when the list first shows. */
@@ -162,7 +187,9 @@ function CalibrationTools({ stationSetup, onOpenTool, focusTool }: { stationSetu
       <ul className="settings-list">
         {tools.map((tool) => {
           const forOtherCameras = tool.applies_to !== null && operator.camera_type !== null && tool.applies_to !== operator.camera_type;
-          const reason = !tool.available ? tool.unavailable_reason : forOtherCameras ? `for ${CAMERA_TYPE_LABELS[tool.applies_to ?? ""]?.split(" — ")[0] ?? tool.applies_to} stations` : null;
+          // A camera role the station leaves empty has nothing to calibrate: said here, where the tool would be opened.
+          const noCamera = noCameraReason(tool, operator.camera_roles);
+          const reason = !tool.available ? tool.unavailable_reason : forOtherCameras ? `for ${CAMERA_TYPE_LABELS[tool.applies_to ?? ""]?.split(" — ")[0] ?? tool.applies_to} stations` : noCamera;
           return (
             <li key={tool.id}>
               <div className="settings-list-main settings-list-main--stacked">
@@ -172,7 +199,7 @@ function CalibrationTools({ stationSetup, onOpenTool, focusTool }: { stationSetu
                   {reason !== null && ` — ${reason}.`}
                 </span>
               </div>
-              <button ref={tool.id === focusTool ? returnTo : undefined} type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras} aria-describedby={`tool-${tool.id}-why`} onClick={() => onOpenTool(tool.id)}>
+              <button ref={tool.id === focusTool ? returnTo : undefined} type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras || noCamera !== null} aria-describedby={`tool-${tool.id}-why`} onClick={() => onOpenTool(tool.id)}>
                 Open
               </button>
             </li>

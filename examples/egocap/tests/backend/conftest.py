@@ -32,6 +32,14 @@ def _viser_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EGOCAP_VISER_ENABLED", "0")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_calibration_directory(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
+    """No test reaches this computer's own calibration files: a change of the camera roles moves lens files in
+    the station's calibration directory, and a backend start finishes a move left there. A test that needs a
+    directory of its own names it in the same variable."""
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path_factory.mktemp("calibration")))
+
+
 @pytest.fixture(scope="session")
 def built_recordings_frontend_dist() -> Path:
     """Builds only ``recordings_frontend/`` via its real npm scripts once

@@ -25,9 +25,17 @@ Open Settings, the Devices tab, then "Calibration tools".
 
 | Tool | What it does | Installs |
 | --- | --- | --- |
-| Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
-| Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown as the glove software words it and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
+| Headset calibration | Records a take of a ChArUco board with live guidance, solves the head camera's intrinsics and its position on the headset, grades the result. Also checks the installed head camera calibration live. | The head camera's intrinsics file and its extrinsics file. |
+| Wrist camera calibration | The same tool set to a wrist camera, the left or the right chosen in it: records a take of the board with live guidance, solves that camera's intrinsics, grades the result. | That wrist camera's intrinsics file. |
+| Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown with the glove software's instruction and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
 | Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. On a station that lets its recordings be browsed (`EGOCAP_RECORDINGS_ENABLED`) it also opens a kept take: to look through it frame by frame, as recorded and as corrected, and to write a corrected copy of it. | No calibration file; it saves the station's rectification plan, and a corrected copy goes beside the take's session. |
+
+Headset calibration and Wrist camera calibration are one tool under two entries, each showing only what belongs
+to it: its cameras, the files it installs, and a take or a solve of its own. An entry whose cameras the station
+does not have cannot be opened and says so in the list: *this station assigns no camera to the Left wrist or the
+Right wrist role; assign one on the Station tab to use this tool*. The backend keeps one calibration take and one
+camera solve for the station, so a solve or a kept take of the other entry's camera is not taken up; a take the
+other entry is recording is shown, with whose it is, so that it can be stopped or discarded.
 
 Every tool needs the run's control token, and the tools that record a take or install a file need an operator
 name as well; both are entered in the recording panel. Without what it needs, a tool says what to enter and offers
@@ -41,19 +49,106 @@ and one corrected copy of a take exist at a time, whichever browser started them
 state lives in the backend's memory: a restarted backend has forgotten it, while the takes, the review files and
 everything installed remain. The Rectification tool holds its unsaved choices in the page alone.
 
+### Keys in the tools
+
+The recording page's own shortcuts are suspended while a tool is open. On the page itself a take is started the
+same way as in the tools: S pressed twice in quick succession. Record shows the key once, as `s`; *Press S twice to
+start* stands under the buttons, and *Press S again to start* takes its place after the first press. A tool that
+offers the same actions takes the same keys, for an operator whose hands hold the controllers, and shows each key
+beside the button it presses: one letter each, with *Press S twice to start* beside the start key.
+
+On the Record step of Headset calibration and of Wrist camera calibration:
+
+| Key | Does | Button |
+| --- | --- | --- |
+| `s`, pressed twice | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
+| `w` | Stops the take and keeps it. | Stop and keep |
+| `a` | Discards the take being recorded. Nothing of it is kept. | Discard |
+
+**A start by key is S pressed twice in quick succession.** The key is shown once beside its button, and the tool
+says *Press S twice to start* there. One press starts nothing: the tool says *Press S again
+to start* at the button for the short moment the second press counts, and a second press in that moment starts
+the take exactly as the button does. When the moment has passed the line goes and the next press is a first press
+again. A key held down does not count as the second press, and a first press is forgotten when the button is held
+or goes away in between. Stopping and discarding stay one press, and a click on a button stays one click.
+
+A key does what its button does and nothing else: it does nothing while its button is not shown or is held (a
+start or an end already on its way), and a take that was kept is not discarded by `a`. A key is ignored while a
+text field has focus, with Ctrl, Alt, Shift or the command key held, while a held key repeats, and while the 3D
+view has the keyboard. It is also ignored while the tool is asking something: what to do with the take before it
+closes over one, whether to cancel a glove calibration and close, whether to discard a take that waits. Those
+questions are answered with their own buttons. Settings, Display lists the keys.
+
+In Glove calibration:
+
+| Key | Does | Button |
+| --- | --- | --- |
+| `s`, pressed twice | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
+| `a` | Cancels the calibration. Nothing is saved, and the cameras and tracking come back. | Cancel |
+
+`w` does nothing there. A step ends by itself, when the glove software has read the pose or the movement, and
+there is no call that ends one early. Every start is S pressed twice here too, the start of each step included:
+*Press S twice for Ready* stands under the buttons while a calibration runs, the tool
+says *Press S again for Ready* after the first press, and a first press made for one step is not completed on the
+next. Ready still takes keyboard focus when a step waits, so one press of Enter starts the step as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
+Once the tool has followed a calibration, the screen that says how it ended takes no `s`: the key that started
+every step would otherwise start the whole calibration over when it is pressed once too often. **Calibrate again**
+and **Try again** are pressed there, and show no key.
+
+### A take that holds the recorder
+
+The recorder keeps no take whose capture source it lost, and does not remove one either: a take that is stopped,
+or is being recorded, while a source it needs has gone stale becomes an **interrupted** take, and waits. Until the
+operator recovers or discards it the recorder starts no other take, a calibration tool's included: the tool says
+*Not started: an interrupted take is waiting; recover or discard it on the recording page first*, and of its own
+take that was interrupted, *The take was not kept: the take was interrupted and waits unfinished; recover or
+discard it on the recording page to go on*. Devices that come back do not clear it.
+
+The recording page shows that take above the cameras with its two buttons, but a tool is a dialog over the page,
+so those buttons are behind it. A tool that records a take, and the Glove calibration tool, therefore show the
+same take wherever they offer to start: *Take 3 was interrupted and is waiting*, the session it is in, the task
+it was recorded for, the recorder's reason, and the recording page's own **Recover take 3** and **Discard take
+3**. They are the same two commands, with the same sentences and the same question before anything is removed.
+Which of the two a take is offered is the backend's to say: a take cut off while it was being written can only be
+discarded; a complete one can be recovered. Once the take is resolved the tool says what became of it (*Take 3
+discarded*), and its own take, or the glove calibration, can be started without closing the tool.
+
+A take's video encoders do not stand in the way of its discard. The operator's **Discard**, of a take being
+recorded or of one that waits, stops them: an encoder that has already ended, however it ended, is over, and one
+still running is asked to stop, then terminated, then killed. The take is then removed like any other, and the
+next take starts at once. A take that fails to start stops the encoders it had started the same way; it waits
+with its own result, so the status bar and the page show *Take 3 interrupted: The take failed to start; see the
+backend log* with **Discard take 3**, not the take before it.
+
+A take that was to be kept is another matter: when **Stop and keep** finds that an encoder did not confirm it
+finished the video, the file is in doubt, so the take is not saved and waits, with *A video encoder did not
+confirm that it finished this take's video, so the take was not saved. Discard the take; that also stops the
+encoder*. It is never offered Recover. Until it is discarded its session cannot be closed, so New batch is held
+(*Discard the interrupted take first ...*) and a change of station is refused in the same words.
+
+One kind of interrupted take may need a restart of the backend: a take whose encoder was still running after it
+was killed. Its data is kept, and its row and the tool's block read *A video encoder of this take was still
+running when the take was stopped. Discard the take again; if that fails, restart the backend*, with **Discard
+take 3** and no Recover. The recorder tries again at that Discard, and an encoder that was only slow to die is
+gone by then: the take is removed and recording goes on. When the encoder outlives the kill again, the Discard
+is answered *The take's video encoder is still running after it was killed again, so the take was kept. Restart
+the backend; ...*. Until one of the two ends it, Record, New batch, a tool's start and a change of station are
+refused with the same advice. After a restart the take holds nothing, and its row offers Discard.
+
 ## The calibration directory
 
 One flat directory for the machine the backend runs on: `EGOCAP_CALIBRATION_DIR`, else `<data root>/calibration`
 (see [`recording/README.md`](recording/README.md)). It belongs to the backend, not to an entry of the Station tab:
-putting another station in use there leaves the directory, and the files in it, where they are. The page's tools
-write nowhere else, and never inside a recording.
+every station of the tab shares it, and putting another station in use leaves the directory where it is. What a
+change of the camera roles in effect does there is to move each lens file with its camera (see "When the camera
+roles change"). The page's tools write nowhere else, and never inside a recording.
 
 | File | Holds | Installed by |
 | --- | --- | --- |
-| `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera. | Headset calibration, head camera |
+| `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera, and one from the command line when it is told the stream. | Headset calibration, head camera |
 | `head_camera_extrinsics.json` | `T_headset_camera`: the camera's optical frame in the headset frame (X forward, Y left, Z up, meters), with each hand-eye solver's result, the camera lag it was solved under (`camera_latency_s`), when the take states it the tracking latency that lag was measured against (`tracking_latency_s`), the tracking its head poses came from (`pose_source`) and what became of the head tracking during the take (`head_tracking`). | Headset calibration, head camera |
-| `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Headset calibration, left wrist camera |
-| `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Headset calibration, right wrist camera |
+| `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Wrist camera calibration, left wrist camera |
+| `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Wrist camera calibration, right wrist camera |
 | `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist. | None of these tools: the station keeps the file here, and every session carries it like the others. |
 
 **The tracking a pose file was made with.** The head camera's position is a transform between tracked poses,
@@ -158,6 +253,58 @@ Beside them the tools keep:
 An install replaces a file by one rename, so a recorder copying it never reads half a file. Installs take turns,
 whether they come from the page, from the command line or from both at once.
 
+### When the camera roles change
+
+A lens file lies under the name of a role and, solved from the page, names the camera it was solved for in its
+`camera` key; so does the head camera's position. When the roles in effect change on the page, the backend moves
+each lens file to the name of the role its camera now fills, so that every role's name holds the lens of the
+camera in the role. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which) says what follows, what
+stays and what is refused. In this directory:
+
+- A file that a move replaces, or takes from a role's name, is first copied into `history/<YYYY-MM-DD>/` as an
+  install copies a replaced file (`<HHMMSS>_replaced_<file name>`). That is also where the lens of a camera left
+  without a role is set aside when another camera takes its role.
+- A lens file, or `head_camera_extrinsics.json`, that names no camera is given its `camera` key in two ways,
+  each the operator's own word, and no other key of it changes. An answer at a change of hands: when its role's
+  camera becomes another camera or none, the page asks whether the file was made with the camera that fills
+  the role until then; answered that it was, the move first records the file as that camera's, and from there
+  treats it as a file that names its camera. A confirmation on Settings, Station: the file is recorded as the
+  camera's the question showed. Either way the file as it was is copied into `history/` first, as above.
+  Without that answer a change of roles does not touch the file: it stays under its role's name with no
+  `camera` key, no copy is made of it, and it keeps its warning. A role that had no camera asks nothing when it
+  is given one. A `camera` key that holds something other than a camera's name is never written over: such a
+  file is replaced by calibrating again.
+- `role_change_journal.json` is there only while a move is under way. It is written once every file to be moved
+  is staged under a hidden temporary name, and removed when the files lie under their new names and the roles
+  are saved. While it is there no take is recorded, no change of the camera roles and no calibration install is
+  accepted (the page's and `calibrate_station.py --install` alike: the store itself refuses), and the launcher
+  does not start (see "What the launcher does at start"). Only a backend start ends it, before it reads a calibration file or a role, in one of these ways:
+  - **Finished.** Every staged copy is there, or already in place: the files are moved, the roles are saved and
+    the journal is removed. The Station tab says what the move did.
+  - **Dropped.** A staged copy is gone and no calibration file had been changed yet: the journal and the staged
+    copies are removed, and the files and the roles are as they were before the change. The Station tab says
+    *a change of the camera roles that stopped before any calibration file was changed could not be finished
+    and was dropped: the files and the roles are as they were; make the change again on Settings, Station*.
+  - **Files moved, roles not saved.** The files are in place and the roles of the change can no longer be saved
+    (the station that held them is gone, for one): the journal is removed, the files stay where the move put
+    them and the roles stay as they were. The Station tab says to assign the cameras again; a file that names
+    another camera than the one in its role holds takes until then.
+  - **Left standing.** The journal cannot be read, or was written by a newer version of this software, or a
+    staged copy is gone after files were changed. Nothing is touched, the journal stays, and Settings, Station
+    and the launcher say what to do in the backend's sentence: for the first and the last, to remove
+    `role_change_journal.json` and start the backend again; for a newer version's journal, to start that
+    version's backend once. A failure that passes, such as a full disk, also leaves the journal: the backend's
+    log says the cause, and the next start tries again.
+
+  Do not remove the journal by hand unless that sentence, on Settings, Station or printed by the launcher, says
+  to: with it a move is finished, and without it the staged copies are taken for leftovers and removed at the
+  next start. Where the sentence says to remove it, doing so is safe. The saved roles stay as they are; every
+  file the move took from its place is in `history/`, from where it can be copied back; and a file that names
+  another camera than the one in its role holds takes until that camera is calibrated again.
+- `wrist_calibration_offsets.json` and `rectification/plan.json` are never moved or written by a change of
+  roles. `head_camera_extrinsics.json` is never moved: while another camera fills the head role than the one it
+  names, it holds takes until the headset calibration is run again.
+
 ### How recordings get the files
 
 The recorder copies whichever of these files exist into each new session and records their hashes, then copies
@@ -191,6 +338,16 @@ the tools say why when one cannot be had (see "What is recorded").
 At a station with gloves a session also keeps a copy of the two glove calibration files capture runs with, as
 `glove_calibration_left.mcal` and `glove_calibration_right.mcal`, with their hashes (see "Glove calibration").
 
+Every session also carries `camera_roles.json`: the camera in each role as the session opened (`camera_roles`)
+and, in a run the launcher bridges, the role each bridged stream was started as (`started_as`, null for a
+stream with none). A reader takes a role's camera from `camera_roles`, and for a role left empty there the
+stream started as that role, as a profile's only stream is started as the head camera. A role-named file in a
+session says which lens is "the left wrist's"; this file says which camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
+required, and no take is held for it. A change of the roles in effect ends the recording batch, as an install
+does, so a session never outlives the roles it states. The time aligner carries the file into the aligned
+session beside the calibration files, and the take tools give a recorded video its role from it before they ask
+the station's roles (see "Kept takes: looking through one, and its corrected copy").
+
 ### "Require calibration files before recording"
 
 The setting is on the same Devices tab. Off, which is the default, a missing file is a warning. On, the checklist's
@@ -198,6 +355,22 @@ calibration item fails and holds every take until the files of the roles in use 
 and extrinsics, each assigned wrist camera's intrinsics, and the wrist offsets once a wrist camera is assigned. A
 position file that is there and is not stamped with the tracking it was made with, or cannot be
 read, counts like a missing one, and the item says which.
+
+One finding fails the item whether the setting is on or off, because a take recorded with such a file could not
+be told from one recorded with the right one: a file that names another camera than the one now in its role. It
+is cleared by calibrating the camera in the role (for the head camera's position, by the headset calibration).
+With no station in use it is judged for the Camera setup's roles, as soon as that assigns a camera, and holds a
+take there too.
+
+A lens file or a head-position file that names no camera never fails the item and holds no take, whatever the
+setting and however many cameras are assigned: the item warns, in the sentence the Station tab shows, *...
+names no camera; confirm on Settings, Station that it is the lens of the camera in this role, or calibrate that
+camera's lens* (for the head position, *... that it is where the camera in the head role sits on the headset,
+or run the headset calibration again*). Confirming there, or calibrating, clears the warning (see
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A file whose `camera` entry is not a camera's
+name warns in the same item and is not offered for confirming: *... has a "camera" entry that is not a camera's
+name, so it cannot be checked against the camera in this role and nothing is recorded in it; calibrate that
+camera's lens to replace it*.
 
 A calibration take is never held for that item, since the take is what produces the files. Everything else that
 holds a take (a station camera that delivers nothing, no tracking, a full disk) holds a calibration take too.
@@ -210,7 +383,7 @@ glove, is not refused for it. That refusal is made as
 the take is asked for and for the take's own operator, by the setting as it is read at that moment; the item
 shows how things stand for the operator in use and holds no take by itself. For the gloves the setting holds a
 take whether or not a station is in use. For the cameras' files it holds one only at a station in use: with no
-station in use the checklist advises and holds nothing.
+station in use the checklist advises and holds nothing but the finding above.
 
 ## The ChArUco board
 
@@ -274,7 +447,9 @@ under the wrong model shows it in the result: it fits worse, and its model can s
 
 ## Headset calibration
 
-One take of the board gives a camera's intrinsics and, for the head camera, its position on the headset.
+One take of the board gives a camera's intrinsics and, for the head camera, its position on the headset. This
+section is for both entries of the tools list that open the tool: **Headset calibration**, for the head camera, and
+**Wrist camera calibration**, for a wrist camera (see "Wrist cameras" for what differs).
 
 Before you start: the board flat, well lit and without glare, and **the headset and both controllers on and
 tracked**. The recorder stores a tracking row, and with it the head pose, only while all three are tracked, and a
@@ -284,10 +459,11 @@ tracking gap longer than 0.25 s cannot be used for it. For the position, also st
 tracking itself: about a meter from the board, with part of the room in the headset's view (see "When the headset
 loses its position").
 
-1. **Set up.** Choose the camera (head, left wrist or right wrist; only roles the station assigns a camera to are
-   offered), what to solve and the lens model:
+1. **Set up.** Headset calibration is for the head camera; Wrist camera calibration offers the left and the right
+   wrist camera, of which only the ones the station assigns a camera to are listed. Choose what to solve and the
+   lens model:
    - intrinsics and position, the default for the head camera: both from one take;
-   - intrinsics only, the only choice for a wrist camera;
+   - intrinsics only, which is all a wrist camera has, so that tool shows no choice;
    - position only, which keeps the installed head intrinsics. They must be installed, be for the image size of
      the take, and have been solved for the camera that fills the role now.
 
@@ -511,7 +687,7 @@ file's numbers do not fit.
 
 ### Live guidance
 
-About three times a second the guide looks at the newest live picture and the newest tracking, and says what to do
+Several times a second the guide looks at the newest live picture and the newest tracking, and says what to do
 next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the one the
 capture server delivers for the camera, or, for a camera whose video reaches the recorder over LiveKit, the newest
 frame the take itself is being fed; either counts while it is under two seconds old. When the position is solved,
@@ -520,6 +696,12 @@ captured at, so the guide reads the head's track as the solve will. It only advi
 picks its own frames from the recorded take, and nothing the guide counted is used as data. A take may be stopped
 before the guide says it is ready, and a take the guide called ready can still grade badly: how well the views will
 fit, and how tightly they pin the focal length, only the solve can say.
+
+The page asks again a short moment after each answer, so the picture in the tool follows the camera at several
+pictures a second: as many as the backend can look at, and never more than one request at a time. It is a picture
+of what the guide saw, with what it found drawn on it, not the camera's video: it lags by one look and is sent
+shrunk, to a size a station's camera is several times larger than. The guide itself looks at the camera's whole
+picture, as the solve will. A read that fails is asked again after a longer pause.
 
 "Ready" means the take holds what the solve and its grade ask for, as far as that shows while recording. The guide
 measures the views it counted with the solve's own measures, and asks for one and a half times what the solve or an
@@ -554,6 +736,13 @@ camera, for every tool and mode.
   then stop and keep it.*, with the guide's reason in the middle.
 - **The picture**, with the clock on it and what the guide found drawn in. Over it lies the grid of how many views
   of the board sampled each area: *Each area of the picture shows how many views of the board sampled it.*
+- **Stop and keep** and **Discard**, straight under the picture, with their keys (`w`, `a`).
+
+  While a take records the dialog is drawn as large as the window allows, and the whole picture, the lead above
+  it and the two buttons under it are in view together without scrolling: the picture is drawn no taller than the
+  window leaves room for, in its own shape. Its column stays where it is when the dialog is scrolled through the
+  measures beside it, so neither the picture nor the buttons are ever at the end of a scroll, and starting a take
+  never scrolls the dialog.
 - **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what
   the guide asks of it: *Views of the board* reads *12 of 30*, *Picture covered* reads *60% of at least 80%*,
   *Head moved* reads *3.4 of at least 4.5 cm*, *Position uncertainty* reads *0.9 of at most 0.67 times the board's
@@ -695,7 +884,8 @@ the figures above it holds:
   `"stream": {"divisor": 2, "source_size_wh": [2560, 1984]}`, the whole number the bridge divided the picture by
   and the size it receives. It is written only when the take's picture is that stream's published one, and the
   solve's log says which way it went (`Stream: ...`). Rectification scales the lens by that declared number (see
-  "The picture the calibration is for"). The command line writes no such stamp.
+  "The picture the calibration is for"). The command line writes the same entry when it is given the stream's two
+  numbers (`--stream-divisor`, `--stream-source-size`; see "Command line").
 
 ### When the headset loses its position
 
@@ -932,6 +1122,11 @@ there to M. The line ends otherwise in two cases:
 
 ### Wrist cameras
 
+Open **Wrist camera calibration** from the tools list and choose the left or the right camera. The tool is the
+headset calibration's, set to the wrist cameras: the same four steps, the same guidance, grades and install. It
+lists the wrist cameras' two intrinsics files and who last installed each, and has no live check, which is of the
+head camera's files.
+
 A wrist camera is solved for intrinsics only: it is not fixed to anything tracked, so it has no position to solve.
 Record the same way, sweeping the board over the whole picture. Because no position is solved, the board may be
 moved instead of the camera, as long as it stays flat and the picture stays sharp. The solve does not use the
@@ -980,6 +1175,35 @@ The glove maker's software calibrates a pair of gloves to one operator's hands a
 fingers that are wrong in a way no later step corrects. So at a station with gloves (one whose backend is started
 with the glove plugin, `EGOCAP_CAPTURE_PLUGINS=manus`) the backend keeps capture running with the files of the
 operator in use, and the page can make those files.
+
+### New operator
+
+A new operator does three things, in this order:
+
+1. **Enter your own operator name in the recording panel** (*Operator*, then *Set operator*; *New operator*
+   clears a name that is there). There is no separate calibration name: the glove calibration is saved under the operator
+   name the page has when the calibration starts, and your takes carry the same name, so your data is tied to
+   your own calibration. The tool does not start without a name, and with someone else's name still set it would
+   replace that operator's calibration.
+2. **Complete the glove calibration.** Open Settings, Devices, "Calibration tools", Glove calibration, check that
+   the card is headed with your name, press **Start calibration** and follow each step (see "Making the files: the
+   guided calibration").
+3. **Record your first take.** Pressing Record under your name is what loads your calibration into capture, so
+   have the gloves on and tracking before you press it. The cameras and tracking restart to load it, and Record is
+   refused meanwhile (*capture is restarting to load the operator's glove calibration*): press Record again when
+   they are back. From then on capture runs with your calibration until another operator records.
+
+If capture already ran for you when you calibrated (your name was the one a take was last asked for), there is no
+restart at step 3: capture comes back from the calibration with your new files. The tool says which of the two
+applies on its last screen.
+
+The tool says the same in short: one line over **Start calibration** (*New operator: the calibration is saved
+under the operator name in the recording panel, now Alex. Set your own name there before you calibrate. After the
+calibration, record your first take to apply it.*), the three steps under "Before you start", and on the screen
+that says a calibration was saved, what to do next (*Next: record your first take as Alex to apply it. The first
+press of Record restarts the cameras and tracking to load your calibration; press Record again when they are
+back.*). At a station whose capture loads no glove calibration the tool says nothing of a take that applies
+one: the steps end with the calibration.
 
 ### Whose files, and where they are kept
 
@@ -1217,7 +1441,7 @@ item for a reader with the token, and by Record where calibration is required.
 
 | When | The sentence |
 | --- | --- |
-| No operator name is set. | *no operator name is set, so no glove calibration is loaded; enter the operator name on the recording page* |
+| Nobody is the operator in use: no take that names one has been asked for in this run. The backend hears an operator's name only with a take, whatever name the recording page shows. | *no take naming an operator has been asked for in this run yet, so no glove calibration is loaded; it is loaded for the operator named on the recording page when Record is pressed* |
 | The name is too long to name files, or differs from another operator's only in capital and small letters on a disk that does not tell them apart. | The two sentences under "Whose files, and where they are kept". |
 | Neither file is listed. | *there is no glove calibration for Alex; open Glove calibration under Settings, Devices to make one* |
 | One file is listed. | *only the left glove has a calibration file for Alex, Alex_right.mcal is missing; calibrate the gloves again, the two files are made together* |
@@ -1335,6 +1559,46 @@ a station that does not. A take left pending (interrupted) across a change of th
 only discarded. So resolve pending takes before a station that runs the glove plugin is upgraded to a version of
 this software that keeps these copies, and before the glove plugin is switched on or off.
 
+### Using files made with the glove software
+
+An operator whose gloves were already calibrated with the glove maker's own software has its two `.mcal` files, and
+can use them in place of the guided calibration: in the Glove calibration tool, under **Start calibration**, *Use
+calibration files made with the glove software* has one picker for the **Left glove** and one for the **Right
+glove** (a file's name is never read for which hand it is, nor for anything but its extension), and **Use these
+files** sends the two from the computer the browser runs on. The backend stores them as that operator's pair under
+the names above, both or neither, in the way a guided calibration is saved, and replaces a pair the operator had.
+The tool then shows the pair as *found*, and it is loaded when the operator next records, as any pair is; where it
+replaces the pair capture runs with, capture restarts between takes to load it (see "Files changed in the folder by
+hand"). The files are tried as they are: they must have been made by the glove software for this operator's hands
+with the gloves this station uses, and the backend does not read them, so it cannot tell whether they are a
+calibration at all. The gloves decide that when capture loads them. Record a take afterwards: a glove that did not
+take its file is then named in the tool (see "A glove that does not accept its file"). At a station whose capture
+loads no glove calibration the tool stores the files and says nothing of a take, as for a calibration made here:
+no take there shows whether the gloves accept them. The tool refuses the files
+in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
+calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
+backend that was not given the folder; nothing is stored then. While the two files are being written no take
+starts: Record answers *glove calibration files are being stored for an operator; record again in a moment*. No
+key presses this action.
+
+**Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
+gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the
+other station takes them with *Use calibration files made with the glove software* above. **Download the
+calibration files** has the browser save both, on the computer the browser runs on, as `<operator>_left.mcal` and
+`<operator>_right.mcal`. The operator is written as in the folder's own file names (see "Whose files, and where they are kept"):
+a name of letters, digits and `_` as it is, any other character by its number, so the names are safe on every
+disk. A pair kept under the other spelling leaves under these names too. **Save a copy to a folder** has the
+backend write the same two files into a folder on the station computer, the computer the station's software runs
+on, which need not be the one the browser is on. Type the folder's full path (one that begins with `/`); the
+browser remembers the folder typed last. The folder must be there already, since the tool makes none, and it may be
+neither the glove calibration folder (or a folder in it) nor anywhere in the recordings; a link is followed first,
+so one that leads there is refused too. Files of the same names already in the folder are left alone and the tool
+asks *Left and right files for <operator> are already in that folder. Replace them?*; a folder or a link under
+such a name is never replaced. Both copies are written or neither, and the tool then says where they are. Both
+actions are refused in words while a calibration runs, for an operator without a whole pair, and at a backend that
+was not given the folder. A take being recorded does not hold them: they read the files and change none. No key
+presses either action.
+
 ### Making the files: the guided calibration
 
 Open Settings, Devices, "Calibration tools", Glove calibration. Opening the tool has the operator's files looked
@@ -1356,9 +1620,18 @@ Alex's is loaded when Alex next records; the cameras and tracking restart for it
    capture is touched, too, for a name too long to name the files, for an operator whose files this station's
    disk would confuse with another operator's, and at a backend that could not save the result.
 2. **The steps.** The glove software decides the steps, and each is shown as it gives it: its instruction as the
-   large line, with the glove, the step's number among that glove's steps, and its name. Nothing in the page or
-   the backend names a step, and a step still to come is counted (*2 more steps to come.*), not named, because
-   its words are not known until the software offers it. The left glove is done first, then the right.
+   large line, with the glove, the step's number among that glove's steps, and its name. A step still to come is
+   counted (*2 more steps to come.*), not named, because its words are not known until the software offers it.
+   The left glove is done first, then the right.
+
+   The station names one step in its own words, because the glove software's name for it sent operators to the
+   wrong pose: the step the software calls *Touch your knuckles with your thumb* is titled **Touch your inner
+   knuckle with your thumb** wherever it is named, in the list of steps and in the "step 4 of 8" line, and that
+   name is the large line for it. The glove software's own instruction stays in view under it, marked as the
+   software's: *The glove software says: Move your thumb to the base of your little finger and extend it outwards
+   repeatedly*. Every other step is shown in the software's words alone. The station's names are one table,
+   `STATION_STEP_TITLES` in `backend/egocap_web/glove_step_words.py`, keyed by the name the software gives the
+   step (its spacing, capitals and closing full stop do not matter); one more line there renames another step.
 3. **Ready.** No step starts by itself. For a pose, take it and press **Ready**. For a timed movement, press Ready
    and keep moving: the tool shows the seconds left and a meter. For a movement the software only gives an
    estimate for, press Ready as you begin; the tool says how long the software allows. Ready sends the token
@@ -1496,13 +1769,27 @@ The order of work on a station whose camera's picture is to be corrected:
 
 1. Start the capture stack with that camera's video as received: with nothing saved for it yet, or with the
    launcher's `--no-rectify`.
-2. Calibrate the camera's lens with Headset calibration and install the result.
+2. Calibrate the camera's lens and install the result: with Headset calibration for the head camera, with
+   Wrist camera calibration for a wrist camera.
 3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
    calibration take just kept serves as the picture) and save.
 4. Start the capture stack again. The video is corrected from then on, and a position-only solve, which
    looks through the camera, uses the corrected camera.
 
 Calibrating that lens again later needs a run started as in step 1.
+
+Three places say whether a camera's picture is corrected, each from what was done and never from what is saved.
+On the recording page every live camera tile carries a mark beside the camera's name: *Corrected* when this run's
+camera bridge corrects that camera, *As received* when it publishes the picture as the camera sends it, and no
+mark when the run cannot tell (the backend was given no report of the camera streams or could not read it, the
+bridge does not carry the camera, or the page has no control token yet); a correction that is saved and waits for
+the next start reads *As received* until then. In the recordings browser a take's folder lists each of its
+cameras with *Corrected*, *As received* or *Not known*, and inside the take each camera's video carries the same
+mark, read from the session's `rectification.json`. From a terminal, `uv run python
+tools/check_take_corrected.py <session>/episode_N` (or a session's folder, for every finished take in it) prints
+`CORRECTED` with the corrected size and the lens model, or `NOT CORRECTED`, for each camera, and exits with 0
+only when every camera of every take given is corrected, with 1 otherwise and with 2 for a folder that is no
+take; it reads the same record and writes nothing.
 
 ### The tool
 
@@ -1529,10 +1816,15 @@ in the backend's words:
   streams could not be read, so a take could not say whether its video is corrected; start the capture stack
   again*), no lens is calibrated, and a preview uses no live picture, since that picture may be the corrected one.
   Of the notes above, only the one about the plan file is given beside it.
-- *The launcher takes camera 'head' for the head camera and applies that role's correction to it, and the station's
-  roles give the head camera to camera 'cam0'. The rectification tool shows the launcher's camera for the role.*
-  (with the station's own names, or *to no camera.*) The launcher's report decides which camera a bridged role is:
-  the listing, the preview and the save work on that camera, and the role's lens file is held against it.
+- *The launcher takes camera 'cam_b' for the left wrist camera and applies that role's correction to it, and the
+  station's roles give the left wrist camera to camera 'cam_c'. The rectification tool shows the station's camera
+  for the role, with what this run applies to that camera. Start the capture stack again to apply the station's
+  roles.* The roles in effect decide which camera a role is, as they do at the next start: the listing, the
+  preview and the save work on the camera those roles give the role, with that camera's own stream whatever role
+  this run started it as, and the role's lens file, which followed the camera, is held against it. The note's
+  middle sentence says which camera the tool shows: the station's, as above; *the launcher's camera for the
+  role*, where the roles give the role to a camera this run does not bridge; or *no camera for the role*, where
+  they give it to none and the launcher's camera to another role.
 
 **What a card says.**
 
@@ -1758,10 +2050,11 @@ video, a record that does not describe the video (*this take's rectification.jso
 the session holds one, under the role's own name otherwise) and the session's `rectification.json`. The station's
 current files are never read here, because they may have been solved after the take: *this take's session holds no
 head_camera_intrinsics.json, so the head camera's picture is shown only as recorded; the station's current
-calibration is not used here, because it may not be the one the take was recorded under*. A session does not say
-which of the station's cameras a video is from, so the screen asks (*This video is the station's*): the choice
-starts from the camera a file of the session is stamped for, else from the role the station gives the camera now,
-and the line under it says which. A file stamped for another camera is not used: *the take's
+calibration is not used here, because it may not be the one the take was recorded under*. The screen asks which
+of the station's cameras a video is from (*This video is the station's*): the choice starts from the camera a
+file of the session is stamped for, else from the session's `camera_roles.json`, which says which camera filled
+each role as the session opened, else from the role the station gives the camera now, and the line under it
+says whether the take or the station told it. A file stamped for another camera is not used: *the take's
 head_camera_intrinsics.json was solved for camera 'a', not 'b'; give this video the role its camera filled when
 the take was recorded*.
 
@@ -1996,7 +2289,8 @@ image size and the source picture:
 
 Anything else is refused (*the calibration was solved at 1280x992, which is not the 2560x1984 picture*): no scale,
 crop or orientation is guessed. The divisor is declared by the intrinsics file's `stream` stamp, which a solve
-from the page writes (see "What the solve does"); the `table` command also takes it as `--calibration-divisor`.
+from the page writes (see "What the solve does") and a solve from the command line writes when given
+`--stream-divisor` and `--stream-source-size`; the `table` command also takes it as `--calibration-divisor`.
 
 #### What a plan reports
 
@@ -2049,20 +2343,68 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
 ### What the launcher does at start
 
 `tools/start_system.py` starts the camera bridge for the stream of its sender profile (see the root
-[`README.md`](README.md)). With the camera chain running it also:
+[`README.md`](README.md)).
 
-1. **Gives each bridged stream a camera role.** The profile's stream is the head camera, `ego`, unless
-   `--stream-role STREAM=ROLE` says otherwise (`ego`, `wrist_left`, `wrist_right`; repeatable). A malformed value,
-   an unknown role, a stream that is not bridged, and a stream or a role given twice are startup errors, and so is
-   a stream id in the sender config that holds `=`, which the bridge could not take in a stream's name.
+**It does not start on a move that stands unfinished.** Before it reads the camera roles or plans anything
+from a calibration file, and whatever it is to bridge, the launcher asks the backend's own code whether
+`role_change_journal.json` stands in the calibration directory and what ends it (see "When the camera roles
+change"). While the file is there the start is refused in the backend's sentence, the one the Station tab
+shows. The launcher itself never moves, renames, removes or writes a calibration file or the journal.
+
+Where a backend start ends the move, the refusal adds the command that starts the page's backend alone on the
+same calibration directory, saved roles and station file. The backend finishes the move as it starts, or drops
+it when it had changed no file yet, and can be stopped as soon as it is up; should the launcher say the same
+again after that, the backend's log says what stopped it.
+
+```text
+error: the lens files were being moved to follow a change of the camera roles and the move is not finished; no take is recorded until the backend has finished it; the launcher moves no file: start the page's backend alone once, which finishes the move, or drops it when it had changed no file yet, and says in its log what stopped it if it could not; stop it with Ctrl-C and start the stack again. In <this example's directory>:
+  EGOCAP_CALIBRATION_DIR=<calibration directory> EGOCAP_OPERATOR_SETTINGS_FILE=<saved roles' file> EGOCAP_STATION_CONFIG=<station file> uv run uvicorn egocap_web.app:app --app-dir backend
+```
+
+Where no backend start ends it (a journal that cannot be read, one a newer version wrote, or one whose prepared
+copies are gone after files were changed), the sentence itself says what to do, and the launcher promises
+nothing of a start. It adds where the journal lies, since the sentence names the file without its directory,
+and the same command for whoever is told to start a backend:
+
+```text
+error: <the backend's sentence, which ends with what to do>. The launcher moves and removes no file: the file is <calibration directory>/role_change_journal.json, and once it is gone the stack starts again, backend included. A backend started alone is given this station's files so (this version's in <this example's directory>):
+  EGOCAP_CALIBRATION_DIR=<calibration directory> EGOCAP_OPERATOR_SETTINGS_FILE=<saved roles' file> EGOCAP_STATION_CONFIG=<station file> uv run uvicorn egocap_web.app:app --app-dir backend
+```
+
+With the camera chain running it also:
+
+1. **Gives the bridged stream a camera role**, from the station's saved assignment: the roles of the station in
+   use, or with no station in use the page's Camera setup, read from their files before anything is started (see
+   [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). The profile's stream is the head camera,
+   `ego`, unless the assignment gives it another role or names another camera as the head; a stream the
+   assignment leaves without a role is published as received, and the page's Station tab is where it is
+   identified, with a station in use and with none. `--stream-role STREAM=ROLE` (`ego`, `wrist_left`,
+   `wrist_right`) gives this start the role it names when that role is still free, and stops the start where
+   it contradicts what is saved. It is saved into the assignment only by a start that goes ahead: once every
+   check below has passed, before the sender is deployed and before anything is started, so a start that is
+   refused leaves the saved roles as they were. It is refused where saving it would move a lens file, as
+   where it gives a camera another role than the one its lens file lies under: the page moves a lens file with
+   its camera, and the launcher never does. Nor does it write a camera's name into a file that names none: such
+   a file refuses no flag and stays as it is under its role, with its warning at each start, and the launcher
+   never answers for the operator that a file follows its camera. A launch script that passes the flag at every
+   start is refused in this way once its role crosses a lens file that names its camera: drop the flag from the
+   script. A malformed value, an unknown role, a stream that is not bridged, and
+   a stream or a role given twice are startup errors, and so is a stream id in the sender config that holds `=`,
+   which the bridge could not take in a stream's name. Saved roles that cannot be read are not used, with a
+   warning (the one stream is then the head camera, as with nothing saved), and stop a start that passes
+   `--stream-role`. A start without the
+   camera chain (`--mock` with no bridge) bridges no stream: no role is read or saved, nothing is to be
+   identified, and a `--stream-role` is only checked for its form.
 2. **Reads the plan** `rectification/plan.json` in the calibration directory: `EGOCAP_CALIBRATION_DIR` as the
    launcher's own environment has it, resolved once. The backend it starts is given that directory by its whole
    path, so the page saves the plan where the launcher reads it. No file means nothing is corrected.
-3. **Plans each stream whose role is switched on**, before any process is started: it loads the role's intrinsics,
-   refuses them when they were solved for another camera than the stream's, takes the divisor from the file's
-   `stream` stamp (1 without one), plans the saved choice for the size the bridge receives, writes the table as
-   `rectify_<role>.icrmap` into its run directory (the `egocap-start-*` temporary directory that also holds the
-   logs) and reads it back.
+3. **Plans each stream whose role is switched on**, before any process is started and each by itself: it loads
+   that role's intrinsics, refuses them when they were solved for another camera than the stream's, warns and
+   goes on when they name no camera, takes the
+   divisor from the file's `stream` stamp (1 without one), plans the role's saved choice for the size the bridge
+   receives from that stream, writes the table as `rectify_<role>.icrmap` into its run directory (the
+   `egocap-start-*` temporary directory that also holds the logs) and reads it back. No camera's calibration, plan
+   entry or table is used for another camera.
 4. **Starts the bridge with the table**: `--stream head=sensing-head:1 --gpu-step head:rectify=<table>`. The
    stream's own divisor, which the bridge applies after its steps, is the plan's oversample: 1 when the table makes
    the published picture itself, and `--stream head=sensing-head:3` for an oversample of 3, whose table makes a
@@ -2074,7 +2416,9 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
    role, the size the bridge receives (`source_size_wh`), the bridge's divisor (for a corrected stream the
    plan's oversample, which divides the table's picture and not the received one), the size published
    (`published_size_wh`) and `rectification`: null, or the plan's record with the table file's name, hash and
-   length. The top level also says whether the run was started with `--no-rectify` (`no_rectify`). The backend
+   length. The top level also says whether the run was started with `--no-rectify` (`no_rectify`). A run with a real sender
+   also states, under `sender`, its `capture_backend` and each camera's `devices` entry (the profile's
+   `cameras[0].device`), which the page's Station tab shows beside the camera. The backend
    reads the file once at startup. A file it was named and cannot use (missing, damaged, of another version, or
    one that corrects a camera as no role or two cameras as one role) leaves the run unknown: no take is recorded
    until the capture stack is started again (see "Notes on the station").
@@ -2083,19 +2427,26 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
    `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
    source at all, as every file made before the stamp does, is a `note:` line.
 
-It prints what becomes of each stream:
+It prints what becomes of the stream. The first two lines are those of a start where the stream has no role
+yet, and the last is the role a `--stream-role` added to the saved ones:
 
 ```text
+'head' has no camera role and is published as received: identify the cameras on the page's Settings, Station tab, then start the stack again to apply the roles
+WARNING: the rectification plan switches on wrist_left and wrist_right, and no bridged stream fills those roles yet; nothing is rectified for them until the cameras are given their roles
 stream 'head': rectified as ego, 2560x1984 to 1920x1440, field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, then shrunk by 3), field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 WARNING: stream 'head': <a warning of the plan>
-WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role
+WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role, and is applied as it is; if it was made with this camera, confirm that on the page's Settings, Station tab (the tab asks where the camera's role is saved); if the cameras' roles are the wrong way round, change them there, which leaves the file under its role unless you answer that it follows its camera; or calibrate this camera's lens from the page
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
 note: head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it
 stream 'head': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
+--stream-role: saved 'head' as ego as camera roles of station 'Bench A'; the page's Settings, Station tab shows and changes them, and --stream-role is not needed at the next start
 ```
+
+The warning of a role the plan switches on and no bridged stream fills is one line for each such role where
+every stream has its role, and one sentence for all of them where streams are still without one.
 
 **A plan that cannot be built stops the start**, before anything is running, with exit status 1. There is no
 fallback to uncorrected video: starting without the correction would publish, and record, video the operator chose
@@ -2108,6 +2459,44 @@ error: the rectification plan <path> cannot be used: <reason>; save it again fro
 error: cannot rectify stream 'head' (role ego): rectify_ego.icrmap could not be written; make sure <run dir> can be written and has room for the table, or pass --no-rectify to publish the video as received
 error: the remap table <path> does not read back as planned for stream 'head': it changed on its way to the disk; start again, or pass --no-rectify to publish the video as received
 ```
+
+A lens file that names no camera is no refusal: it cannot be held against the stream it is used for, so it is applied and
+warned of, as the `WARNING:` line above says, once for each such file. The warning stands until the file names
+its camera. Where the file was made with the camera now in the role, confirm it on Settings, Station: the tab
+lists the file of every role that is saved (a profile's only stream that is the head camera by default is
+listed once the head role is saved for it). Where the cameras were assigned the wrong way round, change the
+roles there: the file stays under its role, still unnamed, unless the question the page asks is answered that
+the file follows its camera. Or calibrate the camera's lens from the page. No start and no change of roles
+names such a file by itself (see "When the camera roles change"). A file whose `camera` entry is not a camera's
+name (a number, for one) is applied in the same way, and its line ends otherwise, since the page neither
+confirms nor writes such a file: *... and is applied as it is; its "camera" entry is not a camera's name, which
+the page does not confirm or change: calibrate this camera's lens from the page to replace the file*.
+
+**A set of roles the launcher cannot start with** is refused the same way, before the sender is deployed and
+before anything is started (the stream and role names are examples):
+
+```text
+error: --stream-role says 'head' as wrist_right, and station 'Bench A' assigns 'head' as ego; start without --stream-role to use the saved roles, or change them on the page's Settings, Station tab
+error: the saved camera roles cannot be read (the station registry is not valid JSON), so --stream-role cannot be held against them; start without --stream-role and repair the stations on the page's Settings, Station tab
+error: --stream-role says 'head' as wrist_left, and saving that would move a lens file (head_camera_intrinsics.json), which only the page does; start without --stream-role and assign the cameras on the page's Settings, Station tab, which says what becomes of each file before it saves
+error: the camera roles cannot be saved (<reason>); start without --stream-role and assign the cameras on the page's Settings, Station tab
+error: the saved camera roles changed while this start was being checked; start again
+error: --stream-role 'head=wrist_left': each stream and each role may be given once
+error: --stream-role needs STREAM=ROLE with ROLE one of ego, wrist_left, wrist_right, got 'head=chest'
+error: --stream-role 'wrist_right=wrist_right' names a stream that is not bridged (head)
+```
+
+Streams given each other's roles are not something the launcher can see in the profile. What catches them is the
+camera each calibration was solved for: a lens file stamped for `right_wrist` is refused for the stream
+`left_wrist` (*... was solved for camera 'right_wrist', and 'left_wrist' fills the role now ...*). Roles changed
+on the page do not come to that: the backend moved each stamped lens file with its camera, so the next start
+finds every camera's lens under its new role and corrects with it. The refusal is left for a file that lies
+under another camera's role without having been moved. A lens file that names no camera, as another tool's
+does, cannot be held against anything: it is applied with the warning above, and whether the roles given to
+such cameras are the right ones is not something software can see. Roles found crossed are put right on the
+Station tab, where each such file stays under its role's name unless the operator answers that it was made with
+the camera that had the role. The warning ends when each lens is solved from the page, which names the camera
+in the file, or when the Station tab's question of whose lens the file is has been confirmed.
 
 A plan file cannot be used when it cannot be read, is not valid JSON, is not a version 1 plan with a `cameras`
 object, or holds an entry that does not say whether it is enabled with a real true or false. The Rectification
@@ -2223,6 +2612,7 @@ This runs the solve the Headset calibration tool runs. `--camera` is the camera'
 | `--picks 30` | How many frames to solve from. |
 | `--out DIR` | The review folder. Default `<calibration dir>/runs/<time>_camera_<role>`. It must be new or empty: a run only adds files, so an earlier run's would be taken for its own. It must not be the take's recorded session, inside it or around it. |
 | `--install --operator NAME` | Install what the grade allows, archived and stamped in the ledger as the page does. The name is spelled as takes and the page's installs spell it, each run of spaces an underscore, so one person is one name in the ledger. A name the station's rule refuses (blank, holding a control character, or longer than `MAX_OPERATOR_LENGTH`) is an argument error. Refused when the calibration directory is the take's recorded session or inside it: the files there are the copies frozen with the take. |
+| `--stream-divisor D --stream-source-size WxH` | The stream the take was recorded from: the whole number the camera bridge divided the camera's picture by, and the size of the picture it receives. Written into the solved intrinsics as their `stream` entry, as the page's solve writes it. Needed when the take was recorded from a bridged camera and the launcher is to rectify with the result. Given together; an argument error with `--mode extrinsic`, which solves no intrinsics. Refused before the solve when the take's picture is not that size divided by `D`. |
 
 It prints progress to stderr and then a summary. The numbers below are from a synthetic take whose frames were
 stamped 20 ms late, solved under the default model:
@@ -2291,9 +2681,19 @@ needs no installed intrinsics, and says so in the second line of its summary: `C
 recorded already corrected, so the position is solved against the corrected picture's camera and not the
 installed head_camera_intrinsics.json`. A take whose record cannot be read is refused in every mode.
 
-Intrinsics installed from the command line carry no `stream` stamp. The launcher then takes them only for a
-picture of their own size, so a lens solved here from a take of a stream the bridge had divided cannot drive the
-launcher's rectification; solve such a take from the page, which knows the stream.
+The command line does not know the stream a take was recorded from, so it is told: `--stream-divisor D
+--stream-source-size WxH` writes into the solved intrinsics the `stream` entry a solve from the page writes, by the
+same code, and the summary says so (`Stream: solved on the 1280x992 picture the camera bridge receives, divided by
+2; the calibration records that for rectification.`). Give them whenever the take was recorded from a camera the
+bridge publishes divided and the launcher is to rectify with the result: intrinsics without the entry are taken
+only for a picture of their own size, and the launcher refuses to start on a divided one (*the calibration was
+solved at 640x496, which is not the 1280x992 picture*). Both numbers are on the camera's card in the Rectification
+tool (*The camera bridge receives 1280 × 992 px and publishes 640 × 496 px, the picture divided by 2.*) and in the
+run's `streams_state.json`. When the take's picture is not the stated size divided by `D` the run is refused
+before the solve and nothing is written: `not solved: the take's 640x496 picture is not the 1920x1080 picture the
+camera bridge receives divided by 2; give the stream's own --stream-divisor and --stream-source-size, or leave
+both out for a take that was not recorded from a divided stream`. Leave both out for a take of a camera the
+bridge does not carry.
 
 Exit status: 0 when the take was solved, whatever its grade; 1 when it could not be solved, a file could not be
 written or a place it was told to write was refused; 2 for an argument error. The reason for a 1 is one line on
@@ -2664,13 +3064,26 @@ start its children with. What that leaves unknown:
   guided calibration.
 - **One glove is never calibrated alone.** The tool always calibrates the left glove and then the right, and saves
   both or neither.
-- **A step cannot be started by voice.** Ready is pressed; the recording shortcuts are suspended while the tool is
-  open, like in every dialog.
-- **The launcher corrects the head stream only.** It bridges the one stream of its sender profile. Correcting a
-  wrist camera on the PC needs the launcher to bridge that camera's stream as well; `--stream-role`, the plan's
-  `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
-  not part of this tree: where it corrects a wrist picture itself, that has to be switched off first, because a
-  picture corrected twice is bent again.
+- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with S pressed twice (see "Keys
+  in the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
+  in every dialog.
+- **The launcher bridges one stream, and its role is the station's.** It bridges the one stream of its sender
+  profile and corrects it with its role's calibration and saved choice; which camera that stream is, is the
+  assignment saved on the page (Settings, Station), read at every start. The two can differ only between a
+  change on the page and the next start: the Station tab then says the capture stack must be started again, no
+  take is recorded, with a station in use and with none, and the Rectification tool and the calibration tools
+  say the same in a note. Nothing is corrected wrongly meanwhile: the bridge keeps the table built at its start
+  from the stream's own lens, and the lens files have followed their cameras to the names the next start reads
+  them under. The launcher moves no calibration file
+  and writes a camera's name into none, saves roles only from `--stream-role` and only at a start that goes
+  ahead, and does not start while a move of the lens files stands unfinished. A lens file that names no camera
+  is told from no other: the launcher, the checklist and the Station tab warn of it and nothing is held, so
+  whether the roles given to such cameras are the right ones is not something software can see, and a change
+  of the roles leaves such a file where it is unless the operator says it follows its camera. Correcting a
+  wrist camera on the PC needs the launcher to bridge that camera's stream as well; the plan's `wrist_left` and
+  `wrist_right` entries and the wrist intrinsics files are in place for it. The
+  camera sender is not asked to correct anything: where a sender profile has it remap a wrist picture itself, that
+  has to be taken out first, because a picture corrected twice is bent again.
 - **Calibration takes are the recorder's takes, exempt from the capture checks.** A calibration take is
   never judged by the capture checks: a board waved at one camera is what those checks
   reject or set aside. It is never rejected for its camera's rate, flagged or quarantined; its record says why

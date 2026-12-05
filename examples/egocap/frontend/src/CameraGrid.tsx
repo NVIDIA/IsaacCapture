@@ -18,6 +18,7 @@ import { ROLE_LABELS } from "./settingsApi";
 import { roleOfCamera } from "./useOperatorSettings";
 import { LiveKitCameraTile } from "./LiveKitCameraTile";
 import { useLiveKitSightReports } from "./livekitSightings";
+import { useStreamCorrections } from "./streamCorrection";
 import { useLiveKitPreview } from "./useLiveKitPreview";
 
 const CAMERA_ERROR_RETRY_LIMIT = 3;
@@ -197,6 +198,8 @@ export function CameraGrid({
   // The backend is in the room only during a take or a live calibration check, so the station checklist learns
   // from this page whether each LiveKit camera's frames are arriving.
   const noteSight = useLiveKitSightReports(controlToken);
+  // Only a camera the bridge carries can be corrected, so nothing is asked on a page that shows none.
+  const corrections = useStreamCorrections(controlToken, livekit.tiles.length > 0 ? (snapshot?.backend_instance_id ?? null) : null);
   const cameras = snapshot?.cameras ?? [];
   const livekitShown = livekit.tiles.length > 0 || livekit.phase === "error";
   if (cameras.length === 0 && !livekitShown) {
@@ -279,6 +282,7 @@ export function CameraGrid({
             clock={livekit.clock}
             basis={tile.basis}
             onSight={(sight) => noteSight(tile.name, sight)}
+            corrected={corrections[tile.name] ?? null}
             // A LiveKit tile is a main view only when no CaptureServer camera claims that place: every head
             // camera when there are several, otherwise the one chosen above.
             primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === liveKitPrimaryIndex)}

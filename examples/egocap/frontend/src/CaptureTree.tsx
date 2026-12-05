@@ -13,6 +13,7 @@
  */
 import { useEffect, useState } from "react";
 import type { AcceptedTracking } from "./useCaptureSession";
+import { NO_HAND_DEVICES, type HandDevice, type HandDevices } from "./deviceHealth";
 import { OPENXR_26_JOINT_NAMES } from "./handJoints";
 import type { ControllerDisplay, DecodedTracking, HandDisplay, HeadDisplay } from "./trackingDecoder";
 
@@ -218,12 +219,21 @@ function ControllerBranch({ label, controller }: { label: string; controller: Co
   );
 }
 
+/** What a hand's row says in place of a joint count while its device delivers nothing: the sample still carries
+ * the last pose the capture session had, valid flags and all, and that is no measurement of the hand now. */
+function notDelivered(device: HandDevice): string {
+  return `not delivered (glove ${device.state})`;
+}
+
 /** One hand's nested branch: the full 26-joint table, grouped by
- * Position/Orientation column headers. */
-function HandBranch({ label, hand }: { label: string; hand: HandDisplay | null }) {
-  const current = hand !== null && hand.present ? hand : null;
+ * Position/Orientation column headers. `device` is the hand's tracking device, null when the capture status
+ * reports none. */
+function HandBranch({ label, hand, device }: { label: string; hand: HandDisplay | null; device: HandDevice | null }) {
+  const held = hand !== null && device !== null && !device.delivering;
+  // A hand its device does not deliver is shown as no data, cell by cell, never as the pose that was left over.
+  const current = hand !== null && hand.present && !held ? hand : null;
   const validCount = current === null ? 0 : current.joints.filter((j) => j.valid).length;
-  const toggleLabel = hand === null ? "unavailable" : hand.present ? `${validCount}/26 joints valid` : "absent";
+  const toggleLabel = hand === null ? "unavailable" : held ? notDelivered(device) : hand.present ? `${validCount}/26 joints valid` : "absent";
   return (
     <details className="tree-branch tree-branch--nested">
       <summary className="tree-summary">
@@ -303,11 +313,15 @@ function controllerSummary(tracking: DecodedTracking | null): string {
 }
 
 /** The top-level "Hands" branch's summary text: each side's valid-joint
- * count, or its presence/availability when there is nothing to count. */
-function handSummary(tracking: DecodedTracking | null): string {
+ * count, or its presence/availability when there is nothing to count. A hand whose device delivers nothing is
+ * said to be not delivered, whatever the sample still counts as valid. */
+function handSummary(tracking: DecodedTracking | null, devices: HandDevices): string {
   if (tracking === null) return "Left unavailable   Right unavailable";
-  const side = (h: HandDisplay) => (h.present ? `${h.joints.filter((j) => j.valid).length}/26 valid` : "absent");
-  return `Left ${side(tracking.handLeft)}   Right ${side(tracking.handRight)}`;
+  const side = (h: HandDisplay, device: HandDevice | null) => {
+    if (device !== null && !device.delivering) return notDelivered(device);
+    return h.present ? `${h.joints.filter((j) => j.valid).length}/26 valid` : "absent";
+  };
+  return `Left ${side(tracking.handLeft, devices.left)}   Right ${side(tracking.handRight, devices.right)}`;
 }
 
 /** The page's main tracking tree: Head, Controllers and Hands as
@@ -316,8 +330,11 @@ function handSummary(tracking: DecodedTracking | null): string {
 export function CaptureTree({
   trackingSample,
   diagnostic,
+  handDevices = NO_HAND_DEVICES,
 }: {
   trackingSample: AcceptedTracking | null;
+  /** The hands' tracking devices by the capture status; a hand whose device does not deliver is not counted. */
+  handDevices?: HandDevices;
   /** Why no/an old sample is being served, e.g. an oversized sample the
    * backend dropped -- shown ahead of the generic empty/stale label when
    * present, distinct from simply never having received a sample. */
@@ -361,10 +378,10 @@ export function CaptureTree({
       <details className="tree-branch">
         <summary className="tree-summary">
           <span className="tree-summary-name">Hands</span>
-          <span className="tree-summary-value">{handSummary(tracking)}</span>
+          <span className="tree-summary-value">{handSummary(tracking, handDevices)}</span>
         </summary>
-        <HandBranch label="Left hand" hand={tracking === null ? null : tracking.handLeft} />
-        <HandBranch label="Right hand" hand={tracking === null ? null : tracking.handRight} />
+        <HandBranch label="Left hand" hand={tracking === null ? null : tracking.handLeft} device={handDevices.left} />
+        <HandBranch label="Right hand" hand={tracking === null ? null : tracking.handRight} device={handDevices.right} />
       </details>
     </section>
   );

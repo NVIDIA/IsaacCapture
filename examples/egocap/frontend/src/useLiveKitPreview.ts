@@ -5,7 +5,8 @@
 /**
  * One LiveKit room connection for every offered video stream.
  *
- * CaptureServer says which streams exist; this connects to their room only to receive the video. It picks each
+ * CaptureServer says which streams exist; this connects to their room to receive the video, and publishes no
+ * media. What it sends is the clock exchange with the publisher, which a caller can switch off. It picks each
  * stream's track out of the camera host's participant (whether published before we joined or after), and lets the
  * SDK handle ordinary network reconnects. Only a full disconnect starts a new attempt, with a fresh token.
  */
@@ -47,11 +48,18 @@ function tilesFor(streams: LiveKitStreamDescriptor[], tracks: Map<string, Remote
   return streams.map((s) => ({ name: s.name, basis: s.timestamp_basis, track: tracks.get(s.track) ?? null }));
 }
 
+/** How a caller wants the room used. */
+export interface LiveKitPreviewOptions {
+  /** Whether to exchange clock messages with the publisher, which latency is measured from; true unless given.
+   * False for a caller that only shows the pictures: the connection then sends nothing, and `clock` stays null. */
+  clockSync?: boolean;
+}
+
 /**
  * Receives the offered LiveKit streams for the lifetime of the calling component. All streams of one session
  * share a room and publisher, so the first stream names the connection.
  */
-export function useLiveKitPreview(streams: LiveKitStreamDescriptor[]): LiveKitPreviewState {
+export function useLiveKitPreview(streams: LiveKitStreamDescriptor[], { clockSync = true }: LiveKitPreviewOptions = {}): LiveKitPreviewState {
   const [state, setState] = useState<LiveKitPreviewState>(IDLE);
   // A new session offering the same streams must not reconnect, so the effect depends on content, not identity.
   const key = JSON.stringify(streams);
@@ -181,8 +189,11 @@ export function useLiveKitPreview(streams: LiveKitStreamDescriptor[]): LiveKitPr
       }
       // Tracks published before we joined arrive here rather than through TrackSubscribed.
       next.remoteParticipants.forEach(adopt);
-      clock = new LiveKitClockSync(next, publisher);
-      clock.start();
+      // The clock exchange is the only thing this connection ever sends, so a caller that asks for none sends nothing.
+      if (clockSync) {
+        clock = new LiveKitClockSync(next, publisher);
+        clock.start();
+      }
       publish("connected");
     }
 
@@ -197,7 +208,7 @@ export function useLiveKitPreview(streams: LiveKitStreamDescriptor[]): LiveKitPr
       void room?.disconnect();
       room = null;
     };
-  }, [key]);
+  }, [key, clockSync]);
 
   return state;
 }

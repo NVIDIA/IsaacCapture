@@ -47,7 +47,7 @@ const MISSING_CALIBRATION = "missing head_intrinsics.json, head_extrinsics.json"
  * holds nothing, with the Devices step done. */
 export const SETUP_ADVISED: SetupStatus = {
   ...SETUP_READY,
-  steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, detail: "Camera calibration: missing: head_camera_intrinsics.json; takes are not held" } : step)),
+  steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, detail: "Camera calibration: missing: head_camera_intrinsics.json; recording is not blocked" } : step)),
   checks: SETUP_READY.checks.map((check) => (check.id === "calibration" ? { ...check, status: "warn", detail: MISSING_CALIBRATION } : check)),
 };
 

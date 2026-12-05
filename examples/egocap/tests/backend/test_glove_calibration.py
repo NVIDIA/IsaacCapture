@@ -168,13 +168,14 @@ async def test_a_calibration_gives_capture_up_runs_every_step_on_the_operators_w
     assert _uptime(rig) == ("Bench A", READY, None)
 
     run = await rig.step("left-0")
-    # The step is the glove software's own, word for word; nothing of it is this backend's.
+    # The step is the glove software's own, word for word: the station has no name of its own for this one.
     assert run["step"] == {
         "token": "left-0",
         "side": "left",
         "index": 0,
         "count": 2,
         "title": "Flat hand",
+        "software_title": "Flat hand",
         "instruction": "Lay your hand flat.",
         "mode": "hold",
         "duration_seconds": 0.0,
@@ -230,6 +231,30 @@ async def test_calibrations_one_after_another_leave_each_operators_two_files_and
     await rig.gloves.cancel_calibration(run["id"])
     await rig.back()
     assert _names(rig) == expected
+
+
+async def test_a_step_the_station_renames_is_titled_in_the_stations_words_and_keeps_the_softwares(make_rig):
+    software = "Touch your knuckles with your thumb"
+    said = "Move your thumb to the base of your little finger and extend it outwards repeatedly"
+    steps = [
+        {"title": "Flat hand", "instruction": "Lay your hand flat.", "time": 0},
+        {"title": software, "instruction": said, "time": 0},
+    ]
+    rig = await make_rig(scenario={"steps": steps})
+    await _capturing(rig)
+    await rig.gloves.start_calibration("Alex")
+    await rig.through("left-0")
+    run = await rig.step("left-1")
+    # The name the page shows is the station's; the software's own name and instruction go with it untouched.
+    assert run["step"]["title"] == "Touch your inner knuckle with your thumb"
+    assert (run["step"]["software_title"], run["step"]["instruction"]) == (software, said)
+    # The list of steps offered names it the same way, and leaves the step beside it as the software named it.
+    assert [(step["title"], step["software_title"]) for step in run["offered"]] == [
+        ("Flat hand", "Flat hand"),
+        ("Touch your inner knuckle with your thumb", software),
+    ]
+    await rig.gloves.cancel_calibration(run["id"])
+    await rig.back()
 
 
 async def test_a_timed_step_reports_its_progress_and_a_continuous_one_its_estimate(make_rig):
@@ -419,12 +444,14 @@ async def test_files_the_folder_takes_after_the_calibration_was_given_up_are_loa
     write_pair(folder, "Alex", b"old left", b"old right")
     first = await _capturing(rig)
     monkeypatch.setattr(service, "_SAVE_SECONDS", 0.1)
-    answering = threading.Event()
+    answering, returning = threading.Event(), threading.Event()
     real = service.save
 
     def save_into_a_folder_that_answers_late(folder, pair, made) -> None:
         answering.wait(20.0)
         real(folder, pair, made)
+        # The files are in place before the folder's thread is back with its answer.
+        returning.wait(20.0)
 
     monkeypatch.setattr(service, "save", save_into_a_folder_that_answers_late)
     try:
@@ -435,16 +462,26 @@ async def test_files_the_folder_takes_after_the_calibration_was_given_up_are_loa
         await rig.back()
         back = rig.session()
         assert back != first and rig.files() == ALEX and rig.rotations == 0
+        # The save the service gave up, which it takes note of once the folder's thread has come back with it.
+        late, _pair = rig.gloves._late_save
         # While the save is still out the duty has nothing to act on.
         await rig.gloves.settle()
         assert rig.session() == back
+        # The folder answers after all: the files are in place though the calibration was not called saved.
+        answering.set()
+        await poll_until(
+            lambda: not any(entry.name.startswith("cal-") for entry in folder.iterdir()), timeout_s=10.0
+        )
+        await poll_until(
+            lambda: not [entry for entry in folder.iterdir() if entry.name.startswith(".")], timeout_s=10.0
+        )
+        # Files that are in place are not yet the save's answer: nothing is acted on before that is back.
+        await rig.gloves.settle()
+        assert rig.session() == back and not late.done()
     finally:
         answering.set()
-    # The folder answers after all: the files are in place though the calibration was not called saved.
-    await poll_until(lambda: not any(entry.name.startswith("cal-") for entry in folder.iterdir()), timeout_s=10.0)
-    await poll_until(
-        lambda: not [entry for entry in folder.iterdir() if entry.name.startswith(".")], timeout_s=10.0
-    )
+        returning.set()
+    await poll_until(late.done, timeout_s=10.0)
     rig.blocked = "finish the take being recorded first"
     await rig.gloves.settle()
     # Never under a take, as any change of what capture runs with.
@@ -1363,12 +1400,14 @@ async def test_a_save_the_folder_took_late_is_taken_note_of_by_the_next_take_bef
     write_pair(folder, "Alex", b"old left", b"old right")
     await _capturing(rig)
     monkeypatch.setattr(service, "_SAVE_SECONDS", 0.1)
-    answering = threading.Event()
+    answering, returning = threading.Event(), threading.Event()
     real = service.save
 
     def save_into_a_folder_that_answers_late(folder, pair, made) -> None:
         answering.wait(20.0)
         real(folder, pair, made)
+        # The files are in place before the folder's thread is back with its answer.
+        returning.wait(20.0)
 
     monkeypatch.setattr(service, "save", save_into_a_folder_that_answers_late)
     try:
@@ -1377,14 +1416,19 @@ async def test_a_save_the_folder_took_late_is_taken_note_of_by_the_next_take_bef
         assert (await rig.phase("saved", "failed"))["message"] == service.SAVE_SLOW
         await rig.back()
         back = rig.session()
+        # The save the service gave up, which it takes note of once the folder's thread has come back with it.
+        late, _pair = rig.gloves._late_save
         assert await rig.take("Alex") is None
+        # The folder takes the files after all: Alex's two names hold the new calibration.
+        answering.set()
+        await poll_until(lambda: (folder / "Alex_left.mcal").read_bytes() == MADE["left"], timeout_s=10.0)
+        await poll_until(
+            lambda: not [entry for entry in folder.iterdir() if entry.name.startswith(".")], timeout_s=10.0
+        )
     finally:
         answering.set()
-    # The folder takes the files after all: Alex's two names hold the new calibration.
-    await poll_until(lambda: (folder / "Alex_left.mcal").read_bytes() == MADE["left"], timeout_s=10.0)
-    await poll_until(
-        lambda: not [entry for entry in folder.iterdir() if entry.name.startswith(".")], timeout_s=10.0
-    )
+        returning.set()
+    await poll_until(late.done, timeout_s=10.0)
     # Alex presses Record before the backend's duty has had a turn: capture, which still runs with what the
     # names held before, is restarted for that take, and the take's session copies what capture then runs with.
     assert await rig.take("Alex") is None

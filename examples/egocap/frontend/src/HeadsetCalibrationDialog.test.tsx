@@ -22,7 +22,7 @@ import {
 import { CHECK_JOINS_ROOM } from "./CalibrationRecorder";
 import type { CalibrationFile, CalibrationOverview, CalibrationRecording, CalibrationRecordingRequest, CameraJob, CameraJobResult, NamedCameraJob } from "./calibrationTypes";
 import { InstallRefusal } from "./calibrationApi";
-import { HeadsetCalibrationDialog, SOLVE_POLL_MS, type HeadsetCalibrationDialogProps } from "./HeadsetCalibrationDialog";
+import { HeadsetCalibrationDialog, SOLVE_POLL_MS, SUBJECT_WORDS, type HeadsetCalibrationDialogProps } from "./HeadsetCalibrationDialog";
 import { SettingsHttpError } from "./settingsApi";
 
 beforeEach(() => {
@@ -103,6 +103,9 @@ function doneJob(result: Partial<CameraJobResult>, job: Partial<NamedCameraJob> 
   return { ...JOB_DONE_FIXTURE, ...job, result: { ...(JOB_DONE_FIXTURE.result as CameraJobResult), ...result } };
 }
 
+/** The station with a camera in every role, so the wrist tool has two to choose between. */
+const BOTH_WRISTS = OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "wrist_right" ? { ...camera, camera: "right_cam" } : camera));
+
 /** The station without its head intrinsics installed. */
 const WITHOUT_INTRINSICS: Partial<CalibrationOverview> = { files: OVERVIEW_FIXTURE.files.map((file) => (file.name === "head_camera_intrinsics.json" ? { name: file.name, present: false } : file)) };
 
@@ -148,25 +151,12 @@ describe("Set up", () => {
     expect(Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"))).toEqual(["Camera", "Board", "How to move", "Installed now", "Check the installed calibration"]);
   });
 
-  it("offers only the roles that have a camera, the first of them chosen", async () => {
+  it("offers the head camera alone, and every way of solving it", async () => {
     await renderDialog();
-    expect(optionsOf("Camera")).toEqual(["Ego (head) — head_cam", "Left wrist — left_cam"]);
+    expect(optionsOf("Camera")).toEqual(["Ego (head) — head_cam"]);
     expect(select("Camera").value).toBe("ego");
     expect(optionsOf("What to solve")).toEqual(["Intrinsics and position on the headset", "Intrinsics only", "Position on the headset only"]);
     expect(select("What to solve").value).toBe("both");
-  });
-
-  it("solves a wrist camera for intrinsics only, and says nothing of live guidance: a camera that arrives over LiveKit has it too", async () => {
-    const { backend } = await renderDialog();
-    fireEvent.change(select("What to solve"), { target: { value: "extrinsic" } });
-    fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
-    expect(optionsOf("What to solve")).toEqual(["Intrinsics only"]);
-    expect([select("What to solve").value, select("What to solve").disabled]).toEqual(["intrinsic", true]);
-    expect(screen.getByText("A wrist camera is solved for intrinsics only: it has no position on the headset.").id).toBe(select("What to solve").getAttribute("aria-describedby"));
-    expect(screen.queryByText(/no live guidance/i)).toBeNull();
-    // The take is started for intrinsics whatever was chosen for the head camera before.
-    await startRecording();
-    expect(backend.recorder.start).toHaveBeenCalledWith("tok", { tool: "camera", role: "wrist_left", mode: "intrinsic", board: BOARD_FIXTURE, operator: "alex", model: "pinhole" });
   });
 
   it("offers the position alone only while the head camera's intrinsics are installed, and says so otherwise", async () => {
@@ -269,10 +259,16 @@ describe("Set up", () => {
     expect(files.map((file) => [file.querySelector(".settings-list-name")?.textContent, file.querySelector(".settings-note")?.textContent])).toEqual([
       ["head_camera_intrinsics.json", "Calibrated 2026-11-24 10:15 · error 0.31 px"],
       ["head_camera_extrinsics.json", "Calibrated 2026-11-24 10:15 · board spread 2.9 mm"],
-      ["left_wrist_camera_intrinsics.json", "Not installed"],
-      ["right_wrist_camera_intrinsics.json", "Not installed"],
-      ["wrist_calibration_offsets.json", "Installed, but it cannot be read"],
     ]);
+    // The files of the other tools are theirs to show.
+    expect(region("Installed now").querySelector(".settings-lead")?.textContent).toBe("The calibration files this tool installs. Installing a result replaces a file and archives the one it replaces.");
+  });
+
+  it("says a file that is installed and cannot be read is so", async () => {
+    const files = OVERVIEW_FIXTURE.files.map((file) => (file.name === "head_camera_extrinsics.json" ? { name: file.name, present: true, readable: false } : file));
+    await renderDialog({}, fakeHeadsetBackend({ files }));
+    const rows = within(screen.getByRole("list", { name: "Installed calibration files" })).getAllByRole("listitem");
+    expect(rows[1].querySelector(".settings-note")?.textContent).toBe("Installed, but it cannot be read");
   });
 
   it("says who last installed each kind of calibration and when, and credits no file to that operator", async () => {
@@ -287,14 +283,16 @@ describe("Set up", () => {
     };
     await renderDialog({}, fakeHeadsetBackend({ ledger }));
     const card = region("Installed now");
-    expect(Array.from(card.querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual([
-      "Head camera calibration: last installed by blake on 2026-11-24 15:00.",
-      "Left wrist camera calibration: last installed by alex on 2026-11-23.",
-      "Right wrist camera calibration: last installed on 2026-11-22 09:30.",
-      "Lens shading: last installed by casey on last week.",
-    ]);
+    // Only the kind this tool installs: the wrist cameras' are said in their own tool.
+    expect(Array.from(card.querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual(["Head camera calibration: last installed by blake on 2026-11-24 15:00."]);
     // alex's intrinsics are not put down to blake: no file row names an installer at all.
     expect(screen.getByRole("list", { name: "Installed calibration files" }).textContent).not.toMatch(/installed by|blake|alex/);
+    cleanup();
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ ledger }));
+    expect(Array.from(region("Installed now").querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual([
+      "Left wrist camera calibration: last installed by alex on 2026-11-23.",
+      "Right wrist camera calibration: last installed on 2026-11-22 09:30.",
+    ]);
   });
 
   it("says of a file an install found already installed that installing it again changed nothing", async () => {
@@ -309,9 +307,17 @@ describe("Set up", () => {
     const card = region("Installed now");
     expect(Array.from(card.querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual([
       "Head camera calibration: last installed by blake on 2026-11-25 11:00. head_camera_intrinsics.json was already installed, and installing it again changed nothing.",
-      "Wrist: last installed by alex on 2026-11-25. head_camera_intrinsics.json and head_camera_extrinsics.json were already installed, and installing them again changed nothing.",
-      "Left wrist camera calibration: last installed by alex on 2026-11-23.",
     ]);
+    cleanup();
+    // Two files found already installed are said together; an install that replaced its file says nothing more.
+    const both = { headset: { date: "2026-11-25", operator: "alex", files: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"], unchanged: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"] } };
+    await renderDialog({}, fakeHeadsetBackend({ ledger: both }));
+    expect(Array.from(region("Installed now").querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual([
+      "Head camera calibration: last installed by alex on 2026-11-25. head_camera_intrinsics.json and head_camera_extrinsics.json were already installed, and installing them again changed nothing.",
+    ]);
+    cleanup();
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ ledger }));
+    expect(Array.from(region("Installed now").querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual(["Left wrist camera calibration: last installed by alex on 2026-11-23."]);
   });
 
   it("says nothing of installs on a station that keeps no ledger", async () => {
@@ -323,11 +329,15 @@ describe("Set up", () => {
   it("shows an installed file that says nothing more about itself, a sample count, and a quality figure it has no words for", async () => {
     const files: CalibrationFile[] = [
       { name: "head_camera_intrinsics.json", present: true },
-      { name: "wrist_calibration_offsets.json", present: true, readable: true, calibrated_at: "yesterday", quality: { n_samples: 240 } },
+      { name: "head_camera_extrinsics.json", present: true, readable: true, calibrated_at: "yesterday", quality: { n_samples: 240 } },
       { name: "left_wrist_camera_intrinsics.json", present: true, readable: true, quality: { fit_score: 0.912345 } },
     ];
+    const notes = () => Array.from(document.querySelectorAll('[aria-label="Installed calibration files"] .settings-note')).map((note) => note.textContent);
     await renderDialog({}, fakeHeadsetBackend({ files, ledger: undefined }));
-    expect(Array.from(document.querySelectorAll('[aria-label="Installed calibration files"] .settings-note')).map((note) => note.textContent)).toEqual(["Installed", "Calibrated yesterday · 240 samples", "Fit score 0.912"]);
+    expect(notes()).toEqual(["Installed", "Calibrated yesterday · 240 samples"]);
+    cleanup();
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ files, ledger: undefined }));
+    expect(notes()).toEqual(["Fit score 0.912"]);
   });
 
   it("says on a file's row why it is not trusted as it stands, in the backend's sentence, and nothing on a row without one", async () => {
@@ -344,9 +354,9 @@ describe("Set up", () => {
     expect(document.querySelectorAll('[aria-label="Installed calibration files"] .tone-warning')).toHaveLength(1);
   });
 
-  it("says no camera is assigned when no role has one, and holds the start", async () => {
-    await renderDialog({}, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => ({ ...camera, camera: null, live: false })) }));
-    expect(screen.getByText(/No camera is assigned to a role on this station\./)).toBeTruthy();
+  it("says no camera is assigned to the head camera role when it has none, whatever the wrists have, and holds the start", async () => {
+    await renderDialog({}, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? { ...camera, camera: null, live: false } : camera)) }));
+    expect(screen.getByText("No camera is assigned to the head camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Camera" })).toBeNull();
     expect([held(button("Continue to recording")), problem()]).toEqual([true, "No camera is assigned to this role."]);
   });
@@ -401,17 +411,17 @@ describe("the lens model", () => {
   });
 
   it("follows the chosen camera's own default, and lets go of a choice made for another camera", async () => {
-    const cameras = OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "wrist_left" ? { ...camera, default_model: "fisheye" as const } : camera));
-    const { backend } = await renderDialog({}, fakeHeadsetBackend({ cameras }));
+    const cameras = BOTH_WRISTS.map((camera) => (camera.role === "wrist_left" ? { ...camera, default_model: "fisheye" as const } : camera));
+    const { backend } = await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras }));
+    expect(select("Lens model").value).toBe("fisheye");
+    fireEvent.change(select("Camera"), { target: { value: "wrist_right" } });
     expect(select("Lens model").value).toBe("pinhole");
+    fireEvent.change(select("Lens model"), { target: { value: "fisheye" } });
     fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
-    expect(select("Lens model").value).toBe("fisheye");
-    fireEvent.change(select("Lens model"), { target: { value: "pinhole" } });
-    fireEvent.change(select("Camera"), { target: { value: "ego" } });
-    fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
-    expect(select("Lens model").value).toBe("fisheye");
+    fireEvent.change(select("Camera"), { target: { value: "wrist_right" } });
+    expect(select("Lens model").value).toBe("pinhole");
     await startRecording();
-    expect(backend.recorder.start.mock.calls[0][1]).toMatchObject({ role: "wrist_left", model: "fisheye" });
+    expect(backend.recorder.start.mock.calls[0][1]).toMatchObject({ role: "wrist_right", model: "pinhole" });
   });
 
   it("is not chosen when only the position is solved, and none is sent then", async () => {
@@ -505,18 +515,18 @@ describe("a camera whose video is being corrected in this run", () => {
   });
 
   it("holds the start for a wrist camera, which has nothing but its lens to calibrate", async () => {
-    const cameras = rectified("wrist_left");
-    await renderDialog({}, fakeHeadsetBackend({ cameras, camera_job: JOB_FAILED_FIXTURE }));
+    const cameras = BOTH_WRISTS.map((camera) => (camera.role === "wrist_left" ? { ...camera, rectified: true } : camera));
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras, camera_job: { ...JOB_FAILED_FIXTURE, role: "wrist_right", mode: "intrinsic" } }));
     fireEvent.click(button("Back to set up"));
     expect(screen.queryByText(RECTIFIED_WORDS)).toBeNull();
     fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
     // No word of a position for a camera that has none.
     expect(screen.getByText(RECTIFIED_WORDS)).toBeTruthy();
-    expect([select("What to solve").value, select("What to solve").options[0].disabled, select("Lens model").disabled]).toEqual(["intrinsic", true, true]);
+    expect(select("Lens model").disabled).toBe(true);
     expect(problem()).toBe("This camera's lens cannot be calibrated while its video is being corrected.");
     expect([held(button("Continue to recording")), held(button("Solve the last take again"))]).toEqual([true, true]);
     // Another camera is calibrated as usual.
-    fireEvent.change(select("Camera"), { target: { value: "ego" } });
+    fireEvent.change(select("Camera"), { target: { value: "wrist_right" } });
     expect([problem(), held(button("Continue to recording"))]).toEqual(["", false]);
   });
 
@@ -820,7 +830,7 @@ describe("Solve", () => {
   });
 
   it("says which camera and take a solve under way is of", async () => {
-    await renderDialog({}, fakeHeadsetBackend({ camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE } }));
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE } }));
     expect(within(region("Solving")).getByText(`Left wrist · ${STANDARD} · ${OLD_TAKE}`)).toBeTruthy();
   });
 
@@ -975,7 +985,7 @@ describe("Result", () => {
   });
 
   it("shows only the part the mode solved", async () => {
-    const intrinsicsOnly = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic" });
+    const intrinsicsOnly = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic" });
     await renderResult(intrinsicsOnly);
     expect(region("Intrinsics")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Position on the headset" })).toBeNull();
@@ -1161,8 +1171,8 @@ describe("Result", () => {
   it("installs nothing when the backend holds another solve than the one shown, and shows that one uninstalled", async () => {
     const { backend } = await renderResult();
     const dialog = screen.getByRole("dialog", { name: "Headset calibration" });
-    // Another browser had the left wrist camera solved since this result was read.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
+    // Another browser had another take of the head camera solved since this result was read.
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
     backend.job = other;
     const install = button("Install intrinsics");
     install.focus();
@@ -1172,7 +1182,7 @@ describe("Result", () => {
     expect(backend.install).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since. What it holds now is shown instead.");
     // The other solve's result, with nothing on it marked as installed and no file reported as written.
-    expect(within(region("Result")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    expect(within(region("Result")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("Install intrinsics");
     expect(screen.queryByRole("region", { name: "Position on the headset" })).toBeNull();
     expect(within(region("Result")).queryByRole("status")).toBeNull();
@@ -1240,13 +1250,13 @@ describe("Result", () => {
     const { backend } = await renderResult();
     const reads = backend.loadOverview.mock.calls.length;
     // The backend still held this solve when asked, and another by the time the install arrived.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE, installed: ["left_wrist_camera_intrinsics.json"] });
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE, installed: ["head_camera_intrinsics.json"] });
     backend.install.mockResolvedValueOnce(other);
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The solve that was shown here was replaced just before it was installed: what was installed is from the solve shown now.");
-    expect(within(region("Result")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
-    expect(within(region("Result")).getByRole("status").textContent).toBe("Installed on this station from this solve: left_wrist_camera_intrinsics.json.");
+    expect(within(region("Result")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    expect(within(region("Result")).getByRole("status").textContent).toBe("Installed on this station from this solve: head_camera_intrinsics.json.");
     // Something was installed, so Set up's list is read again.
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
   });
@@ -1256,7 +1266,7 @@ describe("Result", () => {
     const reads = backend.loadOverview.mock.calls.length;
     // The backend wrote the files from the solve it held when asked. By the time it answered, another browser had
     // started a solve, and the answer describes that one: nothing is installed from it.
-    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE };
+    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE };
     const needed = "The batch that is open does not carry this calibration: start a new batch on the recording page, and the takes after it will.";
     backend.install.mockImplementationOnce(async () => {
       backend.job = started;
@@ -1274,8 +1284,8 @@ describe("Result", () => {
     // Something was installed, so Set up's list is read again; the other solve is followed from here on.
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
     expect(currentStep()).toBe("Solve");
-    expect(within(region("Solving")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
-    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
+    expect(within(region("Solving")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
     await settle(SOLVE_POLL_MS);
     // Its result comes up with nothing marked or reported as installed, under the same notice.
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("Install intrinsics");
@@ -1501,14 +1511,15 @@ describe("opening the tool again", () => {
   });
 
   it("opens on a take that is being recorded, with the role and mode it was started with", async () => {
-    const recording = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", mode: "intrinsic" } as const;
+    const recording = { ...CAMERA_RECORDING_FIXTURE, role: "ego", mode: "extrinsic" } as const;
     const { backend } = await renderDialog({}, fakeHeadsetBackend({ recording, camera_job: JOB_DONE_FIXTURE }));
     expect(currentStep()).toBe("Record");
     expect(screen.getByRole("timer").textContent).toBe("0:12");
     expect(held(button("Back to set up"))).toBe(true);
     fireEvent.click(button("Stop and keep"));
     await settle();
-    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_left", mode: "intrinsic", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
+    // No lens is solved with the position alone, so no lens model is named for it.
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "ego", mode: "extrinsic", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: null });
   });
 
   it("offers on Set up to solve the last take again once a solve has finished, with the choices on Set up", async () => {
@@ -1557,15 +1568,15 @@ describe("opening the tool again", () => {
     expect(backend.solve.mock.calls[0][1].take).toBe(SAVED_TAKE);
   });
 
-  it("opens Set up on the camera and the parts a kept, unsolved take was recorded for, and solves it for them", async () => {
-    // A left wrist take kept over a close, on a station that has solved nothing yet.
-    const kept = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", camera: "left_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
-    const { backend } = await renderDialog({}, fakeHeadsetBackend({ recording: kept }));
-    expect([select("Camera").value, select("What to solve").value]).toEqual(["wrist_left", "intrinsic"]);
-    expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · ${NEW_TAKE}.`);
+  it("opens Set up on the camera a kept, unsolved take was recorded for, and solves it for that camera", async () => {
+    // A right wrist take kept over a close, on a station that has solved nothing yet; the left camera comes first.
+    const kept = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_right", camera: "right_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
+    const { backend } = await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: BOTH_WRISTS, recording: kept }));
+    expect(select("Camera").value).toBe("wrist_right");
+    expect(solveLastNote()).toBe(`The last take kept has not been solved: Right wrist · ${NEW_TAKE}.`);
     fireEvent.click(button("Solve the last take"));
     await settle();
-    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_right", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
   });
 
   it.each(["intrinsic", "extrinsic"] as const)("opens Set up on the parts a kept, unsolved head camera take was recorded for: %s", async (mode) => {
@@ -1580,24 +1591,24 @@ describe("opening the tool again", () => {
   });
 
   it("leaves the camera to the operator once it was set from the kept take", async () => {
-    const kept = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", camera: "left_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
-    await renderDialog({}, fakeHeadsetBackend({ recording: kept }));
-    fireEvent.change(select("Camera"), { target: { value: "ego" } });
+    const kept = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_right", camera: "right_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: BOTH_WRISTS, recording: kept }));
+    fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
     fireEvent.click(button("Continue to recording"));
     fireEvent.click(button("Back to set up"));
     await settle();
     // The take is still offered, but the form is not set from it a second time.
     expect(button("Solve the last take")).toBeTruthy();
-    expect(select("Camera").value).toBe("ego");
+    expect(select("Camera").value).toBe("wrist_left");
   });
 });
 
 describe("a take kept after the last solve", () => {
-  /** Take B, recorded for the left wrist camera and kept over a close, after take A was solved. */
-  const KEPT_AFTER = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", camera: "left_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
+  /** Take B, recorded for the head camera's intrinsics alone and kept over a close, after take A was solved for both parts. */
+  const KEPT_AFTER = { ...CAMERA_RECORDING_FIXTURE, role: "ego", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
   /** The solve of take A, as the backend still holds it. */
   const SOLVED_BEFORE: CameraJob = { ...JOB_DONE_FIXTURE, take: OLD_TAKE };
-  const waitingNote = `The last take kept has not been solved: Left wrist · ${NEW_TAKE}. Back to set up offers to solve it.`;
+  const waitingNote = `The last take kept has not been solved: Ego (head) · ${NEW_TAKE}. Back to set up offers to solve it.`;
 
   it("opens on the earlier solve's result, says which take that is of, and that a later take is waiting", async () => {
     await renderDialog({}, fakeHeadsetBackend({ recording: KEPT_AFTER, camera_job: SOLVED_BEFORE }));
@@ -1613,21 +1624,21 @@ describe("a take kept after the last solve", () => {
     fireEvent.click(button("Back to set up"));
     await settle();
     expect(screen.queryByRole("button", { name: "Solve the last take again" })).toBeNull();
-    expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · ${NEW_TAKE}.`);
-    expect([select("Camera").value, select("What to solve").value]).toEqual(["wrist_left", "intrinsic"]);
+    expect(solveLastNote()).toBe(`The last take kept has not been solved: Ego (head) · ${NEW_TAKE}.`);
+    expect([select("Camera").value, select("What to solve").value]).toEqual(["ego", "intrinsic"]);
     fireEvent.click(button("Solve the last take"));
     await settle();
     expect(backend.solve).toHaveBeenCalledTimes(1);
-    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "ego", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
     // The solve under way is of the kept take, and says so; nothing is waiting any more.
-    expect(within(region("Solving")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    expect(within(region("Solving")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
     expect(screen.queryByText(/has not been solved/)).toBeNull();
-    backend.job = { ...JOB_FAILED_FIXTURE, role: "wrist_left", mode: "intrinsic", take: NEW_TAKE };
+    backend.job = { ...JOB_FAILED_FIXTURE, role: "ego", mode: "intrinsic", take: NEW_TAKE };
     await settle(SOLVE_POLL_MS);
     fireEvent.click(button("Back to set up"));
     await settle();
     // Once solved, the kept take is the one to solve again.
-    expect(solveLastNote()).toBe(`The last solve was of: Left wrist · ${STANDARD} · ${NEW_TAKE}.`);
+    expect(solveLastNote()).toBe(`The last solve was of: Ego (head) · ${STANDARD} · ${NEW_TAKE}.`);
     fireEvent.click(button("Solve the last take again"));
     await settle();
     expect(backend.solve.mock.calls[1][1].take).toBe(NEW_TAKE);
@@ -1677,11 +1688,12 @@ describe("a take kept after the last solve", () => {
     fireEvent.click(button("Back to set up"));
     await settle();
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
-    expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · ${NEW_TAKE}.`);
-    expect(select("Camera").value).toBe("wrist_left");
+    expect(solveLastNote()).toBe(`The last take kept has not been solved: Ego (head) · ${NEW_TAKE}.`);
+    // The form is set to the parts the kept take was recorded for.
+    expect(select("What to solve").value).toBe("intrinsic");
     fireEvent.click(button("Solve the last take"));
     await settle();
-    expect(backend.solve.mock.calls[0][1]).toMatchObject({ role: "wrist_left", mode: "intrinsic", take: NEW_TAKE });
+    expect(backend.solve.mock.calls[0][1]).toMatchObject({ role: "ego", mode: "intrinsic", take: NEW_TAKE });
   });
 
   it("offers on Set up a take it kept whose solve did not start", async () => {
@@ -1851,8 +1863,8 @@ describe("a kept take that another calibration take was recorded after", () => {
 });
 
 describe("a backend that names the camera take kept last", () => {
-  /** Take B, kept for the left wrist camera with the fisheye model after take A was solved. */
-  const KEPT = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", camera: "left_cam", mode: "intrinsic", model: "fisheye", phase: "saved", take: NEW_TAKE } as const;
+  /** Take B, kept for the head camera's intrinsics alone with the fisheye model after take A was solved for both parts. */
+  const KEPT = { ...CAMERA_RECORDING_FIXTURE, role: "ego", mode: "intrinsic", model: "fisheye", phase: "saved", take: NEW_TAKE } as const;
   /** A calibration take recorded after it that is no kept camera take. */
   const DISCARDED: CalibrationRecording = { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "cancelled" };
 
@@ -1867,17 +1879,17 @@ describe("a backend that names the camera take kept last", () => {
   it("solves that take by its path, for the camera, the parts and the lens model it was recorded for, after a camera take that was discarded", async () => {
     const { backend } = await renderDialog({}, backendAfter(DISCARDED));
     // Said beside the earlier solve's result: the newest kept take is not the one that result is of.
-    expect(screen.getByText(`The last take kept has not been solved: Left wrist · Fisheye lens model · ${NEW_TAKE}. Back to set up offers to solve it.`)).toBeTruthy();
+    expect(screen.getByText(`The last take kept has not been solved: Ego (head) · Fisheye lens model · ${NEW_TAKE}. Back to set up offers to solve it.`)).toBeTruthy();
     fireEvent.click(button("Back to set up"));
     await settle();
-    expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · Fisheye lens model · ${NEW_TAKE}.`);
+    expect(solveLastNote()).toBe(`The last take kept has not been solved: Ego (head) · Fisheye lens model · ${NEW_TAKE}.`);
     expect(screen.queryByText(/^This page is shown only the calibration take recorded last/)).toBeNull();
-    expect([select("Camera").value, select("What to solve").value, select("Lens model").value]).toEqual(["wrist_left", "intrinsic", "fisheye"]);
+    expect([select("Camera").value, select("What to solve").value, select("Lens model").value]).toEqual(["ego", "intrinsic", "fisheye"]);
     fireEvent.click(button("Solve the last take"));
     await settle();
     expect(backend.solve).toHaveBeenCalledTimes(1);
-    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "fisheye" });
-    expect(within(region("Solving")).getByText(`Left wrist · Fisheye lens model · ${NEW_TAKE}`)).toBeTruthy();
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "ego", mode: "intrinsic", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "fisheye" });
+    expect(within(region("Solving")).getByText(`Ego (head) · Fisheye lens model · ${NEW_TAKE}`)).toBeTruthy();
   });
 
   it("offers nothing to solve where no camera take was kept, whatever calibration take was recorded last", async () => {
@@ -1892,13 +1904,13 @@ describe("a backend that names the camera take kept last", () => {
   });
 
   it("offers the solved take again, by its path, once the take kept last is the one that was solved", async () => {
-    const { backend } = await renderDialog({}, backendAfter(DISCARDED, { ...JOB_FAILED_FIXTURE, role: "wrist_left", mode: "intrinsic", model: "fisheye", take: NEW_TAKE }));
+    const { backend } = await renderDialog({}, backendAfter(DISCARDED, { ...JOB_FAILED_FIXTURE, role: "ego", mode: "intrinsic", model: "fisheye", take: NEW_TAKE }));
     fireEvent.click(button("Back to set up"));
     await settle();
-    expect(solveLastNote()).toBe(`The last solve was of: Left wrist · Fisheye lens model · ${NEW_TAKE}.`);
+    expect(solveLastNote()).toBe(`The last solve was of: Ego (head) · Fisheye lens model · ${NEW_TAKE}.`);
     fireEvent.click(button("Solve the last take again"));
     await settle();
-    expect(backend.solve.mock.calls[0][1]).toMatchObject({ role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, model: "fisheye" });
+    expect(backend.solve.mock.calls[0][1]).toMatchObject({ role: "ego", mode: "intrinsic", take: NEW_TAKE, model: "fisheye" });
   });
 
   it("finds on the way back to Set up a camera take kept since, though another take was recorded after it", async () => {
@@ -1908,7 +1920,7 @@ describe("a backend that names the camera take kept last", () => {
     backend.recorder.recording = DISCARDED;
     fireEvent.click(button("Back to set up"));
     await settle();
-    expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · Fisheye lens model · ${NEW_TAKE}.`);
+    expect(solveLastNote()).toBe(`The last take kept has not been solved: Ego (head) · Fisheye lens model · ${NEW_TAKE}.`);
     fireEvent.click(button("Solve the last take"));
     await settle();
     expect(backend.solve.mock.calls[0][1].take).toBe(NEW_TAKE);
@@ -1921,6 +1933,259 @@ describe("a backend that names the camera take kept last", () => {
     fireEvent.click(button("Solve the last take"));
     await settle();
     expect(backend.solve).toHaveBeenCalledWith("tok", { role: "ego", mode: "both", take: NEW_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
+  });
+});
+
+describe("focus the tool moves by itself", () => {
+  it("never lets the browser scroll: starting a take, asking before a close and answering leave the picture where it is", async () => {
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    await renderDialog();
+    fireEvent.click(button("Continue to recording"));
+    button("Start recording").focus();
+    focused.mockClear();
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    // The question that stands in for Close takes focus for its safe answer, and hands it back afterwards.
+    fireEvent.click(button("Close"));
+    expect(document.activeElement).toBe(button("Keep recording"));
+    fireEvent.click(button("Keep recording"));
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    expect(focused.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(focused.mock.calls).toEqual(focused.mock.calls.map(() => [{ preventScroll: true }]));
+    focused.mockRestore();
+  });
+});
+
+describe("the take keys under the question the tool asks before it closes over a take", () => {
+  /** Press one key the way the keyboard does: on whatever has focus. */
+  const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+  /** How often the recorder was asked to start, stop and discard. */
+  const sent = (backend: ReturnType<typeof fakeHeadsetBackend>) => [backend.recorder.start.mock.calls.length, backend.recorder.stop.mock.calls.length, backend.recorder.cancel.mock.calls.length];
+
+  it("ends nothing on W or A while the question is open: only its own buttons answer it", async () => {
+    const { backend, props } = await renderDialog();
+    await startRecording();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(question()).not.toBeNull();
+    expect(document.activeElement).toBe(button("Keep recording"));
+    press("a");
+    press("w");
+    press("s");
+    press("s");
+    await settle();
+    // The take records on, and the tool is still open.
+    expect(sent(backend)).toEqual([1, 0, 0]);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("timer")).toBeTruthy();
+  });
+
+  it("sends no discard beside a keep the question's own button has on its way", async () => {
+    const { backend } = await renderDialog();
+    await startRecording();
+    backend.recorder.stop.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(button("Close"));
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Stop and keep" }));
+    press("a");
+    await settle();
+    expect(sent(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("gives the keys back to the take's buttons once the operator chose to keep recording", async () => {
+    const { backend } = await renderDialog();
+    await startRecording();
+    fireEvent.click(button("Close"));
+    press("a");
+    fireEvent.click(button("Keep recording"));
+    expect(question()).toBeNull();
+    press("a");
+    await settle();
+    expect(sent(backend)).toEqual([1, 0, 1]);
+  });
+});
+
+describe("the two names the tool is opened under", () => {
+  const cards = () => Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"));
+  const installedFiles = () => within(screen.getByRole("list", { name: "Installed calibration files" })).getAllByRole("listitem").map((file) => file.querySelector(".settings-list-name")?.textContent);
+  /** A finished solve of the left wrist camera's lens. */
+  const WRIST_SOLVED: CameraJob = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE };
+  /** A left wrist take that was kept and not solved. */
+  const WRIST_KEPT = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", camera: "left_cam", mode: "intrinsic", phase: "saved", take: NEW_TAKE } as const;
+
+  it("is the headset calibration unless it is told otherwise: the head camera, its two files and the live check", async () => {
+    await renderDialog();
+    const dialog = screen.getByRole("dialog", { name: "Headset calibration" });
+    expect(within(dialog).getByRole("heading", { name: "Headset calibration" })).toBeTruthy();
+    expect(SUBJECT_WORDS.head.title).toBe("Headset calibration");
+    expect(region("Camera").querySelector(".settings-lead")?.textContent).toBe("The head camera, and what to solve for it: its intrinsics, its position on the headset, or both.");
+    expect(installedFiles()).toEqual(["head_camera_intrinsics.json", "head_camera_extrinsics.json"]);
+    expect(cards()).toContain("Check the installed calibration");
+    expect(dialog.textContent).not.toMatch(/wrist/i);
+  });
+
+  it("is the wrist camera calibration when opened as that: its title, the wrist cameras, their files, and no word of the headset's position", async () => {
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: BOTH_WRISTS }));
+    const dialog = screen.getByRole("dialog", { name: "Wrist camera calibration" });
+    expect(within(dialog).getByRole("heading", { name: "Wrist camera calibration" })).toBeTruthy();
+    expect(SUBJECT_WORDS.wrist.title).toBe("Wrist camera calibration");
+    expect(optionsOf("Camera")).toEqual(["Left wrist — left_cam", "Right wrist — right_cam"]);
+    expect(select("Camera").value).toBe("wrist_left");
+    expect(region("Camera").querySelector(".settings-lead")?.textContent).toBe("Which wrist camera to calibrate. A wrist camera is solved for its intrinsics.");
+    // Nothing to choose about what is solved, so no choice is shown; the note says why.
+    expect(screen.queryByRole("combobox", { name: "What to solve" })).toBeNull();
+    expect(screen.getByText("A wrist camera is solved for intrinsics only: it has no position on the headset.")).toBeTruthy();
+    expect(installedFiles()).toEqual(["left_wrist_camera_intrinsics.json", "right_wrist_camera_intrinsics.json"]);
+    // The live check is of the head camera's files, and is the headset calibration's.
+    expect(cards()).toEqual(["Camera", "Board", "How to move", "Installed now"]);
+    expect(screen.queryByText(/no live guidance/i)).toBeNull();
+  });
+
+  it("offers only the wrist camera the station has, and records its take for intrinsics with the lens instructions", async () => {
+    const { backend } = await renderDialog({ subject: "wrist" });
+    expect(optionsOf("Camera")).toEqual(["Left wrist — left_cam"]);
+    expect(within(region("How to move")).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+      "Keep the board still on a flat surface: move the camera, never the board.",
+      "Move slowly for 30 to 60 seconds, so the picture stays sharp.",
+      "Come close to the board and go far from it.",
+      "Take the board into every corner and along every edge of the picture.",
+      "Tilt and roll the camera between views.",
+    ]);
+    await recordAndKeep();
+    expect(backend.recorder.start).toHaveBeenCalledWith("tok", { tool: "camera", role: "wrist_left", mode: "intrinsic", board: BOARD_FIXTURE, operator: "alex", model: "pinhole" });
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_left", mode: "intrinsic", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
+    expect(within(region("Solving")).getByText(`Left wrist · ${STANDARD} · ${SAVED_TAKE}`)).toBeTruthy();
+  });
+
+  it("says no camera is assigned to a wrist role when neither has one, whatever the head has, and holds the start", async () => {
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? camera : { ...camera, camera: null, live: false })) }));
+    expect(screen.getByText("No camera is assigned to a wrist camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Camera" })).toBeNull();
+    expect([held(button("Continue to recording")), problem()]).toEqual([true, "No camera is assigned to this role."]);
+  });
+
+  it("does not take up the other name's solve: each opens on Set up and offers no solve of it again", async () => {
+    await renderDialog({}, fakeHeadsetBackend({ camera_job: WRIST_SOLVED }));
+    expect(currentStep()).toBe("Set up");
+    expect(screen.queryByRole("button", { name: /^Solve the last take/ })).toBeNull();
+    expect(select("Camera").value).toBe("ego");
+    cleanup();
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ camera_job: JOB_DONE_FIXTURE }));
+    expect(currentStep()).toBe("Set up");
+    expect(screen.queryByRole("button", { name: /^Solve the last take/ })).toBeNull();
+    expect(select("Camera").value).toBe("wrist_left");
+  });
+
+  it("never shows a solve of the other name's cameras that the station comes to hold while it is open, nor its install buttons", async () => {
+    const installs = () => screen.queryAllByRole("button", { name: /^Install / }).map((each) => each.textContent);
+    // The wrist tool follows its own running solve; another browser's Headset calibration then solves the head camera.
+    const wrist = fakeHeadsetBackend({ cameras: BOTH_WRISTS, camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic" } });
+    await renderDialog({ subject: "wrist" }, wrist);
+    expect(region("Solving")).toBeTruthy();
+    wrist.job = JOB_DONE_FIXTURE;
+    await settle(SOLVE_POLL_MS);
+    expect(installs()).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Position on the headset" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The backend no longer holds this tool's solve: a solve started from Headset calibration has taken its place, and is shown there. Record again or go back to set up to solve here.",
+    );
+    expect(currentStep()).toBe("Solve");
+    // The way on is the tool's own: record again, or go back to set up.
+    expect(button("Record again")).toBeTruthy();
+    cleanup();
+    // And the reverse: the headset tool never offers to install a wrist camera's solve.
+    const head = fakeHeadsetBackend({ camera_job: JOB_RUNNING_FIXTURE });
+    await renderDialog({}, head);
+    head.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE };
+    await settle(SOLVE_POLL_MS);
+    expect(installs()).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toMatch(/^The backend no longer holds this tool's solve: a solve started from Wrist camera calibration has taken its place/);
+  });
+
+  it("goes on showing its own solve as the station's solve changes from running to done", async () => {
+    const backend = fakeHeadsetBackend({ cameras: BOTH_WRISTS, camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic" } });
+    await renderDialog({ subject: "wrist" }, backend);
+    backend.job = doneJob({ extrinsics: null }, { role: "wrist_left", mode: "intrinsic" });
+    await settle(SOLVE_POLL_MS);
+    expect(currentStep()).toBe("Result");
+    expect(screen.getAllByRole("button", { name: /^Install / }).map((each) => each.textContent)).toEqual(["Install intrinsics"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing of a solve shown instead when an install found the other name's solve in place of its own", async () => {
+    // The head tool shows its finished solve; before Install is pressed the station's solve becomes a wrist camera's.
+    const backend = fakeHeadsetBackend({ camera_job: JOB_DONE_FIXTURE });
+    await renderDialog({}, backend);
+    backend.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE, id: OTHER_SOLVE };
+    fireEvent.click(button("Install intrinsics"));
+    await settle();
+    expect(backend.install).not.toHaveBeenCalled();
+    const said = screen.getAllByRole("alert").map((each) => each.textContent);
+    expect(said[0]).toBe("Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since.");
+    expect(said[1]).toMatch(/a solve started from Wrist camera calibration has taken its place, and is shown there/);
+    expect(screen.queryAllByRole("button", { name: /^Install / })).toEqual([]);
+  });
+
+  it("opens on its own solve, as before", async () => {
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ camera_job: WRIST_SOLVED }));
+    expect(currentStep()).toBe("Result");
+    expect(within(region("Result")).getByText(`Left wrist · ${STANDARD} · ${OLD_TAKE}`)).toBeTruthy();
+  });
+
+  it("does not offer to solve a take kept for the other name's camera, named by the backend or not", async () => {
+    for (const namesKeptTake of [false, true]) {
+      // A left wrist take is the last kept: the headset calibration has nothing of its own waiting.
+      const wristKept = fakeHeadsetBackend({}, { namesKeptTake });
+      wristKept.recorder.recording = WRIST_KEPT;
+      await renderDialog({}, wristKept);
+      expect([currentStep(), solveLastNote(), select("Camera").value, select("What to solve").value]).toEqual(["Set up", null, "ego", "both"]);
+      expect(screen.queryByRole("button", { name: /^Solve the last take/ })).toBeNull();
+      cleanup();
+      // The same take is the wrist camera tool's to solve.
+      await renderDialog({ subject: "wrist" }, wristKept);
+      expect(solveLastNote()).toBe(`The last take kept has not been solved: Left wrist · ${NEW_TAKE}.`);
+      cleanup();
+      // And a head camera take is not the wrist camera tool's.
+      const headKept = fakeHeadsetBackend({}, { namesKeptTake });
+      headKept.recorder.recording = { ...CAMERA_RECORDING_FIXTURE, phase: "saved", take: NEW_TAKE };
+      await renderDialog({ subject: "wrist" }, headKept);
+      expect([currentStep(), solveLastNote()]).toEqual(["Set up", null]);
+      expect(screen.queryByRole("button", { name: /^Solve the last take/ })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows a take the other name is recording so it can be ended, says whose it is, and solves nothing from it", async () => {
+    const wristTake = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", mode: "intrinsic" } as const;
+    const head = await renderDialog({}, fakeHeadsetBackend({ recording: wristTake }));
+    expect(currentStep()).toBe("Record");
+    expect(screen.getByText("This take was started from the wrist camera calibration tool. Stop or discard it before recording here.")).toBeTruthy();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(head.backend.solve).not.toHaveBeenCalled();
+    // What this tool records next is the head camera's, with its own choices.
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(head.backend.recorder.start.mock.calls[0][1]).toMatchObject({ role: "ego", mode: "both" });
+    cleanup();
+    const wrist = await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ recording: CAMERA_RECORDING_FIXTURE }));
+    expect(currentStep()).toBe("Record");
+    expect(screen.getByText("This take was started from the headset calibration tool. Stop or discard it before recording here.")).toBeTruthy();
+    fireEvent.click(button("Discard"));
+    await settle();
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(wrist.backend.recorder.start.mock.calls[0][1]).toMatchObject({ role: "wrist_left", mode: "intrinsic" });
+  });
+
+  it("carries on with its own take that is being recorded, for the wrist camera it was started with", async () => {
+    const recording = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_right", camera: "right_cam", mode: "intrinsic" } as const;
+    const { backend } = await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: BOTH_WRISTS, recording }));
+    expect(currentStep()).toBe("Record");
+    expect(screen.queryByText(/This take was started from/)).toBeNull();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(backend.solve).toHaveBeenCalledWith("tok", { role: "wrist_right", mode: "intrinsic", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: "pinhole" });
   });
 });
 

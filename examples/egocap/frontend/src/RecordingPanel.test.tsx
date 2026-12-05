@@ -17,6 +17,7 @@ import { RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
+import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
 
 afterEach(() => {
   cleanup();
@@ -195,7 +196,7 @@ describe("RecordingPanel", () => {
       />,
     );
     expect((screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement).title).toBe(
-      "A take was interrupted -- recover or discard it first",
+      "An interrupted take is holding Record -- recover or discard it",
     );
     expect((screen.getByRole("button", { name: /new batch \(r\)/i }) as HTMLButtonElement).disabled).toBe(false);
     expect(document.querySelector(".recording-status")?.textContent ?? "").toContain("Recovery required");
@@ -207,19 +208,24 @@ describe("RecordingPanel", () => {
     expect(screen.queryByRole("button", { name: /quit/i })).toBeNull();
   });
 
-  it("Record click and its 's' shortcut both go through the same eligibility guard to the same target", async () => {
+  it("one click on Record, and S pressed twice, both go through the same eligibility guard to the same target", async () => {
     const onStartEpisode = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
-    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} />);
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} />);
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
     });
+    expect(onStartEpisode).toHaveBeenCalledTimes(1);
     expect(onStartEpisode).toHaveBeenCalledWith({ batchId: "b1" });
+    // That take is over; the next is started by key.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ revision: 2 })} actions={{ onStartEpisode }} />);
 
     await act(async () => {
       fireEvent.keyDown(window, { key: "s" });
+      fireEvent.keyDown(window, { key: "s" });
     });
     expect(onStartEpisode).toHaveBeenCalledTimes(2);
+    expect(onStartEpisode).toHaveBeenLastCalledWith({ batchId: "b1" });
   });
 
   it("Discard acts immediately -- no confirmation dialog appears", async () => {
@@ -613,6 +619,7 @@ describe("RecordingPanel", () => {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
     fireEvent.keyDown(window, { key: "s" });
+    fireEvent.keyDown(window, { key: "s" });
     expect(onStartEpisode).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/operator/i)).not.toBeNull();
   });
@@ -684,6 +691,7 @@ describe("RecordingPanel", () => {
     for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
+    fireEvent.keyDown(window, { key: "s" });
     fireEvent.keyDown(window, { key: "s" });
     expect(noop).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/control token/i)).not.toBeNull();
@@ -931,6 +939,184 @@ describe("RecordingPanel", () => {
   });
 });
 
+describe("a take is started by pressing S twice", () => {
+  /** The panel over an idle recorder that would accept a start, with every command a spy. */
+  function renderIdle(overrides: Partial<Parameters<typeof RecordingPanel>[0]> = {}) {
+    const actions = {
+      onStartEpisode: vi.fn().mockResolvedValue({ outcome: "ok", reason: null }),
+      onStopEpisode: vi.fn().mockResolvedValue({ outcome: "ok", reason: null }),
+      onDiscardEpisode: vi.fn().mockResolvedValue({ outcome: "ok", reason: null }),
+      onSetTask: vi.fn().mockResolvedValue({ outcome: "ok", reason: null }),
+      onNewBatch: vi.fn().mockResolvedValue({ outcome: "ok", reason: null }),
+    };
+    const props = { ...defaultOperatorProps, recordingSnapshot: activeSnapshot(), actions, ...overrides };
+    const utils = render(<RecordingPanel {...props} />);
+    return { actions, show: (next: Partial<Parameters<typeof RecordingPanel>[0]>) => utils.rerender(<RecordingPanel {...props} {...next} />) };
+  }
+  /** One press of S, as the keyboard sends it. */
+  const s = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: "s", ...init });
+  /** What the Record button area says while a first press waits for its second; null while none does. */
+  const again = () => document.querySelector(".recording-press-again")?.textContent ?? null;
+
+  afterEach(() => vi.useRealTimers());
+
+  it("forgets a first press when the task editor opens, so one press after it is closed starts nothing", () => {
+    const { actions } = renderIdle();
+    s();
+    expect(again()).toBe("Press S again to start");
+    // T opens the editor and Escape closes it, both well inside the time a second press counts.
+    fireEvent.keyDown(window, { key: "t" });
+    expect(again()).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+    expect(screen.queryByLabelText("Task name")).toBeNull();
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBe("Press S again to start");
+    s();
+    expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
+  });
+
+  it("says under the buttons that S is pressed twice, until a first press takes the line's place and after it is forgotten", () => {
+    vi.useFakeTimers();
+    renderIdle();
+    /** The line that stands under the three buttons; null while a first press waits. */
+    const standing = () => document.querySelector(".recording-press-twice");
+    expect(standing()?.textContent).toBe(pressTwiceWords("to start"));
+    // It stands, and is not announced: only the line a press brings is a status.
+    expect(standing()?.getAttribute("role")).toBeNull();
+    expect(standing()?.previousElementSibling?.classList.contains("recording-actions--primary")).toBe(true);
+    s();
+    expect([standing(), again()]).toEqual([null, "Press S again to start"]);
+    act(() => {
+      vi.advanceTimersByTime(SECOND_PRESS_MS);
+    });
+    expect([standing()?.textContent, again()]).toEqual(["Press S twice to start", null]);
+  });
+
+  it("starts nothing on one press, and says under Record that a second press starts", () => {
+    const { actions } = renderIdle();
+    expect(again()).toBeNull();
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBe("Press S again to start");
+    expect(document.querySelector(".recording-press-again")?.getAttribute("role")).toBe("status");
+    // Said straight under the three buttons, before the divider.
+    expect(document.querySelector(".recording-actions--primary")?.nextElementSibling?.className).toContain("recording-press-again");
+  });
+
+  it("starts exactly one take on two presses inside the time, through the handler the button uses", async () => {
+    const { actions } = renderIdle();
+    await act(async () => {
+      s();
+      s();
+    });
+    expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
+    expect(actions.onStartEpisode).toHaveBeenCalledWith({ batchId: "b1" });
+    expect(again()).toBeNull();
+  });
+
+  it("starts none on two presses the time has passed between, and the second of them waits for its own", async () => {
+    vi.useFakeTimers();
+    const { actions } = renderIdle();
+    s();
+    act(() => {
+      vi.advanceTimersByTime(SECOND_PRESS_MS);
+    });
+    expect(again()).toBeNull();
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBe("Press S again to start");
+    act(() => {
+      vi.advanceTimersByTime(SECOND_PRESS_MS - 1);
+    });
+    await act(async () => {
+      s();
+    });
+    expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts none from a held key: its repeats are neither a first press nor a second", () => {
+    const { actions } = renderIdle();
+    for (let n = 0; n < 6; n += 1) s({ repeat: true });
+    expect(again()).toBeNull();
+    s();
+    for (let n = 0; n < 6; n += 1) s({ repeat: true });
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBe("Press S again to start");
+  });
+
+  it("starts none when the recorder stops accepting a start between the two presses, also once it accepts one again", () => {
+    const { actions, show } = renderIdle();
+    s();
+    // A source goes stale: Record is held, and the first press is forgotten with it.
+    show({ recordingSnapshot: activeSnapshot({ readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE, revision: 2 }) });
+    expect(again()).toBeNull();
+    s();
+    show({ recordingSnapshot: activeSnapshot({ revision: 3 }) });
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    // The press made once Record was back is a first press.
+    expect(again()).toBe("Press S again to start");
+  });
+
+  it("starts none when a dialog opens between the two presses, or the second is typed into a field or pressed with a modifier", () => {
+    const { actions, show } = renderIdle();
+    s();
+    show({ interactionBlocked: true });
+    s();
+    show({ interactionBlocked: false });
+    expect(again()).toBeNull();
+    // A first press, then a second that is a chord, then one typed into the operator's own text.
+    s();
+    s({ ctrlKey: true });
+    const field = document.body.appendChild(document.createElement("input"));
+    field.focus();
+    s();
+    field.remove();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing by key while Record is held, and waits for no second press then", () => {
+    const { actions } = renderIdle({ recordingSnapshot: activeSnapshot({ taskText: "", readyToRecord: false }) });
+    s();
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBeNull();
+  });
+
+  it("starts on one click of Record, which shows the key once like the buttons beside it", async () => {
+    const { actions } = renderIdle();
+    const record = screen.getByRole("button", { name: /record \(s\)/i });
+    expect(record.textContent).toBe("Record (s)");
+    expect(Array.from(record.querySelectorAll("kbd")).map((key) => key.textContent)).toEqual(["s"]);
+    await act(async () => {
+      fireEvent.click(record);
+    });
+    expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves stopping, discarding, the task editor and a new batch at one press", async () => {
+    const { actions, show } = renderIdle();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(actions.onNewBatch).toHaveBeenCalledTimes(1);
+    show({ recordingSnapshot: activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0, revision: 2 }) });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "w" });
+    });
+    expect(actions.onStopEpisode).toHaveBeenCalledTimes(1);
+    show({ recordingSnapshot: activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e2", currentEpisodeElapsedMs: 0, revision: 3 }) });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "a" });
+    });
+    expect(actions.onDiscardEpisode).toHaveBeenCalledTimes(1);
+    show({ recordingSnapshot: activeSnapshot({ revision: 4 }) });
+    fireEvent.keyDown(window, { key: "t" });
+    expect(document.querySelector(".recording-task-editor-input")).not.toBeNull();
+  });
+});
+
 describe("Settings owns recording shortcuts", () => {
   it.each(["IDLE", "RECORDING"] as const)("blocks commands with %s behind the modal, then restores shortcuts", (episodePhase) => {
     const command = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
@@ -938,13 +1124,14 @@ describe("Settings owns recording shortcuts", () => {
     const recordingSnapshot = activeSnapshot({ episodePhase, currentEpisodeId: episodePhase === "RECORDING" ? "e1" : null });
     const { rerender } = render(<><button>Settings tab</button><RecordingPanel {...defaultOperatorProps} recordingSnapshot={recordingSnapshot} actions={actions} interactionBlocked /></>);
     screen.getByRole("button", { name: "Settings tab" }).focus();
-    for (const key of ["s", "w", "a", "r", "t"]) fireEvent.keyDown(window, { key });
+    for (const key of ["s", "s", "w", "a", "r", "t"]) fireEvent.keyDown(window, { key });
     (document.activeElement as HTMLElement).blur();
-    for (const key of ["s", "w", "a", "r", "t"]) fireEvent.keyDown(window, { key });
+    for (const key of ["s", "s", "w", "a", "r", "t"]) fireEvent.keyDown(window, { key });
     expect(command).not.toHaveBeenCalled();
     expect(document.querySelector(".recording-task-editor-input")).toBeNull();
     rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recordingSnapshot} actions={actions} interactionBlocked={false} />);
-    fireEvent.keyDown(window, { key: episodePhase === "RECORDING" ? "w" : "s" });
+    // W stops on one press; a start is S twice.
+    for (const key of episodePhase === "RECORDING" ? ["w"] : ["s", "s"]) fireEvent.keyDown(window, { key });
     expect(command).toHaveBeenCalledTimes(1);
   });
 });

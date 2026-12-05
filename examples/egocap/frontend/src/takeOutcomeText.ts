@@ -9,7 +9,7 @@
  * pending takes and the day's summary cannot disagree.
  */
 
-import type { EpisodeResultSummary, ShownOutcome } from "./recordingTypes";
+import type { EpisodeResultSummary, PendingTake, ShownOutcome } from "./recordingTypes";
 
 /** The mark drawn beside an outcome's word. Each has its own outline, so an outcome is never told by colour alone. */
 export type OutcomeShape = "kept" | "flagged" | "quarantined" | "rejected" | "discarded" | "pending" | "recording" | "unknown";
@@ -76,4 +76,43 @@ export function outcomeEffect(result: EpisodeResultSummary): string | null {
 /** A count with its noun, as in "2 warnings". */
 export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** True for a take Recover is never offered for: the backend holds a video encoder of it, so it cannot be
+ * finished. Wherever the page says how such a take is let go of, it names Discard alone. */
+export function onlyDiscarded(take: PendingTake): boolean {
+  return take.blocksNewBatch;
+}
+
+/** What follows from `take` holding Record: until when it is held, which for a take whose encoder outlived a kill
+ * is another discard or, when that fails, the backend's restart. */
+export function holdsRecordWords(take: PendingTake): string {
+  if (take.needsRestart) return "Record is held until this take is discarded or the backend is restarted.";
+  return onlyDiscarded(take) ? "Record is held until this take is discarded." : "Record is held until this take is recovered or discarded.";
+}
+
+/** What the header and the Record button's reason say while an interrupted take holds Record: how it is let go
+ * of. Only the open session's take holds Record, and one Recover is never offered for is said to be discarded. */
+export function interruptedTakeHolds(pendingTakes: readonly PendingTake[]): string {
+  const discardOnly = pendingTakes.some((take) => take.current && onlyDiscarded(take));
+  return `An interrupted take is holding Record -- ${discardOnly ? "discard it" : "recover or discard it"}`;
+}
+
+/** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */
+export const RESTART_THE_BACKEND = "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend";
+
+/** Why no new batch can be started while the backend holds an encoder of a take that a discard would stop. */
+export const DISCARD_BEFORE_NEW_BATCH = "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session";
+
+/** The open session's take that only a restart of the backend lets go of; null when the one holding Record, if
+ * any, can be recovered or discarded. */
+export function takeNeedingRestart(takes: readonly PendingTake[]): PendingTake | null {
+  return takes.find((take) => take.current && take.needsRestart) ?? null;
+}
+
+/** Why a new batch cannot be started now for a take whose encoder the backend holds; null when none stands in
+ * the way. A new batch sent all the same could not close that take's session, and would leave it failed. */
+export function newBatchHeldBy(takes: readonly PendingTake[]): string | null {
+  if (takeNeedingRestart(takes) !== null) return RESTART_THE_BACKEND;
+  return takes.some((take) => take.current && take.blocksNewBatch) ? DISCARD_BEFORE_NEW_BATCH : null;
 }

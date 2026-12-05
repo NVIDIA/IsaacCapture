@@ -141,6 +141,10 @@ class CalibrationAsset:
     name: str
     path: Path
     required: bool = True
+    #: Whether the asset's name is part of the configuration a take is held to when it is finished later. False
+    #: for a file that only describes a session and changes nothing about how its data is laid out or read: a
+    #: take recorded before the file existed is then still of this configuration, and can be recovered.
+    in_configuration: bool = True
 
 
 @dataclass(frozen=True)

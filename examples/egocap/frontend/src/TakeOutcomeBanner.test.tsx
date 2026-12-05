@@ -13,7 +13,9 @@ import {
   CAMERA_SHORT,
   CAMERA_SLOW,
   CAMERA_STOPPED,
+  DISCARD_STOPS_ENCODER,
   DROP_WARNINGS,
+  ENCODER_NOT_STOPPED,
   HEADSET_FROZEN,
   INTEGRITY_FAILED,
   INTEGRITY_NOTE,
@@ -23,6 +25,7 @@ import {
   NOT_KNOWN_YET,
   ONLY_DISCARD,
   RECOVER_RUNS_CHECKS,
+  RESTART_NOTE,
   SESSION,
   WRITE_STALLED_NOTE,
   earlierTake,
@@ -31,7 +34,9 @@ import {
   pendingTake,
   recordingSnapshot,
   rejectedDataTake,
+  takeHeldByEncoder,
   takeResult,
+  takeWithVideoInDoubt,
 } from "./recordingTestDoubles";
 import type { RecordingSnapshot, ShownOutcome } from "./recordingTypes";
 import { outcomeHeadline, takeNumber } from "./takeOutcomeText";
@@ -151,7 +156,7 @@ describe("the outcome of the last take", () => {
   });
 
   it("shows a recorder note that is not already a reason, such as an encoder that did not stop, labelled as a note", () => {
-    const note = "A video encoder did not confirm that it stopped; restart the backend before recording again.";
+    const note = "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the take; that also stops the encoder.";
     area(recordingSnapshot({ lastResult: takeResult("kept", { issues: [note] }) }));
     expect(within(lastTake().block).getByRole("list", { name: "Recorder notes" }).textContent).toBe(`Recorder note: ${note}`);
   });
@@ -242,6 +247,37 @@ describe("an interrupted take on the recording screen", () => {
     const actions = within(last.block).getByRole("group", { name: "Take 2: what can be done" });
     expect(within(actions).getByText(INTEGRITY_NOTE)).toBeTruthy();
     expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 2"]);
+  });
+
+  it("offers Discard for a take whose encoder did not confirm it finished, and says nothing of a restart", () => {
+    area(heldSnapshot(takeWithVideoInDoubt()));
+    const last = lastTake();
+    // Recover is not offered for it, so the line names Discard alone.
+    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is discarded.");
+    const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
+    expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([DISCARD_STOPS_ENCODER]);
+    expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
+    expect(last.block.textContent).not.toContain("restart");
+  });
+
+  it("offers Discard alone for a take whose video encoder outlived a kill, and says a restart ends it when that fails", () => {
+    const held = takeHeldByEncoder();
+    area(heldSnapshot(held, { lastResult: takeResult("interrupted", { episodeId: held.episodeId, reasons: [ENCODER_NOT_STOPPED], issues: [ENCODER_NOT_STOPPED] }) }));
+    const last = lastTake();
+    // Not "recovered or discarded": it is never recovered, and a restart is the way out when Discard fails.
+    expect(last.lines).toEqual([ENCODER_NOT_STOPPED, "Record is held until this take is discarded or the backend is restarted."]);
+    const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
+    expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([RESTART_NOTE]);
+    expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
+  });
+
+  it("says the same of a take that failed to start with an encoder left running, which has no result of its own", () => {
+    // The last result is still the take before it.
+    area(recordingSnapshot({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, lastResult: takeResult("discarded"), pendingTakes: [takeHeldByEncoder({ episodeId: `${SESSION}/episode_4` })] }));
+    const held = screen.getByRole("region", { name: "Take holding Record" });
+    expect(Array.from(held.querySelectorAll(".take-outcome-body li, .take-outcome-body p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, "Record is held until this take is discarded or the backend is restarted."]);
+    expect(within(held).getByText(RESTART_NOTE)).toBeTruthy();
+    expect(within(held).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 4"]);
   });
 
   it("offers nothing for a record found in a folder it was not written for, and shows the backend's sentence", () => {

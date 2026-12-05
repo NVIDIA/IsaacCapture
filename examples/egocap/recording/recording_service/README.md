@@ -329,7 +329,10 @@ ServiceConfig(
   outright (`StateError: ... recorded with a different configuration`); there is no override, only `discard_pending`.
   Resolve every pending take under the prior deployment before rolling out a calibration_assets change -- this is
   explicit deployment sequencing the operator performs; the service leaves existing manifests exactly as written
-  rather than rewriting them to paper over a configuration change.
+  rather than rewriting them to paper over a configuration change. One kind of asset is not covered: an asset
+  declared with `in_configuration=False`, which only describes a session and changes nothing about how its data is
+  laid out or read. Its name is left out of both digests, so adding it strands no pending take; a session written
+  before it existed is reopened as it is and nothing is written into it.
 - `config.yaml` (station identity only -- `{"meta": {"egocap_station_name": ...}}`, NOT a full source
   description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see
@@ -361,6 +364,19 @@ Behavior worth knowing:
 - Cancelling a waiting caller never cancels the service's work. Repeating `stop_episode`
   joins the same stop. `close()` waits against one deadline and reports release truthfully:
   an encoder whose release is unconfirmed keeps the session locked and the data in place.
+- A video encoder is finished or stopped, and which depends on what becomes of the take's data. A take that is
+  kept (`stop_episode`, and whatever retains a take for recovery) has its encoders finished
+  (`EpisodeStore.seal`, `abort`): one that does not confirm leaves the file in doubt, so the take is retained
+  with the note `encoder release unconfirmed`, is not recoverable, and nothing is forced. A take whose data is
+  being removed (`discard_episode`, `discard_pending`, and a take that failed to start) has its encoders
+  stopped (`EpisodeStore.abandon`): one that has already ended, however it ended, is over; one still running
+  is asked to stop by ending its input, then terminated, then killed, each with a bounded wait on the take's
+  storage thread, and the discard then completes as any other. So a discard also removes a take retained with
+  an unconfirmed release. Only an encoder still running after the kill keeps the data, with the note
+  `encoder still running after it was killed; data kept, restart the recorder`; a later discard tries again,
+  and the session stays locked meanwhile.
+- A take that fails to start after its record was written waits to be discarded, with a result of its own
+  (`RECOVERY_REQUIRED`, note `start failed: ...`) as the snapshot's `last_result`.
 - Readable pending episodes block a new take until resolved with `recover_episode` (sealed or checked
   episodes only) or `discard_pending`. Some states cannot be resolved by any call and need a manual fix
   before the session records again (the service exposes no repair API for these cases):
