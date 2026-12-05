@@ -638,21 +638,20 @@ in a desktop window instead. XR controllers adjust the view.</p></li>
 <section id="setup">
 <span id="televiz-setup"></span><h2><a class="toc-backref" href="#id7" role="doc-backlink">Setup</a><a class="headerlink" href="#setup" title="Link to this heading">#</a></h2>
 <p>Run every command from the repository root.</p>
-<ol class="arabic">
-<li><p><strong>The example.</strong> One script builds its environment, in <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/.venv</span></code>.
-Activate it in every terminal you run from:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup
-<span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
+<ol class="arabic" start="0">
+<li><p><strong>Isaac Capture.</strong> Build it from source if you have not already, for Python 3.12
+(<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> lists the prerequisites):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DISAAC_TELEOP_PYTHON_VERSION<span class="o">=</span><span class="m">3</span>.12
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cmake<span class="w"> </span>--install<span class="w"> </span>build
 </pre></div>
 </div>
-<p>While no release of this checkout’s series is on the package index, setup asks before it
-builds Isaac Capture from the checkout, which takes a few minutes. Answer yes, or pass
-<code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code>; a run without a terminal (over SSH, in a script) needs the flag.</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>That build has no CloudXR runtime: the window and <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> work with it, the
-headset view does not. For the headset, build the wheel and give it to setup; see
-<a class="reference internal" href="#televiz-headset-after-source-build"><span class="std std-ref">the headset view after a source build</span></a>.</p>
+</li>
+<li><p><strong>The example.</strong> One script builds its environment, in <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/.venv</span></code>,
+with the wheel from step 0; <code class="docutils literal notranslate"><span class="pre">--python</span></code> is the Python that wheel was built for. Activate
+the environment in every terminal you run from:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
+<span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
+</pre></div>
 </div>
 </li>
 <li><p><strong>cuVSLAM</strong>, for the tracked view only. It is not part of Isaac Capture and has its own
@@ -698,13 +697,12 @@ retrieved materials at your own risk.</p>
 <span id="televiz-jetson"></span><h3><a class="toc-backref" href="#id9" role="doc-backlink">On a Jetson</a><a class="headerlink" href="#on-a-jetson" title="Link to this heading">#</a></h3>
 <p>The steps are the same on an Orin with JetPack 6 and a Thor with JetPack 7, with <code class="docutils literal notranslate"><span class="pre">--jetson</span></code>
 added (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--build-from-source
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
 <span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz.fetch_cuvslam<span class="w"> </span>--accept-license
 </pre></div>
 </div>
 <ul class="simple">
-<li><p>The source build takes about four minutes on a Thor and eight on an Orin.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code> installs cuVSLAM’s wheel on a Thor and builds its Python package on an
 Orin, in about a minute. <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">thor</span></code> names the board where
 <code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> does not.</p></li>
@@ -737,7 +735,8 @@ Argus and the ZED are opt-in:</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code></p></td>
-<td><p>Build <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from this checkout without asking.</p></td>
+<td><p>Without <code class="docutils literal notranslate"><span class="pre">--wheel</span></code>: build <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from this checkout without asking. That
+build has no CloudXR runtime, so the headset view cannot start with it.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--wheel</span> <span class="pre">PATH</span></code></p></td>
 <td><p>Install an <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel you built; its <code class="docutils literal notranslate"><span class="pre">cp</span></code> tag must match <code class="docutils literal notranslate"><span class="pre">--python</span></code>.</p></td>
@@ -1679,20 +1678,11 @@ from <code class="docutils literal notranslate"><span class="pre">examples/telev
 </div>
 </li>
 </ul>
-<ul id="televiz-headset-after-source-build">
+<ul class="simple" id="televiz-headset-after-source-build">
 <li><p><strong>“The CloudXR service exited during startup”</strong>, and <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/service.log</span></code> ends
-with <strong>“CloudXR SDK missing native/libcloudxr.so”</strong> — Isaac Capture was built by setup from
-the checkout, and that build has no CloudXR runtime. Build the wheel, which has it, for the
-environment’s Python (3.12 unless you chose another), and rerun setup with it. This needs
-the prerequisites of <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> and takes a few minutes:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DISAAC_TELEOP_PYTHON_VERSION<span class="o">=</span><span class="m">3</span>.12
-cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cmake<span class="w"> </span>--install<span class="w"> </span>build
-examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
-</pre></div>
-</div>
-<p>Add the flags of your first setup (<code class="docutils literal notranslate"><span class="pre">--jetson</span></code>, <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code>, …). cuVSLAM stays
-installed. A release from the package index has the runtime and needs none of this.</p>
-</li>
+with <strong>“CloudXR SDK missing native/libcloudxr.so”</strong> — setup built Isaac Capture itself, and
+that build has no CloudXR runtime. Do step 0 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>, then rerun step 1 with
+the flags of your first setup. cuVSLAM stays installed.</p></li>
 <li><p><strong>The run waits for the headset, or the XR session fails to create</strong> — connect a headset as
 in <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>; <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> needs none. The runtime’s logs are in
 <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/</span></code>.</p></li>
