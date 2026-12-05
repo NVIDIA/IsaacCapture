@@ -567,7 +567,8 @@ the resolution’s size.</p></li>
 a frame set once the device has finished writing it.</p></li>
 <li><p><strong>Parameters.</strong> Each stream is an ideal pinhole, <code class="docutils literal notranslate"><span class="pre">fx</span></code>, <code class="docutils literal notranslate"><span class="pre">fy</span></code>, <code class="docutils literal notranslate"><span class="pre">cx</span></code>, <code class="docutils literal notranslate"><span class="pre">cy</span></code> for the
 resolution that is published, with no distortion. The reference frame is the left eye’s,
-and the right eye is the baseline to its right.</p></li>
+and the right eye is the baseline to its right. <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is rolling for the ZED, ZED
+Mini, ZED 2 and ZED 2i, global for the ZED X and ZED X Mini, and unknown for other models.</p></li>
 <li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is the SDK’s time for the image, which is one or two frame
 times after the exposure, so <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> is unknown. <code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code> is when the
 SDK handed the frame over.</p></li>
