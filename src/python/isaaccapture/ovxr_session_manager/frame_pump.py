@@ -278,15 +278,13 @@ class OvxrFramePump:
                 raise RuntimeError(
                     f"OVXR submit_frame failed: {ovxr.result_name(result)}: {self._context.last_error}"
                 )
-            if (
-                result == ovxr.Result.SUCCESS
-                and _frame.submitted
-                and self._frame_consumers
-            ):
-                # Submit consumed the plan; consumer callbacks must not
+            if result == ovxr.Result.SUCCESS and _frame.submitted:
+                # Submit consumed the plan; callbacks must not
                 # cancel it even if a callback fails.
                 active_plan = None
                 self._pending_plan = None
+                if self._binding.on_frame_submitted is not None:
+                    self._binding.on_frame_submitted()
                 for consumer in self._frame_consumers:
                     consumer.on_frame_submitted()
             active_plan = None
