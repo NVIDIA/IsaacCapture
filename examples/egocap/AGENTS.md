@@ -135,6 +135,8 @@ before any file is written. An existing derived episode is refused, never replac
   a batch may not be called complete is one more line there. Its record is made from the ledger, never from
   the disk, names no take that stays on the station, and is sent last; whatever makes a take go again does so
   through `Ledger.send_again`, which forgets the record. A record that is due counts as waiting on the page.
+  The record never goes while something of the batch is owed: what is still owed is asked of the ledger and
+  the disk at the send itself, not taken from the look, and again before each folder's request.
 - Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
   the session before is released, and frozen into each take's record at its start. Do not add a way to set or
   clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a

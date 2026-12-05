@@ -79,6 +79,9 @@ class Ledger:
         #: uploaded was forgotten: what a reader keeps beside something it worked out from the record.
         self._versions: dict[str, int] = {}
         self._unlisted: dict[str, int] = {}
+        #: The batches whose record in memory says a take goes again and could not be written: see
+        #: :meth:`write_unsaved`.
+        self._unsaved: set[str] = set()
 
     def _path(self, session_id: str) -> Path:
         """The record file of one batch."""
@@ -187,6 +190,13 @@ class Ledger:
             files = held.get("files")
             return dict(files) if isinstance(files, dict) else {}
 
+    def group_sent(self, session_id: str, name: str, destination: str) -> bool:
+        """Whether the files of one group of a batch are recorded as sent to ``destination``, a group that has
+        no file among them: what :meth:`group` cannot tell from a group nothing was recorded for."""
+        with self._guard:
+            held = self._batch(session_id)["groups"].get(name)
+            return isinstance(held, dict) and bool(destination) and held.get(SENT_TO) == destination
+
     def record_group(self, session_id: str, name: str, destination: str, digests: dict[str, str]) -> None:
         """Replace the digests of one group's files, as sent to ``destination``, and write the record."""
         with self._guard:
@@ -244,6 +254,20 @@ class Ledger:
         """Write one record whole, private to this login. The guard is held by the caller."""
         self._directory.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
         write_private_json(self._path(session_id), self._batches[session_id])
+        # Whole, so whatever of it had not reached the disk has now.
+        self._unsaved.discard(session_id)
+
+    def write_unsaved(self) -> int:
+        """Write the records that :meth:`send_again` changed and could not write, and return how many still
+        could not be. Until one lands, a restart would read back that its takes are uploaded and its batch
+        complete: the worker asks every round."""
+        with self._guard:
+            for session_id in sorted(self._unsaved):
+                try:
+                    self._save(session_id)
+                except OSError:
+                    continue
+            return len(self._unsaved)
 
     def send_again(self, session_id: str, locations: set[str]) -> int:
         """Forget that these takes and their aligned copies were uploaded, because their files changed since;
@@ -253,6 +277,10 @@ class Ledger:
         being sent at this moment is then not recorded as uploaded when its sending ends. The batch's own
         record is forgotten too when one of them was recorded as uploaded, so that it is sent again once
         that take is; a take it never listed costs no second sending of it.
+
+        When the record cannot be written the change is kept in memory, unlike every other change, and the
+        error is raised: the takes are sent again by this run, and the write is tried again
+        (:meth:`write_unsaved`) so that a later run sends them again too.
         """
         with self._guard:
             batch = self._batch(session_id)
@@ -265,5 +293,7 @@ class Ledger:
                 # What the storage holds as the batch's record lists such a take as it was.
                 batch.pop(COMPLETE, None)
                 self._unlisted[session_id] = self._unlisted.get(session_id, 0) + 1
+            # Marked first and cleared by the write itself, so a write that fails leaves it marked.
+            self._unsaved.add(session_id)
             self._save(session_id)
             return dropped

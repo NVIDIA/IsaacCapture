@@ -245,6 +245,29 @@ def _left_unaligned(take: PlannedTake) -> bool:
         return False
 
 
+def _counts_as_listed(section: str, location: str, entry: dict[str, Any], here: str) -> bool:
+    """Whether a ledger record of an uploaded take or copy is one a batch's record may be made from: sent to
+    the destination whose digest is ``here``, under a location of plain names inside a group, and for a take
+    with what became of it and its episode as text. The ledger is a file's word: a record of any other shape
+    counts for nothing, and one written before takes noted where they lie counts for nowhere."""
+    plain = "/" in location and all(is_plain_name(piece) for piece in location.split("/"))
+    if not plain or entry.get(SENT_TO) != here:
+        return False
+    if section == ALIGNED:
+        return True
+    outcome, episode = entry.get("outcome"), entry.get("episode_id")
+    return isinstance(outcome, str) and outcome in FOLDER_OF_OUTCOME and isinstance(episode, str)
+
+
+def _copy_on_disk(root: Path, location: str) -> bool:
+    """Whether the time-aligned copy of the take at ``location`` under the recording output ``root`` is on
+    this computer, by the same rule as :func:`upload_plan.aligned_copy`, asked of the place alone: also of a
+    take whose own data is gone."""
+    take = root / location
+    copy = take.parent.with_name(f"{take.parent.name}_aligned") / take.name
+    return copy.is_dir() and not copy.is_symlink() and not copy.parent.is_symlink()
+
+
 def _vouched(entry: dict[str, Any]) -> dict[str, Any]:
     """What a batch's record says of one uploaded take or copy, from its ledger entry: how many files and
     bytes, and the digest of its own record at the storage, which a reader can hold that record against."""
@@ -322,6 +345,8 @@ class UploadService:
         self._settling = False
         #: Takes and copies found to hold a file that is not sent as it is, by section and location.
         self._odd: dict[tuple[str, str], bool] = {}
+        #: Raised wherever ``_odd`` is written: what was worked out from it still holds while it is the same.
+        self._odd_changes = 0
         #: The held takes and copies this run has already named in the log.
         self._held_logged: set[Path] = set()
         self._wake = threading.Event()
@@ -752,6 +777,9 @@ class UploadService:
 
     def round(self) -> None:
         """One round of the worker: look at the batches, run a test that was asked for, send what may be sent."""
+        # A correction the ledger could not write is written as soon as it can be: until then only this run
+        # knows that its takes go again.
+        self._ledger.write_unsaved()
         self._load_settings()
         self._keep_key_for_its_server()
         self._tidy_keychain()
@@ -953,6 +981,7 @@ class UploadService:
         if key not in self._odd:
             rule = why_held(copy)
             self._odd[key] = rule is not None
+            self._odd_changes += 1
             if rule is not None:
                 self._log_held(copy, rule)
         return self._odd[key]
@@ -1575,6 +1604,7 @@ class UploadService:
         if rule is not None:
             self._log_held(tree.directory, rule)
         self._odd[(tree.section, tree.location)] = True
+        self._odd_changes += 1
         self._plans.pop(tree.session_id, None)
         return False
 
@@ -1725,16 +1755,18 @@ class UploadService:
         They are sent after the takes and again whenever they changed: a batch that has ended has its final
         totals, and a corrected task rewrites them. What was sent is remembered for the destination it was sent
         to, so after a change of bucket, folder or storage they go to the new place with the takes that do.
+        The groups are those of what there is to send and of every take already at the destination, so the
+        files of a group whose takes left this computer since still go while the group itself is here.
         """
-        groups = {
-            (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
-            for tree in batch.trees
-        }
         # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
         # aligner carries over. A note or any other file someone put there is not sent.
         written = recorder_group_names(batch.plan.session_path)
         here = settings.destination_digest()
+        groups = self._groups(batch, self._listed(batch.plan.session_id, here))
         for folder, location, directory, aligned in sorted(groups, key=lambda group: group[:2]):
+            if not directory.is_dir():
+                # Gone with its takes: nothing of it can be sent, and nothing is noted as sent.
+                continue
             name = f"{folder}:{location}"
             sent = self._ledger.group(batch.plan.session_id, name, here)
             now: dict[str, str] = {}
@@ -1745,7 +1777,8 @@ class UploadService:
                 if sent.get(file) != now[file]:
                     target = object_name(settings.folder(folder), location, file)
                     self._retrying(lambda data=data, target=target: storage.put(target, data), epoch)
-            if now != sent:
+            # Noted also for a group with no such file: the batch's record waits for every group's word.
+            if now != sent or not self._ledger.group_sent(batch.plan.session_id, name, here):
                 try:
                     self._ledger.record_group(batch.plan.session_id, name, here, now)
                 except OSError as error:
@@ -1754,31 +1787,46 @@ class UploadService:
 
     def _listed(self, session_id: str, here: str) -> dict[str, dict[str, dict[str, Any]]]:
         """What the ledger holds as uploaded whole to the destination whose digest is ``here``: the takes and
-        the copies of a batch, by section and location. A record that does not say where its take lies, or
-        what became of it, was written before a batch had a record of its own and counts for nowhere."""
-        listed = {
+        the copies of a batch, by section and location (see :func:`_counts_as_listed`)."""
+        return {
             section: {
                 location: entry
                 for location, entry in self._ledger.uploaded(session_id, section).items()
-                if entry.get(SENT_TO) == here
+                if _counts_as_listed(section, location, entry, here)
             }
             for section in SECTIONS
         }
-        listed[TAKES] = {
-            location: entry
-            for location, entry in listed[TAKES].items()
-            if entry.get("outcome") in FOLDER_OF_OUTCOME
-        }
-        return listed
 
-    def _still_open(self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]]) -> bool:
+    def _groups(
+        self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]]
+    ) -> set[tuple[str, str, Path, bool]]:
+        """Every group whose files belong with a batch at the storage: the folder it goes to, its name there,
+        its directory, and whether it is a group of time-aligned copies. Those of what there is to send, and
+        those of every take and copy ``listed`` as already there, whose own directory may be gone."""
+        root = batch.plan.session_path.parent
+        groups = {
+            (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
+            for tree in batch.trees
+        }
+        for location, entry in listed[TAKES].items():
+            group = location.rsplit("/", 1)[0]
+            groups.add((FOLDER_OF_OUTCOME[entry["outcome"]], group, root / group, False))
+        for location in listed[ALIGNED]:
+            group = location.rsplit("/", 1)[0]
+            groups.add((ALIGNED_FOLDER, group, root / f"{group}_aligned", True))
+        return groups
+
+    def _still_open(
+        self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]], settings: UploadSettings
+    ) -> bool:
         """Whether a batch may not be called complete: something of it may still come, or nothing of it is
         at the destination ``listed`` was read for. The one statement of it; a new reason is one more line.
 
         A take that is listed is at the storage whatever became of its data here since, and holds nothing.
         """
         plan = batch.plan
-        sent = {entry.get("episode_id") for entry in listed[TAKES].values()}
+        root = plan.session_path.parent
+        sent = {entry["episode_id"] for entry in listed[TAKES].values()}
         unsent = [why for episode, why in plan.skipped.items() if episode not in sent]
         return any(
             (
@@ -1797,27 +1845,33 @@ class UploadService:
                 ),
                 # Still to send, part-way, or lying at an earlier destination.
                 any(tree.location not in listed[tree.section] for tree in batch.trees),
+                # A copy that is on this computer and not at the storage, asked of the disk: one made since
+                # the batch was looked at, and one of a take whose own data is gone, are in no list above.
+                bool(settings.folder(ALIGNED_FOLDER))
+                and any(
+                    entry["outcome"] == KEPT and location not in listed[ALIGNED] and _copy_on_disk(root, location)
+                    for location, entry in listed[TAKES].items()
+                ),
                 # Nothing of it is there: such a batch, a practice batch among them, has no record.
                 not listed[TAKES],
             )
         )
 
-    def _batch_record(self, batch: _Batch, settings: UploadSettings) -> tuple[bytes, list[str]] | None:
-        """A batch's own record as it stands now, with the folders it goes to; None while the batch may not
-        be called complete at the destination ``settings`` name (:meth:`_still_open`).
+    def _batch_record(
+        self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]]
+    ) -> tuple[bytes, list[str]]:
+        """A complete batch's own record, with the folders it goes to, made from what is ``listed`` as
+        uploaded.
 
         The takes it lists are the ledger's, not the disk's: one that was uploaded stays listed as it was
         sent when its data is removed from this computer. The content holds no time of its own, so the same
         batch gives the same bytes.
         """
-        listed = self._listed(batch.plan.session_id, settings.destination_digest())
-        if self._still_open(batch, listed):
-            return None
         takes, copies = listed[TAKES], listed[ALIGNED]
         uploaded = []
         for location in sorted(takes):
             entry = takes[location]
-            take = {"take": location, "episode": entry.get("episode_id"), "outcome": entry["outcome"]}
+            take = {"take": location, "episode": entry["episode_id"], "outcome": entry["outcome"]}
             take.update(_vouched(entry))
             if location in copies:
                 take["aligned_copy"] = _vouched(copies[location])
@@ -1843,32 +1897,77 @@ class UploadService:
         )
         return json.dumps(record, indent=1, sort_keys=True).encode(), sorted(folders)
 
-    def _due_record(
+    def _record_now(
         self, batch: _Batch, settings: UploadSettings
-    ) -> tuple[bytes, list[str], dict[str, Any]] | None:
-        """A complete batch's own record that the storage does not hold as it stands now: its content, the
-        folders it goes to and what the ledger is to keep of it. None for a batch that is not complete, and
-        for one whose record was sent with this content to these folders of this destination.
-
-        Worked out again only when something it is made from changed: the batch's upload record, its plan,
-        the destination, whether it ended, what there is to send, and what was found held.
-        """
+    ) -> tuple[bytes, list[str], dict[str, Any], bool] | None:
+        """What :meth:`_due_record` answers, worked out from the ledger and the disk as they are now."""
         session_id, here = batch.plan.session_id, settings.destination_digest()
+        listed = self._listed(session_id, here)
+        if self._still_open(batch, listed, settings):
+            return None
+        content, folders = self._batch_record(batch, listed)
+        entry = {"sha256": hashlib.sha256(content).hexdigest(), SENT_TO: here, "folders": folders}
+        noted = self._ledger.completed(session_id) or {}
+        if all(noted.get(name) == value for name, value in entry.items()):
+            return None
+        # The files beside the takes are part of what the record vouches for: every group's must be noted
+        # as sent. One that is not goes first while its directory is here; once only groups whose directory
+        # is gone are left, nothing can say their files arrived, and the batch is not called complete.
+        owed = [
+            directory
+            for folder, group, directory, _aligned in self._groups(batch, listed)
+            if not self._ledger.group_sent(session_id, f"{folder}:{group}", here)
+        ]
+        if owed and not any(directory.is_dir() for directory in owed):
+            return None
+        return content, folders, entry, not owed
+
+    def _due_record(
+        self, batch: _Batch, settings: UploadSettings, *, fresh: bool = False
+    ) -> tuple[bytes, list[str], dict[str, Any], bool] | None:
+        """What a complete batch still owes the storage of its own record: the record's content, the folders
+        it goes to, what the ledger is to keep of it, and whether it may be sent now. It may not while the
+        files of a group are still to go, which the send before it sees to. None for a batch that is not
+        complete, and for one whose record was sent with this content to these folders of this destination.
+
+        Kept, and worked out again only when something it is made from changed: the batch's upload record,
+        its plan, the destination, whether it ended, what there is to send, and what was found held.
+        ``fresh`` works it out now whatever is kept, as a send does: the disk may hold a copy made since.
+        An answer that waits for a group's files hangs on the disk and is never kept.
+        """
+        session_id = batch.plan.session_id
         trees = tuple((tree.section, tree.location) for tree in batch.trees)
-        seen = (self._ledger.version(session_id), here, batch.ended, len(self._odd), trees)
+        seen = (
+            self._ledger.version(session_id),
+            settings.destination_digest(),
+            batch.ended,
+            self._odd_changes,
+            trees,
+        )
         kept = self._records.get(session_id)
-        if kept is not None and kept[0] is batch.plan and kept[1] == seen:
+        if not fresh and kept is not None and kept[0] is batch.plan and kept[1] == seen:
             return kept[2]
-        due = None
-        made = self._batch_record(batch, settings)
-        if made is not None:
-            content, folders = made
-            entry = {"sha256": hashlib.sha256(content).hexdigest(), SENT_TO: here, "folders": folders}
-            noted = self._ledger.completed(session_id) or {}
-            if any(noted.get(name) != value for name, value in entry.items()):
-                due = content, folders, entry
-        self._records[session_id] = (batch.plan, seen, due)
+        due = self._record_now(batch, settings)
+        if due is not None and not due[3]:
+            self._records.pop(session_id, None)
+        else:
+            # Also what a send found: a look that kept another answer would hand the batch over again.
+            self._records[session_id] = (batch.plan, seen, due)
         return due
+
+    def _may_publish(self, batch: _Batch, unlisted: int) -> bool:
+        """Whether a batch's record worked out a moment ago may still go: no take it lists was reported as
+        rewritten since ``unlisted`` was read, the batch is still ended, and its plan is the one the record
+        was made from. Asked before each folder's request, since a correction, a recorder that reopens the
+        session and a record written into it can all come while an earlier request is on its way."""
+        with self._guard:
+            open_session = self._open_session
+        path = batch.plan.session_path
+        return (
+            self._ledger.unlisted(batch.plan.session_id) == unlisted
+            and self._ended.ended(path, open_session)[0] is True
+            and self._plan(path) is batch.plan
+        )
 
     def _send_batch_record(
         self, batch: _Batch, storage: client.Storage, settings: UploadSettings, epoch: int
@@ -1880,14 +1979,17 @@ class UploadService:
         other request's, and stops or holds uploading by the same rules.
         """
         session_id = batch.plan.session_id
-        # Read before the takes' records are: a correction reported from here on is seen at the end.
+        # Read before the takes' records are: a correction reported from here on is seen before a request.
         unlisted = self._ledger.unlisted(session_id)
-        due = self._due_record(batch, settings)
-        if due is None:
+        due = self._due_record(batch, settings, fresh=True)
+        if due is None or not due[3]:
             return
-        content, folders, entry = due
+        content, folders, entry, _ready = due
         for folder in folders:
             self._gate(epoch)
+            if not self._may_publish(batch, unlisted):
+                # What was worked out is out of date: nothing more of it goes, and the next look plans anew.
+                return
             self._sending_folder = folder
             name = object_name(settings.folder(folder), RECORDS_AREA, f"{session_id}{BATCH_RECORD_SUFFIX}")
             self._retrying(lambda name=name: storage.put(name, content), epoch)

@@ -643,9 +643,19 @@ directory, which always lies inside a session or a group, so no take's record li
   uploaded; nor while a time-aligned copy is held or one of its records cannot be read. A batch with a take
   that is missing for good never gets a record. A batch nothing of which is sent has none either: a practice
   batch, one recorded with mock capture, one whose takes were all rejected.
-- **What a reader may rely on.** Where the record is, every take it lists under `uploaded` is at the storage
-  whole, and no other take of that batch will come. A reader that wants to be sure it holds the newest record
-  compares each `record_sha256` with the take's record: see the next point.
+- **What a reader may rely on.** Where the record is, every take it lists under `uploaded` was at the storage
+  whole when the record was written, with the files beside its group, and the station then knew of no other
+  take or copy of that batch still to send. Each `record_sha256` lets a reader check that the record agrees
+  with the take records it lists, and nothing more: matching digests do not prove that the record is the
+  newest one, or that no further object will arrive. A later correction sends a take again and a new record
+  after it: see below.
+- **What holds the record back besides the takes.** The files beside the takes of every group the batch has
+  at the storage must be noted as sent; they are sent again, without their takes, while the group's directory
+  is on the station, and a group whose directory is gone before its files were sent leaves the batch without
+  a record. A time-aligned copy that is on the station and not at the storage holds the record back too, also
+  the copy of a take whose own data was removed: such a copy is not uploaded, since only takes the plan lists
+  are sent, so that batch gets no record until the copy is removed or its take is back, and the station's
+  services were started again.
 - **An uploaded take stays listed.** The list is made from the station's record of what it uploaded, not from
   the recordings disk. A take whose data was removed from the station after it was uploaded stays in the
   record as it was sent, and the record is not sent again for it.
@@ -666,9 +676,12 @@ directory, which always lies inside a session or a group, so no take's record li
   station does not guess.
 - **On the station.** What was sent is kept in the batch's upload record (`complete`: the content's digest, the
   destination's digest, the folders), so it is sent once, and a station stopped between the last take and the
-  record sends it at the next run. A correction of a take it lists forgets it. It is sent by the same worker
-  and the same rules as a take: after a passing test, with the switch on or after a press, not while a take is
-  recorded, and a failure stops or holds uploading as any other does.
+  record sends it at the next run. A correction of a take it lists forgets it; when that cannot be written to
+  the disk, the station writes it at a later round, so that a restart does not bring the record back. It is
+  sent by the same worker and the same rules as a take: after a passing test, with the switch on or after a
+  press, not while a take is recorded, and a failure stops or holds uploading as any other does. Before each
+  folder's request the station looks again: a correction, a recorder that reopened the batch or a record
+  written into it since ends the sending, and the batch is planned anew.
 - **On the page.** A record that is due counts as something waiting, in the words a take's would: the batch is
   listed as waiting, the header says "Upload: 1 batch waiting" (or "Upload off: ...", with Upload now), and
   never "Upload up to date" before the record is at the storage. With nothing but records to send the state
