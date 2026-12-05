@@ -51,55 +51,6 @@ record demonstrations; see `Next steps`_ for those.
    :depth: 2
 
 
-.. _televiz-what-runs:
-
-What runs with what
--------------------
-
-One command runs every config. Which view a config gets follows from its camera:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 44 14 14 28
-
-   * - Camera
-     - Tracked
-     - Untracked
-     - Config to start from
-   * - A drawn room, no hardware
-     - yes
-     - yes
-     - ``configs/synthetic.yaml``
-   * - ZED, both eyes (needs the ZED SDK)
-     - yes
-     - yes
-     - ``configs/zed.yaml``
-   * - OAK-D, stereo pair
-     - yes
-     - yes
-     - ``configs/oakd.yaml``
-   * - A side-by-side stereo recording
-     - yes
-     - yes
-     - ``configs/replay.yaml``
-   * - ZED or OAK-D with one eye, USB / UVC camera, Jetson camera (``argus``), a test pattern,
-       a single-view recording
-     - no
-     - yes
-     - ``cameras/configs/``
-   * - Cameras streamed from a robot (RTP)
-     - no
-     - yes
-     - :doc:`/references/camera_streaming`
-
-- **Tracked:** one stereo camera on a flat plane, stabilized with cuVSLAM, which is installed
-  separately. It also runs without a display (``--mode none``).
-- **Untracked:** any number of cameras, each on a flat plane, a cylinder or an equirect sphere.
-  A list of several cameras is always untracked, and ``pose: {type: none}`` shows any camera
-  list untracked (:ref:`televiz-camera-lists`).
-- Both run on x86_64, a Jetson Orin and a Jetson Thor. In a headset on an Orin the built-in
-  compositor is required (:ref:`televiz-jetson`).
-
 Requirements
 ------------
 
@@ -117,7 +68,7 @@ Requirements
   compiler, CMake 3.24 or newer (the ``cmake`` of Ubuntu 22.04 is too old) and the
   prerequisites of :doc:`/development/build_from_source/index`. Setup offers to install what
   is missing.
-- **Camera — optional:** the first run draws one. See :ref:`televiz-what-runs`.
+- **Camera — optional:** the first run draws one. See :ref:`televiz-cameras`.
 - **Headset — optional:** an XR headset as the CloudXR client; see :ref:`connect-xr-headset`,
   the :ref:`first-launch requirements <run-cloudxr-server>` and the
   :ref:`firewall configuration <whitelist-firewall-ports>`. ``--mode window`` shows the view
