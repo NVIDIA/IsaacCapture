@@ -436,8 +436,8 @@ More Information
 
 - :doc:`teleop_session` — learn how ``TeleopSession`` works and how to build
   custom retargeting pipelines
-- :doc:`../development/televiz` — visualize robot camera and sensor feeds in an XR headset with
-  the Televiz compositor (and share a single XR session with your teleop pipeline)
+- :doc:`../development/visualization` — visualize robot camera and sensor feeds in an XR headset
+  (and share a single XR session with your teleop pipeline)
 - :doc:`../development/build_from_source/index` — build the C++ core, Python bindings, and plugins
   from source
 

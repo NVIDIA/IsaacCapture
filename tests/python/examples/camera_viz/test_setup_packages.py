@@ -178,7 +178,7 @@ def test_source_setup_provisions_qa_packages_before_build(setup, packages, argus
     apt = next(call for call in calls if call[0] == "sudo" and "install" in call)
     assert apt[apt.index("--no-install-recommends") + 1 :] == packages
     assert calls.index(apt) < calls.index(_install_calls(calls)[0])
-    assert "source build (Televiz)" in output
+    assert "source build (visualization module)" in output
     assert all(not package.startswith("clang-format") for package in apt)
 
 

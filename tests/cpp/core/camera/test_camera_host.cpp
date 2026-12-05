@@ -4,6 +4,7 @@
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
 #include <camera/cuda_pool.hpp>
+#include <camera/message_socket.hpp>
 #include <camera/options.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -70,6 +71,7 @@ struct ManualControl
     FrameOutput* output = nullptr; // set while the camera runs
     std::size_t streams = 0;
     std::optional<CudaDeviceUuid> cuda_device; // set for a camera whose frames are in CUDA memory
+    bool dmabuf = false; // set for a camera that describes its frames in dmabuf memory
     std::optional<ImuDescription> imu; // set for a camera with an inertial sensor
     std::optional<Intrinsics> intrinsics; // of every stream, when set
     std::optional<Pose> pose; // of every stream, when set
@@ -147,6 +149,10 @@ public:
             {
                 stream.memory = MemoryKind::CUDA;
                 stream.cuda_device = *m_control.cuda_device;
+            }
+            if (m_control.dmabuf)
+            {
+                stream.memory = MemoryKind::DMABUF;
             }
             stream.intrinsics = m_control.intrinsics;
             stream.pose = m_control.pose;
@@ -242,18 +248,24 @@ public:
     void start(FrameOutput& output) override
     {
         m_control.output = &output;
+        {
+            // An SDK that starts again has none of the buffers it had before.
+            const std::lock_guard<std::mutex> lock(m_control.mutex);
+            m_control.with_sdk.clear();
+            m_control.buffers.clear();
+        }
+        for (std::uint32_t slot = 0; slot < output.slot_count(0); ++slot)
+        {
+            m_control.buffers.push_back(output.slot_memory(0, slot));
+        }
+        // The SDK is given each slot of the pool as one of its buffers: every one to begin
+        // with, and again whenever nobody else has it.
         output.on_slot_free(
             [this](std::size_t, std::uint32_t slot)
             {
                 const std::lock_guard<std::mutex> lock(m_control.mutex);
                 m_control.with_sdk.push_back(slot);
             });
-        // The SDK is given every slot of the pool as one of its buffers.
-        for (std::uint32_t slot = 0; slot < output.slot_count(0); ++slot)
-        {
-            m_control.buffers.push_back(output.slot_memory(0, slot));
-            m_control.with_sdk.push_back(slot);
-        }
     }
 
     void stop() override
@@ -379,6 +391,24 @@ TEST_CASE("a host gives each camera its pools and serves them all on one endpoin
     host.stop();
     REQUIRE(head.output == nullptr);
     REQUIRE(host.reader_count() == 0);
+}
+
+TEST_CASE("a camera with more descriptors than a reader is sent is refused, and leaves nothing behind", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    CameraHost host(directory.socket_path());
+    // A stream in dmabuf memory has a descriptor for each of its slots.
+    ManualControl many;
+    many.dmabuf = true;
+    REQUIRE(3 * 24 > MAX_DESCRIPTORS_PER_MESSAGE);
+    REQUIRE_THROWS_WITH(host.add_camera(std::make_unique<ManualSource>("head", 3, many, 24)),
+                        ContainsSubstring("give its streams fewer slots"));
+    REQUIRE(host.camera_count() == 0);
+
+    // The id is free: a camera that is described with fewer slots is added under it.
+    ManualControl head;
+    host.add_camera(std::make_unique<ManualSource>("head", 1, head), 4);
+    REQUIRE(host.camera_count() == 1);
 }
 
 TEST_CASE("a host whose camera cannot start is left stopped, and can be started again", "[unit][camera]")
@@ -515,6 +545,45 @@ TEST_CASE("a camera whose SDK owns the buffers is never left short of them", "[u
     host.stop();
     REQUIRE(sdk.in_hand() == SdkControl::BUFFERS - 1);
     REQUIRE(all_pixels_are(*second, 2)); // still mapped, and as it was
+}
+
+TEST_CASE("a host that is stopped and started again gives a camera every free slot afresh", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    SdkControl sdk;
+    CameraHost host(directory.socket_path());
+    host.add_camera(std::make_unique<SdkSource>(sdk));
+    host.start();
+    REQUIRE(sdk.in_hand() == SdkControl::BUFFERS);
+
+    // The SDK is filling a buffer when the host stops: claimed, and never published.
+    std::uint32_t filling = 0;
+    {
+        const std::lock_guard<std::mutex> lock(sdk.mutex);
+        filling = sdk.with_sdk.front();
+        sdk.with_sdk.pop_front();
+    }
+    sdk.output->claim(0, filling);
+    host.stop();
+
+    // Started again, the camera is told of every slot once, the one it was filling among them.
+    host.start();
+    REQUIRE(sdk.in_hand() == SdkControl::BUFFERS);
+    {
+        const std::lock_guard<std::mutex> lock(sdk.mutex);
+        std::vector<std::uint32_t> told(sdk.with_sdk.begin(), sdk.with_sdk.end());
+        std::sort(told.begin(), told.end());
+        REQUIRE(std::adjacent_find(told.begin(), told.end()) == told.end());
+        REQUIRE(std::find(told.begin(), told.end(), filling) != told.end());
+    }
+
+    // And it captures as before.
+    CameraReader reader = CameraReader::open(
+        "sdk", { .window = 1, .order = DeliveryOrder::NEWEST }, { .endpoint = directory.socket_path() });
+    sdk.capture(7);
+    const std::optional<FrameSet> frames = reader.next(2s);
+    REQUIRE(frames.has_value());
+    REQUIRE(all_pixels_are(*frames, 7));
 }
 
 TEST_CASE("a camera that restarts says so, and what a reader holds stays as it was", "[unit][camera]")

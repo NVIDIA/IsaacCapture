@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """In-headset readout for the controller bindings.
 
-Televiz has no screen-space overlay layer yet, so this is an ordinary
+The viz module has no screen-space overlay layer yet, so this is an ordinary
 ``QuadLayer`` head-locked below the operator's eyeline, fed a text bitmap.
 Opaque on purpose: an alpha-blended layer drops the frame out of CloudXR's
 colour-only reconstructed streaming path, which costs bandwidth all session
@@ -143,6 +143,16 @@ class Hud:
         self._visible = True
         self._since_show = 0.0
 
+    def hide(self) -> None:
+        """Take the panel off display until the next ``show``."""
+        self._layer.set_visible(False)
+        self._visible = False
+
+    def remove(self, session) -> None:
+        """Take the panel's layer out of ``session``, the one it was made
+        in. The panel is not used again."""
+        session.remove_layer(self._layer)
+
     def step(self, dt: float, head_pose) -> None:
         """Render-thread tick: hold the panel in front of the head, then hide
         it once the hold expires."""
@@ -150,8 +160,7 @@ class Hud:
             return
         self._since_show += dt
         if self._since_show >= self._hold_s:
-            self._layer.set_visible(False)
-            self._visible = False
+            self.hide()
             return
         if head_pose is None:
             return

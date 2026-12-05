@@ -63,7 +63,7 @@ def make_session(
     if "clear_color" in display:
         session_cfg.clear_color = tuple(display["clear_color"])
     session_cfg.app_name = display.get("app_name", "camera_viz")
-    # Televiz creates the XrInstance, so anything downstream needs (here the
+    # The VizSession creates the XrInstance, so anything downstream needs (here the
     # controller tracker's action-context extension) has to be declared now.
     if required_extensions:
         session_cfg.required_extensions = list(required_extensions)
@@ -74,7 +74,7 @@ def _build_layer(session: viz.VizSession, entry: SourceEntry, shape: str):
     """One layer of ``shape`` for ``entry``.
 
     quad     → QuadLayer, composited by the OpenXR runtime by default
-               (``compositor: televiz`` opts into the built-in compositor);
+               (``compositor: builtin`` opts into the built-in compositor);
                the placement strategy positions it per frame.
     cylinder → CylinderLayer: the feed wrapped on an arc facing the user
                (``cylinder_radius_m`` / ``cylinder_angle_deg``, aspect from
@@ -123,7 +123,7 @@ def _build_layer(session: viz.VizSession, entry: SourceEntry, shape: str):
         layer_cfg.stereo = True
         layer_cfg.stereo_baseline_mm = entry.stereo_plane_distance_cm * 10.0
     # OpenXR-runtime composition is the default (kXr only; window mode is
-    # always composited by Televiz). Requires a placement, which the
+    # always composited by the viz module). Requires a placement, which the
     # placement strategy applies below.
     layer_cfg.openxr_composition = entry.compositor == "openxr"
     return session.add_quad_layer(layer_cfg)

@@ -40,6 +40,7 @@ enum class PixelFormat
     Gray8, //!< One intensity byte per pixel.
     BGR888, //!< Packed B, G, R bytes per pixel.
     RGBA8, //!< Packed R, G, B, A bytes per pixel.
+    BGRA8, //!< Packed B, G, R, A bytes per pixel.
     NV12, //!< Y plane, then interleaved UV at offset stride * height with the same stride; even dimensions.
 };
 
@@ -115,6 +116,7 @@ inline std::optional<std::size_t> canonical_size_bytes(const ImageLayout& layout
         bytes_per_pixel = 3;
         break;
     case PixelFormat::RGBA8:
+    case PixelFormat::BGRA8:
         bytes_per_pixel = 4;
         break;
     case PixelFormat::NV12:

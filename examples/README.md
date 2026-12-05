@@ -7,6 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 Each subdirectory is a self-contained example. Read one, run it, or copy it into
 your own project — the last of those is the reason for the layout below.
+televiz is the exception: it opens its cameras through camera_viz, which its
+README has you install beside it.
 
 ## Running an example
 

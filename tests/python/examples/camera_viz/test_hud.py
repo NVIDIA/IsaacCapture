@@ -5,6 +5,9 @@ checked without a GPU or a headset."""
 
 from __future__ import annotations
 
+import sys
+import types
+
 import numpy as np
 
 from isaaccapture_examples.camera_viz.controls import hud
@@ -82,3 +85,53 @@ def test_short_message_is_one_line():
 def test_single_line_is_positioned_differently_from_a_pair():
     """A lone line centres instead of sitting under an empty second row."""
     assert not np.array_equal(_render(["mono"]), _render(["mono", ""]))
+
+
+class _Layer:
+    def __init__(self) -> None:
+        self.visible = []
+
+    def set_visible(self, visible) -> None:
+        self.visible.append(visible)
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.layer, self.removed = _Layer(), []
+
+    def add_quad_layer(self, config):
+        return self.layer
+
+    def remove_layer(self, layer) -> None:
+        self.removed.append(layer)
+
+
+def test_a_panel_can_be_hidden_and_taken_out_of_its_session(monkeypatch):
+    """What another example that shows the panel needs of it."""
+    viz = types.SimpleNamespace(
+        QuadLayerConfig=types.SimpleNamespace,
+        Resolution=lambda w, h: (w, h),
+        PixelFormat=types.SimpleNamespace(kRGBA8="rgba8"),
+    )
+    package = types.ModuleType("isaaccapture")
+    package.viz = viz
+    monkeypatch.setitem(sys.modules, "isaaccapture", package)
+    monkeypatch.setitem(sys.modules, "isaaccapture.viz", viz)
+    session = _Session()
+    panel = hud.Hud(session)
+    assert session.layer.visible == [False]  # made hidden
+    panel._visible = True  # as after a show()
+    panel.hide()
+    assert session.layer.visible == [False, False] and not panel._visible
+    panel.step(1.0, None)  # hidden: nothing to hold or to hide
+    assert session.layer.visible == [False, False]
+    panel.remove(session)
+    assert session.removed == [session.layer]
+
+
+def test_the_package_exports_the_shape_and_stereo_helpers():
+    from isaaccapture_examples.camera_viz import controls
+
+    assert controls.shapes.for_shape("quad") is not None
+    assert controls.stereo.step(1.26) == controls.stereo.step(1.26)
+    assert {"shapes", "stereo"} <= set(controls.__all__)
