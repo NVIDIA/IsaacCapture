@@ -785,7 +785,7 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <td><p><code class="docutils literal notranslate"><span class="pre">BUILD_PLUGIN_OAK_CAMERA</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">OFF</span></code>; when <code class="docutils literal notranslate"><span class="pre">ON</span></code>, builds DepthAI v3.x and pulls its dependencies through
 vcpkg, so it also needs <code class="docutils literal notranslate"><span class="pre">CMAKE_TOOLCHAIN_FILE</span></code> on a fresh build directory.
-See <a class="reference internal" href="../../device/cameras/oak.html"><span class="doc">OAK Camera Plugin</span></a>.</p></td>
+See <a class="reference internal" href="../../device/cameras/oak.html"><span class="doc">OAK cameras</span></a>.</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>Teleop ROS2 example only</strong></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">BUILD_</span><wbr><span class="pre">EXAMPLE_</span><wbr><span class="pre">TELEOP_</span><wbr><span class="pre">ROS2</span></code></p></td>
@@ -820,7 +820,7 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build
 </div>
 <p>Build with the OAK camera plugin. It needs the vcpkg toolchain, and CMake only
 reads <code class="docutils literal notranslate"><span class="pre">CMAKE_TOOLCHAIN_FILE</span></code> on a build tree’s <strong>first</strong> configure, so delete
-<code class="docutils literal notranslate"><span class="pre">build/</span></code> first if it already exists (see <a class="reference internal" href="../../device/cameras/oak.html"><span class="doc">OAK Camera Plugin</span></a>):</p>
+<code class="docutils literal notranslate"><span class="pre">build/</span></code> first if it already exists (see <a class="reference internal" href="../../device/cameras/oak.html"><span class="doc">OAK cameras</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>rm<span class="w"> </span>-rf<span class="w"> </span>build
 cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_OAK_CAMERA<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-DCMAKE_TOOLCHAIN_FILE<span class="o">=</span><span class="nv">$VCPKG_ROOT</span>/scripts/buildsystems/vcpkg.cmake
