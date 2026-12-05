@@ -527,8 +527,9 @@ see <a class="reference internal" href="add_camera.html"><span class="doc">Add a
 </section>
 <section id="quick-start">
 <span id="cameras-quick-start"></span><h2>Quick start<a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
-<p>These four steps run on any Linux machine. With a real camera, only the plugin’s name and
-the camera’s options differ.</p>
+<p>These four steps run on any Linux machine. With a real camera, the plugin’s name and the
+camera’s options differ, and a camera that publishes on a GPU, as a ZED camera does by
+default, is read as <a class="reference internal" href="#cameras-frames-on-a-gpu"><span class="std std-ref">Frames on a GPU</span></a> shows.</p>
 <p><strong>1. Name the camera.</strong> One file names the cameras of every camera plugin of a user: an id,
 the <code class="docutils literal notranslate"><span class="pre">backend</span></code> that serves it, and that backend’s options.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
@@ -547,7 +548,9 @@ From Python</label><div class="sd-tab-content docutils">
 <span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">BUNDLED_PLUGINS_DIR</span>
 
 <span class="n">manager</span> <span class="o">=</span> <span class="n">PluginManager</span><span class="p">([</span><span class="nb">str</span><span class="p">(</span><span class="n">BUNDLED_PLUGINS_DIR</span><span class="p">)])</span>
-<span class="n">plugin</span> <span class="o">=</span> <span class="n">manager</span><span class="o">.</span><span class="n">start</span><span class="p">(</span><span class="s2">"camera_synthetic"</span><span class="p">,</span> <span class="s2">"camera"</span><span class="p">)</span>   <span class="c1"># stop() ends it</span>
+<span class="n">plugin</span> <span class="o">=</span> <span class="n">manager</span><span class="o">.</span><span class="n">start</span><span class="p">(</span><span class="s2">"camera_synthetic"</span><span class="p">,</span> <span class="s2">"camera"</span><span class="p">)</span>
+<span class="nb">input</span><span class="p">(</span><span class="s2">"The plugin runs. Press Enter to stop it.</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+<span class="n">plugin</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
 </pre></div>
 </div>
 </div>
@@ -666,7 +669,7 @@ Python</label><div class="sd-tab-content docutils">
 <span class="k">except</span> <span class="n">CameraGroupNotPublished</span><span class="p">:</span>
     <span class="o">...</span>   <span class="c1"># no running plugin publishes "head" yet: open again later</span>
 
-<span class="n">recorder</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"in_order"</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+<span class="n">recorder</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"in_order"</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
 <span class="n">one_plugin</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">instance</span><span class="o">=</span><span class="s2">"zed"</span><span class="p">)</span>
 </pre></div>
 </div>
@@ -678,7 +681,7 @@ C++</label><div class="sd-tab-content docutils">
 
 <span class="n">ReaderOptions</span><span class="w"> </span><span class="n">every_frame</span><span class="p">;</span>
 <span class="n">every_frame</span><span class="p">.</span><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">DeliveryOrder</span><span class="o">::</span><span class="n">IN_ORDER</span><span class="p">;</span>
-<span class="n">every_frame</span><span class="p">.</span><span class="n">window</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span>
+<span class="n">every_frame</span><span class="p">.</span><span class="n">window</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
 <span class="n">CameraReader</span><span class="w"> </span><span class="n">recorder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">,</span><span class="w"> </span><span class="n">every_frame</span><span class="p">);</span>
 </pre></div>
 </div>
@@ -740,8 +743,10 @@ never gets an old frame, and <code class="docutils literal notranslate"><span cl
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">in_order</span></code></p></td>
 <td><p>A recorder</p></td>
-<td><p>Every frame set, in sequence. Give it a <strong>window</strong>, the number of frame sets it holds
-at once, large enough for its slowest step.</p></td>
+<td><p>Every frame set, in sequence, for as long as it keeps up. Give it a <strong>window</strong>, the
+number of frame sets it holds at once, large enough for its slowest step. A reader
+that falls further behind than that sees it in <code class="docutils literal notranslate"><span class="pre">skipped</span></code>. The pool has to hold
+twice the window: see “How many slots a camera needs” below.</p></td>
 </tr>
 </tbody>
 </table>
@@ -811,8 +816,9 @@ or an encoder that was handed the buffer, may still be at work after the call re
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">capture_ns</span></code></p></td>
-<td><p>The sensor captured the frame. The stream’s <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> says which moment of
-the exposure that is.</p></td>
+<td><p>The frame’s capture time. The stream’s <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> says which moment of the
+exposure it marks, and is unknown where the camera’s SDK does not say, as for a ZED
+camera.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code></p></td>
 <td><p>The SDK or framework handed the image to the plugin.</p></td>
@@ -828,7 +834,7 @@ the exposure that is.</p></td>
 </div>
 </section>
 <section id="frames-on-a-gpu">
-<h3>Frames on a GPU<a class="headerlink" href="#frames-on-a-gpu" title="Link to this heading">#</a></h3>
+<span id="cameras-frames-on-a-gpu"></span><h3>Frames on a GPU<a class="headerlink" href="#frames-on-a-gpu" title="Link to this heading">#</a></h3>
 <p>A camera may publish on a GPU, and <code class="docutils literal notranslate"><span class="pre">stream.on_gpu</span></code> says so. The reader then gets the image
 on the device, still without a copy.</p>
 <div class="sd-tab-set docutils">
@@ -1001,10 +1007,12 @@ configuration stops it: an option it does not know, or a file without a camera f
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">How many slots a camera needs</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text">A stream’s pool holds the newest frame set, what the camera’s SDK or framework needs in
-hand to go on capturing, and the windows of all its readers. A reader that does not fit is refused
-when it opens the camera, with the numbers. When readers want every frame in order, the
-frame sets waiting for them are kept in place of the newest one: as many as the largest
-of their windows. Raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers that hold more.</p>
+hand to go on capturing, and the windows of all its readers. A reader that does not fit
+is refused when it opens the camera, with the numbers. When readers want every frame in
+order, the frame sets waiting for them are kept in place of the newest one: as many as
+the largest of their windows. An in-order reader with a window of three therefore needs
+six slots, and what the SDK or framework keeps in hand. Raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers
+that hold more.</p>
 </div>
 </details></section>
 </section>

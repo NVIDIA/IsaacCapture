@@ -508,8 +508,8 @@ plugin</strong>, which needs no hardware:</p>
 <section id="step-1-create-the-plugin-from-the-template">
 <h2>Step 1: Create the plugin from the template<a class="headerlink" href="#step-1-create-the-plugin-from-the-template" title="Link to this heading">#</a></h2>
 <p>Copy <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_synthetic" rel="noopener noreferrer" target="_blank">src/plugins/camera_synthetic</a> to <code class="docutils literal notranslate"><span class="pre">src/plugins/camera_&lt;name&gt;</span></code>, without
-<code class="docutils literal notranslate"><span class="pre">tools/</span></code> and without the block in <code class="docutils literal notranslate"><span class="pre">app/CMakeLists.txt</span></code> that bundles the plugin into the
-Python package. The plugin’s <code class="docutils literal notranslate"><span class="pre">main</span></code> hands the backend to the library and does nothing
+<code class="docutils literal notranslate"><span class="pre">tools/</span></code> and its <code class="docutils literal notranslate"><span class="pre">add_subdirectory(tools)</span></code> line in the plugin’s <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code>, and
+without the block in <code class="docutils literal notranslate"><span class="pre">app/CMakeLists.txt</span></code> that bundles the plugin into the Python package. The plugin’s <code class="docutils literal notranslate"><span class="pre">main</span></code> hands the backend to the library and does nothing
 else, so the arguments, the configuration file and the exit codes are the same for every
 camera plugin.</p>
 <p>Reference: <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_synthetic/app/main.cpp" rel="noopener noreferrer" target="_blank">src/plugins/camera_synthetic/app/main.cpp</a></p>

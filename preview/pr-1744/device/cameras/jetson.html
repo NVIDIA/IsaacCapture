@@ -470,8 +470,9 @@ driver, and Camera-over-Ethernet cameras, which <code class="docutils literal no
 plugin a camera needs is therefore decided by the driver its vendor ships for the board, and
 a GMSL camera may come with either.</p>
 <p>A reader sees no difference between the two. Either framework writes each image into one of
-the board’s hardware buffers, and that buffer is what the reader gets: an <code class="docutils literal notranslate"><span class="pre">nv12</span></code> image
-with a CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.</p>
+the board’s hardware buffers, and that buffer is what the reader gets: an <code class="docutils literal notranslate"><span class="pre">nv12</span></code> image as
+a DMA-BUF that the hardware encoder takes as it is, and in the default layout with a CUDA
+address for each plane.</p>
 <section id="pick-your-plugin">
 <h2>Pick your plugin<a class="headerlink" href="#pick-your-plugin" title="Link to this heading">#</a></h2>
 <div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
@@ -518,13 +519,15 @@ NITO tuning files</p></li>
 <h2>What a reader gets<a class="headerlink" href="#what-a-reader-gets" title="Link to this heading">#</a></h2>
 <p>Both plugins publish the same thing.</p>
 <div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">CameraReader</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">);</span>
-<span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="w"> </span><span class="n">frames</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">reader</span><span class="p">.</span><span class="n">next</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">seconds</span><span class="p">(</span><span class="mi">1</span><span class="p">)))</span>
+<span class="c1">// The first image takes seconds, so the wait is a long one.</span>
+<span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="w"> </span><span class="n">frames</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">reader</span><span class="p">.</span><span class="n">next</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">seconds</span><span class="p">(</span><span class="mi">10</span><span class="p">)))</span>
 <span class="p">{</span>
 <span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">ImageView</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">frames</span><span class="o">-&gt;</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span><span class="w">   </span><span class="c1">// head/left, nv12</span>
 <span class="w">    </span><span class="n">process_on_gpu</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">cuda_plane</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">cuda_plane</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span>
 <span class="w">                   </span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">planes</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">stride_bytes</span><span class="p">);</span>
 <span class="w">    </span><span class="n">encoder</span><span class="p">.</span><span class="n">queue</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">dmabuf</span><span class="p">);</span><span class="w">                </span><span class="c1">// the same buffer</span>
-<span class="p">}</span><span class="w">   </span><span class="c1">// the frame set goes back here: after both have finished reading</span>
+<span class="w">    </span><span class="n">wait_until_read</span><span class="p">(</span><span class="n">gpu</span><span class="p">,</span><span class="w"> </span><span class="n">encoder</span><span class="p">);</span><span class="w">             </span><span class="c1">// both have finished with it</span>
+<span class="p">}</span><span class="w">   </span><span class="c1">// the frame set goes back here</span>
 </pre></div>
 </div>
 <ul class="simple">

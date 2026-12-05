@@ -17,8 +17,9 @@ plugin a camera needs is therefore decided by the driver its vendor ships for th
 a GMSL camera may come with either.
 
 A reader sees no difference between the two. Either framework writes each image into one of
-the board's hardware buffers, and that buffer is what the reader gets: an ``nv12`` image
-with a CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.
+the board's hardware buffers, and that buffer is what the reader gets: an ``nv12`` image as
+a DMA-BUF that the hardware encoder takes as it is, and in the default layout with a CUDA
+address for each plane.
 
 Pick your plugin
 ----------------
@@ -57,13 +58,15 @@ Both plugins publish the same thing.
 .. code-block:: cpp
 
    CameraReader reader = CameraReader::open("head");
-   while (auto frames = reader.next(std::chrono::seconds(1)))
+   // The first image takes seconds, so the wait is a long one.
+   while (auto frames = reader.next(std::chrono::seconds(10)))
    {
        const ImageView left = frames->image(0);   // head/left, nv12
        process_on_gpu(left.cuda_plane(0), left.cuda_plane(1),
                       left.stream->planes[0].stride_bytes);
        encoder.queue(left.dmabuf);                // the same buffer
-   }   // the frame set goes back here: after both have finished reading
+       wait_until_read(gpu, encoder);             // both have finished with it
+   }   // the frame set goes back here
 
 - **Streams.** One sensor is ``<camera>/0``. A pair is ``<camera>/left`` and
   ``<camera>/right``, two sensors that are triggered together and published as one frame
