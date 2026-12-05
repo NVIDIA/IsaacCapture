@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from scipy.spatial.transform import Rotation
 
+from egocap.calibration import files
 from egocap.calibration.files import HEAD_EXTRINSICS, HEAD_INTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap.calibration.rectification_files import CameraStream, StreamsState
 from egocap_web import calibration_check, calibration_routes
@@ -67,6 +68,21 @@ POSITION = {POSE_SOURCE_KEY: OPENXR_POSES, "T_headset_camera": synthetic.T_HEADS
 
 def tree(root: Path) -> dict[str, bytes]:
     return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def replaced_after_its_first_read(monkeypatch, path: Path, replacement: dict) -> None:
+    """Have another install replace a calibration file the moment it was first read: whoever reads it twice
+    gets two files."""
+    real, done = files._file_bytes, []
+
+    def reading(read: Path) -> bytes:
+        data = real(read)
+        if Path(read) == path and not done:
+            done.append(True)
+            path.write_text(json.dumps(replacement))
+        return data
+
+    monkeypatch.setattr(files, "_file_bytes", reading)
 
 
 class World:
@@ -249,6 +265,13 @@ async def test_a_check_is_refused_with_the_reason_when_the_calibration_cannot_be
     assert (await refused(other.service.start(start), 409)).startswith(
         "calibrate the headset first: head_camera_intrinsics.json was solved for camera 'cam_a'"
     )
+    # A position replaced while it is read is held to its own stamp, not to the stamp of what replaced it.
+    swapped = after(lambda made: made.install(HEAD_EXTRINSICS, {**POSITION, "camera": "cam_a"}))
+    with pytest.MonkeyPatch.context() as patched:
+        replaced_after_its_first_read(patched, swapped.directory / HEAD_EXTRINSICS, {**POSITION, "camera": HEAD})
+        assert (await refused(swapped.service.start(start), 409)).startswith(
+            "calibrate the headset first: head_camera_extrinsics.json was solved for camera 'cam_a'"
+        )
     foreign = after(lambda made: made.install(HEAD_EXTRINSICS, {"T_headset_camera": POSITION["T_headset_camera"]}))
     assert await refused(foreign.service.start(start), 409) == (
         "calibrate the headset first: head_camera_extrinsics.json does not state its pose source: calibrate "

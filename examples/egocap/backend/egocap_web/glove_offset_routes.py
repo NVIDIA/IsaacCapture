@@ -10,6 +10,10 @@ calibration overview can show it. Every route needs the run's control token: the
 and an install replaces a station calibration. What the calibration service knows of the recorder is asked
 on the event loop; finding a take on disk, reading it, fitting and writing the file run in worker threads.
 
+Preparing a session and fitting compete with a take for the processor, so both stand aside for one: neither
+starts while the application says a take holds background work, and one under way gives up at its next step
+when the recorder announces a take (``hold_for_a_take``). The operator asks again once the take has ended.
+
 One session exists at a time, whichever browser built it, so every session has an id. A request that names
 the session it means is refused once another has taken its place; one that names none means the current one.
 """
@@ -17,8 +21,10 @@ the session it means is refused once another has taken its place; one that names
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable, Coroutine
+import threading
+from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +36,21 @@ from .calibration_common import (
     CalibrationRefusal,
     admitted,
     admitted_body,
+    bounded,
     jpeg,
     refused,
     reply,
 )
-from .glove_offset_session import GloveOffsetSession, InstalledUnlogged, build_session, sample_count
+from .calibration_moves import ROLE_WORDS, quoted
+from .glove_offset_session import (
+    BUILD_STOOD_ASIDE,
+    FIT_STOOD_ASIDE,
+    GloveOffsetSession,
+    InstalledUnlogged,
+    build_session,
+    sample_count,
+)
+from .session_roles import recorded_roles
 
 logger = logging.getLogger("isaaccapture.egocap.glove_offset_routes")
 
@@ -60,8 +76,43 @@ _BATCH_NOT_ENDED = (
     "The offsets were installed, but the recording batch could not be ended. Start a new batch before recording."
 )
 
+_NO_HEAD_CAMERA = "The station in use has no head camera assigned."
+
 #: Installs under way, held here because the event loop keeps only weak references to tasks.
 _INSTALLS: set[asyncio.Future[Any]] = set()
+#: Preparations and fits under way: each one's flag, which tells its worker thread that a take is coming.
+_WORKING: set[threading.Event] = set()
+
+
+def hold_for_a_take() -> None:
+    """Have every preparation and fit under way give up at its next step: a take is about to start.
+
+    Called by the recorder on the event loop, before the first thing a start waits for. Nothing is resumed:
+    a preparation given up leaves the session there was, a fit the offsets there were, and the reply says to
+    ask again once the take has ended.
+    """
+    for coming in _WORKING:
+        coming.set()
+
+
+@contextlib.contextmanager
+def _aside_for_a_take(request: Request, host: CalibrationHost, held: str) -> Iterator[Callable[[], bool]]:
+    """Admit work that competes with a take for the processor, on the event loop: refused (409) while a take
+    is being written or was asked for, by the application's one answer, in ``held`` where the recorder has no
+    sentence of its own. Gives what the work's thread asks to learn that a take was announced meanwhile."""
+    coming = threading.Event()
+    # Listed before the recorder is asked, so no take announced from here on is missed.
+    _WORKING.add(coming)
+    try:
+        writing = host.take_in_progress()
+        if writing is not None:
+            raise CalibrationRefusal(409, writing)
+        # A take that was asked for is not being written yet, and may be a moment away from it.
+        if request.app.state.take_holds_background_work():
+            raise CalibrationRefusal(409, held)
+        yield coming.is_set
+    finally:
+        _WORKING.discard(coming)
 
 
 def _current(request: Request) -> GloveOffsetSession | None:
@@ -142,25 +193,49 @@ def _sample_index(text: str) -> int:
     return int(text) if plain else -1
 
 
-async def _build_arguments(host: CalibrationHost, body: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """The take a request names and what building a session of it takes besides, checked on the event loop,
-    where the recorder's state is. The take is not looked for here: that reads the filesystem."""
-    # What is malformed is refused before the service is asked anything.
-    n_samples = sample_count(body.get("samples"))
-    take = body.get("take")
-    if take is not None and not isinstance(take, str):
-        raise CalibrationRefusal(400, "take must be a take's path under the recording output, or null")
-    # A take still being written has no finalized episode to read, and its video is not complete.
-    writing = host.take_in_progress()
-    if writing is not None:
-        raise CalibrationRefusal(409, writing)
+def _head_camera(episode_dir: Path, assigned: str | None) -> str:
+    """The camera a take's hands are labelled in: the one its session recorded as the head camera, else the
+    one the station assigns now, for a session that states no roles. Reads files, for a worker thread."""
+    # The roles can have changed since the take: its video and its record are of the camera it was made with.
+    camera = recorded_roles(episode_dir).get(_HEAD_CAMERA_ROLE) or assigned
+    if camera is None:
+        raise CalibrationRefusal(409, _NO_HEAD_CAMERA)
+    return camera
+
+
+async def _prepared(
+    request: Request, host: CalibrationHost, take: str | None, n_samples: int, take_coming: Callable[[], bool]
+) -> JSONResponse:
+    """Build the session of the take a request names and put it in the earlier one's place; the reply."""
     # With no station in use the head camera comes from the stored settings, which another page can have
     # changed since the service last read them.
     await host.refresh_roles()
-    camera = host.camera_for(_HEAD_CAMERA_ROLE)
-    if camera is None:
-        raise CalibrationRefusal(409, "The station in use has no head camera assigned.")
-    return take, {"camera": camera, "calibration_dir": host.calibration_dir(), "n_samples": n_samples}
+    assigned, directory = host.camera_for(_HEAD_CAMERA_ROLE), host.calibration_dir()
+    # The service confines the take to the recording output and refuses one it does not hold. It follows
+    # links and looks at files to do so, which a slow disk must not make the event loop wait for.
+    episode_dir, failed = await _in_worker(lambda: host.resolve_take(take, _TOOL), _BUILD_FAILED)
+    if failed is not None:
+        return failed
+    # Back on the loop: the take's name is answered from the service's memory.
+    name = host.take_name(episode_dir)
+
+    def build() -> GloveOffsetSession:
+        """The session of the take, through the camera the take says was its head camera."""
+        return build_session(
+            episode_dir,
+            take=name,
+            camera=_head_camera(episode_dir, assigned),
+            calibration_dir=directory,
+            n_samples=n_samples,
+            take_coming=take_coming,
+        )
+
+    session, failed = await _in_worker(build, _BUILD_FAILED)
+    if failed is not None:
+        return failed
+    # Only now: a build that fails leaves the operator the session they were labelling.
+    request.app.state.glove_session = session
+    return reply(session.summary())
 
 
 @router.post("/api/calibration/glove/session")
@@ -170,22 +245,16 @@ async def create_session(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     try:
-        take, arguments = await _build_arguments(host, body)
+        # What is malformed is refused before the service is asked anything.
+        n_samples = sample_count(body.get("samples"))
+        take = body.get("take")
+        if take is not None and not isinstance(take, str):
+            raise CalibrationRefusal(400, "take must be a take's path under the recording output, or null")
+        # A take still being written has no finalized episode to read, and decoding one competes with it.
+        with _aside_for_a_take(request, host, BUILD_STOOD_ASIDE) as take_coming:
+            return await _prepared(request, host, take, n_samples, take_coming)
     except CalibrationRefusal as refused_build:
         return refused(refused_build)
-    # The service confines the take to the recording output and refuses one it does not hold. It follows
-    # links and looks at files to do so, which a slow disk must not make the event loop wait for.
-    episode_dir, failed = await _in_worker(lambda: host.resolve_take(take, _TOOL), _BUILD_FAILED)
-    if failed is not None:
-        return failed
-    # Back on the loop: the take's name is answered from the service's memory.
-    name = host.take_name(episode_dir)
-    session, failed = await _in_worker(lambda: build_session(episode_dir, take=name, **arguments), _BUILD_FAILED)
-    if failed is not None:
-        return failed
-    # Only now: a build that fails leaves the operator the session they were labelling.
-    request.app.state.glove_session = session
-    return reply(session.summary())
 
 
 @router.get("/api/calibration/glove/session")
@@ -235,8 +304,14 @@ async def fit_session(request: Request) -> JSONResponse:
         return refusal  # type: ignore[return-value]
     # Asked here, not in the worker: the service answers it on this loop.
     directory = host.calibration_dir()
-    # A hand that is searched for from many starts takes a noticeable part of a second.
-    summary, failed = await _in_worker(lambda: session.fit(body.get("clicks"), directory), _FIT_FAILED)
+    try:
+        # A hand that is searched for from many starts takes a noticeable part of a second of the processor.
+        with _aside_for_a_take(request, host, FIT_STOOD_ASIDE) as take_coming:
+            summary, failed = await _in_worker(
+                lambda: session.fit(body.get("clicks"), directory, take_coming), _FIT_FAILED
+            )
+    except CalibrationRefusal as held:
+        return refused(held)
     return failed if failed is not None else reply(summary)
 
 
@@ -265,21 +340,47 @@ async def reset_session(request: Request) -> JSONResponse:
         return refused(busy)
 
 
-async def _install_and_carry(
-    host: CalibrationHost, session: GloveOffsetSession, operator: Any, directory: Path
-) -> JSONResponse:
+async def _role_changed_hands(host: CalibrationHost, session: GloveOffsetSession) -> str | None:
+    """Why a session's offsets are not installed: another camera than the one the hands were labelled in is
+    the head camera now, or none is. None while it is that camera. The caller holds the roles
+    (``roles_held``), so the answer stands until the file is written."""
+    await host.refresh_roles()
+    now, fitted = host.camera_for(_HEAD_CAMERA_ROLE), quoted(session.camera)
+    if now == session.camera:
+        return None
+    holder = "has no camera now" if now is None else f"is filled by {quoted(now)} now"
+    return (
+        f"These offsets were fitted through camera {fitted}, and the {ROLE_WORDS[_HEAD_CAMERA_ROLE]} role "
+        f"{holder}; nothing was installed. Prepare the frames of a take of the camera now in the role, or give "
+        f"the role back to {fitted}."
+    )
+
+
+async def _install_and_carry(host: CalibrationHost, session: GloveOffsetSession, operator: Any) -> JSONResponse:
     """Write the session's offsets, then have the takes recorded next carry the file; the install's reply.
     Offsets that went in before the install failed are the station's all the same: the batch is ended for
-    them too, and the refusal says they are installed."""
+    them too, and the refusal says they are installed.
 
-    def install() -> tuple[dict[str, Any] | None, InstalledUnlogged | None]:
+    Nothing is written while a move of lens files is not ended, or once the head camera is another camera
+    than the one the hands were labelled in: the offsets were fitted through that camera's place on the
+    headset."""
+
+    def install(directory: Path) -> tuple[dict[str, Any] | None, InstalledUnlogged | None]:
         """The session's summary after its install, or the refusal of an install whose file went in."""
         try:
             return session.install(operator, directory), None
         except InstalledUnlogged as went_in:
             return None, went_in
 
-    outcome, failed = await _in_worker(install, _INSTALL_FAILED)
+    # Held against a change of the camera roles for as long as the file is written: files that name no
+    # camera stay where they are at a change of hands, so the session's own look at them would not tell.
+    async with host.roles_held() as half_done:
+        refusal = half_done or await _role_changed_hands(host, session)
+        if refusal is not None:
+            return refused(CalibrationRefusal(409, bounded(refusal)))
+        # Asked here, not in the worker: the service answers it on this loop.
+        directory = host.calibration_dir()
+        outcome, failed = await _in_worker(lambda: install(directory), _INSTALL_FAILED)
     if failed is not None:
         return failed
     summary, unlogged = outcome
@@ -305,6 +406,4 @@ async def install_session(request: Request) -> JSONResponse:
     host, session, body, refusal = await _session_for_change(request)
     if session is None:
         return refusal  # type: ignore[return-value]
-    # Asked here, not in the worker: the service answers it on this loop.
-    directory = host.calibration_dir()
-    return await _owned(_install_and_carry(host, session, body.get("operator"), directory))
+    return await _owned(_install_and_carry(host, session, body.get("operator")))

@@ -1775,8 +1775,9 @@ each hand, the fixed transform from the controller to the glove's wrist, by matc
 through the head camera's calibration, to where the fingertips really are in the head camera's picture.
 
 It needs the head camera's intrinsics and extrinsics installed; without them it says to calibrate the headset first
-and offers nothing else. It refuses them too when they were solved for another camera than the one that fills the
-head role now, and it refuses a position file that is not stamped with the tracking it was made with (see "The
+and offers nothing else. The head camera of a take is the one its own session recorded in that role
+(`camera_roles.json`), and the one the station assigns now only where the session states none. It refuses the
+files too when they were solved for another camera than that one, and it refuses a position file that is not stamped with the tracking it was made with (see "The
 calibration directory"): *calibrate the headset first: head_camera_extrinsics.json was made with another tracking
 source or another tool: calibrate again*. When it pairs each frame with the tracking, it takes off the camera lag
 stored in those extrinsics (none, when the file states none). So calibrate the headset and install the result
@@ -2024,8 +2025,11 @@ takes").
    - A controller can be strapped on any way round, so a hand at the nominal is searched for from every
      axis-aligned orientation, which takes longer, at each fit until one over
      enough clicks (8 clicks over 3 frames, less than a pass needs) has settled it. A hand with installed offsets is fitted from
-     them, and searched for once when its clicks are enough. After that a hand is searched for again only when its
-     offset leaves such clicks further off than 1% of the picture's longer side.
+     them, and searched for once when its clicks are enough. After that a hand is searched for again when its
+     clicks are not the very ones the search found one answer to (one added, removed or placed again), or when its
+     offset leaves such clicks further off than 1% of the picture's longer side. A fit from one start says
+     nothing of a second answer, so one whose search could not be made is not installed: *Fit this hand again:
+     whether these clicks fit it turned another way as well was not tested.*
    - Clicks an earlier fit already used and new ones share the weight equally, and a click far off (beyond about
      50 px) counts for less than its distance. Replace a wrong click all the same.
    - A fitted wrist lies within `TRANSLATION_BOUND_M` (20 cm) of the controller's origin along each of its axes. A
@@ -2043,19 +2047,32 @@ takes").
    written, the offsets are installed and the batch is ended all the same. The tool then shows *✓
    wrist_calibration_offsets.json was installed.* beside the backend's sentence, *wrist_calibration_offsets.json is
    installed, but the calibration log was not updated*, with what became of the batch, and the warning stays until
-   an install that is logged.
+   an install that is logged. When neither the install's answer nor the session could be read, the tool does
+   not say *Not installed*: *This install failed, and it is not known whether it was carried out*, with *Press
+   Install again to be sure the offsets are installed. If they went in the first time, the batch that is open
+   does not carry them: start a new batch on the recording page before recording.*
+   Nothing is installed once the head camera role is filled by another camera than the one the hands were
+   labelled in, or by none: *These offsets were fitted through camera 'a', and the head role is filled by 'b'
+   now; nothing was installed. Prepare the frames of a take of the camera now in the role, or give the role back
+   to 'a'.*
 
-A labelling session stands for what it was prepared from. When the head camera's calibration, the installed offsets
-it started from, the take or the calibration directory has changed since, the tool refuses to fit or install, says
-which (*The headset calibration changed since this session was prepared. Prepare the frames again.*) and offers
+Preparing the frames and fitting use the processor a take needs, so neither starts while a take is being recorded
+or was asked for, and one under way gives up when a take starts (*A take is starting, so the frames were not
+prepared. Prepare them again once it has ended.*, *A take is starting, so nothing was fitted. Fit again once it
+has ended.*). Nothing is lost: the session and its clicks are as they were.
+
+A labelling session stands for what it was prepared from. When the head camera's calibration, the station's
+wrist-offset file (whatever the fit started from: one installed meanwhile is another calibration this install would
+replace), the take, its record of a corrected camera included, or the calibration directory has changed since, the
+tool refuses to fit or install, says which (*The headset calibration changed since this session was prepared. Prepare the frames again.*) and offers
 *Prepare the frames again*. A tool that is closed and opened again finds the session it left; when that session is
 over, its first step says so and offers *Prepare the frames again* in place of *Continue labelling*. When another
 browser has prepared a newer session, the older page is told its session was replaced and offers to open the newer
 one; nothing placed in the older one is fitted or installed.
 
 Preparing the frames of a long take can outlast the page's wait for the answer. The backend prepares on all the
-same, so the page then asks which session the backend holds: one prepared since is opened for labelling, and only
-when there is none does the page say the frames could not be prepared. **Try again** asks the same first, and
+same, so the page then asks which session the backend holds: one prepared since from the take that was asked for
+is opened for labelling, and only when there is none does the page say the frames could not be prepared. **Try again** asks the same first, and
 prepares the take again only when there is still no new session.
 
 ## Rectification

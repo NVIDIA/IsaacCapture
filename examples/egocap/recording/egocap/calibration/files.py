@@ -376,6 +376,12 @@ def load_intrinsics_with_sha256(path: Path) -> tuple[Intrinsics, str]:
 def load_headset_extrinsics(path: Path) -> np.ndarray:
     """Read ``T_headset_camera`` from a head-camera extrinsics file: the camera's optical frame expressed in
     the headset frame whose axes are X forward, Y left, Z up, in meters."""
+    return load_headset_extrinsics_with_record(path)[0]
+
+
+def load_headset_extrinsics_with_record(path: Path) -> tuple[np.ndarray, dict[str, Any]]:
+    """``T_headset_camera`` and the record it is part of, from one read: read twice, a file replaced in
+    between would have its stamps and its lag held against another file's pose."""
     record = read_json_object(path)
     refuse_newer_layout(record, path.name)
-    return _matrix(record, "T_headset_camera", (4, 4), path.name)
+    return _matrix(record, "T_headset_camera", (4, 4), path.name), record

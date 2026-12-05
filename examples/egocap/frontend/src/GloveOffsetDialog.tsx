@@ -298,11 +298,15 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
       setFitPending(false);
       // Leaving the record step takes the recorder away, and with it whatever it last said of the take.
       setStep({ kind: "build", take, failure: null });
-      /** The session the backend holds now when it is another than the one it held before the build; else null. */
+      /**
+       * The session the backend holds now when this build may have left it: another than the one held before the
+       * build, and of the take asked for. Else null: one session exists at a time, whichever browser built it, so a
+       * new one of another take is someone else's. A build that names no take has nothing to tell its session by.
+       */
       const builtSince = async (): Promise<GloveSession | null> => {
         try {
           const held = await readSession(controlToken);
-          return held.id !== undefined && held.id !== before ? held : null;
+          return held.id !== undefined && held.id !== before && take !== null && held.take === take ? held : null;
         } catch {
           // No session, or no word of one: nothing says the build went through.
           return null;
@@ -336,9 +340,14 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
     setStep((current) => (current.kind === "label" ? { ...current, session, carriedFit: current.carriedFit && fitsKept } : current));
     // A turn moves only a hand that is not fitted: nothing of what closing would leave unfinished changes with it.
     if (change.kind === "turn") return;
-    // A fit covers only the hands it fitted: the other hand's clicks are still to be fitted, and what an earlier
-    // fit covered stays covered.
-    if (change.kind === "fit") setFitted((current) => new Set([...current, ...clicksFitted(change.clicks, session)]));
+    // A fit covers only the hands it fitted, and for each of them replaces what an earlier fit covered: a click
+    // that fit used and this one did not is put back by Undo as the same object, and is no part of this fit. A
+    // hand the fit left alone keeps what its last fit covered.
+    if (change.kind === "fit") {
+      const covered = clicksFitted(change.clicks, session);
+      const refitted = new Set(covered.map((click) => click.side));
+      setFitted((current) => new Set([...[...current].filter((click) => !refitted.has(click.side)), ...covered]));
+    }
     setFitPending(change.kind === "fit");
   }, []);
 
@@ -520,6 +529,9 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
     }
     const { session } = overview.value;
     const lastTake = unlabelledTake(overview.value);
+    // While "Continue labelling" reads the session its answer opens the labelling step over whatever is shown: a
+    // take started meanwhile would go on recording with its recorder gone. Held, not disabled, to keep the focus.
+    const opening = resume.busy;
     // Why the open session can no longer be fitted or installed, as the overview last found it; null while it can.
     const over = session === null ? null : staleReason(session);
     return (
@@ -551,11 +563,16 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
             </button>
           )}
           {lastTake !== null && (
-            <button type="button" className={session === null ? "settings-primary" : "settings-quiet"} onClick={() => build(lastTake)}>
+            <button type="button" className={session === null ? "settings-primary" : "settings-quiet"} aria-disabled={opening} onClick={() => !opening && build(lastTake)}>
               Label the last take
             </button>
           )}
-          <button type="button" className={session === null && lastTake === null ? "settings-primary" : "settings-quiet"} onClick={() => setStep({ kind: "record", takeFound: false })}>
+          <button
+            type="button"
+            className={session === null && lastTake === null ? "settings-primary" : "settings-quiet"}
+            aria-disabled={opening}
+            onClick={() => !opening && setStep({ kind: "record", takeFound: false })}
+          >
             {session === null && lastTake === null ? "Record a take" : "Record a new take"}
           </button>
           {resume.failure !== null && <span className="settings-note tone-warning">Not opened: {resume.failure}</span>}

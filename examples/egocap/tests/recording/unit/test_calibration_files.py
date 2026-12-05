@@ -29,6 +29,7 @@ from egocap.calibration.files import (
     file_sha256,
     intrinsics_identity,
     load_headset_extrinsics,
+    load_headset_extrinsics_with_record,
     load_intrinsics,
     load_intrinsics_with_sha256,
     other_camera_problem,
@@ -139,6 +140,9 @@ def test_headset_extrinsics_are_the_camera_pose_in_the_headset_frame(tmp_path):
     pose[:3, 3] = [0.08, 0.0, -0.02]
     path = _write(tmp_path, {"T_headset_camera": pose.tolist()}, HEAD_EXTRINSICS)
     assert np.array_equal(load_headset_extrinsics(path), pose)
+    # With the record it is part of, for whoever holds the pose to what the same file states beside it.
+    read, record = load_headset_extrinsics_with_record(path)
+    assert np.array_equal(read, pose) and record == {"T_headset_camera": pose.tolist()}
     with pytest.raises(CalibrationFileError, match="T_headset_camera must be a finite 4x4 matrix"):
         load_headset_extrinsics(_write(tmp_path, {"T_headset_camera": K}, HEAD_EXTRINSICS))
     pose = pose.tolist()
