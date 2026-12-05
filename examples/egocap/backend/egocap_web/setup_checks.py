@@ -5,12 +5,14 @@
 """The station checklist: what a station must show before it records.
 
 A list of items, each passed, failed with the reason, warned about, or skipped. It covers every tracking device
-the capture session reports, every camera the station uses, the calibration files of those cameras, and room on
-the recording disk. A device or check the station does not use is skipped, never failed.
+the capture session reports, every tracking device the station requires, every camera the station uses, the
+calibration files of those cameras, and room on the recording disk. A device or check the station does not use
+is skipped, never failed.
 
 Only a failed item holds a take. An item fails for what recording readiness itself refuses (capture not running,
-no recent tracking sample or camera frame, a camera that cannot be recorded) and for a full disk. What goes beyond
-that is a warning: a device's reported state, and calibration files unless the deployment requires them.
+no recent tracking sample or camera frame, a camera that cannot be recorded), for a full disk, and for a tracking
+device the station requires that is not delivering its data. What goes beyond that is a warning: the reported
+state of a device the station does not require, and calibration files unless the deployment requires them.
 
 This module is pure: it judges a :class:`CaptureFacts` value and never reads the capture session itself.
 setup_service.py gathers the facts, keeps the checklist fresh and turns it into the recording gate.
@@ -18,12 +20,16 @@ setup_service.py gathers the facts, keeps the checklist fresh and turns it into 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from egocap.calibration.files import POSE_SOURCE_KEY, CalibrationFileError, pose_source_problem, read_json_object
+from egocap.calibration.provenance import layout_problem
+
+from .livekit_sightings import NO_TRACK, NOT_CONNECTED, RECEIVING, SILENT
+from .stations import TRACKING_DEVICES
 
 #: ``warn`` is advisory: shown with its reason, and never a reason to hold a take.
 PASS, FAIL, WARN, SKIP = "pass", "fail", "warn", "skip"
@@ -60,6 +66,9 @@ class CheckItem:
     status: str
     #: Why it failed, warns or was skipped; None for a pass that needs no comment.
     detail: str | None = None
+    #: The tracking device this item is about, by the name a station requires it under; None for any other
+    #: item. Not sent: it lets a take that does not use the device leave the item out of what holds it.
+    device: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The wire form."""
@@ -72,6 +81,14 @@ class CheckItem:
         }
 
 
+#: The reasons, by the capture session's names for them, under which a device the session calls degraded still
+#: delivers its data. One only: a glove that streams its skeleton although its calibration file was rejected.
+#: Every other reason the session gives a degraded device (no current data, a device error) says the opposite:
+#: a glove with no usable skeleton, a controller with a pose lost. A reason added to the session later is not
+#: here until somebody has read what it means for the data.
+DELIVERING_WHILE_DEGRADED = frozenset({"CALIBRATION_FAILED"})
+
+
 @dataclass(frozen=True)
 class DeviceFact:
     """One tracking device as the capture status reports it."""
@@ -82,6 +99,20 @@ class DeviceFact:
     detail: str | None = None
     #: Whether this is the headset, whose connection is what proves the host address it was given.
     headset: bool = False
+    #: Which device a station can require this is, by its ``TRACKING_DEVICES`` name; None for any other.
+    kind: str | None = None
+    #: Whether the session calls it degraded: there, with a problem of its own that ``reason`` names.
+    degraded: bool = False
+    #: Why the session gives the device its state, by the session's own name for the reason; None when a
+    #: fact was built without one. It decides whether a degraded device still delivers its data.
+    reason: str | None = None
+
+    @property
+    def delivers(self) -> bool:
+        """Whether the device is delivering its data, as far as the session says: connected, or degraded for
+        a reason under which it still streams. Anything else, a degraded state this build was told nothing
+        about included, is not taken to deliver."""
+        return self.connected or (self.degraded and self.reason in DELIVERING_WHILE_DEGRADED)
 
 
 @dataclass(frozen=True)
@@ -109,6 +140,12 @@ class CaptureFacts:
     livekit_cameras: frozenset[str] = frozenset()
     #: Why an offered LiveKit stream cannot be recorded, or None.
     livekit_blocked: str | None = None
+    #: What an operator's page last saw of each LiveKit stream, by name (see livekit_sightings.py); a stream no
+    #: page is watching is absent.
+    livekit_seen: Mapping[str, str] | None = None
+    #: The tracking devices switched off in the capture configuration, by their ``TRACKING_DEVICES`` name. They
+    #: are not among ``devices``: a station that does not require one has no row for it.
+    disabled: tuple[str, ...] = ()
 
     @property
     def headset_connected(self) -> bool:
@@ -116,35 +153,103 @@ class CaptureFacts:
         return any(device.headset and device.connected for device in self.devices)
 
 
-def _tracking_items(facts: CaptureFacts) -> list[CheckItem]:
-    """One item per tracking device the session reports, and one for whether their data is arriving.
+#: What follows the state of a device that fails only because the station in use requires it.
+REQUIRED_HERE = "this station requires it"
+#: Why a required device the session has no entry for fails, by why it has none.
+NOT_REPORTED = "not reported by the capture session"
+SWITCHED_OFF = "switched off in the capture configuration"
+#: The same for a requirement read from the stations file that names no device this build knows.
+NOT_A_DEVICE = "not a tracking device this software knows"
 
-    A device that is not connected warns and does not fail. Recording readiness judges the tracking data, not
-    the state each device reports, and a station may leave a controller or a glove unused.
+
+def tracking_device_kind(device_type: str, path: str) -> str | None:
+    """Which device a station can require a reported device is, by its ``TRACKING_DEVICES`` name, or None.
+
+    Read from the path, which names the side: the capture session gives controllers ``/controller/<side>``
+    and every hand-tracking device ``/hand/<side>``, whatever type and description its provider states.
     """
-    items = [
-        CheckItem(
-            f"device:{index}",
-            TRACKING,
-            device.label,
-            PASS if device.connected else WARN,
-            None if device.connected else (device.detail or "not connected"),
-        )
-        for index, device in enumerate(facts.devices)
-    ]
+    if device_type == "headset":
+        return "headset"
+    family, _, side = path.strip("/").partition("/")
+    kind = {"controller": "controller", "hand": "glove"}.get(family)
+    return f"{kind}_{side}" if kind is not None and side in ("left", "right") else None
+
+
+def _tracking_items(facts: CaptureFacts, required: Collection[str]) -> list[CheckItem]:
+    """One item per tracking device the session reports, one per requirement of the station that no reported
+    device answers, and one for whether tracking data is arriving.
+
+    A device that is not connected warns: recording readiness judges the tracking data, not the state each
+    device reports, and a station may leave a controller or a glove unused. A device the station requires
+    fails instead unless it is delivering its data when Record is pressed: connected, or degraded for a
+    reason under which it still streams, in which case it keeps its warning. The freshness item below cannot
+    stand in for this: it is met by any one device's samples.
+    """
+    items = []
+    for index, device in enumerate(facts.devices):
+        state = None if device.connected else (device.detail or "not connected")
+        needed = device.kind in required
+        holds = needed and not device.delivers
+        if holds:
+            # Said with the reason it holds a take, since the same state only warns at another station.
+            state = f"{state}; {REQUIRED_HERE}"
+        status = PASS if device.connected else (FAIL if holds else WARN)
+        # A device the station requires is called what the Station tab calls it, so the box that was ticked
+        # and the row that fails name one thing. Every other device keeps the capture session's description.
+        label = TRACKING_DEVICES[device.kind] if needed and device.kind is not None else device.label
+        items.append(CheckItem(f"device:{index}", TRACKING, label, status, state, device.kind))
+    reported = {device.kind for device in facts.devices}
+    # Every requirement no reported device answers fails under its own name: the devices in the order they are
+    # listed to the operator, then whatever else the station names. A glove whose software is not running has
+    # no entry at all, which must not read as nothing to check.
+    unknown = [name for name in required if name not in TRACKING_DEVICES]
+    for name in (*(name for name in TRACKING_DEVICES if name in required), *unknown):
+        if name in reported:
+            continue
+        if name not in TRACKING_DEVICES:
+            # A name a newer build or a hand wrote into the stations file: kept, and never met here.
+            why = NOT_A_DEVICE
+        else:
+            why = SWITCHED_OFF if name in facts.disabled else NOT_REPORTED
+        label = TRACKING_DEVICES.get(name, name)
+        items.append(CheckItem(f"device:required:{name}", TRACKING, label, FAIL, f"{why}; {REQUIRED_HERE}", name))
     # Connected devices that deliver nothing would record an empty take.
-    if items and not facts.tracking_fresh:
+    if facts.devices and not facts.tracking_fresh:
         items.append(CheckItem("tracking:samples", TRACKING, "Tracking data", FAIL, "no recent sample"))
     return items
 
 
+#: How a LiveKit camera stands by what an operator's page last saw of it. Only arriving frames pass. The rest
+#: warns and never fails: the page is not the recorder, which joins the room itself when a take starts and
+#: refuses that take, with its own reason, when no frame reaches it. Each warning says what to check and that
+#: the recorder is what checks next, so that none reads as this checklist holding a take.
+_RECORDER_CHECKS = "the recorder checks this camera itself when a take starts"
+_LIVEKIT_SEEN = {
+    RECEIVING: (PASS, "frames are arriving in the preview"),
+    SILENT: (WARN, f"no frames in the preview: check the camera and its sender; {_RECORDER_CHECKS}"),
+    NO_TRACK: (WARN, f"its sender is not publishing it: start the camera sender; {_RECORDER_CHECKS}"),
+    NOT_CONNECTED: (WARN, f"the preview cannot join the video room; {_RECORDER_CHECKS}"),
+}
+#: The same for a camera no page is watching: nothing has been received from it, which is not a pass.
+LIVEKIT_UNSEEN = f"not checked here: keep this page in view with the control token entered; {_RECORDER_CHECKS}"
+
+
+def _livekit_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> CheckItem:
+    """How one camera that arrives over LiveKit stands: failed when it cannot be recorded at all, passed only
+    while an operator's page reports its frames arriving, and otherwise a warning that says what to check."""
+    if facts.livekit_blocked:
+        return CheckItem(item_id, CAMERAS, label, FAIL, facts.livekit_blocked)
+    seen = (facts.livekit_seen or {}).get(name)
+    status, detail = _LIVEKIT_SEEN.get(seen, (WARN, LIVEKIT_UNSEEN))
+    return CheckItem(item_id, CAMERAS, label, status, detail)
+
+
 def _camera_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> CheckItem:
-    """How one named camera stands: a CaptureServer camera must be delivering frames, a LiveKit camera offered
-    and recordable (its video is joined when a take starts). A camera that delivers frames while reporting
-    another state than connected warns: its frames are what recording readiness judges."""
+    """How one named camera stands: a CaptureServer camera must be delivering frames, a LiveKit camera must be
+    recordable and is passed only while its frames are seen arriving. A camera that delivers frames while
+    reporting another state than connected warns: its frames are what recording readiness judges."""
     if name in facts.livekit_cameras:
-        blocked = facts.livekit_blocked
-        return CheckItem(item_id, CAMERAS, label, FAIL if blocked else PASS, blocked)
+        return _livekit_item(item_id, label, name, facts)
     camera = (facts.cameras or {}).get(name)
     if camera is None:
         return CheckItem(item_id, CAMERAS, label, FAIL, f"camera {name!r} is not offered by the capture session")
@@ -173,22 +278,27 @@ def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -
     return items
 
 
-def _untrusted_poses(calibration_dir: Path, names: list[str]) -> tuple[list[str], list[str]]:
-    """For each file among ``names`` that holds a transform between tracked poses and does not say it was made
-    with this project's tracking, the sentence that says so: first those of a file that is wrong or cannot be
-    read, then those of a file that states no tracking at all. Reads the files."""
+def _unusable_files(calibration_dir: Path, names: list[str]) -> tuple[list[str], list[str]]:
+    """Why a file among ``names`` that is there is still no calibration this software uses, one sentence
+    each: first those that hold a take where calibration is required (a file written in a newer layout than
+    this software reads, a transform between tracked poses that states another tracking or cannot be read),
+    then those of a transform that states no tracking at all. Reads the files."""
     wrong, unstated = [], []
     for name in names:
-        if name not in POSE_CALIBRATION:
-            continue
         try:
             record = read_json_object(calibration_dir / name)
         except CalibrationFileError as unreadable:
-            # A file that cannot be read cannot say what it was made with. The library's message names the
-            # file and what is wrong with it, and no directory.
-            wrong.append(str(unreadable))
+            # A file of poses that cannot be read cannot say what it was made with. The library's message
+            # names the file and what is wrong with it, and no directory. A lens file is not held to that here.
+            if name in POSE_CALIBRATION:
+                wrong.append(str(unreadable))
             continue
-        problem = pose_source_problem(record, name)
+        # No reader here takes a file of a newer layout, and nothing else at the start of the day says so.
+        problem = layout_problem(record, name)
+        if problem is not None:
+            wrong.append(problem)
+            continue
+        problem = pose_source_problem(record, name) if name in POSE_CALIBRATION else None
         if problem is not None:
             # A file that names another tracking is known to be wrong here. One that names none may be right:
             # a station calibrated by a tool that wrote no such stamp has exactly this file.
@@ -201,10 +311,11 @@ def _calibration_item(
 ) -> CheckItem:
     """The calibration file each camera role in use needs; skipped for a mock session or with no station.
 
-    Calibration files are optional unless the deployment requires them: a missing one, and a head-camera
-    position that states another tracking source, fails when ``required`` and otherwise warns, so a station
-    that has not captured its calibration still records. A head-camera position that states no tracking
-    source warns whatever ``required`` is: a station must not stop recording because its file has no stamp.
+    Calibration files are optional unless the deployment requires them: a missing one, one written in a
+    newer layout than this software reads, and a head-camera position that states another tracking source,
+    fails when ``required`` and otherwise warns, so a station that has not captured its calibration still
+    records. A head-camera position that states no tracking source warns whatever ``required`` is: a station
+    must not stop recording because its file has no stamp.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:
@@ -221,8 +332,8 @@ def _calibration_item(
         # A directory that cannot be searched is reported with its cause, never an exception for the caller.
         detail = f"cannot read the calibration directory: {exc.strerror}"
         return CheckItem("calibration", SYSTEM, "Camera calibration", absent, detail)
-    # A file that is there and was made for other poses is no more a calibration of this station than none.
-    wrong, unstated = _untrusted_poses(calibration_dir, [name for name in needed if name not in missing])
+    # A file that is there and cannot be used here is no more a calibration of this station than none.
+    wrong, unstated = _unusable_files(calibration_dir, [name for name in needed if name not in missing])
     holding = ([f"missing: {', '.join(missing)}"] if missing else []) + wrong
     problems = holding + unstated
     detail = "; ".join(problems) if problems else None
@@ -257,11 +368,14 @@ def checklist(
     free_bytes: Callable[[Path], int],
     min_free_bytes: int = MIN_FREE_BYTES,
     require_calibration: bool = False,
+    required_devices: Collection[str] = (),
 ) -> list[CheckItem]:
     """Every item of the station checklist, in display order.
 
     ``roles`` is the station in use's camera per role, or None when no station is in use.
     ``require_calibration`` is the deployment's choice of whether missing calibration files hold a take.
+    ``required_devices`` names the tracking devices the station in use requires; one that is not connected
+    then fails, where it otherwise warns.
     Reads the calibration directory and the disk, so it is called from a worker thread.
     """
     system = [
@@ -272,7 +386,7 @@ def checklist(
         # Nothing can be judged device by device without a running session; say that once.
         capture = CheckItem("capture", TRACKING, "Capture session", FAIL, facts.error or "capture is not running")
         return [capture, *system]
-    return [*_tracking_items(facts), *_camera_items(facts, roles), *system]
+    return [*_tracking_items(facts, required_devices), *_camera_items(facts, roles), *system]
 
 
 def _first(items: list[CheckItem], status: str) -> str | None:

@@ -24,6 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from . import provenance
 from .board import BoardDetector, BoardSpec, BoardView, CalibrationError, as_gray, draw_corners
 from .extrinsics import (
     TRACK_FROZEN_M_PER_DEG,
@@ -853,6 +854,16 @@ def run_camera_calibration(
     for record in filter(None, (intrinsics, extrinsics)):
         record.update(stamp)
     grade = grade_calibration(intrinsics, extrinsics)
+    # Each record states what made it, how it was graded and the rule it is held to, so the file an install
+    # writes carries them wherever it is copied.
+    for part, record in (("intrinsics", intrinsics), ("extrinsics", extrinsics)):
+        if record is not None:
+            provenance.stamp(
+                record,
+                tool=provenance.CAMERA_CALIBRATION,
+                grade=grade[part]["grade"],
+                install_rule=grade[part]["install_rule"],
+            )
     for line in _result_lines(intrinsics, extrinsics, grade, problem):
         _say(log, line)
     if review is not None:

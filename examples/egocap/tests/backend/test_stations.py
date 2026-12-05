@@ -13,6 +13,7 @@ import pytest
 from egocap_web.stations import (
     MAX_STATION_NAME_CHARS,
     MAX_STATIONS,
+    TRACKING_DEVICES,
     Station,
     StationError,
     StationNotFoundError,
@@ -92,7 +93,7 @@ def test_a_camera_in_two_roles_is_refused_naming_the_camera_and_both_roles():
         ({"name": "New", "camera_roles": ["cam"]}, "camera_roles must be an object"),
         ({"name": "New", "headset_address": "headset.local"}, "'headset.local' is not an IP address"),
         ({"name": "New", "headset_address": 7}, "headset_address must be an IP address or null"),
-        ({"name": "New", "colour": "red", "size": 1}, "unknown station field(s): colour, size"),
+        ({"name": "New", "colour": "red", "size": 1}, "unknown station field(s): 'colour', 'size'"),
     ],
 )
 def test_an_invalid_new_station_is_refused_with_a_specific_reason(fields, reason):
@@ -140,6 +141,185 @@ def test_an_update_changes_only_the_fields_it_names():
     # Renaming a station to its own name, in another case, is not a duplicate of itself.
     assert registry.updated("st_0", {"name": "bench z"}).find("st_0").name == "bench z"
     assert registry.find("st_1") == _two_stations().find("st_1")
+
+
+def test_a_station_names_the_tracking_devices_it_requires_and_one_that_names_none_stores_what_it_always_did(
+    tmp_path,
+):
+    store = StationStore(tmp_path / "stations.json")
+    # Named in any order, with a repeat: kept once each, in the order the operator is shown them.
+    asked = {**CART, "required_devices": ["glove_right", "headset", "glove_right", "glove_left"]}
+    registry = StationRegistry().added(BENCH, _ids()).added(asked, lambda: "st_cart")
+    assert registry.find("st_0").required_devices == ()
+    assert registry.find("st_cart").required_devices == ("headset", "glove_left", "glove_right")
+    store.save(registry)
+    bench, cart = json.loads(store.path.read_text())["stations"]
+    assert "required_devices" not in bench
+    assert cart["required_devices"] == ["headset", "glove_left", "glove_right"]
+    assert store.load() == registry
+    # A file written before stations could require anything reads as requiring nothing.
+    assert parse_registry({"stations": [{"id": "st_old", "name": "Old"}]}).find("st_old").required_devices == ()
+    # An edit replaces the whole list, leaves every other field alone, and an empty or null list clears it.
+    edited = registry.updated("st_cart", {"required_devices": ["controller_left"]})
+    assert edited.find("st_cart").required_devices == ("controller_left",)
+    assert edited.find("st_cart").camera_roles == registry.find("st_cart").camera_roles
+    assert registry.updated("st_cart", {"name": "Cart C"}).find("st_cart").required_devices == (
+        "headset",
+        "glove_left",
+        "glove_right",
+    )
+    for nothing in ([], None):
+        assert registry.updated("st_cart", {"required_devices": nothing}).find("st_cart").required_devices == ()
+
+
+@pytest.mark.parametrize(
+    ("named", "reason"),
+    [
+        ("headset", "required_devices must be a list of tracking device names"),
+        (["headset", 7], "required_devices must be a list of tracking device names"),
+        (
+            ["headset", "pedal", "elbow"],
+            "unknown tracking device(s): 'elbow', 'pedal'; a station can require "
+            "headset, controller_left, controller_right, glove_left, glove_right",
+        ),
+    ],
+)
+def test_a_requirement_sent_that_names_no_known_tracking_device_is_refused_and_changes_nothing(named, reason):
+    registry = _two_stations()
+    assert _refusal(lambda: registry.added({"name": "New", "required_devices": named})) == reason
+    assert _refusal(lambda: registry.updated("st_0", {"required_devices": named})) == reason
+
+
+def test_a_refused_requirement_echoes_a_few_short_names_and_never_fails_on_one_that_cannot_be_encoded():
+    registry = _two_stations()
+    # A name no reply could be encoded with, and far more text than a sentence should carry back.
+    unencodable = _refusal(lambda: registry.updated("st_0", {"required_devices": ["\ud800"]}))
+    assert unencodable.startswith("unknown tracking device(s): '\\ud800'; a station can require headset")
+    unencodable.encode("utf-8")
+    many = [f"device_{index}_" + "x" * 5000 for index in range(40)]
+    echoed = _refusal(lambda: registry.updated("st_0", {"required_devices": many}))
+    assert len(echoed) < 400 and echoed.count("device_") == 5 and "and 35 more" in echoed
+    # The same for a field no station has.
+    field = _refusal(lambda: registry.updated("st_0", {"\ud800": 1, **{f"f{index}": 1 for index in range(30)}}))
+    assert field.startswith("unknown station field(s): ") and len(field) < 400
+    field.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("stored", "kept"),
+    [
+        # A name a newer build wrote: the devices this build knows first, then what it does not know, as written.
+        (["tracker_waist", "headset"], ("headset", "tracker_waist")),
+        # Edits by hand. A name is the device's id exactly; anything else is a requirement nothing can meet.
+        (["Headset"], ("Headset",)),
+        (["headset "], ("headset",)),
+        ("headset", ("headset",)),
+        ([["headset"]], ("['headset']",)),
+        ({"headset": True}, ("{'headset': True}",)),
+        (1, ("1",)),
+        (False, ("False",)),
+        ([""], ("''",)),
+        (["glove_right", "headset", "headset"], ("headset", "glove_right")),
+        (["x" * 500], ("x" * 40,)),
+        (["\ud800"], ("'\\ud800'",)),
+        (None, ()),
+        ([], ()),
+    ],
+)
+def test_a_requirement_read_from_the_file_is_never_dropped_whatever_it_holds(stored, kept, tmp_path):
+    bench = {"id": "st_a", "name": "Bench A", "required_devices": stored}
+    registry = parse_registry({"selected": "st_a", "stations": [bench, {"id": "st_b", "name": "Cart B"}]})
+    # Every station is kept and the one in use stays in use: a file this build cannot fully read must not
+    # turn into "no stations", which requires nothing.
+    assert [station.name for station in registry.stations] == ["Bench A", "Cart B"]
+    assert registry.selected_id == "st_a"
+    assert registry.find("st_a").required_devices == kept
+    # What is written back keeps a name this build does not know, for the build that does.
+    path = tmp_path / "stations.json"
+    StationStore(path).save(registry)
+    again = StationStore(path).load()
+    assert again.find("st_a").required_devices == kept
+    # Changing another field keeps the requirement; the wire still refuses to be sent one it does not know.
+    assert registry.updated("st_a", {"name": "Bench Z"}).find("st_a").required_devices == kept
+    if any(name not in TRACKING_DEVICES for name in kept):
+        assert _refusal(lambda: registry.updated("st_a", {"required_devices": list(kept)})).startswith(
+            "unknown tracking device(s): "
+        )
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        # A name of a newer build, longer than this build shows; a known name a hand left spaces around; a
+        # newer build's richer form; a bare string; and the list this build writes itself.
+        ["headset", "tracker_" + "w" * 52],
+        [" headset "],
+        [{"device": "headset", "min_battery": 20}, {"device": "glove_left"}],
+        "headset",
+        ["headset", "\ud800"],
+        [],
+        ["headset", "glove_left"],
+    ],
+    ids=["a long name", "spaces", "objects", "a bare string", "half a surrogate pair", "empty", "this build's"],
+)
+def test_a_stored_requirement_is_written_back_as_it_was_read_until_the_requirement_itself_is_edited(
+    tmp_path, planted
+):
+    path = tmp_path / "stations.json"
+    bench = {"id": "st_a", "name": "Bench A", "required_devices": planted}
+    path.write_text(json.dumps({"selected": "st_a", "stations": [bench, {"id": "st_b", "name": "Cart B"}]}))
+    store = StationStore(path)
+
+    def stored() -> object:
+        return json.loads(path.read_text())["stations"][0].get("required_devices", "<key gone>")
+
+    # Every save that is not an edit of the requirement: the other station, this station's other fields,
+    # the selection, a station added and removed.
+    for change in (
+        lambda registry: registry.updated("st_b", {"name": "Cart B2"}),
+        lambda registry: registry.updated("st_a", {"name": "Bench A1", "camera_roles": {"ego": "cam_head"}}),
+        lambda registry: registry.selecting(None),
+        lambda registry: registry.selecting("st_a"),
+        lambda registry: registry.added({"name": "Third"}, lambda: "st_c"),
+        lambda registry: registry.removed("st_c"),
+    ):
+        _before, after = store.change(change)
+        assert stored() == planted
+        # What this build makes of it is the same before and after: the requirement is neither lost nor grown.
+        assert after.find("st_a").required_devices == store.load().find("st_a").required_devices
+    # The requirement edited from the Station tab is what this build writes from then on.
+    store.change(lambda registry: registry.updated("st_a", {"required_devices": ["glove_left", "headset"]}))
+    assert stored() == ["headset", "glove_left"]
+    store.change(lambda registry: registry.updated("st_a", {"required_devices": []}))
+    assert stored() == "<key gone>"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        [f"device_{index}" for index in range(100_000)],
+        ["headset"] * 100_000,
+        ["headset"] * 33,
+        "x" * 10_000_000,
+        ["y" * 10_000_000],
+        [{"device": "headset", "notes": "n" * 5000}],
+    ],
+    ids=["100000 names", "100000 copies", "33 entries", "a 10 MB string", "a 10 MB name", "a 5 KB object"],
+)
+def test_a_stored_requirement_larger_than_any_station_could_have_makes_the_file_unreadable(stored):
+    bench = {"id": "st_a", "name": "Bench A", "required_devices": stored}
+    with pytest.raises(StationError) as refused:
+        parse_registry({"selected": "st_a", "stations": [bench]})
+    assert refused.value.public_message == "required_devices holds more than a station can require"
+
+
+def test_the_largest_stored_requirement_is_kept_whole_and_stays_small_in_memory():
+    names = [f"tracker_{index:02d}_" + "w" * 80 for index in range(32)]
+    registry = parse_registry({"stations": [{"id": "st_a", "name": "Bench A", "required_devices": names}]})
+    kept = registry.find("st_a").required_devices
+    # Every one is a requirement nothing here can meet; each is shown cut short.
+    assert len(kept) == 32 and {len(name) for name in kept} == {40}
+    assert registry.stored()["stations"][0]["required_devices"] == names
 
 
 def test_an_update_is_refused_for_a_taken_name_or_bad_roles():

@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 from capture_server.client import CameraImage
-from egocap.recording.episode_layout import read_manifest
+from egocap.recording.episode_layout import MANIFEST_SCHEMA_VERSION, read_manifest
 from egocap_web.recording_adapter import (
     MANUS_GLOVE_SPEC,
     PICO_CONTROLLER_SPEC,
@@ -479,7 +479,7 @@ async def test_a_take_lost_with_the_capture_keeps_its_timing_capture_session_and
     await _wait_for_recovery_required(coordinator)
 
     manifest = _retained_manifest(tmp_path, episode)
-    assert manifest.storage_phase == "WRITING" and manifest.schema_version == 5
+    assert manifest.storage_phase == "WRITING" and manifest.schema_version == MANIFEST_SCHEMA_VERSION
     assert manifest.counts == {
         "pico_controller": {"accepted": 3, "written": 3},
         "manus_glove": {"accepted": 3, "written": 3},

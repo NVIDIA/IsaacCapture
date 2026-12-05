@@ -82,6 +82,14 @@ EXTRINSICS_DROPPED_SHARE = 0.25
 _Shortfall = tuple[str, str]
 
 
+#: The rule extrinsics are installed under, as a file states it: alone, and solved in one run with intrinsics.
+EXTRINSICS_RULE = f"Extrinsics are installed unless graded {BAD}."
+EXTRINSICS_RULE_PAIRED = (
+    f"Extrinsics are installed unless graded {BAD}, and only with the intrinsics they were solved with when "
+    "those may be installed."
+)
+
+
 def _grade_low(value: float, limits: tuple[float, float]) -> str:
     """The grade of a number that should be small; one that is not a number is bad."""
     if value < limits[0]:
@@ -94,6 +102,11 @@ def _grade_high(value: float, limits: tuple[float, float]) -> str:
     if value >= limits[0]:
         return EXCELLENT
     return ACCEPTABLE if value >= limits[1] else BAD
+
+
+def grade_under(value: float, limits: tuple[float, float]) -> str:
+    """The grade of a number that should be small, against one (excellent, acceptable) pair of limits."""
+    return _grade_low(value, limits)
 
 
 def grade_intrinsics(rms_px: float) -> str:
@@ -354,6 +367,8 @@ def _grade_intrinsics_record(record: dict[str, Any], feedback: list[str]) -> dic
         "field_of_view": _field_of_view(record),
         "installable": installable,
         "not_installable_reason": None if installable else f"{rule}, and this solve is {grade}{at}{why}.",
+        # The rule by itself, for the file to state whether or not this solve met it.
+        "install_rule": f"{rule}.",
     }
 
 
@@ -496,6 +511,7 @@ def _grade_extrinsics_record(record: dict[str, Any], feedback: list[str]) -> dic
         "not_installable_reason": None
         if installable
         else f"Extrinsics graded {BAD} are not installed: {refused}.",
+        "install_rule": EXTRINSICS_RULE,
     }
 
 
@@ -503,8 +519,9 @@ def grade_calibration(intrinsics: dict[str, Any] | None, extrinsics: dict[str, A
     """Grade what a calibration run solved; either record may be None when that part was not solved.
 
     Returns ``overall`` (the worse of the parts, None when nothing was solved), a part for ``intrinsics`` and
-    for ``extrinsics`` (None when not solved) with its grade, its numbers, ``installable`` and
-    ``not_installable_reason``, and ``feedback``: one sentence of advice per number that is not excellent.
+    for ``extrinsics`` (None when not solved) with its grade, its numbers, ``installable``,
+    ``not_installable_reason`` and ``install_rule`` (the rule it is held to, in words), and ``feedback``: one
+    sentence of advice per number that is not excellent.
     A part's grade is the worst of its residuals and of the evidence its record carries (see the module).
     Extrinsics solved in the same run as intrinsics are installed with them or not at all (``with_intrinsics``).
     """
@@ -528,6 +545,7 @@ def _pair(intrinsics: dict[str, Any], extrinsics: dict[str, Any]) -> None:
     intrinsics may not be installed the extrinsics may not be either.
     """
     extrinsics["with_intrinsics"] = True
+    extrinsics["install_rule"] = EXTRINSICS_RULE_PAIRED
     if extrinsics["installable"] and not intrinsics["installable"]:
         extrinsics["installable"] = False
         extrinsics["not_installable_reason"] = (

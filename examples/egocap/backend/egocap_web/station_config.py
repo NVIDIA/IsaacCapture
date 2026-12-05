@@ -6,7 +6,8 @@
 
 ``EGOCAP_STATION_CONFIG`` points at a YAML file describing this station's identity, operator,
 initial task, recording output root, the writer every camera is recorded with (``recording.video_encoder`` and
-``recording.video_encoder_options``) and the cameras to request from CaptureServer. Unset
+``recording.video_encoder_options``), its overrides of the capture-QC thresholds (``data_check``) and the cameras
+to request from CaptureServer. Unset
 preserves the existing configuration-free development workflow (the deployment station label,
 freeform task editing, no cameras requested). Set but unreadable or invalid is a hard
 recording-configuration failure, never a silent fallback to a development default -- see
@@ -19,7 +20,7 @@ Only the fields in :class:`ResolvedStation` are consumed; everything else in the
 visualization, or any other section) is read by nobody here and never passed downstream. The
 ``cameras`` field is itself a small ``name``/``type`` projection of ``video_sources`` -- the
 fuller per-source declaration (``frame_type``, ``params``) is reference data for other tooling, not consumed
-here; the one exception is the ``alignment`` section.
+here; the exceptions are the ``alignment`` and ``data_check`` sections.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from typing import Any, get_args
 import yaml
 
 from capture_server import protocol as p
+from egocap.recording.capture_qc_policy import CaptureQcPolicyError, validate_section
 from egocap.recording.video_writer_backends import VideoEncoderKind, resolve_video_encoder_options
 
 STATION_CONFIG_ENV = "EGOCAP_STATION_CONFIG"
@@ -76,6 +78,9 @@ class ResolvedStation:
     #: ``recording.video_encoder_options`` (crf, preset, pix_fmt), validated for ``video_encoder``; None keeps the
     #: writer's defaults.
     video_encoder_options: dict[str, Any] | None = None
+    #: The station's ``data_check`` section as written: its overrides of the capture-QC defaults, validated key by
+    #: key at load. None when the station sets none.
+    data_check: dict[str, Any] | None = None
 
 
 class _DuplicateKeyLoader(yaml.SafeLoader):
@@ -208,6 +213,22 @@ def _resolve_video_encoder(station_id: str, recording: dict) -> tuple[str, dict[
     return encoder, (dict(options) if options else None)
 
 
+def _resolve_data_check(station_id: str, entry: dict) -> dict[str, Any] | None:
+    """The station's ``data_check`` section, refused whole when one key is unknown, mistyped or out of range.
+
+    A bad threshold fails station load rather than the first take: it would otherwise decide what happens to
+    recorded media.
+    """
+    section = entry.get("data_check")
+    if section is None:
+        return None
+    try:
+        validate_section(section, station=True)
+    except CaptureQcPolicyError as error:
+        raise StationConfigError(f"station {station_id!r}: data_check: {error}") from error
+    return section
+
+
 def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> ResolvedStation:
     """Build a :class:`ResolvedStation` from one station's parsed mapping."""
     if not isinstance(entry, dict):
@@ -245,6 +266,7 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
         alignment_index=_resolve_alignment_index(station_id, entry),
         video_encoder=video_encoder,
         video_encoder_options=video_encoder_options,
+        data_check=_resolve_data_check(station_id, entry),
     )
 
 

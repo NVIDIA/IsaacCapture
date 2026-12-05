@@ -114,13 +114,29 @@ hold it yet (`tools/align_episode.py`). A take whose `latency` already has an en
 episode whose session states a lag for a stated tracking latency, while the take does not say which
 latency it was recorded under, is refused. The session's calibration files, the lens files and
 `rectification.json` among them, are carried into the aligned session as they are. See
-[`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-lag-in-aligned-takes).
+[`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-lag-in-aligned-takes). A session file written in a
+layout newer than this software reads raises `NewerLayoutError`, and the aligner tool
+(`tools/align_episode.py`) exits with a status of its own for it: 0 aligned, 1 refused for good, 2 the
+manifest could not be read, 3 a newer build is needed. The background aligner marks a take refused only for
+1, so a take refused under 3 is aligned once the software is updated. `calibration.provenance.newer_layout()`
+names a layout this build cannot read, however the number is written, and one beyond `LAYOUT_CEILING` as
+far newer than any it knows.
 
 `episode_layout.py` owns the on-disk layout: pending/final directory naming, studio/timestamp
 routing (`assign_output`/`finalize_episode_dir` route each finalized episode to
 `<eod_root>/<Studio>/<timestamp>/`, falling back to `_unmatched/` when the task description
 matches no known studio), and the durable `write_json_atomic`/`write_yaml_atomic` primitives the
-rest of the package's atomic writes build on.
+rest of the package's atomic writes build on. It also owns `SessionLock`, the exclusive hold on a
+session directory. For as long as a session is held its lock file is rewritten about once a second,
+so a reader the lock itself does not reach (another machine on a shared recordings folder) can tell
+an open session from an abandoned one by looking twice, without clocks that agree. The holder
+watches its own marker: `silence()` says how long it has not been written once that reaches the
+reader's 2.5 s, and a marker write that fails is tried again every second. `SessionHold` is the same
+lock for a writer that is not a recorder (a correction of a closed session's labels): it keeps
+recorders out, has no marker of its own and writes nothing, so the lock file keeps what its last
+recorder wrote and a reader never takes the hold for a recorder once it is released. A write that fails with no
+file named by the system is given the name of the file being written (`naming_the_file`), which is
+what lets a failure be placed on the recordings disk or not.
 
 `video_writer_backends.py` and `constants.py` are the local RGB video writer backends
 (OpenCV/FFmpeg/NVENC) and shared recording-layout constants.
@@ -128,6 +144,17 @@ rest of the package's atomic writes build on.
 `episode_error_log.py`'s `log_episode_errors()` appends one JSONL record per QC/guardrail
 failure to `<session_root>/errors.jsonl` — a tail-able, greppable record independent of the Zarr
 store.
+
+`capture_qc.py` judges a finished take from its recorded timestamps and values. Its camera rate rule
+asks two things of each camera with the same ratio: the rate over the camera's own frames, once they
+span ten frame intervals, and the number of frames against what a take of that length holds less
+three intervals, in a take of thirteen intervals or more (`frames_needed`). A take too short for both
+is not judged.
+`capture_qc_policy.py` reads the thresholds it judges by: the documented defaults in
+`egocap/config/data_check/data_check_config.yaml`, with a station's own changes applied over them. Each
+key is validated by name, type and range, and an unknown one is refused. See
+[`recording_service/README.md`](recording_service/README.md) for every check and what it decides, and
+the example's [`README.md`](../README.md#capture-checks) for what an operator sees.
 
 ## Calibration — `egocap/calibration/`
 
@@ -148,19 +175,26 @@ module does, the limits it applies and how an operator uses the tools are in
   `compute_totals`/`save_daily_log` produce the operator-facing daily activity JSON
   (`<station>_<date>_activity.json`).
 - `day_report.py`'s `build_day_report()` lists a day's takes by session from the recording service's episode
-  manifests, each with its disposition (kept, flagged, rejected, discarded, pending, recording) and duration, and totals
-  them, optionally for a set of station names. It is what the backend's end-of-day report serves. Read-only.
+  manifests, each with its disposition (kept, flagged, quarantined, rejected, discarded, pending, recording), duration,
+  the findings that decided it and its warnings, and totals them, optionally for a set of station names. It is what
+  the backend's end-of-day report serves, which words the findings through its `describe` hook. Read-only.
 - `count_daily_trajectories.py`'s `count_trajectories()`/`compute_station_data_breakdown()` walk
   `<data_dir>/<Studio>/<timestamp>/episode_*`, grouping by session and attributing each episode
   to the day it was actually recorded (not the session folder's own date, which can predate a
   midnight-crossing episode). A standalone library function for offline reporting — the backend
-  and recording service do not call it.
+  and recording service do not call it. A session's `studio` is the label the session states, which a
+  correction can change without moving the folder; the session's key stays its folder.
+- `egocap/studio/session_studio.py`'s `session_studio()` is the one reader of a session's studio: its
+  root group's `studio`, else `meta.studio` of its `config.yaml`, else the fallback the caller gives
+  (the name of the studio folder, for a session that states none).
 
 ## EOD session tooling — `egocap/eod/`, `egocap/data_processing/`
 
 Library functions for session/episode metadata maintenance after the fact. The recording service calls
 none of them; the backend's end-of-day correction (`POST /api/day-report/correct`) calls
-`update_episode_task_description()` with a task only, and the rest is for offline callers:
+`update_episode_task_description()` with a task only, its studio correction (`POST /api/day-report/studio`)
+calls `plan_session_studio()` and applies the plan (`update_session_studio()` is the two in one call), and the
+rest is for offline callers:
 
 - `eod_studio_session_move.py`'s `relocate_session_to_canonical_studio()` moves a session folder
   from `_unmatched/` (or a mis-filed studio) to its canonical `<eod>/<Studio>/<timestamp>/`
@@ -173,6 +207,54 @@ none of them; the backend's end-of-day correction (`POST /api/day-report/correct
   (Zarr attrs and `config.yaml`'s `meta`) changes only when the range covers every finalized episode,
   so correcting some takes does not relabel the rest; `config.yaml` is replaced atomically. A range covers
   at most 10,000 episodes; a longer one is refused before anything is read.
+- `update_session_studio()` relabels the studio of a whole session where it lies: on every finalized
+  episode, on the root group when the session has one, in `config.yaml` and on the time-aligned copy.
+  It moves, renames and creates nothing, touches no task and no manifest, and leaves a session with no
+  finalized episode as it was. It is `plan_session_studio()` followed by the plan's `apply()`. The plan
+  reads every file that carries the label and checks each can be rewritten, and raises `RelabelError`
+  there with nothing changed and the take named. `apply()` writes the episodes, then the session's own
+  label, then `config.yaml`, then the same of the copy; a write that fails puts back what was written,
+  byte for byte, and `RelabelError.left_changed` names any that could not be put back. What was written
+  and what was put back are read from the files: a label counts as written from the moment its write
+  begins, and one counts as put back only when the file holds what was found. The stored name is one
+  plain word in one Unicode form (`stored_studio_name()`).
+- `update_episode_task_description()` is checked whole and put back in the same way, over the same
+  files, before it calls `on_session_task_change`; it raises `RelabelError` or `SessionConfigError`.
+- Both corrections replace each metadata file by a file of the same mode and sync the file and its
+  directory, and write `config.yaml` as the recorder writes it, with text outside ASCII escaped. A
+  `config.yaml` that cannot be read or is not a mapping raises `SessionConfigError` before anything is
+  written, and one that is there and is not rewritten raises instead of being passed over.
+  `remove_interrupted_writes(zarr_root, now=None)` removes the temporary files a correction that was
+  killed part-way left in the session, its episodes and its copy, once they are older than a minute
+  (`STRAY_MIN_AGE_S`): a younger one may belong to a writer at work. One it cannot remove is left and
+  logged. The caller holds the session's lock.
+- A caller must not run either correction on a session that holds a take still to be filed by, or into,
+  what is being corrected (unsettled, with a studio in its manifest and no assignment yet, or with an
+  assignment that names the group being corrected): the recording service files a kept take by the
+  studio and task its manifest froze, and refuses a group whose labels differ. A caller that really
+  changes a routed group's studio or whole task also calls `egocap.recording.route.forget_group()`
+  under the session's lock, so a later take of that session claims a fresh group.
+  `episode_layout.scan_session()`, which `scan_manifests()` reads through, reports a sidecar it cannot
+  list, a record that is JSON and no record, a record that cannot be opened and a record written for
+  another session as problems, never as no take. Each line is in fixed words (`episode_3.json: the file
+  cannot be read`, `the take records cannot be listed`): the record's file name and nothing the parser
+  or the system said, with no path.
+
+## Not yet verified on hardware
+
+Run on synthetic sessions and rendered pictures only, with no recorded episode and no device:
+
+- `update_session_studio()` and `session_studio()`, on sessions built in the tests and, through the backend's
+  routes, on sessions a recording service wrote with one numeric source. Never on a session with recorded video,
+  and the syncing of a replaced file was counted, not tried against a power cut. A correction killed
+  part-way leaves two studios, or part of a task correction, until the next correction of the session
+  completes it; no file is truncated.
+- The live check's implied camera offset and lag (`calibration/live_check.py`), on rendered scenes only: the
+  noise of a real headset's tracking, which decides how soon the views pin them, is unmeasured.
+- What the calibration files state of how they came to be (`calibration/provenance.py`), on synthetic solves; no
+  reader outside this repository was run against a file that carries the added keys.
+- The live check of an installed head-camera calibration (`calibration/live_check.py`), on rendered boards and
+  written-out head tracks.
 
 ## Data layout and format
 
@@ -194,8 +276,11 @@ What the recording service writes into each routed group:
 │       │                           # likewise left_wrist_... and right_wrist_camera_lens_intrinsics.json
 │       ├── episode_0/, episode_1/, ...
 │       └── ...
-└── _unmatched/                    # descriptions matching no known studio
-    └── ...
+├── _unmatched/                    # descriptions matching no known studio
+│   └── ...
+└── _quarantine/                   # takes the capture checks marked bad, on a station with quarantine on
+    └── <session>/
+        └── episode_<N>/           # <N> is the take's index in its session, which itself never moves
 ```
 
 Calibration files appear only when present at `EGOCAP_CALIBRATION_DIR` (which always has a

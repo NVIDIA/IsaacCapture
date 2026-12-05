@@ -46,6 +46,23 @@ synchronously (blocking further admission immediately), then joins
 whatever operation is already in flight under one overall deadline, so
 shutdown can always actually settle in-progress work rather than either
 racing it or waiting forever.
+
+A take left pending (interrupted, or stopped part-way through its checks) is resolved from the page with
+``recover_episode`` or ``discard_pending``. One left by the session open for recording is resolved by the open
+service, which then returns to idle. One left by an earlier session (the usual case after a restart, or after New
+batch) is listed from its manifest by ``refresh_pending`` and resolved by a second service opened on that
+session for the one step and closed again, inside one owned operation. Either way only the recording service
+finishes, removes or discards anything: this module deletes nothing.
+
+The same list holds a take of the open session that the integrity check rejected, for as long as its data is on
+disk (it blocks nothing and can only be discarded), and a record found in a session directory it was not written
+for, which no command acts on. Reading the list never fails an operation: a read that cannot be done keeps the
+last list, and what a resolution did is always reported.
+
+A session some recorder has open is never listed and never acted on. Its lock says so where the lock reaches;
+everywhere else its beat does (see ``recording_service.OutputScan``): this module looks at a session twice, a
+few seconds apart, before it lists a take of it, and looks once more before it reopens the session for a command.
+A correction of a closed session's labels asks the same looks through ``hold_closed_session``.
 """
 
 from __future__ import annotations
@@ -53,10 +70,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from capture_server.client import CameraImage, CaptureFrame
@@ -72,9 +90,12 @@ from recording_service import (
     Disposition,
     EpisodeInfo,
     EpisodeResult,
+    OutputScan,
     PendingEpisode,
     RecordingPhase,
     ServiceConfig,
+    StateError,
+    storage_problem,
 )
 
 if TYPE_CHECKING:
@@ -83,6 +104,8 @@ from recording_service import RecordingService as _RecordingService
 from recording_service import RecordingSnapshot as ServiceSnapshot
 
 _T = TypeVar("_T")
+
+logger = logging.getLogger("isaaccapture.egocap.recording_session")
 
 #: Overall bound on close()'s own settlement work (joining an in-flight
 #: operation, draining the current ingress, closing the service) --
@@ -139,6 +162,40 @@ class TaskContext:
     task_text: str
     operator: str = ""
     task_details: str = ""
+    #: Set only on the copy frozen for one take, like the operator: that take is not judged by the capture
+    #: checks. The committed context never holds it, so it cannot carry over to the next take.
+    exempt_from_capture_checks: bool = False
+
+
+#: Why a command for a listed take is refused before any service is asked. Written for the operator.
+MISPLACED_TAKE = (
+    "This take's record was written for another session: its folder was copied or renamed by hand. "
+    "Nothing was changed."
+)
+REJECTED_TAKE_NOT_RECOVERABLE = (
+    "This take failed its integrity check and cannot be recovered. It can only be discarded."
+)
+RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
+SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
+SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
+#: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
+#: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
+SESSION_BEAT_STOPPED = (
+    "The recorder has not been able to write to the recordings folder for a few seconds. "
+    "Check the recordings disk; if this stays, finish any take in progress and restart the backend."
+)
+
+
+@dataclass(frozen=True)
+class PendingTake:
+    """A take that waits for the operator. ``current`` is True for an unresolved take of the session open for
+    recording, which blocks the next take until it is resolved; any other blocks nothing. ``cameras_known`` is
+    False when the take was last looked at while no camera had been accepted, so that whether its settings match
+    could not be told."""
+
+    episode: PendingEpisode
+    current: bool
+    cameras_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -198,12 +255,40 @@ class RecordingSessionCoordinator:
         initial_context: TaskContext | None = None,
         livekit_source: LiveKitRecordingSource | None = None,
         tracking_latency: dict[str, float] | None = None,
+        scan_config_factory: Callable[[], ServiceConfig] | None = None,
+        station_names: Callable[[], Collection[str]] | None = None,
+        watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
+        # Every name the station in use has had, so that what it left under an earlier name is still listed.
+        # It may read files, so it is asked in the worker thread that reads the output. Without it the scanning
+        # configuration's own station name is the only one.
+        self._station_names = station_names
+        # The same configuration without the side effects of opening a session for recording: it is built to
+        # look at, and to resolve, takes earlier sessions left pending. Defaults to the recording one.
+        self._scan_config_factory = scan_config_factory if scan_config_factory is not None else config_factory
+        #: Pending takes of sessions other than the open one, as last read from their manifests; None until the
+        #: first read, which is the one that finds what a previous run of the backend left behind.
+        self._earlier_pending: tuple[PendingEpisode, ...] | None = None
+        #: Whether that read was made with a camera accepted: without one no take's settings can be compared.
+        self._earlier_cameras_known = True
+        # What earlier reads learned, so that reading again opens only the sessions that can still change, and
+        # the looks at each session's beat that tell an open session from one left behind. ``watch_seconds`` is
+        # how far apart two looks must be; the default spans the recorder's one-second beat.
+        self._output_scan = OutputScan() if watch_seconds is None else OutputScan(watch_seconds=watch_seconds)
+        # The one read that follows a read which saw a session for the first time, a watch time later.
+        self._second_look: asyncio.Task[None] | None = None
+        # The reads an owned operation asked for and did not wait for; held so they are not collected mid-run.
+        self._asked_reads: set[asyncio.Task[None]] = set()
+        # The kind of failure of the last read that could not be done, so that a read repeated every few
+        # seconds reports a standing problem once.
+        self._scan_failure: str | None = None
+        # One read at a time, so a read that started earlier can never overwrite the result of a later one.
+        self._scan_lock = asyncio.Lock()
         # Optional LiveKit video for each take: joined before storage opens, fed after the ingress starts, left
         # before the ingress is retired.
         self._livekit_source = livekit_source
@@ -413,7 +498,7 @@ class RecordingSessionCoordinator:
                 raise CoordinatorBusyError("cannot edit task while recording")
         self._context = replace(self._context, task_text=task_text, task_details=task_details)
 
-    async def start_episode(self, operator: str = "") -> EpisodeInfo:
+    async def start_episode(self, operator: str = "", *, exempt_from_capture_checks: bool = False) -> EpisodeInfo:
         """The one place real storage is opened: requires current
         readiness (so the schema it opens with reflects actually accepted
         sources, not a guess made too early) and a committed task, then
@@ -427,15 +512,23 @@ class RecordingSessionCoordinator:
         state shared with ``set_task``, and admission can still be
         rejected after this point (e.g. a duplicate start while already
         RECORDING, inside the real service's own state machine) -- so a
-        rejected attempt must never leak its operator into shared state."""
+        rejected attempt must never leak its operator into shared state.
+
+        ``exempt_from_capture_checks`` starts a take the capture checks do
+        not judge. It is for backend code that records a calibration take
+        through this method. The page's start command has no field for it
+        and the command handler never passes it, so an operator's take is
+        always judged."""
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._service is not None and self._status is SessionStatus.FAILED:
             raise CoordinatorBusyError("recording session failed; use New batch before recording again")
-        ready, reason = self._readiness_check()
+        ready, reason = self.readiness()
         if not ready:
             raise CoordinatorBusyError(reason or "required sources are not ready")
-        frozen_context = replace(self._context, operator=operator)
+        frozen_context = replace(
+            self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
+        )
         return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:
@@ -474,7 +567,10 @@ class RecordingSessionCoordinator:
         if not ready or self._closing:
             raise CoordinatorBusyError("start was superseded while storage was opening")
         episode = await service.start_episode(
-            frozen_context.task_text, frozen_context.operator, task_details=frozen_context.task_details
+            frozen_context.task_text,
+            frozen_context.operator,
+            task_details=frozen_context.task_details,
+            exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
         )
         # Recheck readiness AND the service's own phase after the await:
         # start_episode can succeed at the storage level after something
@@ -807,25 +903,229 @@ class RecordingSessionCoordinator:
             raise CoordinatorBusyError("no matching active episode")
 
     async def recover_episode(self, episode_id: str) -> EpisodeResult:
-        service = self._require_open()
-        return await self._run_operation(
-            OperationKind.RECOVERING, partial(self._recover_episode_impl, service, episode_id)
-        )
-
-    async def _recover_episode_impl(self, service: _RecordingService, episode_id: str) -> EpisodeResult:
-        """Recover inside the owned operation, so a cancelled caller cannot skip the kept notification."""
-        result = await service.recover_episode(episode_id)
-        self._emit_kept(result)
-        return result
+        """Finish a pending take: of the session open for recording, or of an earlier session."""
+        return await self._resolve_pending(episode_id, discard=False)
 
     async def discard_pending(self, episode_id: str) -> EpisodeResult:
-        service = self._require_open()
-        return await self._run_operation(
-            OperationKind.DISCARDING_PENDING, partial(service.discard_pending, episode_id)
+        """Remove a pending take's unfinished data: of the session open for recording, or of an earlier one."""
+        return await self._resolve_pending(episode_id, discard=True)
+
+    async def _resolve_pending(self, episode_id: str, *, discard: bool) -> EpisodeResult:
+        """Route one resolution to the service that can perform it, as one owned operation."""
+        if self._closing:
+            raise CoordinatorBusyError("recording session is closing")
+        kind = OperationKind.DISCARDING_PENDING if discard else OperationKind.RECOVERING
+        listed = next(
+            (take.episode for take in self.pending_takes() if take.episode.episode_id == episode_id), None
+        )
+        if listed is not None:
+            # Said here, before any service is asked: these two are refused whatever the service would do.
+            if listed.misplaced:
+                raise CoordinatorBusyError(MISPLACED_TAKE)
+            if listed.storage_phase == "REJECTED" and not discard:
+                raise CoordinatorBusyError(REJECTED_TAKE_NOT_RECOVERABLE)
+        # Nothing is resolved beside a take that is being written: a discard of a rejected take would run in the
+        # recording service's own session, and a second service would be finishing files next to it.
+        writing = self._service is not None and self._service.snapshot().phase not in (
+            RecordingPhase.IDLE,
+            RecordingPhase.RECOVERY_REQUIRED,
+        )
+        in_open_session = self._service is not None and any(
+            waiting.episode_id == episode_id
+            for waiting in (*self._service.pending_episodes(), *self._service.retained_rejections())
+        )
+        earlier = next((p for p in self._earlier_pending or () if p.episode_id == episode_id), None)
+        if in_open_session or earlier is None:
+            if in_open_session and (writing or self._current_ingress is not None):
+                raise CoordinatorBusyError(RECORDING_IN_THE_WAY)
+            # The open service answers for its own takes, and refuses an id it does not know.
+            service = self._require_open()
+            return await self._run_operation(
+                kind, partial(self._resolve_in_open_session_impl, service, episode_id, discard)
+            )
+        if writing or self._current_ingress is not None:
+            raise CoordinatorBusyError(RECORDING_IN_THE_WAY)
+        return await self._run_operation(kind, partial(self._resolve_in_earlier_session_impl, earlier, discard))
+
+    async def _resolve_in_open_session_impl(
+        self, service: _RecordingService, episode_id: str, discard: bool
+    ) -> EpisodeResult:
+        """Resolve inside the owned operation, so a cancelled caller cannot skip telling what became of it."""
+        result = await (service.discard_pending(episode_id) if discard else service.recover_episode(episode_id))
+        self._emit_result(result)
+        return result
+
+    async def _resolve_in_earlier_session_impl(self, pending: PendingEpisode, discard: bool) -> EpisodeResult:
+        """Open a second service on the take's own session, resolve the take there, and close it again.
+
+        The session is reopened under the current configuration, so the service refuses it when its frozen
+        source declarations or required calibration files no longer match, and the take stays untouched.
+
+        Before it is reopened its beat is looked at once more. Unchanged since a look a watch time ago or
+        longer, the step runs at once, which is the usual case for a take that has been listed for a while.
+        Otherwise the step waits for its own second look, and is refused when a recorder turns out to have the
+        session open.
+        """
+        session_path = pending.pending_path.parent
+        quiet, wait = await asyncio.to_thread(self._output_scan.judge, session_path)
+        if quiet is None:
+            await asyncio.sleep(wait)
+            quiet, _wait = await asyncio.to_thread(self._output_scan.judge, session_path)
+        if not quiet:
+            # A folder taken away since the take was listed also reads as a changed beat; it is not a recorder.
+            if not await asyncio.to_thread(session_path.is_dir):
+                raise CoordinatorBusyError(SESSION_GONE)
+            raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
+        service = _RecordingService(self._scan_config_factory())
+        # Whether the beat that stops when this service closes was this process's own. It was not when the
+        # session's lock was refused: then another recorder holds it, and its beat goes on.
+        own_beat = True
+        try:
+            try:
+                await service.open_session(pending.session_id)
+            except StateError:
+                own_beat = False
+                raise
+            episode_id = pending.episode_id
+            result = await (
+                service.discard_pending(episode_id) if discard else service.recover_episode(episode_id)
+            )
+        finally:
+            # The second service exists for this one step: it is closed whatever happened, and a read is asked
+            # for so the list shows what the take is now. Neither may hide what the step did.
+            try:
+                closed = await service.close()
+                if not closed.released:
+                    logger.error("an earlier session did not fully release: %s", "; ".join(closed.issues))
+                    self._last_issue = "an earlier session did not fully release"
+                elif own_beat:
+                    # The session was at rest before this process took it, so it is at rest again now: without
+                    # this its own beat would hide the session's other takes for a watch time.
+                    self._output_scan.note_closed(session_path)
+            finally:
+                self._refresh_pending_soon()
+        # What the step did is reported without waiting for the read.
+        self._forget_earlier(result)
+        self._emit_result(result)
+        return result
+
+    def _forget_earlier(self, result: EpisodeResult) -> None:
+        """Take a resolved take off the list of earlier sessions' takes.
+
+        The read after a resolution does this too. When that read could not be done the list would otherwise go
+        on showing a take that is gone.
+        """
+        if result.disposition is Disposition.RECOVERY_REQUIRED or self._earlier_pending is None:
+            return
+        self._earlier_pending = tuple(p for p in self._earlier_pending if p.episode_id != result.episode_id)
+
+    def pending_takes(self) -> tuple[PendingTake, ...]:
+        """Every take that waits for the operator.
+
+        The open session's unresolved takes first (they block Record), then its takes rejected for integrity
+        whose data is still on disk, then the unresolved takes earlier sessions left behind. An earlier
+        session's take that was rejected for integrity is not listed: its data stays on disk, as it always did.
+        """
+        current = self._service.pending_episodes() if self._service is not None else ()
+        rejected = self._service.retained_rejections() if self._service is not None else ()
+        listed = {waiting.episode_id for waiting in (*current, *rejected)}
+        earlier = tuple(p for p in self._earlier_pending or () if p.episode_id not in listed)
+        known = self._earlier_cameras_known
+        return (
+            tuple(PendingTake(p, True) for p in current)
+            + tuple(PendingTake(p, False) for p in rejected)
+            + tuple(PendingTake(p, False, known) for p in earlier)
         )
 
+    def hold_closed_session(self, session_path: Path) -> contextlib.AbstractContextManager[None]:
+        """Hold a session no recorder has open, for a writer that is not a recorder: a correction of its labels.
+
+        The session is judged by the same looks at its beat as a take that is listed or resolved here, and its
+        lock is held for the block (see ``OutputScan.held_closed``). ``SessionOpen`` when a recorder has it.
+        The hold writes no beat, so a take the session left behind stays listed and can be resolved right
+        after. Blocking: entered and left in a worker thread.
+        """
+        return self._output_scan.held_closed(session_path)
+
+    def recordings_disk_problem(self, exc: BaseException) -> str | None:
+        """What the recordings disk refused, when ``exc`` failed on a file under the recording output.
+
+        The recorder's word for it (full, quota, read-only, denied), or None: for a failure anywhere else,
+        for one that names no file, and when the recording output is not known because the configuration
+        cannot be built.
+        """
+        try:
+            root = self._scan_config_factory().output_root
+        except Exception:  # noqa: BLE001 -- with no configuration there is no output to hold the failure against
+            return None
+        return storage_problem(exc, root)
+
     def pending_episodes(self) -> tuple[PendingEpisode, ...]:
+        """The pending takes of the session open for recording."""
         return self._service.pending_episodes() if self._service is not None else ()
+
+    def open_session_id(self) -> str | None:
+        """The id of the session open for recording, or None when there is none."""
+        session = self._service.snapshot().session if self._service is not None else None
+        return session.session_id if session is not None else None
+
+    async def refresh_pending(self) -> None:
+        """Read again which takes earlier sessions of this station left behind, from their manifests.
+
+        Called at backend start, after New batch (which leaves an interrupted take behind), after each
+        resolution, and from time to time, since whether a take can be recovered depends on the cameras accepted
+        by now and another recorder's session may have ended. After the first read only the sessions that still
+        hold a take, and the ones that appeared since, are opened again. The file reading runs in a worker thread.
+
+        A session is listed from the second look at it on, once its beat was found unchanged a watch time
+        apart: a take a previous run left behind appears a few seconds after the backend starts, not at once.
+        A read that saw a session for the first time is followed by one more, a watch time later, so that this
+        does not wait for the next periodic read.
+
+        Best effort, and it never raises: a configuration that cannot be built yet, or an output that cannot be
+        read, keeps the last list. An operation that reads the list afterwards must not fail because of it.
+        """
+        async with self._scan_lock:
+            try:
+                config = self._scan_config_factory()
+                scanner = _RecordingService(config)
+                skip = self.open_session_id()
+
+                def read() -> tuple[PendingEpisode, ...]:
+                    """The blocking part: the station's names (a file read) and the output itself."""
+                    names = self._station_names() if self._station_names is not None else None
+                    return scanner.pending_under_output_root(
+                        skip_session=skip, scan=self._output_scan, stations=names
+                    )
+
+                found = await asyncio.to_thread(read)
+            except Exception as exc:  # noqa: BLE001 -- e.g. the capture-QC policy could not be read
+                kind = type(exc).__name__
+                if kind != self._scan_failure:
+                    self._scan_failure = kind
+                    logger.warning("takes left by earlier sessions were not read: %s", exc)
+                return
+            self._scan_failure = None
+            self._earlier_pending = found
+            self._earlier_cameras_known = bool(config.video_sources)
+            if self._output_scan.first_looks() and (self._second_look is None or self._second_look.done()):
+                self._second_look = asyncio.create_task(self._look_again(self._output_scan.watch_seconds))
+
+    def _refresh_pending_soon(self) -> None:
+        """Start a read of the takes left behind without waiting for it.
+
+        For an owned operation: awaited there, the read queues behind one in flight and Record stays refused
+        for as long as a slow output takes to walk.
+        """
+        task = asyncio.create_task(self.refresh_pending())
+        self._asked_reads.add(task)
+        task.add_done_callback(self._asked_reads.discard)
+
+    async def _look_again(self, delay: float) -> None:
+        """Read the output once more after ``delay``: the second look at the sessions just seen for the first
+        time, which is the one that can list their takes."""
+        await asyncio.sleep(delay)
+        await self.refresh_pending()
 
     async def new_batch(self) -> None:
         """Releases the current storage session, if any, and rotates the
@@ -836,10 +1136,12 @@ class RecordingSessionCoordinator:
         schema before anything has committed to actually recording with
         it. If no storage session exists yet (New batch used before any
         recording this process), this only rotates local batch/task
-        facts -- there is nothing to close. It is also how an interrupted
-        take (RECOVERY_REQUIRED) or a failed session is cleared: the old
-        session is closed, the take stays on disk as pending, and the
-        next ``start_episode`` opens a fresh session."""
+        facts -- there is nothing to close. It is also how a failed
+        session is cleared, and it may be used past an interrupted take
+        (RECOVERY_REQUIRED): the old session is closed, the take stays on
+        disk as pending and stays listed for recovery or discard as an
+        earlier session's, and the next ``start_episode`` opens a fresh
+        session."""
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._current_ingress is not None:
@@ -860,6 +1162,8 @@ class RecordingSessionCoordinator:
     async def _new_batch_impl(self) -> None:
         service = self._service
         if service is not None:
+            session = service.snapshot().session
+            left = service.pending_episodes()
             close_result = await service.close()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
@@ -870,6 +1174,18 @@ class RecordingSessionCoordinator:
                 raise CoordinatorBusyError(self._last_issue)
             self._service = None
             self._status = SessionStatus.CLOSED
+            if session is not None:
+                # The beat that just stopped was this process's own, so the session needs no second look.
+                self._output_scan.note_closed(session.session_path)
+            # A take the closed session left pending is now an earlier session's, reachable only by this list.
+            # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
+            # whether or not the output can be read, and without waiting behind a read in flight.
+            known = {p.episode_id for p in self._earlier_pending or ()}
+            self._earlier_pending = (
+                *(self._earlier_pending or ()),
+                *(p for p in left if p.episode_id not in known),
+            )
+            self._refresh_pending_soon()
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 
@@ -887,6 +1203,10 @@ class RecordingSessionCoordinator:
         reopens when the close finishes."""
         if self._closing and self._close_task is not None:
             return await asyncio.shield(self._close_task)
+        if self._second_look is not None:
+            self._second_look.cancel()
+        for read in tuple(self._asked_reads):
+            read.cancel()
         self._closing = True
         self._final_close = final
         self._close_task = asyncio.create_task(self._close_impl())
@@ -964,7 +1284,15 @@ class RecordingSessionCoordinator:
         ``start_episode`` itself runs, exposed read-only so a caller
         publishing state (e.g. ``RecordingContext``) can report "not
         ready, because X" without duplicating or guessing at the
-        underlying source/freshness logic."""
+        underlying source/freshness logic.
+
+        An open session whose beat stopped is not ready either, whatever the
+        sources say: the recorder watches its own beat, and a take started
+        while it is missing could look left behind to another machine. A
+        take already being recorded is not interrupted for it; the recorder
+        notes it on the take."""
+        if self._service is not None and self._service.beat_silence() is not None:
+            return False, SESSION_BEAT_STOPPED
         return self._readiness_check()
 
     # --- capture callbacks (synchronous, called directly from CaptureStatusMonitor) ---

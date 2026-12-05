@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
-from egocap.calibration import station_store
+from egocap.calibration import provenance, station_store
 from egocap.calibration.camera_pipeline import (
     DEFAULT_LAG_SEARCH_S,
     EXTRINSICS_FILE,
@@ -271,9 +271,30 @@ def test_install_writes_both_head_files_archives_them_and_stamps_the_ledger(head
     assert (
         f"Installed: {HEAD_EXTRINSICS} in {calibration}, with the intrinsics it was solved under\n" in head_run.out
     )
-    # What is installed is what the run solved and left for review, readable by the library's own loaders.
-    assert json.loads((calibration / HEAD_INTRINSICS).read_text()) == json.loads(
-        (head_run.review / INTRINSICS_FILE).read_text()
+    # What is installed is what the run solved and left for review, readable by the library's own loaders,
+    # with what only the install knows beside it: from when it stands, and that it replaced nothing.
+    installed = json.loads((calibration / HEAD_INTRINSICS).read_text())
+    reviewed = json.loads((head_run.review / INTRINSICS_FILE).read_text())
+    assert provenance.without_validity(installed) == reviewed
+    assert installed["provenance"]["validity"]["supersedes"] is None
+    # One moment for both files, which is the one the ledger notes.
+    at = station_store.ledger(calibration)["headset"]["at"]
+    assert installed["provenance"]["validity"]["valid_from"] == at
+    # Both files state the layout, what solved them, their grade and the rule they were installed under.
+    position = json.loads((calibration / HEAD_EXTRINSICS).read_text())
+    for record, part in ((installed, "intrinsics"), (position, "extrinsics")):
+        stated = provenance.read(record)
+        assert (stated["schema_version"], stated["software"], stated["tool"]) == (
+            1,
+            "egocap",
+            "camera_calibration",
+        )
+        assert stated["grade"] in ("excellent", "acceptable")
+        assert stated["valid_from"] == at
+    assert provenance.read(installed)["install_rule"].startswith("Intrinsics are installed only when excellent")
+    assert provenance.read(position)["install_rule"] == (
+        "Extrinsics are installed unless graded bad, and only with the intrinsics they were solved with when "
+        "those may be installed."
     )
     assert load_intrinsics(calibration / HEAD_INTRINSICS).image_size_wh == synthetic.SIZE
     assert load_headset_extrinsics(calibration / HEAD_EXTRINSICS).shape == (4, 4)

@@ -189,6 +189,7 @@ def test_excellent_results_are_installable_and_come_with_no_advice(intrinsics, e
         "field_of_view",
         "installable",
         "not_installable_reason",
+        "install_rule",
     ]
     assert (part["grade"], part["rms_px"], part["installable"], part["not_installable_reason"]) == (
         EXCELLENT,
@@ -196,6 +197,8 @@ def test_excellent_results_are_installable_and_come_with_no_advice(intrinsics, e
         True,
         None,
     )
+    # The rule is stated whether or not the solve met it, for the file an install writes to carry.
+    assert part["install_rule"] == "Intrinsics are installed only when excellent."
     assert part["field_of_view"] == field_of_view_line(**_angles(intrinsics))
     assert graded["extrinsics"] == {
         "grade": EXCELLENT,
@@ -203,6 +206,10 @@ def test_excellent_results_are_installable_and_come_with_no_advice(intrinsics, e
         "mean_pnp_reproj_rms_px": 0.4,
         "installable": True,
         "not_installable_reason": None,
+        "install_rule": (
+            "Extrinsics are installed unless graded bad, and only with the intrinsics they were solved with "
+            "when those may be installed."
+        ),
         "with_intrinsics": True,
     }
     assert json.loads(json.dumps(graded)) == graded
@@ -322,6 +329,10 @@ def test_a_position_solved_with_intrinsics_that_cannot_be_installed_is_not_insta
 def test_a_position_solved_under_the_installed_intrinsics_stands_on_its_own():
     part = grade_calibration(None, _extrinsics(0.002, 0.4))["extrinsics"]
     assert part["installable"] is True and "with_intrinsics" not in part
+    # Its rule names no intrinsics to be installed with, and is stated whether or not the solve met it.
+    assert part["install_rule"] == "Extrinsics are installed unless graded bad."
+    refused = grade_calibration(None, _extrinsics(0.02, 0.4))["extrinsics"]
+    assert refused["installable"] is False and refused["install_rule"] == part["install_rule"]
 
 
 # --- whether the views pin the answer ---------------------------------------------------------------------------

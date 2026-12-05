@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -15,17 +16,19 @@ import pytest
 import yaml
 import zarr
 
+from egocap.calibration.files import HEAD_EXTRINSICS
 from egocap.recording.episode_layout import (
     FINALIZATION_KEEP,
+    FINALIZATION_QUARANTINE,
     FINALIZATION_RETAIN,
     EpisodeManifest,
     episode_dir_names,
     write_manifest,
 )
-from egocap_web import auto_align
+from egocap_web import auto_align, session_locks
 from egocap_web.auto_align import AutoAligner
 from egocap_web.session_locks import ALIGNER, CORRECTION, SessionLocks
-from recording_service import Disposition, EpisodeResult
+from recording_service import Disposition, EpisodeResult, QcDecision
 from tests.recording.unit.test_align_kept_episode import (
     INDEX,
     build_raw,
@@ -62,7 +65,9 @@ if "chatty" in group.name:
 """
 
 
-def _result(index=3, disposition=Disposition.KEPT, final_path="default", session_id="session_a"):
+def _result(
+    index=3, disposition=Disposition.KEPT, final_path="default", session_id="session_a", qc_decision=None, **more
+):
     if final_path == "default":
         final_path = Path("/routed/group") / "episode_000007"
     return EpisodeResult(
@@ -75,6 +80,8 @@ def _result(index=3, disposition=Disposition.KEPT, final_path="default", session
         counts=(),
         duration_seconds=1.0,
         quality=None,
+        qc_decision=qc_decision,
+        **more,
     )
 
 
@@ -104,6 +111,33 @@ def test_results_that_are_not_a_kept_episode_with_a_path_are_ignored(result):
     aligner = AutoAligner(Path("/out"), "head")
     aligner.submit(result)
     assert aligner._queue.empty()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        # Marked bad and kept with its session.
+        _result(qc_decision=QcDecision.FLAGGED_BAD),
+        # Marked bad and set apart: not a kept episode, and it has no published path.
+        _result(
+            disposition=Disposition.QUARANTINED,
+            final_path=None,
+            qc_decision=QcDecision.FLAGGED_BAD,
+            quarantine_path=Path("/out/_quarantine/session_a/episode_3"),
+        ),
+    ],
+)
+def test_a_take_the_checks_marked_bad_is_never_queued_for_alignment(result):
+    aligner = AutoAligner(Path("/out"), "head")
+    aligner.submit(result)
+    assert aligner._queue.empty()
+
+
+@pytest.mark.parametrize("decision", [QcDecision.PASSED, QcDecision.SKIPPED, None])
+def test_a_kept_take_that_passed_or_was_not_judged_is_queued(decision):
+    aligner = AutoAligner(Path("/out"), "head")
+    aligner.submit(_result(qc_decision=decision))
+    assert aligner._queue.qsize() == 1
 
 
 def test_kept_results_are_queued_before_any_session_has_reported_its_sources():
@@ -212,6 +246,22 @@ def test_scan_finds_only_kept_episodes_without_an_aligned_copy(tmp_path):
     aligner = AutoAligner(tmp_path, "head")
     jobs = aligner.scan()
     assert jobs == [auto_align._Job("s1", 0, tmp_path / "s1" / episode_dir_names(0)[1])]
+
+
+def test_scan_skips_a_flagged_take_and_a_quarantined_one(tmp_path):
+    _write_session_manifest(tmp_path, "s1", 0, qc_decision="PASSED")
+    _write_session_manifest(tmp_path, "s1", 1, qc_decision="FLAGGED_BAD")
+    _write_session_manifest(
+        tmp_path,
+        "s1",
+        2,
+        qc_decision="FLAGGED_BAD",
+        storage_phase="QUARANTINED",
+        finalization=FINALIZATION_QUARANTINE,
+        qualified=None,
+    )
+    _write_session_manifest(tmp_path, "s1", 3, qc_decision="SKIPPED")
+    assert [job.episode_index for job in AutoAligner(tmp_path, "head").scan()] == [0, 3]
 
 
 def test_scan_finds_older_sessions_work_even_when_the_newest_session_is_empty(tmp_path):
@@ -460,6 +510,47 @@ async def test_a_queued_episode_does_not_start_while_its_session_is_being_correc
     assert locks.acquire(group.resolve(), CORRECTION) is None
 
 
+async def test_waiting_for_a_session_being_corrected_asks_the_filesystem_nothing_on_the_event_loop(
+    tmp_path, stub_tool, monkeypatch
+):
+    monkeypatch.setattr(auto_align, "_LOCK_RETRY_SECONDS", 0.01)
+    locks = SessionLocks()
+    aligner = AutoAligner(tmp_path, "head", locks)
+    group = tmp_path / "group"
+    group.mkdir()
+    assert locks.acquire(group.resolve(), CORRECTION) is None
+    loop_thread, asked_on_loop, real_stat = threading.get_ident(), [], session_locks.os.stat
+
+    def stat(path, *args, **kwargs):
+        if threading.get_ident() == loop_thread:
+            asked_on_loop.append(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(session_locks.os, "stat", stat)
+    aligner.submit(_result(index=1, final_path=group / "episode_1"))
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.3)  # many tries at the lock
+    held_while_waiting = list(asked_on_loop)
+    locks.release(group.resolve())
+    await _until(lambda: (tmp_path / "group_aligned" / "episode_1").is_dir())
+    await asyncio.wait_for(aligner.close(task, 5), 10)
+    assert held_while_waiting == []
+
+
+def test_a_lock_taken_with_its_identity_is_the_same_lock_and_asks_the_filesystem_nothing(tmp_path, monkeypatch):
+    locks = SessionLocks()
+    session = tmp_path / "session"
+    session.mkdir()
+    key = session_locks.identity(session)
+    monkeypatch.setattr(session_locks.os, "stat", lambda *_a, **_k: pytest.fail("the filesystem was asked"))
+    assert locks.acquire(session, ALIGNER, key=key) is None
+    assert locks.acquire(session, CORRECTION, key=key) == ALIGNER
+    monkeypatch.undo()
+    assert locks.acquire(session, CORRECTION) == ALIGNER
+    locks.release(session)
+    assert locks.acquire(session, CORRECTION) is None
+
+
 def test_a_session_lock_has_one_holder_and_keeps_nothing_once_released(tmp_path):
     locks = SessionLocks()
     one, other = tmp_path / "one", tmp_path / "other"
@@ -564,6 +655,111 @@ async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_un
     await aligner.close(task, 120)
     marker = tmp_path / "out" / "s1_aligned" / ".episode_0.refused"
     assert marker.read_text().strip() and not (tmp_path / "out" / "s1_aligned" / "episode_0").exists()
+
+
+#: What the child runs first when "the software has been updated": a build that reads the next layout.
+UPDATED_BUILD = "from egocap.calibration import provenance\n\nprovenance.SCHEMA_VERSION = 2\n"
+
+
+async def _one_start(out: Path, done) -> list[str]:
+    """One start of the backend's aligner on the output ``out``: what its start-up scan finds, the worker left
+    to run until ``done`` holds, then stopped as a shutdown stops it."""
+    aligner = AutoAligner(out, INDEX)
+    found = [f"{job.session_id}/episode_{job.episode_index}" for job in aligner.scan()]
+    task = asyncio.create_task(aligner.run())
+    # The child is a whole interpreter with its imports to load.
+    for _ in range(1200):
+        if done():
+            break
+        await asyncio.sleep(0.1)
+    await aligner.close(task, 120)
+    assert done()
+    return found
+
+
+async def test_a_take_refused_over_a_newer_session_file_is_not_marked_and_is_aligned_once_the_software_is_updated(
+    tmp_path, monkeypatch, caplog
+):
+    out = tmp_path / "out"
+    session = out / "s1"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    stated = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**stated, "schema_version": 2}))
+    write_manifest(session, make_manifest(session, session_id="s1"))
+    marker = out / "s1_aligned" / ".episode_0.refused"
+    aligned = out / "s1_aligned" / "episode_0"
+    caplog.set_level(logging.WARNING, logger=auto_align.logger.name)
+
+    def recorded() -> dict[str, bytes]:
+        return {str(path.relative_to(session)): path.read_bytes() for path in session.rglob("*") if path.is_file()}
+
+    before = recorded()
+
+    # This build reads layout 1: the take is not aligned, the log says what to do, and nothing marks the take
+    # as refused, so every later start finds it again.
+    for _ in range(2):
+        caplog.clear()
+        assert await _one_start(out, lambda: len(caplog.records) > 0) == ["s1/episode_0"]
+        assert [record.getMessage() for record in caplog.records] == [
+            "s1 episode 0 was not time-aligned: not aligned: this session's head_camera_extrinsics.json is "
+            "written in layout 2, and this software reads up to layout 1: the take is not aligned, since the "
+            "camera's lag is stated in that file; update the software to align it"
+        ]
+        assert not marker.exists() and not aligned.exists()
+
+    # The software is updated, as the sentence asks: the next start aligns the take, with its lag taken off.
+    newer = tmp_path / "newer_build"
+    newer.mkdir()
+    (newer / "sitecustomize.py").write_text(UPDATED_BUILD)
+    monkeypatch.setenv("PYTHONPATH", f"{newer}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+    assert await _one_start(out, aligned.is_dir) == ["s1/episode_0"]
+    assert not marker.exists()
+    assert zarr.open_group(str(aligned), mode="r").attrs["latency"]["camera_lag"] == 0.05 + 0.02
+    assert AutoAligner(out, INDEX).scan() == []
+    # Refused or aligned, the recording itself is only read.
+    assert recorded() == before
+
+
+async def test_only_the_good_take_of_a_session_with_a_newer_file_is_tried_again_and_a_bad_one_is_never_aligned(
+    tmp_path, monkeypatch, caplog
+):
+    """The real tool on a session whose stated lag is in a layout this build does not read, holding a good
+    take, one the capture checks flagged, and one they set apart."""
+    out = tmp_path / "out"
+    session = out / "s1"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    stated = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**stated, "schema_version": 2}))
+    write_manifest(session, make_manifest(session, session_id="s1", qc_decision="PASSED"))
+    write_manifest(session, make_manifest(session, 1, session_id="s1", qc_decision="FLAGGED_BAD"))
+    set_apart = dict(storage_phase="QUARANTINED", finalization=FINALIZATION_QUARANTINE, qc_decision="FLAGGED_BAD")
+    _write_session_manifest(out, "s1", 2, qualified=None, **set_apart)
+    copies = out / "s1_aligned"
+    caplog.set_level(logging.WARNING, logger=auto_align.logger.name)
+
+    # Every start tries the good take alone: it is the only one handed to the tool, and the only one the log
+    # speaks of. It leaves no marker, since a newer file is no refusal of the take for what it is.
+    for _ in range(2):
+        caplog.clear()
+        assert await _one_start(out, lambda: len(caplog.records) > 0) == ["s1/episode_0"]
+        assert [record.getMessage().split(":")[0] for record in caplog.records] == [
+            "s1 episode 0 was not time-aligned"
+        ]
+        assert not copies.exists()
+
+    # With the software updated the good take is aligned. The takes the checks marked bad are not, and they are
+    # not marked as refused either: they were never the tool's to refuse.
+    newer = tmp_path / "newer_build"
+    newer.mkdir()
+    (newer / "sitecustomize.py").write_text(UPDATED_BUILD)
+    monkeypatch.setenv("PYTHONPATH", f"{newer}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+    assert await _one_start(out, (copies / "episode_0").is_dir) == ["s1/episode_0"]
+    assert sorted(entry.name for entry in copies.iterdir() if entry.name.startswith((".", "episode_"))) == [
+        "episode_0"
+    ]
+    assert AutoAligner(out, INDEX).scan() == []
 
 
 async def test_an_unreadable_manifest_leaves_no_marker_and_a_later_scan_queues_the_episode_again(tmp_path):

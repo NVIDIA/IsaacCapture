@@ -12,6 +12,8 @@ name a file, never a directory: they are shown to an operator in a browser.
 from __future__ import annotations
 
 import fcntl
+import hashlib
+import json
 import logging
 import math
 import os
@@ -24,6 +26,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from . import provenance
 from .files import (
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
@@ -155,6 +158,10 @@ def _shown_entry(entry: dict[str, Any]) -> dict[str, Any]:
     if isinstance(entry.get("operator"), str):
         shown["operator"] = _one_line(entry["operator"], MAX_OPERATOR_LENGTH)
     shown["files"] = _known_files(entry.get("files"))
+    # Said only where it says something: the entry's own files that its last install left as they were.
+    unchanged = [name for name in _known_files(entry.get("unchanged")) if name in shown["files"]]
+    if unchanged:
+        shown["unchanged"] = unchanged
     return shown
 
 
@@ -202,10 +209,15 @@ def _exclusive(directory: Path) -> Iterator[None]:
             os.close(handle)
 
 
-def _note(directory: Path, kind: str, name: str, operator: Any, moment: datetime) -> dict[str, Any]:
+def _note(
+    directory: Path, kind: str, name: str, operator: Any, moment: datetime, changed: bool = True
+) -> dict[str, Any]:
     """Record in the ledger that ``name`` was installed under ``kind`` at ``moment``; returns the entry.
 
-    The ledger is read, changed and written back whole, so the caller holds the directory (``_exclusive``).
+    With ``changed`` false the install found the record already installed and left the file as it was: the
+    entry then lists the file under ``unchanged`` as well, so that nothing reads the note as a calibration
+    that was made. The ledger is read, changed and written back whole, so the caller holds the directory
+    (``_exclusive``).
     """
     # Bounded as the name itself is, so the ledger holds every accepted name whole, as the takes carry it.
     day, who = moment.strftime("%Y-%m-%d"), _one_line(operator, MAX_OPERATOR_LENGTH)
@@ -219,6 +231,13 @@ def _note(directory: Path, kind: str, name: str, operator: Any, moment: datetime
     # Installed again, a file moves to the end and is not listed twice.
     files = [*(listed for listed in earlier if listed != name), name]
     entry = {"date": day, "at": moment.isoformat(timespec="seconds"), "operator": who, "files": files}
+    # What the same operator's earlier installs of the day left unchanged still is, until that file is really
+    # replaced. The key is written only when it names a file, so an entry of real installs reads as it always did.
+    noted = _known_files(previous.get("unchanged")) if same else []
+    left = [listed for listed in noted if listed in earlier and listed != name]
+    unchanged = left if changed else [*left, name]
+    if unchanged:
+        entry["unchanged"] = unchanged
     entries[kind] = entry
     try:
         write_json(directory / LEDGER_NAME, entries)
@@ -286,6 +305,46 @@ def _keep_replaced(directory: Path, name: str, destination: Path) -> None:
             os.fsync(handle.fileno())
 
 
+def _made_at(content: bytes) -> str | None:
+    """When a calibration file says it was made, carried on only when it is a date and time, and then in the
+    one form this store writes dates in. The key may hold anything in a file placed by hand, and what is
+    carried is copied into every later file and session: the date as read, never the text as written, which
+    may be a date followed by any length of digits."""
+    try:
+        return datetime.fromisoformat(json.loads(content).get("calibrated_at")).isoformat()
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        # No JSON object, no such key, or nothing that reads as a time.
+        return None
+
+
+def _superseded(directory: Path, name: str) -> dict[str, Any] | None:
+    """The installed ``name`` as the file that replaces it names it: the hash of its bytes and, where it
+    says, when it was made. None when nothing is installed. A file that is there and cannot be read is
+    replaced all the same, and is named with no hash: that something was replaced is still said."""
+    path = directory / name
+    if not os.path.lexists(path):
+        return None
+    try:
+        current = path.read_bytes()
+    except OSError:
+        return {"sha256": None, "calibrated_at": None}
+    return {"sha256": hashlib.sha256(current).hexdigest(), "calibrated_at": _made_at(current)}
+
+
+def _is_installed(directory: Path, name: str, record: dict[str, Any]) -> bool:
+    """Whether the installed ``name`` is an install of ``record``: the same content with only what an
+    install adds beside it. A copy placed by hand without that is not one."""
+    try:
+        current = json.loads((directory / name).read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not isinstance(current, dict):
+        return False
+    statement = current.get(provenance.PROVENANCE_KEY)
+    installed = isinstance(statement, dict) and "validity" in statement
+    return installed and provenance.without_validity(current) == record
+
+
 def install(
     directory: Path,
     name: str,
@@ -301,6 +360,11 @@ def install(
     ``kind`` groups the files of one calibration in the ledger. With ``archive`` a dated copy is kept under
     ``history`` so an earlier calibration can be recovered, and so is the file being replaced when the archive
     does not already hold it. ``StationStoreError`` for a name, kind or record that is not acceptable.
+
+    The file written is ``record`` with what only an install knows added (``provenance.with_validity``): the
+    moment it became the station's calibration and the file it replaced. ``record`` itself is not changed;
+    ``provenance.without_validity`` of the file's content is the record again. Installing the record that is
+    already installed writes no file and only notes the ledger, where the entry names the file as unchanged.
     """
     # Reachable from a web route: only the station's own file names are ever joined to the directory, and
     # what was sent is not echoed back.
@@ -318,9 +382,19 @@ def install(
     # then added to, so one install finishes before the next begins.
     with _exclusive(directory):
         # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
-        # own day. Read once the directory is held: an install that waited its turn must not be archived
-        # as earlier than the one that went in ahead of it.
+        # own day. With none given it is read once the directory is held, so an install that waited its turn
+        # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken
+        # before the wait (several files stamped alike) can precede an install that went in meanwhile.
         moment = now or datetime.now().astimezone()
+        # The record that is already installed stays as it is: sessions hold the file's hash, and a file that
+        # superseded its own earlier install would say the calibration changed when it did not. Who installed
+        # it again, and when, is the ledger's to say.
+        if _is_installed(directory, name, record):
+            return _note(directory, kind, name, operator, moment, changed=False)
+        # Stated before either copy is written, so the archive and the live file say the same.
+        record = provenance.with_validity(
+            record, valid_from=moment.isoformat(timespec="seconds"), supersedes=_superseded(directory, name)
+        )
         if archive:
             day = directory / HISTORY_DIR / moment.strftime("%Y-%m-%d")
             day.mkdir(parents=True, exist_ok=True)
@@ -382,7 +456,10 @@ def installed(directory: Path) -> list[dict[str, Any]]:
 
 
 def done_today(directory: Path, kind: str, today: date) -> bool:
-    """Whether the ledger says a calibration of ``kind`` was installed on the day ``today``."""
+    """Whether the ledger says a calibration of ``kind`` was installed on the day ``today``. A note of
+    installs that all found their record already installed is not one: nothing was calibrated."""
     # Only a well-formed entry counts: the ledger may have been edited by hand.
     entry = ledger(directory).get(kind)
-    return isinstance(entry, dict) and entry.get("date") == today.strftime("%Y-%m-%d")
+    if not isinstance(entry, dict) or entry.get("date") != today.strftime("%Y-%m-%d"):
+        return False
+    return not entry["files"] or set(entry.get("unchanged", ())) != set(entry["files"])

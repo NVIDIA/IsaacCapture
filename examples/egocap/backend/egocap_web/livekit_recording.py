@@ -25,6 +25,7 @@ import contextlib
 import ipaddress
 import logging
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
@@ -49,6 +50,9 @@ _JOIN_TIMEOUT_S = 15.0
 _LEAVE_TIMEOUT_S = 10.0
 #: Most mappings recorded as a take's timing evidence, the newest ones; the estimator may have adopted more.
 _MAX_EVIDENCE_MAPPINGS = 64
+#: What a source's ``prepare()`` is waiting for, for a caller that says so while it waits: the room join, each
+#: stream's first frame, or a usable clock mapping from the publisher.
+JOINING, FIRST_FRAME, CLOCK_MAPPING = "joining", "first_frame", "clock_mapping"
 
 # The bases recorded, and what each one's time means in the saved take.
 _RECORDABLE_BASES: dict[p.LiveKitTimestampBasis, str] = {
@@ -119,6 +123,39 @@ def is_loopback_url(url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+#: A stream's name as a streams file writes it, for the sentences below that begin with one.
+_STREAM = r"[A-Za-z0-9_.\-]{1,64}: "
+#: Every sentence :meth:`LiveKitRecordingSource.prepare` refuses a start with. They are written here for an
+#: operator; anything else a start can fail with (what the room connection raised) is not.
+_START_REFUSALS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        _STREAM + r"the LiveKit track was lost before recording started",
+        _STREAM
+        + r"the first frame carries no capture time, so it cannot be recorded "
+        + r"\(the bridge publishes none while time sync is not up\)",
+        _STREAM + r"frames are \d+x\d+, expected \d+x\d+",
+        r"a LiveKit stream sent no frame before the recording could start",
+        r"joining the LiveKit room took longer than [0-9.]+ s",
+        r"the publisher did not answer clock-sync requests, so its frame times cannot be placed",
+        r"the publisher's clock mapping jumped before the take started",
+        r"the clock mapping is uncertain by [0-9.]+ ms, over the [0-9.]+ ms budget \([A-Z_]+\)",
+    )
+)
+
+
+def own_start_refusal(text: str) -> str | None:
+    """The sentence of this module that ``text`` begins with, or None when it begins with none of them.
+
+    For a caller that passes a refused start on to an operator: only what this module wrote is passed on.
+    """
+    for pattern in _START_REFUSALS:
+        found = pattern.match(text)
+        if found:
+            return found.group(0)
+    return None
 
 
 def unrecordable_reason(started: Any, capture_server_url: str | None = None) -> str | None:
@@ -374,6 +411,9 @@ class LiveKitRecordingSource:
         self._feed: LiveKitRecordingFeed | None = None
         # Read from the environment once in prepare(), so the feed and the saved evidence use the same figure.
         self._budget_ns = int(_DEFAULT_BUDGET_MS * 1e6)
+        #: What ``prepare()`` is waiting for right now, or was waiting for when it failed; None before it runs
+        #: and once it has succeeded.
+        self.stage: str | None = None
 
     async def prepare(self) -> None:
         """Join the room and wait for a usable first frame from every stream; raises if one never arrives.
@@ -381,6 +421,7 @@ class LiveKitRecordingSource:
         Runs before the take's storage opens, so a missing camera fails the start instead of a half-written take.
         Does nothing when the session offers no recordable stream.
         """
+        self.stage = None
         self._streams = tuple(self._recordable_streams())
         if not self._streams:
             return
@@ -389,7 +430,9 @@ class LiveKitRecordingSource:
         receiver = LiveKitFrameReceiver(self._streams, self._make_token(self._streams[0].room), clock_sync=True)
         self._receiver = receiver
         try:
+            self.stage = JOINING
             await self._join(receiver)
+            self.stage = FIRST_FRAME
             for stream in self._streams:
                 frame = await asyncio.wait_for(
                     receiver.next_frame_or_lost(stream.stream_id), self._first_frame_timeout_s
@@ -407,7 +450,9 @@ class LiveKitRecordingSource:
                         f"{stream.name}: frames are {frame.image.shape[1]}x{frame.image.shape[0]}, "
                         f"expected {stream.width}x{stream.height}"
                     )
+            self.stage = CLOCK_MAPPING
             await self._wait_for_mapping(receiver)
+            self.stage = None
         except asyncio.TimeoutError as exc:
             await self.stop()
             raise RuntimeError("a LiveKit stream sent no frame before the recording could start") from exc
@@ -576,14 +621,19 @@ class LiveKitRecordingSource:
         """Stop feeding and leave the room. Safe to call at any point, including after a failed prepare."""
         feed, receiver = self._feed, self._receiver
         self._feed = self._receiver = None
-        if feed is not None:
-            await feed.stop()
-        if receiver is not None:
-            # A stalled room leave must not block retiring the take's ingress; it is left to finish on its own.
-            leave = asyncio.ensure_future(receiver.stop())
-            self._track(leave, "leaving the LiveKit room")
-            _ = await asyncio.wait({leave}, timeout=self._leave_timeout_s)
-            if not leave.done():
-                logger.warning(
-                    "leaving the LiveKit room took longer than %g s; continuing teardown", self._leave_timeout_s
-                )
+        try:
+            if feed is not None:
+                await feed.stop()
+        finally:
+            # The room is left whatever stopping the feed raised: a feed that died must not keep a subscriber
+            # in the room.
+            if receiver is not None:
+                # A stalled room leave must not block retiring the take's ingress; it is left to finish on its own.
+                leave = asyncio.ensure_future(receiver.stop())
+                self._track(leave, "leaving the LiveKit room")
+                _ = await asyncio.wait({leave}, timeout=self._leave_timeout_s)
+                if not leave.done():
+                    logger.warning(
+                        "leaving the LiveKit room took longer than %g s; continuing teardown",
+                        self._leave_timeout_s,
+                    )

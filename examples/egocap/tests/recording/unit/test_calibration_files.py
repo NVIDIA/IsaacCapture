@@ -31,6 +31,7 @@ from egocap.calibration.files import (
     load_intrinsics,
     load_intrinsics_with_sha256,
     other_camera_problem,
+    picture_size_note,
     pose_source_problem,
     read_json_object,
     states_pose_source,
@@ -143,6 +144,60 @@ def test_headset_extrinsics_are_the_camera_pose_in_the_headset_frame(tmp_path):
     pose[0][3] = HUGE
     with pytest.raises(CalibrationFileError, match="T_headset_camera is not numeric"):
         load_headset_extrinsics(_write(tmp_path, {"T_headset_camera": pose}, HEAD_EXTRINSICS))
+
+
+def test_a_file_written_in_a_newer_layout_is_refused_by_name_and_an_older_or_unstated_one_reads_as_before(
+    tmp_path,
+):
+    pose = {"T_headset_camera": np.eye(4).tolist()}
+    newer = (
+        "{name} is written in layout 2, and this software reads up to layout 1: "
+        "update the software, or calibrate again with this one"
+    )
+    with pytest.raises(CalibrationFileError) as lens:
+        load_intrinsics(_write(tmp_path, {**GOOD, "schema_version": 2}))
+    assert str(lens.value) == newer.format(name=HEAD_INTRINSICS)
+    # Refused before any key is taken for what it means here: also a file that would otherwise be malformed.
+    with pytest.raises(CalibrationFileError) as lens:
+        load_intrinsics_with_sha256(_write(tmp_path, {"schema_version": 7, "K": "not a matrix"}))
+    assert "layout 7" in str(lens.value)
+    with pytest.raises(CalibrationFileError) as position:
+        load_headset_extrinsics(_write(tmp_path, {**pose, "schema_version": 2}, HEAD_EXTRINSICS))
+    assert str(position.value) == newer.format(name=HEAD_EXTRINSICS)
+    # A newer layout is one however the number was written: as text, or as a float with a whole value.
+    for written in ("2", 2.0, " 3 "):
+        with pytest.raises(CalibrationFileError, match="is written in layout [23], and this software reads up to"):
+            load_intrinsics(_write(tmp_path, {**GOOD, "schema_version": written}))
+        with pytest.raises(CalibrationFileError, match="is written in layout [23], and this software reads up to"):
+            load_headset_extrinsics(_write(tmp_path, {**pose, "schema_version": written}, HEAD_EXTRINSICS))
+    # Also as text with a fraction part of zero, and a number of any length: refused in the sentence, never raised.
+    with pytest.raises(CalibrationFileError, match="is written in layout 2, and this software reads up to"):
+        load_intrinsics(_write(tmp_path, {**GOOD, "schema_version": "2.0"}))
+    for reader, record, name in (
+        (load_intrinsics, GOOD, HEAD_INTRINSICS),
+        (load_intrinsics_with_sha256, GOOD, HEAD_INTRINSICS),
+        (load_headset_extrinsics, pose, HEAD_EXTRINSICS),
+    ):
+        with pytest.raises(CalibrationFileError) as endless:
+            reader(_write(tmp_path, {**record, "schema_version": "9" * 5000}, name))
+        assert str(endless.value) == (
+            f"{name} is written in a layout far newer than any this software knows, and this software reads up "
+            "to layout 1: update the software, or calibrate again with this one"
+        )
+    # The layout this build writes, an older one, none, and anything a hand edit left that is no layout number.
+    for stated in (1, 0, None, "1", 1.0, "two", 2.5, True, [2]):
+        assert load_intrinsics(_write(tmp_path, {**GOOD, "schema_version": stated})).image_size_wh == (640, 480)
+        extrinsics = _write(tmp_path, {**pose, "schema_version": stated}, HEAD_EXTRINSICS)
+        assert load_headset_extrinsics(extrinsics).shape == (4, 4)
+    # What a file states of how it came to be changes nothing a reader of the calibration takes from it.
+    stated = {
+        **GOOD,
+        "schema_version": 1,
+        "provenance": {"producer": {"software": "egocap"}, "grade": "excellent"},
+    }
+    assert intrinsics_identity(load_intrinsics(_write(tmp_path, stated))) == intrinsics_identity(
+        load_intrinsics(_write(tmp_path, GOOD))
+    )
 
 
 def test_a_distortion_vector_saved_as_one_row_or_as_one_column_reads_the_same(tmp_path):
@@ -262,6 +317,25 @@ def test_a_calibration_solved_for_another_camera_is_not_for_the_one_that_fills_t
 )
 def test_a_calibration_that_names_this_camera_or_none_that_can_be_shown_may_be_used_for_it(record, camera):
     assert other_camera_problem(record, camera, HEAD_INTRINSICS) is None
+
+
+def test_a_camera_whose_picture_is_not_the_size_its_lens_file_was_solved_at_is_said_before_a_take(tmp_path):
+    installed = load_intrinsics(_write(tmp_path, GOOD))
+    # The size the file was solved at needs no word, whatever the take is for.
+    assert picture_size_note(installed, (640, 480), HEAD_INTRINSICS, lens_solved=True) is None
+    assert picture_size_note(installed, [640, 480], HEAD_INTRINSICS, lens_solved=False) is None
+    # A take that solves the lens would replace a calibration made at another size.
+    assert picture_size_note(installed, (1280, 960), HEAD_INTRINSICS, lens_solved=True) == (
+        "head_camera_intrinsics.json was solved on a 640x480 picture, and this camera now sends 1280x960. "
+        "A solve from this take replaces it with one for the new size: if the size changed by mistake, set "
+        "the camera's picture mode back before recording"
+    )
+    # A take that solves the position alone builds on the file, which another size contradicts.
+    assert picture_size_note(installed, (640, 360), HEAD_INTRINSICS, lens_solved=False) == (
+        "head_camera_intrinsics.json is for a 640x480 picture, and this camera now sends 640x360, so the "
+        "camera's position cannot be solved against it. Solve the lens as well, or set the camera's picture "
+        "mode back before recording"
+    )
 
 
 def test_every_camera_role_has_a_lens_file_name_of_its_own_for_a_session_of_corrected_video():

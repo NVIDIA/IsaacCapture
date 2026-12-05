@@ -5,8 +5,11 @@
 """The calibration tools' state for one station: the calibration take and its live guide, the camera solve and
 its install, the board last used, and which take a tool means.
 
-A calibration take is an ordinary take recorded through the recording coordinator, under a task text of its own.
-The operator's task text is put back when the take ends, whoever ends it. Everything here is kept in memory: a
+A calibration take is recorded through the recording coordinator like any other take, under a task text of its
+own and exempt from the capture checks: a board waved at one camera would be rejected or set
+aside as a bad take. Its storage integrity is still checked. The operator's task text is put back when the take
+ends, whoever ends it. What became of a take is read in the recording page's own words (take_outcome.py), and a
+refusal of the recorder is worded as the page's commands are answered. Everything here is kept in memory: a
 restarted backend has no calibration recording and no solve.
 
 The recorder's state is read on the event loop only. Decoding, detection, solving and file work run in worker
@@ -38,7 +41,7 @@ from typing import Any
 import numpy as np
 
 from capture_server import protocol as capture_protocol
-from egocap.calibration import station_store
+from egocap.calibration import provenance, station_store
 from egocap.calibration.board import BoardError, BoardSpec, CalibrationError
 from egocap.calibration.camera_pipeline import (
     DEFAULT_LAG_SEARCH_S,
@@ -57,6 +60,7 @@ from egocap.calibration.files import (
     CalibrationFileError,
     Intrinsics,
     load_intrinsics,
+    picture_size_note,
     pose_source_problem,
     read_json_object,
 )
@@ -66,8 +70,8 @@ from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, Stre
 from egocap.calibration.take import SIDES, CalibrationTake
 from egocap.recording.constants import PENDING_SUFFIX
 from egocap.recording.episode_layout import write_json_atomic
-from recording_service import StateError
 
+from . import take_outcome
 from .calibration_common import (
     DERIVED_SUFFIXES,
     EPISODE_DIR,
@@ -84,6 +88,7 @@ from .calibration_common import (
     other_camera_problem,
     sendable,
     size_wh,
+    with_sentences,
 )
 from .calibration_frames import DecodedFrame, NewestFrames
 from .capture_preview import TrackingSlot
@@ -94,7 +99,7 @@ from .recording_adapter import (
     convert_controller_aim_pose,
     convert_head_pose,
 )
-from .recording_command import interrupted_take, normalize_operator
+from .recording_command import RECORDER_REFUSALS, interrupted_take, normalize_operator, refusal_sentence
 from .recording_session import CoordinatorBusyError
 from .rectification_service import (
     RECTIFIED_NOW,
@@ -107,6 +112,7 @@ from .rectification_service import (
     run_notes,
     streams_reported,
 )
+from .stations import TRACKING_DEVICES
 from .streams_state import SessionFiles, streams_unknown
 
 logger = logging.getLogger("isaaccapture.egocap.calibration_service")
@@ -121,6 +127,12 @@ PARTS = ("intrinsics", "extrinsics")
 
 #: The checklist item a calibration take is not held for: the take is what produces those files.
 CALIBRATION_ITEMS = frozenset({"calibration"})
+#: The tracking devices a tool's take records with. A station's requirement of any other device does not
+#: hold that tool's take: the headset calibration records the headset and both controllers (the recorder keeps
+#: tracking only while all three are tracked) and no glove.
+TOOL_DEVICES = {
+    CAMERA_TOOL: frozenset({"headset", "controller_left", "controller_right"}),
+}
 #: The lens models a camera's intrinsics are solved with, and the one each camera type's lens needs when a
 #: request names none: a wide-angle lens is a fisheye, and a lens of an unknown type is taken for the other.
 LENS_MODELS = (PINHOLE, FISHEYE)
@@ -134,8 +146,10 @@ NOT_RECORDING = "no calibration recording is in progress"
 ALREADY_RECORDING = "a calibration recording is already in progress"
 ALREADY_ENDING = "the calibration take is already being stopped"
 TAKE_BEING_WRITTEN = "finish the take being recorded first"
-#: The recording page offers one way out of an interrupted take, a new batch, which leaves the take on disk.
-INTERRUPTED_TAKE_WAITS = "an interrupted take is waiting; start a new batch on the recording page first"
+#: An interrupted take holds the recorder until the operator resolves it, which the recording page does.
+INTERRUPTED_TAKE_WAITS = "an interrupted take is waiting; recover or discard it on the recording page first"
+#: Said by the live check of a head camera whose installed calibration cannot be checked against.
+CALIBRATE_HEADSET_FIRST = "calibrate the headset first"
 INTRINSICS_FIRST = "the head camera's intrinsics must be installed before its position is solved alone"
 RECORD_A_TAKE_FIRST = "record a calibration take first"
 NOT_A_TAKE = "that is not a recorded take"
@@ -143,8 +157,10 @@ TAKE_NOT_FINISHED = "that take was never finished; choose a take that was kept"
 TAKE_DAMAGED = "the take could not be opened: its recorded data is damaged"
 CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (
-    "the take was interrupted and stays on disk unfinished; start a new batch on the recording page to go on"
+    "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on"
 )
+#: Said in place of a readiness reason the recorder did not give.
+SOURCES_NOT_READY = "required sources are not ready"
 OUTCOME_UNKNOWN = "the take ended outside the calibration tool and its outcome is not known"
 SOLVE_RUNNING = "a solve is already running"
 SOLVE_FAILED = "the solve failed unexpectedly; see the backend log"
@@ -177,11 +193,20 @@ NEW_BATCH_NEEDED = (
     "The batch that is open does not carry this calibration: start a new batch on the recording page, and the "
     "takes after it will."
 )
-#: How a take that was not kept ended, by the recorder's disposition.
+#: Said of a take whose outcome is a word this tool does not know: never taken for a kept one.
+NOT_KEPT = "the take was not kept"
+#: What becomes of a take the integrity check rejected: its data is left where it was until someone removes it.
+DATA_KEPT = "its data stays on disk and can be discarded on the recording page"
+#: How a take that was not kept ended, by the outcome the recording page shows for it. A calibration take is
+#: exempt from the capture checks, so only the integrity check can reject one; the checks' other outcomes are
+#: worded for a take that was judged all the same.
 _ENDINGS = {
-    "REJECTED": "the take was rejected by the recorder's checks",
-    "DISCARDED": "the take was discarded",
-    "RECOVERY_REQUIRED": TAKE_INTERRUPTED,
+    take_outcome.REJECTED_DATA_KEPT: f"the integrity check rejected it; {DATA_KEPT}",
+    take_outcome.REJECTED: "the capture checks rejected it and removed its media",
+    take_outcome.FLAGGED: "the capture checks marked it bad",
+    take_outcome.QUARANTINED: "the capture checks marked it bad and set it aside",
+    take_outcome.DISCARDED: "the take was discarded",
+    take_outcome.INTERRUPTED: TAKE_INTERRUPTED,
 }
 
 #: How old the newest picture may be and still count as live; the window recording readiness uses.
@@ -251,13 +276,14 @@ class LiveTracking:
 
 @dataclass(frozen=True)
 class _Outcome:
-    """What the recorder says became of a take."""
+    """What became of a take, as the recording page is told (``take_outcome.describe_result``)."""
 
-    disposition: str
-    #: Where a kept take is.
-    final_path: Path | None
-    #: What the recorder and its checks found, in their own words.
-    findings: tuple[str, ...]
+    #: The outcome word the page shows; one of ``take_outcome.OUTCOMES``.
+    word: str
+    #: Where the take's data is, relative to the recording output; None once it is gone.
+    location: str | None
+    #: Why it ended that way: the page's own sentences, which hold no path and no recorder text.
+    reasons: tuple[str, ...]
     #: Tracking rows the take holds, when the recorder's result says; None when only the page's record is left.
     tracking_rows: int | None = None
 
@@ -490,15 +516,18 @@ def untracked_hint(tracking: LiveTracking) -> str | None:
     return f"{subject[0].upper()}{subject[1:]} {verb} not tracked: {ROWS_NEED_ALL_THREE}."
 
 
+def described_outcome(described: Mapping[str, Any], tracking_rows: int | None = None) -> _Outcome:
+    """The outcome the tool settles from, read from a take's description as the recording page gets it: the
+    record ``take_outcome.describe_result`` makes, which the recording context keeps of the last take."""
+    reasons = tuple(reason for reason in described.get("reasons", ()) if isinstance(reason, str))
+    return _Outcome(described.get("outcome", ""), described.get("location"), reasons, tracking_rows)
+
+
 def outcome_of(result: Any) -> _Outcome:
-    """A recording-service result as the outcome the tool settles from."""
-    findings = list(result.issues)
-    # A take the checks reject carries their findings in the reports, not among its issues.
-    for report in (result.quality, result.capture_quality):
-        if report is not None:
-            findings += report.issues
+    """A recording-service result as the outcome the tool settles from, worded once for the page and the tool:
+    the recorder's own notes can hold a directory or an exception's text, and stay in the backend log."""
     rows = next((count.accepted for count in result.counts if count.source_name == PICO_CONTROLLER_SOURCE), None)
-    return _Outcome(result.disposition.value, result.final_path, tuple(findings), rows)
+    return described_outcome(take_outcome.describe_result(result), rows)
 
 
 def _no_guide(reason: str) -> dict[str, Any]:
@@ -656,9 +685,10 @@ def _file_row(
     outlived: str | None = None,
 ) -> dict[str, Any]:
     """One calibration file as the overview lists it: the store's facts, its headline figure as ``quality``,
-    the camera its solve stamped it with, when it names one, and, for a file of poses whose content is
-    ``record``, why it is not built on (``problem``): it does not say which tracking made it, or it is the
-    position ``outlived`` holds, whose lens calibration was replaced under it."""
+    the camera its solve stamped it with, when it names one, and why a file whose content is ``record`` is
+    not built on (``problem``): it is written in a newer layout than this software reads, it is a file of
+    poses that does not say which tracking made it, or it is the position ``outlived`` holds, whose lens
+    calibration was replaced under it."""
     row = {key: described[key] for key in ("name", "present", "readable", "calibrated_at") if key in described}
     quality = {key: value for key, value in described.items() if key not in row}
     # A date written by hand can hold text no reply can be encoded with; the file is then shown without one.
@@ -666,13 +696,16 @@ def _file_row(
         row.pop("calibrated_at", None)
     if sendable(camera):
         row["camera"] = camera
-    # A lens is a lens whoever solved it; only poses are tied to the tracking they were measured against.
-    problem = (
-        pose_source_problem(record, row["name"]) if record is not None and row["name"] in _POSE_FILES else None
-    )
-    # Which tracking made it comes first: a position for other poses is wrong under any lens calibration.
-    if problem is None and outlived is not None and row["name"] == HEAD_EXTRINSICS and record is not None:
-        problem = POSITION_UNDER_OTHER_LENS if _as_text(record) == outlived else None
+    problem = None
+    if record is not None:
+        # No reader here takes a file of a newer layout, whatever kind of file it is. Then: a lens is a lens
+        # whoever solved it; only poses are tied to the tracking they were measured against.
+        problem = provenance.layout_problem(record, row["name"])
+        if problem is None and row["name"] in _POSE_FILES:
+            problem = pose_source_problem(record, row["name"])
+        # Which tracking made it comes first: a position for other poses is wrong under any lens calibration.
+        if problem is None and outlived is not None and row["name"] == HEAD_EXTRINSICS:
+            problem = POSITION_UNDER_OTHER_LENS if _as_text(record) == outlived else None
     if problem is not None:
         row["problem"] = problem
     # The same names and units the solve's own result uses, so the page shows one vocabulary.
@@ -710,9 +743,22 @@ def _installed_files(directory: Path, outlived: str | None = None) -> list[dict[
     return rows
 
 
+def _installed_lenses(directory: Path) -> dict[str, Intrinsics]:
+    """The lens file installed for each camera role that has a readable one; file work, for a worker thread.
+    A role whose file is missing or unreadable is left out: the files' own rows say that."""
+    lenses = {}
+    for role, name in ROLE_INTRINSICS.items():
+        try:
+            lenses[role] = load_intrinsics(Path(directory) / name)
+        except CalibrationFileError:
+            continue
+    return lenses
+
+
 def _ledger_rows(ledger: Mapping[str, Any]) -> dict[str, Any]:
-    """The ledger as the page reads it: who last installed each kind of calibration, and when. The file can be
-    edited by hand, so only what has the expected shape, and can be sent at all, is passed on."""
+    """The ledger as the page reads it: who last installed each kind of calibration, when, and which of its
+    files that install left unchanged. The file can be edited by hand, so only what has the expected shape,
+    and can be sent at all, is passed on."""
     rows = {}
     for kind, entry in ledger.items():
         if not sendable(kind) or not isinstance(entry, dict):
@@ -723,6 +769,12 @@ def _ledger_rows(ledger: Mapping[str, Any]) -> dict[str, Any]:
             # Only the names the station keeps: whatever else a hand wrote there names no file of it.
             "files": [name for name in files if name in station_store.CALIBRATION_FILES],
         }
+        # The entry's files that its last install found already installed and left as they were, so the page
+        # does not read the note as a calibration that was made.
+        noted = entry.get("unchanged") if isinstance(entry.get("unchanged"), list) else []
+        unchanged = [name for name in rows[kind]["files"] if name in noted]
+        if unchanged:
+            rows[kind]["unchanged"] = unchanged
     return rows
 
 
@@ -836,6 +888,27 @@ class CalibrationService:
             return None
         return slot
 
+    def _picture_notes(self, role: str, camera: str | None, lens: Intrinsics | None) -> dict[str, str | None]:
+        """What Set up says before a take when ``camera`` sends another size of picture than its installed
+        lens file was solved at: ``lens`` for a take that solves the lens, which would replace that file, and
+        ``position`` for a take of the position alone, which builds on it. Each None when there is nothing to
+        say: no such file, a file solved for another camera, a size that is not known, or the same size."""
+        nothing: dict[str, str | None] = {"lens": None, "position": None}
+        # The size the capture session says the camera sends, which is the size a take records.
+        name, size = ROLE_INTRINSICS[role], self._monitor.camera_size(camera)
+        # A corrected picture has the size its rectification gave it, not the lens's; that case has its own words.
+        corrected = self._streams.rectified(camera) or streams_unknown(self._streams)
+        if lens is None or size is None or corrected:
+            return nothing
+        # A file solved for another camera is replaced whatever its size; that is said of the file itself.
+        if other_camera_problem(lens.record, camera, name) is not None:
+            return nothing
+        return {
+            "lens": picture_size_note(lens, size, name, lens_solved=True),
+            # Only the head camera has a position to solve.
+            "position": picture_size_note(lens, size, name, lens_solved=False) if role == HEAD_ROLE else None,
+        }
+
     def _cameras(self) -> list[tuple[str, str | None, bool]]:
         """Every role with the camera filling it and whether that camera has a live picture."""
         cameras = {role: self.camera_for(role) for role in ROLE_INTRINSICS}
@@ -922,8 +995,10 @@ class CalibrationService:
         try:
             await self.refresh_roles()
             self._refuse_unless_recorder_free()
-            # A missing calibration file never holds the take that produces it; everything else holds as usual.
-            held = self._setup_gate(ignore=CALIBRATION_ITEMS)
+            # A missing calibration file never holds the take that produces it, and neither does a station's
+            # requirement of a device this tool does not record with; everything else holds as usual.
+            unused = frozenset(TRACKING_DEVICES) - TOOL_DEVICES[request.tool]
+            held = self._setup_gate(ignore=CALIBRATION_ITEMS, unused_devices=unused)
             if held is not None:
                 raise CalibrationRefusal(409, bounded(held))
             camera = self._camera_to_record(request)
@@ -1006,30 +1081,30 @@ class CalibrationService:
             raise CalibrationRefusal(409, bounded(f"{INTRINSICS_FIRST}: {elsewhere}"))
 
     async def _begin_take(self, request: RecordingRequest, camera: str, model: str | None) -> _Recording:
-        """Put the calibration task text in place and start the take; the operator's text goes back if the
-        start is refused."""
+        """Put the calibration task text in place and start the take, exempt from the capture checks; the
+        operator's text goes back if the start is refused."""
         coordinator = self._context.coordinator
+        # Asked as Record on the recording page asks it: the reason is the backend's own sentence for the
+        # operator, where the coordinator's refusal of a start it is not ready for is worded for the log.
+        ready, reason = coordinator.readiness()
+        if not ready:
+            raise CalibrationRefusal(409, bounded(reason or SOURCES_NOT_READY))
         before = coordinator.snapshot().context
         swap = _TaskSwap(f"Calibration: {ROLE_PHRASES[request.role]}", before.task_text, before.task_details)
         try:
             coordinator.set_task(swap.calibration_text, task_details="")
         except CoordinatorBusyError as exc:
-            raise CalibrationRefusal(409, bounded(exc)) from None
+            raise CalibrationRefusal(409, self._recorder_refusal(exc, "started", TAKE_NOT_STARTED)) from None
         self._swap = swap
         # The coordinator announces no task change of its own; viewers are sent one when this advances.
         self._context.revision += 1
         try:
-            episode = await coordinator.start_episode(request.operator)
-        except (CoordinatorBusyError, StateError) as exc:
-            # The coordinator's own reasons are written for the operator.
+            # Exempt, for every take a tool starts: a board waved at one camera is what the capture checks
+            # reject or set aside. The flag is this code's own: no request names it.
+            episode = await coordinator.start_episode(request.operator, exempt_from_capture_checks=True)
+        except Exception as exc:  # noqa: BLE001 -- a refusal or a full disk: the task text must go back
             self._restore_task()
-            raise CalibrationRefusal(409, bounded(exc)) from None
-        except Exception:  # noqa: BLE001 -- e.g. a full disk; the task text must go back whatever failed
-            # A refused configuration among them: the recording service words those for a log, with the
-            # directory of whatever it could not find.
-            logger.exception("A calibration take could not be started")
-            self._restore_task()
-            raise CalibrationRefusal(409, TAKE_NOT_STARTED) from None
+            raise CalibrationRefusal(409, self._recorder_refusal(exc, "started", TAKE_NOT_STARTED)) from None
         # The head track is of the take: what arrived before it began is not handed to its guide.
         newest = self._monitor.preview.tracking()
         return _Recording(
@@ -1042,6 +1117,15 @@ class CalibrationService:
             guide_record=_no_guide("waiting for the first live picture"),
             track_handed=None if newest is None else newest.sequence,
         )
+
+    def _recorder_refusal(self, exc: Exception, doing: str, otherwise: str) -> str:
+        """The sentence for a take the recorder would not have ``doing`` (started, ended), as the recording page
+        words a refused command. What was raised names recorder states, ids and directories: it goes to the log."""
+        # A refusal on purpose is an expected answer; anything else is a fault and keeps its traceback.
+        expected = isinstance(exc, RECORDER_REFUSALS)
+        level = logging.WARNING if expected else logging.ERROR
+        logger.log(level, "A calibration take could not be %s: %s", doing, exc, exc_info=not expected)
+        return refusal_sentence(self._context.coordinator, exc, otherwise)
 
     async def _remember_board(self, spec: BoardSpec) -> None:
         """Keep the take's board for the station. A note that cannot be written costs a prefilled form, so it
@@ -1103,16 +1187,15 @@ class CalibrationService:
             return outcome_of(result)
         last = self._context.last_result
         if last is not None and last.get("episode_id") == recording.episode_id:
-            # The page's record of the last take keeps no path; a kept take is its pending directory renamed.
-            pending = recording.pending_path
-            kept_at = pending.with_name(pending.name.removesuffix(PENDING_SUFFIX))
-            return _Outcome(last.get("disposition", ""), kept_at, tuple(last.get("issues", ())))
+            # The page's record of the last take is the same description, less the count of tracking rows.
+            return described_outcome(last)
         return None
 
     def _apply_outcome(self, recording: _Recording, outcome: _Outcome) -> None:
         """Settle the recording from a take's outcome: saved when it was kept, failed with why otherwise."""
-        if outcome.disposition == "KEPT" and outcome.final_path is not None:
-            take = self.take_name(outcome.final_path)
+        if outcome.word == take_outcome.KEPT and outcome.location is not None:
+            # Named as the recording page names it: relative to the recording output, with no directory above.
+            take = outcome.location
             request = recording.request
             self._last_take[request.tool] = take
             # Kept with what it was recorded for, so the page can solve it as it was meant.
@@ -1124,18 +1207,14 @@ class CalibrationService:
             }
             self._finish(recording, SAVED, take=take)
             return
-        found = "; ".join(outcome.findings)
-        problem = _ENDINGS.get(outcome.disposition, "the take was not kept")
-        if outcome.disposition == "REJECTED":
-            # What the recorder's checks found, in their words; those findings are kept with the take as well.
-            problem = f"{problem}: {found}" if found else problem
-            if self._without_tracking(recording, outcome):
-                # The checks name a source with no rows, which says nothing to an operator; this says why.
-                problem = f"{NO_TRACKING_RECORDED}; {problem}"
-        else:
-            # What interrupted a take can quote an exception, so it goes to the log and not to the page.
-            logger.info("A calibration take ended as %s: %s", outcome.disposition or "unknown", found)
-        self._finish(recording, FAILED, problem=bounded(problem))
+        problem = _ENDINGS.get(outcome.word, NOT_KEPT)
+        if outcome.word == take_outcome.REJECTED_DATA_KEPT and self._without_tracking(recording, outcome):
+            # The integrity check names a source with no rows, which says nothing to an operator; this says why.
+            problem = f"{NO_TRACKING_RECORDED}; {DATA_KEPT}"
+        # An interrupted take waits on the recording page, which says why beside the buttons that resolve it.
+        # Any other take's reasons are that page's own sentences, so the tool and the page never disagree.
+        reasons = () if outcome.word == take_outcome.INTERRUPTED else outcome.reasons
+        self._finish(recording, FAILED, problem=with_sentences(problem, reasons))
 
     @staticmethod
     def _without_tracking(recording: _Recording, outcome: _Outcome) -> bool:
@@ -1208,17 +1287,13 @@ class CalibrationService:
         try:
             end = coordinator.discard_episode if discard else coordinator.stop_episode
             result = await end(recording.episode_id)
-        except (CoordinatorBusyError, StateError) as exc:
-            refusal = bounded(exc)
-        except Exception:  # noqa: BLE001 -- the reply must say the take is still recording, whatever failed
-            # A refused configuration among them, which the recording service words for a log.
-            logger.exception("A calibration take could not be ended")
-            refusal = TAKE_NOT_ENDED
+        except Exception as exc:  # noqa: BLE001 -- the reply must say the take is still recording, whatever failed
+            refusal = self._recorder_refusal(exc, "ended", TAKE_NOT_ENDED)
         else:
             outcome = outcome_of(result)
             # A discard the recorder could not carry out leaves the take with it, interrupted, and that is
             # what the page must hear: the recorder now refuses the next take until it is dealt with.
-            if discard and outcome.disposition == "DISCARDED":
+            if discard and outcome.word == take_outcome.DISCARDED:
                 self._finish(recording, FAILED, problem=CANCELLED)
             else:
                 self._apply_outcome(recording, outcome)
@@ -1810,8 +1885,8 @@ class CalibrationService:
         if service is None:
             return {"ended": False, "new_batch_needed": False, "note": None}
         waits = {"ended": False, "new_batch_needed": True, "note": NEW_BATCH_NEEDED}
-        # A take being written is never interrupted. An interrupted one would be left on disk by a new batch
-        # with nothing on the page to say so, so ending that batch stays the operator's own step.
+        # A take being written is never interrupted. An interrupted one waits for the operator, who recovers or
+        # discards it on the recording page: ending the batch under it stays their own step.
         if interrupted_take(service) or self.take_in_progress() is not None:
             return waits
         try:
@@ -1832,12 +1907,15 @@ class CalibrationService:
     ) -> None:
         """Write each part as the station's file for it, adding its name to ``written``, or to ``unlogged``
         when the file went in and the install then failed; file work, for a worker thread."""
+        # One install is one moment: each file states it as the time it stands from, and the ledger as when
+        # the install was made, so the three agree. Local time with its offset, as the store stamps it.
+        moment = self._wall_clock().astimezone()
         for part in parts:
             name = self._part_file(job, part)
             # The kind the command line installs the role's files under, so the ledger keeps one entry for both.
             kind = station_store.ROLE_KINDS[job.role]
             try:
-                station_store.install(directory, name, job.records[part], kind=kind, operator=operator)
+                station_store.install(directory, name, job.records[part], kind=kind, operator=operator, now=moment)
             except (station_store.StationStoreError, OSError):
                 # The store puts the file in place before it writes its log, so a failure after that leaves
                 # the solve's record as the station's file: installed, whatever the request came to.
@@ -1860,11 +1938,12 @@ class CalibrationService:
         self.settle()
         directory, cameras = self.calibration_dir(), self._cameras()
         roles = [(role, camera) for role, camera, _live in cameras]
-        files, ledger, board = await asyncio.to_thread(
+        files, ledger, board, lenses = await asyncio.to_thread(
             lambda: (
                 _installed_files(directory, self._outlived_position),
                 station_store.ledger(directory),
                 remembered_board(directory),
+                _installed_lenses(directory),
             )
         )
         # Whether a saved choice waits is the planner's to say, and planning has a worker of its own.
@@ -1880,11 +1959,16 @@ class CalibrationService:
                     "role": role,
                     "camera": camera,
                     "live": live,
+                    # Whether the camera reaches the backend through the LiveKit room, which the live check
+                    # then joins while it runs; said on the page before a check is started.
+                    "video_room": self._monitor.livekit_stream(camera) is not None,
                     "intrinsics_file": ROLE_INTRINSICS[role],
                     "default_model": model,
                     "rectified": None if unknown else self._streams.rectified(camera),
                     # Per camera: a change saved for another camera says nothing of this one's next start.
                     "rectification_waits": waiting[role],
+                    # Said before a take: the camera's picture is not the size its lens file was solved at.
+                    "picture_notes": self._picture_notes(role, camera, lenses.get(role)),
                 }
                 for role, camera, live in cameras
             ],

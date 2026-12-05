@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from egocap_web.calibration_frames import DecodedFrame, NewestFrames, WatchedLiveKitSource
+from egocap_web.calibration_frames import DecodedFrame, NewestFrames, NotingIngress, WatchedLiveKitSource
 from egocap_web.livekit_recording import LiveKitRecordingSource
 from recording_service import PixelFormat, VideoSample
 
@@ -24,8 +24,10 @@ def picture(blue: int, green: int, red: int) -> np.ndarray:
     return np.full((4, 6, 3), (blue, green, red), dtype=np.uint8)
 
 
-def sample(camera: str, image: np.ndarray, pixel_format: PixelFormat = PixelFormat.RGB8) -> VideoSample:
-    return VideoSample(camera, image, pixel_format, capture_time=1.0, receive_time=1.0)
+def sample(
+    camera: str, image: np.ndarray, pixel_format: PixelFormat = PixelFormat.RGB8, capture_time: float = 1.0
+) -> VideoSample:
+    return VideoSample(camera, image, pixel_format, capture_time=capture_time, receive_time=1.0)
 
 
 class Source:
@@ -80,6 +82,8 @@ def test_the_newest_frame_of_each_camera_is_kept_by_name_with_when_it_came_and_a
     # The take's own array, not a copy: a frame is noted on its way in, and nothing is spent on it there.
     assert kept.image is first and kept.pixel_format is PixelFormat.RGB8
     assert (kept.received_monotonic, kept.sequence) == (10.0, 1)
+    # Its time is the one the feed placed it at, which is the time a take records it with.
+    assert kept.capture_time == 1.0
     now[0] = 10.5
     frames.note(sample(WRIST, picture(4, 5, 6)))
     frames.note(sample(HEAD, picture(7, 8, 9)))
@@ -106,7 +110,7 @@ def test_anything_but_a_decoded_video_frame_is_nothing_to_look_at():
 @pytest.mark.parametrize("pixel_format", [PixelFormat.RGB8, PixelFormat.BGR8])
 def test_a_frame_is_handed_out_in_the_order_the_guides_take_as_an_array_of_its_own(pixel_format):
     stored = picture(10, 20, 30) if pixel_format is PixelFormat.BGR8 else picture(30, 20, 10)
-    frame = DecodedFrame(stored, pixel_format, received_monotonic=0.0, sequence=1)
+    frame = DecodedFrame(stored, pixel_format, capture_time=0.0, received_monotonic=0.0, sequence=1)
     handed = frame.bgr()
     assert handed[0, 0].tolist() == [10, 20, 30]
     # Drawing on what was handed out writes nothing into the array the take records.
@@ -153,6 +157,42 @@ async def test_the_frames_of_a_take_are_forgotten_also_when_leaving_the_room_fai
     with pytest.raises(RuntimeError, match="the room is gone"):
         await watched.stop()
     assert frames.newest(HEAD) is None
+
+
+def test_an_ingress_that_only_notes_keeps_each_frame_as_its_cameras_newest_and_always_accepts():
+    frames = NewestFrames()
+    ingress = NotingIngress(frames)
+    first, second = (
+        sample(HEAD, picture(1, 2, 3), capture_time=7.25),
+        sample(HEAD, picture(4, 5, 6), capture_time=7.5),
+    )
+    assert ingress.offer(first) is True and frames.newest(HEAD).capture_time == 7.25
+    assert ingress.offer(second) is True
+    assert frames.newest(HEAD).image is second.image and frames.newest(HEAD).capture_time == 7.5
+    # Whatever is no decoded frame is accepted and passed over, as the take's watcher passes it over.
+    assert (
+        ingress.offer(SimpleNamespace(source="pico_controller")) is True
+        and frames.newest("pico_controller") is None
+    )
+
+
+async def test_whatever_must_leave_the_room_for_a_take_has_left_before_the_recorder_joins():
+    source, order = Source(), []
+
+    async def leave() -> None:
+        order.append("left")
+
+    source.prepare = _then(order, "joined")
+    watched = WatchedLiveKitSource(source, NewestFrames(), before_join=leave)
+    await watched.prepare()
+    assert order == ["left", "joined"]
+
+
+def _then(order: list[str], word: str):
+    async def noted() -> None:
+        order.append(word)
+
+    return noted
 
 
 async def test_the_watched_source_passes_on_what_the_receiver_lost_which_the_recorder_asks_as_a_take_stops():

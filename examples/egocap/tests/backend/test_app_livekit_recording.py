@@ -13,10 +13,11 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as p
+from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap_web import app as app_module
 from egocap_web.livekit_receiver import RECEIVER_FRAMES_PER_STREAM
 from egocap_web.recording_adapter import RecordingIngress
-from recording_service import PixelFormat, VideoSample
+from recording_service import ConfigurationError, PixelFormat, RecordingService, VideoSample
 
 
 def _stream(stream_id: int, basis, width=6) -> p.LiveKitCameraStream:
@@ -306,8 +307,144 @@ def test_config_factory_declares_capture_qc_fps_for_each_recordable_livekit_stre
     ]
 
 
+def _camera(name="head"):
+    return SimpleNamespace(name=name, width=8, height=6, fps=15.0)
+
+
+POSES = (("pico_controller", "head_pose"), ("pico_controller", "left_pose"), ("pico_controller", "right_pose"))
+GLOVES = (("manus_glove", "left_hand_pose"), ("manus_glove", "right_hand_pose"))
+
+
 @pytest.mark.parametrize("started", [None, SimpleNamespace(streams=[])])
-def test_config_factory_has_no_capture_qc_without_a_recordable_livekit_stream(tmp_path, started):
-    camera = SimpleNamespace(name="head", width=8, height=6, fps=15.0)
-    monitor = SimpleNamespace(camera_descriptors=(camera,), native=SimpleNamespace(started=started))
-    assert app_module._recording_config_factory(monitor, None, tmp_path)().qc.capture is None
+def test_config_factory_judges_a_capture_server_camera_and_the_pose_streams_without_any_livekit_stream(
+    tmp_path, started
+):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=started))
+    config = app_module._recording_config_factory(monitor, None, tmp_path)()
+    capture = config.qc.capture
+    assert capture is not None and capture.camera_expected_fps == (("head", None),)
+    assert capture.camera_expected_size == (("head", None),)
+    assert capture.pose_streams == POSES and capture.tracking_gap_sources == ("pico_controller",)
+    assert capture.duration_limits_s == (1.0, 600.0)
+    assert config.qc.required_sources == ("pico_controller", "head")
+
+
+def test_config_factory_judges_every_camera_of_both_kinds_the_same_way(tmp_path):
+    stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
+    monitor = SimpleNamespace(
+        camera_descriptors=(_camera(),), native=SimpleNamespace(started=_monitor([stream]).native.started)
+    )
+    capture = app_module._recording_config_factory(monitor, None, tmp_path)().qc.capture
+    assert capture.camera_expected_fps == (("head", None), ("cam16", None))
+    assert capture.camera_expected_size == (("head", None), ("cam16", None))
+    assert capture.pose_streams == POSES
+
+
+def test_config_factory_with_no_camera_at_all_still_judges_the_pose_streams(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    capture = app_module._recording_config_factory(monitor, None, tmp_path)().qc.capture
+    assert capture.camera_expected_fps == () and capture.pose_streams == POSES
+
+
+def test_config_factory_quarantines_by_default_and_follows_the_station_switch(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    assert app_module._recording_config_factory(monitor, None, tmp_path)().quarantine is True
+    kept = resolve_policy({}, {"guardrails": {"quarantine": False}})
+    assert app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=kept)().quarantine is False
+
+
+def test_config_factory_requires_and_judges_the_gloves_only_where_the_station_expects_them(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    expected = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
+    config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=expected)()
+    assert config.qc.required_sources == ("pico_controller", "manus_glove", "head")
+    assert config.qc.capture.pose_streams == POSES + GLOVES
+    assert config.qc.capture.tracking_gap_sources == ("pico_controller", "manus_glove")
+    default = app_module._recording_config_factory(monitor, None, tmp_path)()
+    assert "manus_glove" not in default.qc.required_sources
+    assert not set(GLOVES) & set(default.qc.capture.pose_streams)
+
+
+def test_config_factory_takes_its_thresholds_and_camera_rates_from_the_policy(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    policy = resolve_policy(
+        {"guardrails": {"freeze_seconds": 3.0}},
+        {"guardrails": {"camera_min_fps_ratio": 0.5, "camera_expected_fps": {"head": 30}}},
+        defaults_file="site.yaml",
+        defaults_sha256="digest",
+    )
+    capture = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=policy)().qc.capture
+    assert (capture.freeze_seconds, capture.camera_min_fps_ratio) == (3.0, 0.5)
+    assert capture.camera_expected_fps == (("head", 30.0),)
+    assert (capture.source.defaults_file, capture.source.defaults_sha256) == ("site.yaml", "digest")
+
+
+def test_config_factory_runs_no_capture_check_when_the_policy_switches_them_off(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    off = resolve_policy({"guardrails": {"enabled": False}})
+    config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=off)()
+    assert config.qc.capture is None and config.qc.required_sources == ("pico_controller", "head")
+
+
+def test_config_factory_builds_nothing_while_the_policy_could_not_be_read(tmp_path):
+    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    factory = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=None)
+    with pytest.raises(ConfigurationError, match="quality-check configuration is invalid"):
+        factory()
+
+
+def test_the_built_configuration_is_one_the_recording_service_accepts(tmp_path):
+    stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US, width=8)
+    monitor = SimpleNamespace(
+        camera_descriptors=(_camera(),), native=SimpleNamespace(started=_monitor([stream]).native.started)
+    )
+    for policy in (CaptureQcPolicy(), resolve_policy({}, {"guardrails": {"gloves_expected": True}})):
+        config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=policy)()
+        RecordingService(config)._validate_config()
+
+
+# --- the capture-QC policy at startup ------------------------------------------
+
+
+def test_the_policy_is_the_shipped_defaults_file_when_nothing_else_is_configured(monkeypatch):
+    monkeypatch.delenv("EGOCAP_QC_CONFIG", raising=False)
+    policy, error = app_module._load_qc_policy(None)
+    assert error is None and policy.source.defaults_file == "data_check_config.yaml"
+    assert policy.quarantine is True and policy.camera_min_fps_ratio == 0.86
+
+
+def test_a_site_file_and_the_station_section_are_merged_into_the_policy(monkeypatch, tmp_path):
+    site = tmp_path / "site_checks.yaml"
+    site.write_text("guardrails:\n  freeze_seconds: 2.0\n  camera_min_fps_ratio: 0.9\n")
+    monkeypatch.setenv("EGOCAP_QC_CONFIG", str(site))
+    station = SimpleNamespace(data_check={"guardrails": {"camera_min_fps_ratio": 0.8}})
+    policy, error = app_module._load_qc_policy(station)
+    assert error is None and (policy.freeze_seconds, policy.camera_min_fps_ratio) == (2.0, 0.8)
+    assert policy.source.defaults_file == "site_checks.yaml"
+
+
+@pytest.mark.parametrize("content", ["guardrails:\n  freeze_seconds: -1\n", "guardrails: [unclosed\n", None])
+def test_a_bad_qc_file_yields_no_policy_and_a_public_reason_without_its_path(
+    monkeypatch, tmp_path, content, caplog
+):
+    site = tmp_path / "site_checks.yaml"
+    if content is not None:
+        site.write_text(content)
+    monkeypatch.setenv("EGOCAP_QC_CONFIG", str(site))
+    policy, error = app_module._load_qc_policy(None)
+    assert policy is None and error == "quality-check configuration is invalid; see backend logs"
+    assert str(tmp_path) not in error
+    assert "new recording is blocked" in caplog.text
+
+
+def test_a_bad_qc_configuration_blocks_recording_by_its_public_reason(accepted_tracking):
+    stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
+    monitor = _ready_monitor([stream])
+    assert app_module._recording_readiness_check(monitor, None, None)() == (True, None)
+    blocked = app_module._recording_readiness_check(monitor, None, None, app_module.QC_CONFIG_INVALID)()
+    assert blocked == (False, "quality-check configuration is invalid; see backend logs")
+    # A bad station file is the earlier step and is reported first.
+    both = app_module._recording_readiness_check(
+        monitor, "station is invalid", None, app_module.QC_CONFIG_INVALID
+    )()
+    assert both == (False, "station is invalid")

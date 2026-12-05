@@ -11,7 +11,13 @@ match the recorded sources is a configuration error before recording, never a si
 
 Gates that reject the take (a camera problem):
 
-* ``camera_min_fps``: each camera must average at least ``camera_min_fps_ratio`` of its expected record rate.
+* ``camera_min_fps``: two questions about each camera, both asking the same share (``camera_min_fps_ratio``) of
+  its expected record rate. Its average rate over its own frames, when they span ``MIN_RATE_INTERVALS`` frame
+  intervals. And, in a take that lasted, how many frames it recorded against how many a take of that length
+  holds: :func:`frames_needed` has the formula and its reason. A camera that covered a fraction of the take
+  fails, however good its rate while it ran; a short gap at either end of a take costs the frames it is worth
+  and no more. A take too short for either question is not judged: the advisory ``camera_rate_measurable`` says
+  so, and the take's length is the duration check's to judge.
 * ``camera_frame_parity`` (opt-in): the listed cameras' frame counts may differ by at most a configured amount.
 
 Gates that keep the data but flag the episode bad (a tracking problem):
@@ -23,7 +29,16 @@ Gates that keep the data but flag the episode bad (a tracking problem):
 * ``pico_body_joints``: Pico full-body tracking must have the expected shape, finite values, and no more than the
   allowed invalid or all-identity frames.
 
-Advisory (typed results and warnings only, never deciding): ``flat_motion``, ``dead_stream`` and ``frame_drops``.
+* ``tracking_gap`` (when ``tracking_gap_marks_bad``): a tracking source with no row for at least
+  ``tracking_gap_seconds``, or with fewer than two rows. A source that omits rows while its device is untracked
+  shows a dropout this way; the freeze check cannot see it.
+* ``duration`` (when ``duration_marks_bad``): the take's length outside ``duration_limits_s``.
+
+Advisory (typed results and warnings only, never deciding): ``flat_motion``, ``dead_stream``, ``zero_pose``,
+``frame_drops``, ``camera_rate_measurable``, ``camera_fps_deviation`` and ``resolution``, plus
+``tracking_gap_warning`` and
+``duration_warning``, which are the two checks above when they do not mark the take bad. :func:`decide` tells a
+gate from an advisory by the result name alone, so the stored report says which one each was.
 
 Nothing here imports capture, acquisition or device code.
 """
@@ -35,48 +50,114 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import zarr
 
 from .capture_measure import (
+    INTERVAL_TOLERANCE,
     average_fps,
+    covers_intervals,
+    longest_gap_seconds,
     longest_still_seconds,
     pico_body_problem,
+    rate_measurable,
     stream_liveness,
     total_frame_drops,
+    video_frame_size,
     windowed_frame_drops,
+    zeroed_pose_rows,
 )
 from .dataset_check import CheckResult, Outcome, QualityReport, report_to_dict
-from .episode_layout import FINALIZATION_KEEP, FINALIZATION_REMOVE, FINALIZATION_RETAIN
+from .episode_layout import (
+    FINALIZATION_KEEP,
+    FINALIZATION_QUARANTINE,
+    FINALIZATION_REMOVE,
+    FINALIZATION_RETAIN,
+)
 from .episode_store import FieldSpec, NumericSourceSpec, VideoSourceSpec
 
 __all__ = [
     "ALGORITHM_VERSION",
     "CaptureQcConfig",
     "PicoBodyConfig",
+    "PolicySource",
     "QcDecision",
+    "advisory_results",
     "check_capture_quality",
     "decide",
+    "deciding_results",
     "finalization_for",
+    "frames_needed",
     "policy_to_dict",
     "quality_attributes",
 ]
 
 #: Bump when a check's measurement or decision rule changes, so a stored decision names the rules that made it.
-ALGORITHM_VERSION = 2
+ALGORITHM_VERSION = 4
 
 CAMERA_MIN_FPS = "camera_min_fps"
 CAMERA_FRAME_PARITY = "camera_frame_parity"
 SUSTAINED_FREEZE = "sustained_freeze"
 AVATAR_HAND_LIVENESS = "avatar_hand_liveness"
 PICO_BODY_JOINTS = "pico_body_joints"
+TRACKING_GAP = "tracking_gap"
+DURATION = "duration"
 FLAT_MOTION = "flat_motion"
 DEAD_STREAM = "dead_stream"
+ZERO_POSE = "zero_pose"
 FRAME_DROPS = "frame_drops"
+CAMERA_FPS_DEVIATION = "camera_fps_deviation"
+CAMERA_RATE_MEASURABLE = "camera_rate_measurable"
+RESOLUTION = "resolution"
+#: The names the two switchable checks report under while they only warn, so :func:`decide` leaves them out.
+TRACKING_GAP_WARNING = "tracking_gap_warning"
+DURATION_WARNING = "duration_warning"
 #: Result-name prefixes that decide the outcome, by what a failure means.
 CAMERA_GATES = (CAMERA_MIN_FPS, CAMERA_FRAME_PARITY)
-TRACKING_GATES = (SUSTAINED_FREEZE, AVATAR_HAND_LIVENESS, PICO_BODY_JOINTS)
+TRACKING_GATES = (SUSTAINED_FREEZE, AVATAR_HAND_LIVENESS, PICO_BODY_JOINTS, TRACKING_GAP)
+#: Every gate whose failure keeps the take and marks it bad: the tracking gates and the take's length.
+BAD_GATES = (*TRACKING_GATES, DURATION)
+
+#: The shortest camera span, in frame intervals at the expected rate, over which an average rate is judged. Over
+#: ten intervals one dropped frame costs a tenth of the average, which the default minimum of 0.86 allows; over
+#: seven or fewer it alone would reject the take. The edge is exact to ``capture_measure.INTERVAL_TOLERANCE``.
+MIN_RATE_INTERVALS = 10
+#: The frame intervals of a take that a healthy camera may not cover: its first frame comes up to one interval
+#: after the take's first sample, its last up to one before the take's last, and a frame can be a little late.
+#: :func:`frames_needed` takes them off the take's length before it asks for the camera's share.
+CAMERA_PHASE_INTERVALS = 3
+
+
+def frames_needed(take_seconds: float, expected_fps: float, ratio: float) -> tuple[float, float] | None:
+    """How many frames a take of this length holds at a camera's expected rate, and how many of them the camera
+    must have recorded: ``(full, needed)``. None for a take too short to ask.
+
+    The whole of the coverage question is here::
+
+        full   = expected_fps x take_seconds
+        needed = ratio x (full - CAMERA_PHASE_INTERVALS)
+
+    and a camera has covered the take when it recorded ``needed`` frames or more, to within
+    ``capture_measure.INTERVAL_TOLERANCE`` of a frame.
+
+    ``take_seconds`` is the longest span of any one source of the take, so ``full`` is one frame per interval
+    for as long as anything was recorded. A healthy camera does not cover all of that (see
+    ``CAMERA_PHASE_INTERVALS``), so those intervals come off first. ``ratio`` is the share the rate rule asks
+    (``camera_min_fps_ratio``): a camera may lose to the ends of a take what it may lose inside it, and no more.
+    Counting frames instead of asking where they lie has no edge to fall off: one frame fewer is one frame
+    fewer, whether the camera started late, stopped early or ran for a third of the take.
+
+    The question is asked of a take of ``MIN_RATE_INTERVALS + CAMERA_PHASE_INTERVALS`` intervals or more. Below
+    that the intervals taken off are too large a part of the take for a count to tell a healthy camera from a
+    starved one.
+    """
+    if not covers_intervals(take_seconds, expected_fps, MIN_RATE_INTERVALS + CAMERA_PHASE_INTERVALS):
+        return None
+    full = expected_fps * take_seconds
+    return full, ratio * (full - CAMERA_PHASE_INTERVALS)
+
 
 #: The native Avatar glove streams per hand; a hand is alive if any one of them is not frozen.
 AVATAR_HAND_STREAMS = {
@@ -108,10 +189,23 @@ class PicoBodyConfig:
 
 
 @dataclass(frozen=True)
+class PolicySource:
+    """Where a policy's values came from, kept with each take so it names the documented file behind them.
+
+    The defaults file by base name and SHA-256 (never a path), and the station's overrides by dotted key. It is a
+    record, not a rule: it changes no decision.
+    """
+
+    defaults_file: str = ""
+    defaults_sha256: str = ""
+    station_overrides: tuple[tuple[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class CaptureQcConfig:
     """Thresholds and the streams each check reads.
 
-    The defaults document the values in ``data_check_config.yaml``: a camera must
+    The defaults are the built-in values that ``data_check_config.yaml`` documents: a camera must
     average at least 0.86 of its record rate (51.6 Hz at 60 Hz, the value tuned for the ego OAK), a pose may be
     still for at most 1.0 s (``1e-6`` tolerance), and 2.0 s at ``1e-3`` is a flat-motion advisory. A failed camera
     gate deletes the take, so a different ratio is a deliberate choice, not a default.
@@ -119,34 +213,61 @@ class CaptureQcConfig:
 
     # (video source, expected record rate in Hz); None means the source's own configured fps (see ``resolved``)
     camera_expected_fps: tuple[tuple[str, float | None], ...] = ()
+    # False leaves the cameras' rates measured by the advisories only: no take is rejected for its rate.
+    camera_min_fps_enabled: bool = True
     camera_min_fps_ratio: float = 0.86
     # Cameras whose frame counts must agree (opt-in; at least two). Off by default for the same reason it is off in
     # the native configuration: a camera with a hardware ceiling (the ego OAK, about 57-58 Hz against 60) fails
     # every take longer than about 20 s, and this gate rejects (removes) the take.
     camera_parity: tuple[str, ...] = ()
     camera_parity_max_diff: int = 50
-    pose_streams: tuple[tuple[str, str], ...] = ()  # (numeric source, float field) checked for freezing
+    # (numeric source, float field) read by the freeze gate and by the flat-motion, dead-stream and zero-pose
+    # advisories
+    pose_streams: tuple[tuple[str, str], ...] = ()
+    # False leaves the pose streams to the advisories only: no take is marked bad for a frozen stream.
+    freeze_enabled: bool = True
     freeze_seconds: float = 1.0
     freeze_eps: float = 1e-6
+    # Numeric sources whose longest time without a row is measured; a warning unless tracking_gap_marks_bad.
+    tracking_gap_sources: tuple[str, ...] = ()
+    tracking_gap_seconds: float = 1.0
+    tracking_gap_marks_bad: bool = False
     flat_seconds: float = 2.0
     flat_eps: float = 1e-3
+    zero_pose_eps: float = 1e-4  # advisory: a pose block whose largest absolute value is below this is zeroed
     avatar_hand_sources: tuple[str, ...] = ()  # numeric sources that record an Avatar glove's hand streams
     avatar_min_states: int = 2
+    dead_stream_enabled: bool = True  # advisory, per pose stream
     dead_std_eps: float = 1e-6
     dead_frac_identical: float = 0.95
     pico_body: PicoBodyConfig | None = None
     max_dropped_frames: int = 6  # advisory: per camera in camera_expected_fps, within any drop_window_s
     drop_window_s: float = 2.0
+    # Advisory: a camera whose average rate is this far, in percent, above or below its expected rate. It is what
+    # catches a rate declared too low, which the one-sided minimum cannot.
+    fps_deviation_pct: float = 10.0
+    # (shortest, longest) take in seconds, or None for no check; a warning unless duration_marks_bad.
+    duration_limits_s: tuple[float, float] | None = None
+    duration_marks_bad: bool = False
+    # Advisory: (video source, (width, height) its encoded file must have); None means the source's own size.
+    camera_expected_size: tuple[tuple[str, tuple[int, int] | None], ...] = ()
+    source: PolicySource = PolicySource()
 
     def resolved(self, video: tuple[VideoSourceSpec, ...]) -> CaptureQcConfig:
-        """This policy with every default camera rate replaced by that source's own configured fps.
+        """This policy with every default camera rate and size replaced by that source's own configured value.
 
         An unknown camera keeps its ``None`` so :meth:`problems` reports it. The service resolves once, so the
-        policy stored with a take (and the configuration digest) always holds concrete rates.
+        policy stored with a take (and the configuration digest) always holds concrete values.
         """
-        own = {v.name: v.fps for v in video}
-        rates = tuple((name, own.get(name) if fps is None else fps) for name, fps in self.camera_expected_fps)
-        return replace(self, camera_expected_fps=rates)
+        own = {v.name: v for v in video}
+        rates = tuple(
+            (name, own[name].fps if fps is None and name in own else fps) for name, fps in self.camera_expected_fps
+        )
+        sizes = tuple(
+            (name, (own[name].width, own[name].height) if size is None and name in own else size)
+            for name, size in self.camera_expected_size
+        )
+        return replace(self, camera_expected_fps=rates, camera_expected_size=sizes)
 
     def problems(self, numeric: tuple[NumericSourceSpec, ...], video: tuple[VideoSourceSpec, ...]) -> list[str]:
         """Everything wrong with this configuration against the recorded sources (empty when usable)."""
@@ -157,8 +278,11 @@ class CaptureQcConfig:
             or self.pose_streams
             or self.avatar_hand_sources
             or self.pico_body
+            or self.tracking_gap_sources
+            or self.camera_expected_size
+            or self.duration_limits_s
         ):
-            problems.append("capture QC names no camera, parity, pose stream, Avatar hand or Pico body check")
+            problems.append("capture QC names no check to run")
         video_names = {v.name for v in video}
         fields = {s.name: {f.name: f for f in s.fields} for s in numeric}
         for name, fps in self.camera_expected_fps:
@@ -166,6 +290,18 @@ class CaptureQcConfig:
                 problems.append(f"camera_expected_fps names unknown video source {name!r}")
             if fps is not None and not 0 < fps < math.inf:
                 problems.append(f"camera_expected_fps for {name!r} must be a finite number > 0")
+        for name, size in self.camera_expected_size:
+            if name not in video_names:
+                problems.append(f"camera_expected_size names unknown video source {name!r}")
+            if size is not None and not all(isinstance(side, int) and side > 0 for side in size):
+                problems.append(f"camera_expected_size for {name!r} must be a positive width and height")
+        for source in self.tracking_gap_sources:
+            if source not in fields:
+                problems.append(f"tracking_gap_sources names unknown numeric source {source!r}")
+        if self.duration_limits_s is not None:
+            shortest, longest = self.duration_limits_s
+            if not 0 <= shortest < longest < math.inf:
+                problems.append("duration_limits_s must be a finite (shortest, longest) with shortest < longest")
         if self.camera_parity:
             unknown = sorted(set(self.camera_parity) - video_names)
             if len(self.camera_parity) < 2 or len(set(self.camera_parity)) != len(self.camera_parity) or unknown:
@@ -190,7 +326,17 @@ class CaptureQcConfig:
             problems.append("camera_min_fps_ratio must be > 0 and <= 1")
         if not 0 < self.dead_frac_identical <= 1:
             problems.append("dead_frac_identical must be > 0 and <= 1")
-        for label in ("freeze_seconds", "freeze_eps", "flat_seconds", "flat_eps", "dead_std_eps", "drop_window_s"):
+        for label in (
+            "freeze_seconds",
+            "freeze_eps",
+            "flat_seconds",
+            "flat_eps",
+            "dead_std_eps",
+            "drop_window_s",
+            "tracking_gap_seconds",
+            "zero_pose_eps",
+            "fps_deviation_pct",
+        ):
             if not 0 < getattr(self, label) < math.inf:
                 problems.append(f"{label} must be a finite number > 0")
         if not isinstance(self.avatar_min_states, int) or self.avatar_min_states < 1:
@@ -222,7 +368,12 @@ class CaptureQcConfig:
 
 def policy_to_dict(config: CaptureQcConfig) -> dict:
     """The concrete, serializable policy (thresholds, mappings and algorithm version) stored with each take."""
-    return {"algorithm_version": ALGORITHM_VERSION, **asdict(config)}
+    policy = {"algorithm_version": ALGORITHM_VERSION, **asdict(config)}
+    # Overrides read better by key than as pairs; a camera-rate override is itself a name -> rate mapping.
+    policy["source"]["station_overrides"] = {
+        key: dict(value) if isinstance(value, tuple) else value for key, value in config.source.station_overrides
+    }
+    return policy
 
 
 def _measure(name: str, measure: Callable[[], tuple[list[str], str, dict]]) -> CheckResult:
@@ -250,9 +401,15 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         root = zarr.open_group(str(pending_dir), mode="r")
     except Exception as exc:  # noqa: BLE001 - every item is then unmeasured, so every gate is an ERROR
         names = [
-            *[f"{CAMERA_MIN_FPS}:{name}" for name, _ in config.camera_expected_fps],
+            *[
+                f"{CAMERA_MIN_FPS}:{name}"
+                for name, _ in config.camera_expected_fps
+                if config.camera_min_fps_enabled
+            ],
             *([CAMERA_FRAME_PARITY] if config.camera_parity else []),
-            *[f"{SUSTAINED_FREEZE}:{s}/{f}" for s, f in config.pose_streams],
+            *[f"{SUSTAINED_FREEZE}:{s}/{f}" for s, f in config.pose_streams if config.freeze_enabled],
+            *[f"{TRACKING_GAP}:{s}" for s in config.tracking_gap_sources if config.tracking_gap_marks_bad],
+            *([DURATION] if config.duration_limits_s and config.duration_marks_bad else []),
             *[
                 f"{AVATAR_HAND_LIVENESS}:{s}/{side}"
                 for s in config.avatar_hand_sources
@@ -269,13 +426,53 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         return root[source]["capture_time"][:]
 
     def camera_min_fps(name: str, expected: float | None):
+        """The two questions of the camera rate rule; a take too short for both is not judged."""
         if expected is None:
             raise ValueError("the expected rate is unresolved; resolve the policy with CaptureQcConfig.resolved()")
-        fps, minimum = average_fps(times(name)), config.camera_min_fps_ratio * expected
+        stamps, ratio = times(name), config.camera_min_fps_ratio
+        minimum = ratio * expected
+        issues, evidence = [], []
+        measured: dict[str, Any] = {"minimum_fps": minimum, "expected_fps": expected}
+        # The rate while the camera ran, over its own frames.
+        if rate_measurable(stamps, expected, MIN_RATE_INTERVALS):
+            fps = average_fps(stamps)
+            measured["fps"] = fps
+            evidence.append(f"{fps:.2f} fps average (minimum {minimum:.2f})")
+            if fps < minimum:
+                issues.append(f"{name}: {fps:.2f} fps average is below {ratio} x {expected} = {minimum:.2f}")
+        # How much of the take it recorded at all: the rate above says nothing of a camera that ran for a part.
+        take = take_seconds()
+        asked = frames_needed(take, expected, ratio)
+        if asked is not None:
+            (full, needed), frames = asked, len(stamps)
+            measured.update(
+                frames=frames, span_s=camera_span(stamps), take_s=take, take_frames=full, needed_frames=needed
+            )
+            evidence.append(f"{frames} of {full:.1f} frames in a {take:.2f}s take (needs {needed:.1f})")
+            if frames < needed - INTERVAL_TOLERANCE:
+                issues.append(
+                    f"{name}: {frames} frame(s) recorded of the {full:.1f} a {take:.2f}s take holds at "
+                    f"{expected} fps (needs {needed:.1f})"
+                )
+        return issues, "; ".join(evidence) or "too short to measure a rate", measured
+
+    def rate_span(name: str, expected: float | None):
+        """Whether the camera rate rule could judge this take at all: only a take too short for a rate fails."""
+        if expected is None:
+            raise ValueError("the expected rate is unresolved; resolve the policy with CaptureQcConfig.resolved()")
+        stamps = times(name)
+        span = camera_span(stamps)
+        needed = MIN_RATE_INTERVALS / expected
         issue = (
-            f"{name}: {fps:.2f} fps average is below {config.camera_min_fps_ratio} x {expected} = {minimum:.2f}"
+            f"{name}: {len(stamps)} frame(s) over {span:.2f}s is too short to measure a rate "
+            f"(it takes {MIN_RATE_INTERVALS} frame intervals, {needed:.2f}s)"
         )
-        return ([issue] if fps < minimum else []), f"{fps:.2f} fps average (minimum {minimum:.2f})", {"fps": fps}
+        measured = {"frames": len(stamps), "span_s": span, "needed_s": needed}
+        judged = (
+            rate_measurable(stamps, expected, MIN_RATE_INTERVALS)
+            or frames_needed(take_seconds(), expected, config.camera_min_fps_ratio) is not None
+        )
+        return ([] if judged else [issue]), f"{len(stamps)} frames over {span:.2f}s", measured
 
     def camera_frame_parity():
         counts = {name: len(times(name)) for name in config.camera_parity}
@@ -294,8 +491,91 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         return (
             ([issue] if longest >= seconds else []),
             f"longest still window {longest:.2f}s (limit {seconds}s)",
-            {"longest_still_s": longest},
+            {"longest_still_s": longest, "limit_s": seconds},
         )
+
+    def tracking_gap(source: str):
+        """The longest time one tracking source went without a row; too few rows to measure is a finding too."""
+        stamps = times(source)
+        rows, gap, limit = len(stamps), longest_gap_seconds(stamps), config.tracking_gap_seconds
+        issues = []
+        if rows < 2:
+            # Nothing to measure a gap between: the source recorded next to nothing for the whole take.
+            issues.append(f"{source}: only {rows} row(s) recorded")
+        elif gap >= limit:
+            issues.append(f"{source}: no row for {gap:.2f}s (limit {limit}s)")
+        measured = {"longest_gap_s": gap, "limit_s": limit, "rows": rows}
+        return issues, f"longest gap {gap:.2f}s over {rows} rows (limit {limit}s)", measured
+
+    def take_seconds() -> float:
+        """How long the take lasted: the longest span of any one of its sources.
+
+        Timestamps of different sources are never subtracted from each other.
+        """
+        stamps = [group["capture_time"][:] for _, group in root.groups()]
+        return max((float(t[-1] - t[0]) for t in stamps if len(t)), default=0.0)
+
+    def camera_span(stamps: np.ndarray) -> float:
+        """From a camera's first frame to its last, in seconds; nothing for fewer than two frames."""
+        return float(stamps[-1] - stamps[0]) if len(stamps) else 0.0
+
+    def duration():
+        """The take's length against the configured limits."""
+        shortest, longest = config.duration_limits_s
+        seconds = take_seconds()
+        issue = f"the take lasted {seconds:.2f}s, outside {shortest}s to {longest}s"
+        measured = {"duration_s": seconds, "min_s": shortest, "max_s": longest}
+        return ([] if shortest <= seconds <= longest else [issue]), f"{seconds:.2f}s", measured
+
+    def zero_pose(source: str, field: str):
+        """Rows of one pose stream that hold a zeroed pose, written for a joint that could not be tracked."""
+        values = root[source][field][:]
+        zeroed = zeroed_pose_rows(values, config.zero_pose_eps)
+        issue = (
+            f"{source}/{field}: {zeroed} of {len(values)} rows hold a zeroed pose (below {config.zero_pose_eps})"
+        )
+        return ([issue] if zeroed else []), f"{zeroed} zeroed rows", {"zero_rows": zeroed, "rows": len(values)}
+
+    def fps_deviation(name: str, expected: float | None):
+        """One camera's average rate against its expected rate, in either direction."""
+        if expected is None:
+            raise ValueError("the expected rate is unresolved; resolve the policy with CaptureQcConfig.resolved()")
+        stamps = times(name)
+        if not rate_measurable(stamps, expected, MIN_RATE_INTERVALS):
+            # No rate, so no deviation: the minimum-rate gate or ``camera_rate_measurable`` says which case it is.
+            return [], "too short to measure a rate", {"expected_fps": expected}
+        fps = average_fps(stamps)
+        percent = abs(fps - expected) / expected * 100.0
+        side = "below" if fps < expected else "above"
+        issue = (
+            f"{name}: {fps:.2f} fps average is {percent:.1f}% {side} the expected {expected} "
+            f"(limit {config.fps_deviation_pct}%)"
+        )
+        measured = {
+            "fps": fps,
+            "expected_fps": expected,
+            "deviation_pct": percent,
+            "limit_pct": config.fps_deviation_pct,
+        }
+        return (
+            ([issue] if percent > config.fps_deviation_pct else []),
+            f"{fps:.2f} fps average, {percent:.1f}% from {expected}",
+            measured,
+        )
+
+    def resolution(name: str, expected: tuple[int, int] | None):
+        """The frame size one camera's file was encoded at against the size declared for it."""
+        if expected is None:
+            raise ValueError("the expected size is unresolved; resolve the policy with CaptureQcConfig.resolved()")
+        width, height = video_frame_size(pending_dir / f"{name}.mp4")
+        issue = f"{name}: encoded frames are {width}x{height}, declared {expected[0]}x{expected[1]}"
+        measured = {
+            "width": width,
+            "height": height,
+            "expected_width": expected[0],
+            "expected_height": expected[1],
+        }
+        return ([] if (width, height) == tuple(expected) else [issue]), f"{width}x{height}", measured
 
     def avatar_hand(source: str, side: str):
         group, streams = root[source], [s for s in AVATAR_HAND_STREAMS[side] if s in root[source]]
@@ -351,18 +631,33 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
             measured,
         )
 
-    results = [
-        _measure(f"{CAMERA_MIN_FPS}:{n}", lambda n=n, e=e: camera_min_fps(n, e))
-        for n, e in config.camera_expected_fps
-    ]
+    # Gates first (they decide), then advisories. A switchable check lands in one list or the other under the name
+    # that says which, so the stored report alone tells a gate from a warning.
+    results, advisories = [], []
+    if config.camera_min_fps_enabled:
+        results += [
+            _measure(f"{CAMERA_MIN_FPS}:{n}", lambda n=n, e=e: camera_min_fps(n, e))
+            for n, e in config.camera_expected_fps
+        ]
     if config.camera_parity:
         results.append(_measure(CAMERA_FRAME_PARITY, camera_frame_parity))
-    results += [
-        _measure(
-            f"{SUSTAINED_FREEZE}:{s}/{f}", lambda s=s, f=f: still(s, f, config.freeze_seconds, config.freeze_eps)
-        )
-        for s, f in config.pose_streams
-    ]
+    if config.freeze_enabled:
+        results += [
+            _measure(
+                f"{SUSTAINED_FREEZE}:{s}/{f}",
+                lambda s=s, f=f: still(s, f, config.freeze_seconds, config.freeze_eps),
+            )
+            for s, f in config.pose_streams
+        ]
+    gap_name, gap_list = (
+        (TRACKING_GAP, results) if config.tracking_gap_marks_bad else (TRACKING_GAP_WARNING, advisories)
+    )
+    gap_list += [_measure(f"{gap_name}:{s}", lambda s=s: tracking_gap(s)) for s in config.tracking_gap_sources]
+    if config.duration_limits_s is not None:
+        if config.duration_marks_bad:
+            results.append(_measure(DURATION, duration))
+        else:
+            advisories.append(_measure(DURATION_WARNING, duration))
     results += [
         _measure(f"{AVATAR_HAND_LIVENESS}:{s}/{side}", lambda s=s, side=side: avatar_hand(s, side))
         for s in config.avatar_hand_sources
@@ -370,15 +665,30 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
     ]
     if config.pico_body:
         results.append(_measure(f"{PICO_BODY_JOINTS}:{config.pico_body.source}", pico_body))
-    advisories = [
+    advisories += [
         _measure(f"{FLAT_MOTION}:{s}/{f}", lambda s=s, f=f: still(s, f, config.flat_seconds, config.flat_eps))
         for s, f in config.pose_streams
     ]
+    if config.dead_stream_enabled:
+        advisories += [
+            _measure(f"{DEAD_STREAM}:{s}/{f}", lambda s=s, f=f: dead_stream(s, f)) for s, f in config.pose_streams
+        ]
     advisories += [
-        _measure(f"{DEAD_STREAM}:{s}/{f}", lambda s=s, f=f: dead_stream(s, f)) for s, f in config.pose_streams
+        _measure(f"{ZERO_POSE}:{s}/{f}", lambda s=s, f=f: zero_pose(s, f)) for s, f in config.pose_streams
     ]
     advisories += [
         _measure(f"{FRAME_DROPS}:{n}", lambda n=n, e=e: drops(n, e)) for n, e in config.camera_expected_fps
+    ]
+    advisories += [
+        _measure(f"{CAMERA_RATE_MEASURABLE}:{n}", lambda n=n, e=e: rate_span(n, e))
+        for n, e in config.camera_expected_fps
+    ]
+    advisories += [
+        _measure(f"{CAMERA_FPS_DEVIATION}:{n}", lambda n=n, e=e: fps_deviation(n, e))
+        for n, e in config.camera_expected_fps
+    ]
+    advisories += [
+        _measure(f"{RESOLUTION}:{n}", lambda n=n, e=e: resolution(n, e)) for n, e in config.camera_expected_size
     ]
     warnings = tuple(i for r in advisories if r.outcome is not Outcome.PASSED for i in r.issues)
     failed = [r for r in results if r.outcome is Outcome.FAILED]
@@ -409,7 +719,7 @@ def decide(report: QualityReport | None) -> QcDecision:
         kind = r.name.split(":", 1)[0]
         if kind in CAMERA_GATES:
             outcomes["camera"].add(r.outcome)
-        elif kind in TRACKING_GATES:
+        elif kind in BAD_GATES:
             outcomes["tracking"].add(r.outcome)
     camera, tracking = outcomes["camera"], outcomes["tracking"]
     if Outcome.FAILED in camera:
@@ -421,11 +731,48 @@ def decide(report: QualityReport | None) -> QcDecision:
     return QcDecision.PASSED
 
 
-def finalization_for(integrity: Outcome, decision: QcDecision) -> str:
-    """What finalization does with a checked take: failed integrity retains it, a camera rejection removes it."""
+def deciding_results(report: QualityReport | None, decision: QcDecision) -> tuple[CheckResult, ...]:
+    """The results that made ``decision``, so a caller can say why a take ended as it did.
+
+    The failed camera gates of a rejection, the failed gates that mark a take bad of a flagged one, and the gates
+    that could not run of an ERROR. A passed or skipped take has none: warnings never decide.
+    """
+    if report is None:
+        return ()
+    wanted = {
+        QcDecision.REJECTED_CAMERA: (CAMERA_GATES, Outcome.FAILED),
+        QcDecision.FLAGGED_BAD: (BAD_GATES, Outcome.FAILED),
+        QcDecision.ERROR: ((*CAMERA_GATES, *BAD_GATES), Outcome.ERROR),
+    }.get(decision)
+    if wanted is None:
+        return ()
+    gates, outcome = wanted
+    return tuple(r for r in report.check_results if r.name.split(":", 1)[0] in gates and r.outcome is outcome)
+
+
+def advisory_results(report: QualityReport | None) -> tuple[CheckResult, ...]:
+    """The advisory results that did not pass: the warnings of a report, with their measurements."""
+    if report is None:
+        return ()
+    gates = (*CAMERA_GATES, *BAD_GATES)
+    return tuple(
+        r for r in report.check_results if r.name.split(":", 1)[0] not in gates and r.outcome is not Outcome.PASSED
+    )
+
+
+def finalization_for(integrity: Outcome, decision: QcDecision, quarantine: bool = False) -> str:
+    """What finalization does with a checked take.
+
+    Failed integrity retains it, a camera rejection removes it, and a take marked bad is quarantined where the
+    station sets bad takes apart (``quarantine``); every other take is kept, a bad one flagged.
+    """
     if integrity is not Outcome.PASSED:
         return FINALIZATION_RETAIN
-    return FINALIZATION_REMOVE if decision is QcDecision.REJECTED_CAMERA else FINALIZATION_KEEP
+    if decision is QcDecision.REJECTED_CAMERA:
+        return FINALIZATION_REMOVE
+    if decision is QcDecision.FLAGGED_BAD and quarantine:
+        return FINALIZATION_QUARANTINE
+    return FINALIZATION_KEEP
 
 
 def quality_attributes(decision: QcDecision, report: QualityReport | None, policy: dict | None) -> dict:
@@ -433,10 +780,10 @@ def quality_attributes(decision: QcDecision, report: QualityReport | None, polic
 
     ``domain_checks`` says whether capture QC ran; ``bad_episode`` marks kept data it flagged. The native
     ``freeze_check_passed``/``freeze_check_issues`` are the episode's overall tracking verdict, as in the native
-    recorder: every tracking gate (freeze, Avatar hand liveness, Pico body joints) counts, ``False`` with the
-    failed gates' issues if any failed, ``True`` only if every tracking gate that ran passed. Nothing is written
-    when no tracking gate established a verdict (a camera-only policy, or tracking checks that could not run), so
-    it never reads as passed. Per-camera drop figures are the native ``frame_drops`` evidence.
+    recorder: every tracking gate (``TRACKING_GATES``, the tracking gap that marks bad included) counts,
+    ``False`` with the failed gates' issues if any failed, ``True`` only if every one that ran passed. Nothing
+    is written when no tracking gate established a verdict (a camera-only policy, or tracking checks that could
+    not run), so it never reads as passed. Per-camera drop figures are the native ``frame_drops`` evidence.
     """
     attributes = {
         "domain_checks": "SKIPPED" if decision is QcDecision.SKIPPED else "EXECUTED",

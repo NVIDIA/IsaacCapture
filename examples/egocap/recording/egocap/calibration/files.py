@@ -27,6 +27,8 @@ import numpy as np
 
 from egocap.recording.episode_layout import fsync_dir
 
+from .provenance import layout_problem
+
 HEAD_INTRINSICS = "head_camera_intrinsics.json"
 HEAD_EXTRINSICS = "head_camera_extrinsics.json"
 LEFT_WRIST_INTRINSICS = "left_wrist_camera_intrinsics.json"
@@ -166,8 +168,17 @@ def _matrix(record: dict[str, Any], key: str, shape: tuple[int, int], name: str)
     return matrix
 
 
+def refuse_newer_layout(record: Mapping[str, Any], name: str) -> None:
+    """Refuse a calibration file written in a layout newer than this build reads, before any of its keys is
+    taken for what it means here. A file that states no layout is read as it always was."""
+    problem = layout_problem(record, name)
+    if problem is not None:
+        raise CalibrationFileError(problem)
+
+
 def intrinsics_from_record(record: dict[str, Any], name: str) -> Intrinsics:
     """The intrinsics an intrinsics file's record describes; ``name`` is the file named in an error."""
+    refuse_newer_layout(record, name)
     K = _matrix(record, "K", (3, 3), name)
     # OpenCV's lens models read four numbers of this matrix. One that states a skew or another last row (from
     # another solver, or a hand edit) would be used as if it did not, and recorded as if it had been.
@@ -259,6 +270,32 @@ def camera_stamp_note(record: Mapping[str, Any], name: str) -> str | None:
     return f"{name} is not stamped for a camera, so it cannot be checked against the camera in this role"
 
 
+def picture_size_note(
+    installed: Intrinsics, picture_wh: tuple[int, int], name: str, *, lens_solved: bool
+) -> str | None:
+    """What an operator should know before a take of a camera whose picture is not the size the installed
+    lens file ``name`` was solved at; None when it is that size.
+
+    ``picture_wh`` is the size the camera's picture has now. ``lens_solved`` says what the take is for: a
+    take that solves the lens replaces the file with one for the new size, and a take that solves the
+    position alone builds on the file, which cannot be done across sizes. A changed size is most often a
+    camera started in another picture mode, so both sentences say to look at that first.
+    """
+    had, has = tuple(installed.image_size_wh), tuple(picture_wh)
+    if had == has:
+        return None
+    sizes = f"a {had[0]}x{had[1]} picture, and this camera now sends {has[0]}x{has[1]}"
+    if lens_solved:
+        return (
+            f"{name} was solved on {sizes}. A solve from this take replaces it with one for the new size: "
+            "if the size changed by mistake, set the camera's picture mode back before recording"
+        )
+    return (
+        f"{name} is for {sizes}, so the camera's position cannot be solved against it. Solve the lens as "
+        "well, or set the camera's picture mode back before recording"
+    )
+
+
 def states_pose_source(record: Mapping[str, Any]) -> bool:
     """Whether a head-camera position record says which poses it was made with, whatever it names.
 
@@ -321,4 +358,6 @@ def load_intrinsics_with_sha256(path: Path) -> tuple[Intrinsics, str]:
 def load_headset_extrinsics(path: Path) -> np.ndarray:
     """Read ``T_headset_camera`` from a head-camera extrinsics file: the camera's optical frame expressed in
     the headset frame whose axes are X forward, Y left, Z up, in meters."""
-    return _matrix(read_json_object(path), "T_headset_camera", (4, 4), path.name)
+    record = read_json_object(path)
+    refuse_newer_layout(record, path.name)
+    return _matrix(record, "T_headset_camera", (4, 4), path.name)

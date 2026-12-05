@@ -10,13 +10,15 @@ those. A camera that arrives over LiveKit has no picture in the backend until a 
 joins the room and is fed decoded frames. This module notes each of those frames on its way into the take, so a
 calibration take of such a camera is guided by the same pictures it records.
 
-Nothing here changes what is recorded: a frame is noted and then offered on as it came.
+Nothing here changes what is recorded: a frame is noted and then offered on as it came. A look at such a camera
+that records nothing (the live check of an installed calibration) is fed the same way, through an ingress that
+notes each frame and offers it no further.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +35,9 @@ class DecodedFrame:
     #: The picture, height by width by three channels. The take records this array, so nothing may write to it.
     image: np.ndarray
     pixel_format: PixelFormat
+    #: When it was taken, in seconds on this machine's monotonic clock: where the recorder's feed placed the
+    #: publisher's time for it, which is the time a take records it at.
+    capture_time: float
     #: When it was noted, on the monotonic clock the live pictures are aged by.
     received_monotonic: float
     #: Counts the frames noted for the camera, so a poll can tell a new picture from the one it looked at.
@@ -64,7 +69,7 @@ class NewestFrames:
             return
         self._noted += 1
         self._frames[sample.source] = DecodedFrame(
-            sample.image, sample.pixel_format, self._monotonic(), self._noted
+            sample.image, sample.pixel_format, sample.capture_time, self._monotonic(), self._noted
         )
 
     def newest(self, camera: str | None) -> DecodedFrame | None:
@@ -90,6 +95,23 @@ class _WatchedIngress:
         return self._ingress.offer(sample)
 
 
+class NotingIngress:
+    """An ingress that is the end of the line: each frame offered is noted and goes no further.
+
+    It stands where a take's ingress stands for the recorder's LiveKit source, for a look at a camera's video
+    that records nothing.
+    """
+
+    def __init__(self, frames: NewestFrames) -> None:
+        """``frames`` is where each frame is noted."""
+        self._frames = frames
+
+    def offer(self, sample: Any) -> bool:
+        """Note the frame. Always accepted: nothing behind this ingress can fill or fail."""
+        self._frames.note(sample)
+        return True
+
+
 class WatchedLiveKitSource:
     """The recorder's LiveKit source with the frames it feeds a take noted on the way.
 
@@ -97,13 +119,21 @@ class WatchedLiveKitSource:
     what it was; the calibration service reads the noted frames.
     """
 
-    def __init__(self, source: Any, frames: NewestFrames) -> None:
-        """``source`` is the recorder's LiveKit source and ``frames`` where its frames are noted."""
+    def __init__(
+        self, source: Any, frames: NewestFrames, before_join: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        """``source`` is the recorder's LiveKit source and ``frames`` where its frames are noted.
+        ``before_join`` is awaited before each take's join: whatever else is in the room for the same video
+        (a live check) leaves first."""
         self._source = source
         self._frames = frames
+        self._before_join = before_join
 
     async def prepare(self) -> None:
-        """Join the room before the take's storage opens, as the source does."""
+        """Join the room before the take's storage opens, as the source does, once anything that had to
+        leave for the take has left."""
+        if self._before_join is not None:
+            await self._before_join()
         await self._source.prepare()
 
     def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:

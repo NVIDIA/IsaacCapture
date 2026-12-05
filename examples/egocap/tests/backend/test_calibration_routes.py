@@ -51,7 +51,10 @@ from tests.backend import test_preview_routes as capture_server_support
 from tests.backend.test_calibration_service import (
     BOARD,
     CAMERA_TAKE,
+    DATA_KEPT,
     HEAD,
+    NO_CAMERA_ROWS,
+    NO_CAMERA_ROWS_SAID,
     POSITION,
     SESSION,
     SOLVE,
@@ -109,6 +112,18 @@ def station(tmp_path: Path, ready: bool = True, streams: StreamsState | None = N
             host=world.service, streams=streams or StreamsState(), output_root=world.root
         )
     return TestClient(small), world
+
+
+def wait_for_capture(monitor) -> None:
+    """Wait until the mock capture stack delivers what a take is admitted on: a running session, the camera's
+    picture and a tracking sample. The camera's first picture can arrive before the first tracking sample."""
+    _poll_until_sync(
+        lambda: (
+            monitor.snapshot().running
+            and monitor.preview.camera("head_human_camera") is not None
+            and monitor.preview.tracking() is not None
+        )
+    )
 
 
 def call(client: TestClient, method: str, path: str, body, headers=None):
@@ -238,13 +253,12 @@ def test_a_take_ended_from_another_page_is_settled_by_the_next_poll_and_the_over
     client, world = station(tmp_path)
     with client:
         client.post(f"{ROOT}/recording", json=CAMERA_TAKE, headers=AUTH)
-        world.recorder.issues = ("required source 'head_camera' has no data",)
+        world.recorder.quality = NO_CAMERA_ROWS
         world.recorder.finish(Disposition.REJECTED)
         polled = client.get(f"{ROOT}/recording", headers=AUTH).json()
         assert polled["phase"] == "failed" and polled["take"] is None
-        assert polled["problem"] == (
-            "the take was rejected by the recorder's checks: required source 'head_camera' has no data"
-        )
+        # The tool's lead, then the recording page's own sentence for what the integrity check found.
+        assert polled["problem"] == f"the integrity check rejected it; {DATA_KEPT}. {NO_CAMERA_ROWS_SAID}"
         assert world.task() == ("Pour water.", "left hand")
         assert client.get(ROOT, headers=AUTH).json()["recording"] == polled
 
@@ -668,9 +682,7 @@ def test_the_real_recorder_rejects_a_take_without_tracking_and_the_tool_says_why
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            wait_for_capture(monitor)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # A wrist-style intrinsics-only take needs no head pose to solve, and is still not kept without rows.
@@ -684,13 +696,290 @@ def test_the_real_recorder_rejects_a_take_without_tracking_and_the_tool_says_why
 
             stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
             assert (stopped["phase"], stopped["take"]) == ("failed", None)
-            assert stopped["problem"] == (
-                f"{NO_TRACKING_RECORDED}; the take was rejected by the recorder's checks: "
-                "pico_controller: required source has no rows"
+            said = "The recorded data failed an integrity check: pico_controller: required source has no rows."
+            assert stopped["problem"] == f"{NO_TRACKING_RECORDED}; {DATA_KEPT}. {said}"
+            snapshot = context.snapshot()
+            assert snapshot["task_text"] == "Pour water."
+            # The recording page is told the same of the take, and lists it with its data still on disk.
+            result = snapshot["last_result"]
+            assert (result["outcome"], result["reasons"], result["media_removed"]) == (
+                "rejected_data_kept",
+                [said],
+                False,
             )
-            assert context.snapshot()["task_text"] == "Pour water."
+            (row,) = snapshot["pending_takes"]
+            assert (row["episode_id"], row["phase"], row["task"]) == (
+                result["episode_id"],
+                "REJECTED",
+                "Calibration: head camera",
+            )
+            assert (row["recoverable"], row["discardable"], row["current"]) == (False, True, False)
+            pending = tmp_path / "recordings" / result["location"]
+            assert pending.name.endswith(".pending") and pending.is_dir()
+            # It holds nothing: the tool records again at once, and the page's Discard removes the data.
+            assert snapshot["ready_to_record"] is True
+            discard = parse_recording_command(
+                {
+                    "request_id": "r1",
+                    "action": "discard_pending",
+                    "payload": {"batch_id": context.batch_id, "episode_id": row["episode_id"]},
+                    "operator_token": "sam",
+                    "control_token": context.control_token,
+                }
+            )
+            discarded = client.portal.call(handle_recording_command, discard, context)
+            assert (discarded["outcome"], discarded["reason"]) == ("ok", None)
+            assert discarded["snapshot"]["pending_takes"] == [] and not pending.exists()
     finally:
         server.stop()
+
+
+#: How long each take of the mock's faults lasts: long enough for the camera rule and the freeze rule to judge it.
+FAULT_TAKE_SECONDS = 3.5
+
+
+@pytest.mark.parametrize(
+    ("faults", "tool_request", "from_the_page"),
+    [
+        # Every camera delivers for a second, then withholds its frames for a second and a half.
+        (
+            {"camera_faults": {"camera_stall"}},
+            {**CAMERA_TAKE, "mode": "intrinsic"},
+            ("rejected", "REJECTED_CAMERA", True),
+        ),
+        # Every tracking pose stops changing, as a headset held still does.
+        ({"ic_faults": {"sample_freeze"}}, CAMERA_TAKE, ("quarantined", "FLAGGED_BAD", False)),
+    ],
+    ids=["a camera that withholds frames", "tracking that does not change"],
+)
+def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_set_aside_when_record_starts_it(
+    monkeypatch, unused_tcp_port, tmp_path, faults, tool_request, from_the_page
+):
+    """The real application against the real CaptureServer, whose mock runs with one of its capture faults."""
+    from egocap_web import app as app_module
+
+    station_file = tmp_path / "station.yaml"
+    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(calibration))
+    monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
+    output = tmp_path / "recordings"
+    monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
+    start = capture_server_support.start_capture_server
+    monkeypatch.setattr(capture_server_support, "start_capture_server", functools.partial(start, **faults))
+    server = _ServerThread(unused_tcp_port)
+    try:
+        with TestClient(real_app) as client:
+            context = client.app.state.recording_context
+            auth = {"X-Control-Token": context.control_token}
+            wait_for_capture(client.app.state.monitor)
+            context.coordinator.set_task("Pour water.")
+            client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
+
+            def manifest(episode_id: str) -> dict:
+                session, episode = episode_id.split("/")
+                return json.loads((output / session / ".recording" / f"{episode}.json").read_text())
+
+            def page(action: str, **payload) -> dict:
+                command = parse_recording_command(
+                    {
+                        "request_id": "r1",
+                        "action": action,
+                        "payload": {"batch_id": context.batch_id, **payload},
+                        "operator_token": "sam",
+                        "control_token": context.control_token,
+                    }
+                )
+                return client.portal.call(handle_recording_command, command, context)
+
+            # The tool's take is kept, unjudged, and the tool names it as the take it means from now on.
+            started = client.post(f"{ROOT}/recording", json=tool_request, headers=auth)
+            assert started.status_code == 200, started.json()
+            time.sleep(FAULT_TAKE_SECONDS)
+            stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
+            assert (stopped["phase"], stopped["problem"]) == ("saved", None), stopped
+            kept = context.snapshot()["last_result"]
+            assert (kept["outcome"], kept["qc_decision"], kept["location"]) == ("kept", "SKIPPED", stopped["take"])
+            assert manifest(kept["episode_id"])["capture_checks_exempt"] is True
+            assert (output / stopped["take"] / "head_human_camera.mp4").is_file()
+            assert not (output / "_quarantine").exists()
+
+            # The same capture, recorded from the recording page for as long, is judged.
+            record = page("start_episode")
+            assert record["outcome"] == "ok", record["reason"]
+            time.sleep(FAULT_TAKE_SECONDS)
+            judged = page("stop_episode", episode_id=record["snapshot"]["current_episode_id"])
+            result = judged["snapshot"]["last_result"]
+            assert (result["outcome"], result["qc_decision"], result["media_removed"]) == from_the_page
+            assert manifest(result["episode_id"])["capture_checks_exempt"] is False
+    finally:
+        server.stop()
+
+
+def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records_with_and_keeps_it_unjudged(
+    monkeypatch, unused_tcp_port, tmp_path
+):
+    """The real application against the real CaptureServer in its mock mode, whose cameras withhold frames for a
+    while. The mock reports a headset and two controllers and no glove, and the station in use requires one."""
+    from egocap_web import app as app_module
+
+    station_file = tmp_path / "station.yaml"
+    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
+    (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
+    monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(calibration))
+    monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+    output = tmp_path / "recordings"
+    monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
+    start = capture_server_support.start_capture_server
+    stalled = functools.partial(start, camera_faults={"camera_stall"})
+    monkeypatch.setattr(capture_server_support, "start_capture_server", stalled)
+    server = _ServerThread(unused_tcp_port)
+    try:
+        with TestClient(real_app) as client:
+            context = client.app.state.recording_context
+            auth = {"X-Control-Token": context.control_token}
+            wait_for_capture(client.app.state.monitor)
+            context.coordinator.set_task("Pour water.")
+            fields = {
+                "name": "Bench A",
+                "camera_roles": {"ego": "head_human_camera"},
+                "required_devices": ["headset", "glove_left"],
+            }
+            bench = client.post("/api/stations", json=fields, headers=auth).json()["stations"][-1]["id"]
+            client.post("/api/stations/select", json={"id": bench}, headers=auth)
+            missing = "Left glove: not reported by the capture session; this station requires it"
+            _poll_until_sync(lambda: client.get("/api/setup").json()["blocked_reason"] == missing)
+
+            def page(action: str, **payload) -> dict:
+                command = parse_recording_command(
+                    {
+                        "request_id": "r1",
+                        "action": action,
+                        "payload": {"batch_id": context.batch_id, **payload},
+                        "operator_token": "sam",
+                        "control_token": context.control_token,
+                    }
+                )
+                return client.portal.call(handle_recording_command, command, context)
+
+            # An ordinary take is held by any device the station requires, in the station's own sentence: it is
+            # the reason the recording page shows beside Record, and the reason the command is refused with.
+            assert context.snapshot()["not_ready_reason"] == missing
+            refused = page("start_episode")
+            assert (refused["outcome"], refused["reason"]) == ("rejected", missing)
+            assert not output.exists() or not any(output.glob("session_*"))
+
+            # The headset tool records no glove: its take starts, and it is not judged by the capture checks,
+            # which would have rejected it for the frames its camera withheld.
+            started = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "intrinsic"}, headers=auth)
+            assert started.status_code == 200, started.json()
+            time.sleep(FAULT_TAKE_SECONDS)
+            stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
+            assert (stopped["phase"], stopped["problem"]) == ("saved", None), stopped
+            kept = context.snapshot()["last_result"]
+            assert (kept["outcome"], kept["qc_decision"], kept["location"]) == ("kept", "SKIPPED", stopped["take"])
+            session, episode = kept["episode_id"].split("/")
+            record = json.loads((output / session / ".recording" / f"{episode}.json").read_text())
+            assert record["capture_checks_exempt"] is True and record["task"] == "Calibration: head camera"
+            # The exemption and the tool's devices were that take's alone: Record is still held for the glove.
+            assert context.snapshot()["not_ready_reason"] == missing
+            again = page("start_episode")
+            assert (again["outcome"], again["reason"]) == ("rejected", missing)
+            # With the requirement cleared the same capture, recorded from the page, is judged and rejected.
+            client.put(f"/api/stations/{bench}", json={"required_devices": []}, headers=auth)
+            _poll_until_sync(lambda: context.snapshot()["ready_to_record"] is True)
+            judged = page("start_episode")
+            assert judged["outcome"] == "ok", judged["reason"]
+            time.sleep(FAULT_TAKE_SECONDS)
+            result = page("stop_episode", episode_id=judged["snapshot"]["current_episode_id"])["snapshot"][
+                "last_result"
+            ]
+            assert (result["outcome"], result["qc_decision"], result["media_removed"]) == (
+                "rejected",
+                "REJECTED_CAMERA",
+                True,
+            )
+    finally:
+        server.stop()
+
+
+def test_the_real_application_refuses_every_take_in_the_stations_own_words_while_its_stations_file_is_unreadable(
+    monkeypatch, unused_tcp_port, tmp_path
+):
+    """The real application against the real CaptureServer in its mock mode, started over a stations file that
+    this build cannot read."""
+    from egocap_web import app as app_module
+
+    station_file = tmp_path / "station.yaml"
+    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
+    output = tmp_path / "recordings"
+    monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
+    (output / ".egocap").mkdir(parents=True)
+    (output / ".egocap" / "stations.json").write_text("{ not a registry", encoding="utf-8")
+    server = _ServerThread(unused_tcp_port)
+    unreadable = "Saved stations are unreadable. Adding a station replaces them"
+    try:
+        with TestClient(real_app) as client:
+            context = client.app.state.recording_context
+            auth = {"X-Control-Token": context.control_token}
+            wait_for_capture(client.app.state.monitor)
+            context.coordinator.set_task("Pour water.")
+            client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
+            # The page's reason beside Record, the refused command and a tool's refused take say the one sentence.
+            snapshot = context.snapshot()
+            assert (snapshot["ready_to_record"], snapshot["not_ready_reason"]) == (False, unreadable)
+
+            def record() -> dict:
+                """Record, as the page sends it for the batch it shows."""
+                command = parse_recording_command(
+                    {
+                        "request_id": "r1",
+                        "action": "start_episode",
+                        "payload": {"batch_id": context.batch_id},
+                        "operator_token": "sam",
+                        "control_token": context.control_token,
+                    }
+                )
+                return client.portal.call(handle_recording_command, command, context)
+
+            refused = record()
+            assert (refused["outcome"], refused["reason"]) == ("rejected", unreadable)
+            tool = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "intrinsic"}, headers=auth)
+            assert (tool.status_code, tool.json()) == (409, {"detail": unreadable})
+            assert not any(output.glob("session_*"))
+            # Adding a station replaces the file, and with that station in use a take starts.
+            fields = {"name": "Bench A", "camera_roles": {"ego": "head_human_camera"}}
+            bench = client.post("/api/stations", json=fields, headers=auth).json()["stations"][-1]["id"]
+            client.post("/api/stations/select", json={"id": bench}, headers=auth)
+            _poll_until_sync(lambda: context.snapshot()["ready_to_record"] is True)
+            started = record()
+            assert (started["outcome"], started["reason"]) == ("ok", None)
+    finally:
+        server.stop()
+
+
+GLOVE_ROUTES = [
+    ("post", "/glove/session", {"take": None, "samples": 40}),
+    ("get", "/glove/session", None),
+    ("get", "/glove/session/samples/0", None),
+    ("get", "/glove/session/samples/0/frame", None),
+    ("post", "/glove/session/fit", {"clicks": []}),
+    ("post", "/glove/session/reset", {}),
+    ("post", "/glove/session/install", {"operator": "alex"}),
+]
 
 
 def test_the_real_application_serves_every_calibration_route_and_each_asks_for_the_token(
@@ -744,9 +1033,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             auth = {"X-Control-Token": context.control_token}
             assert client.get(ROOT).status_code == 403
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            wait_for_capture(monitor)
             context.coordinator.set_task("Pour water.", task_details="left hand")
             take_request = {**CAMERA_TAKE, "mode": "intrinsic"}
             # The recorder's LiveKit feed is watched, so a camera that arrives that way is guided by the frames
@@ -771,10 +1058,25 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
                 "role": "ego",
                 "camera": "head_human_camera",
                 "live": True,
+                "video_room": False,
                 "intrinsics_file": "head_camera_intrinsics.json",
                 "default_model": "pinhole",
                 "rectified": False,
                 "rectification_waits": False,
+                # Said before the take: the mock camera sends another size of picture than the station's lens
+                # file was solved at, so a lens take would replace that file and a position take contradict it.
+                "picture_notes": {
+                    "lens": (
+                        "head_camera_intrinsics.json was solved on a 640x480 picture, and this camera now sends "
+                        "1280x720. A solve from this take replaces it with one for the new size: if the size "
+                        "changed by mistake, set the camera's picture mode back before recording"
+                    ),
+                    "position": (
+                        "head_camera_intrinsics.json is for a 640x480 picture, and this camera now sends "
+                        "1280x720, so the camera's position cannot be solved against it. Solve the lens as "
+                        "well, or set the camera's picture mode back before recording"
+                    ),
+                },
             }
             assert overview["recording"] is None
 
@@ -783,7 +1085,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert started.json()["phase"] == "recording" and started.json()["camera"] == "head_human_camera"
             snapshot = context.snapshot()
             assert snapshot["task_text"] == "Calibration: head camera" and snapshot["episode_phase"] == "RECORDING"
-            # Frames must flow into the take before it is stopped, or the recorder's checks reject it as empty.
+            # Frames must flow into the take before it is stopped, or the integrity check rejects it as empty.
             time.sleep(0.4)
             polled = client.get(f"{ROOT}/recording", headers=auth).json()
             assert polled["phase"] == "recording" and polled["guide"]["available"] is True
@@ -913,9 +1215,7 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            wait_for_capture(monitor)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             overview = client.get(ROOT, headers=auth).json()
@@ -1055,9 +1355,7 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            wait_for_capture(monitor)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # The session could not carry the lens its video passes through: no take, from either page, and
@@ -1135,9 +1433,7 @@ def test_the_real_application_holds_every_take_while_the_launchers_report_cannot
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            wait_for_capture(monitor)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # Not "not corrected", as if it were known: null, and the note that says why and what to do.

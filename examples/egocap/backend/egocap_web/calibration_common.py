@@ -15,7 +15,7 @@ import base64
 import json
 import math
 import re
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,7 @@ import numpy as np
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from egocap.calibration import files, station_store
+from egocap.calibration import files, provenance, station_store
 
 from .recording_command import control_token_valid
 from .request_body import read_authorized_json
@@ -80,6 +80,22 @@ def bounded(value: Any) -> str:
     return str(value)[:_MAX_DETAIL_CHARS]
 
 
+def with_sentences(lead: str, sentences: Iterable[str]) -> str:
+    """A refusal's ``lead`` followed by the whole ``sentences`` that explain it, as many as a dialog shows.
+
+    A sentence is added whole or not at all: cut short, it would read as another finding than the one made.
+    The lead is cut like any refusal text.
+    """
+    said, joint = bounded(lead), ". "
+    for sentence in sentences:
+        # The first that does not fit ends the list: a later one would be read as following the one before it.
+        if len(said) + len(joint) + len(sentence) > _MAX_DETAIL_CHARS:
+            break
+        # The sentences end in their own full stop, so only the lead needs one put after it.
+        said, joint = f"{said}{joint}{sentence}", " "
+    return said
+
+
 def finite(value: Any) -> Any:
     """A JSON value with every number JSON cannot carry (a NaN, an infinity) replaced by None, so one such
     number in a solve, a guide or a plan cannot make every later reply fail."""
@@ -131,9 +147,14 @@ def file_holds(path: Path, record: Mapping[str, Any]) -> bool:
     same; whoever asked for it looks here to tell. A file that cannot be read holds nothing.
     """
     try:
+        # Without what the store itself states in the file it writes (when it was installed, what it
+        # replaced), which no caller's record holds.
+        installed = provenance.without_validity(files.read_json_object(Path(path)))
         # Compared as JSON text: a tuple in the record is a list once it has been a file, and a number JSON
         # writes as NaN equals itself there.
-        return json.dumps(files.read_json_object(Path(path)), sort_keys=True) == json.dumps(record, sort_keys=True)
+        return json.dumps(installed, sort_keys=True) == json.dumps(
+            provenance.without_validity(record), sort_keys=True
+        )
     except (files.CalibrationFileError, TypeError, ValueError):
         return False
 
