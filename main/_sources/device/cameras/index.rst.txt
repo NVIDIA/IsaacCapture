@@ -30,7 +30,8 @@ encoder. What passes between the plugin and a reader is a short message, never t
    :align: center
 
 A reader runs on the machine its camera plugin runs on. To send a camera's images to another
-machine or to a headset, see :doc:`/references/camera_streaming`.
+machine or to a headset, see :doc:`/references/televiz` and
+:doc:`/references/camera_streaming`.
 
 This page lists the supported cameras, gets you a first frame, and then covers how an
 application reads frames and how a camera plugin is run.
