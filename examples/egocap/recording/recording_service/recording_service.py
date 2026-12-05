@@ -90,6 +90,7 @@ from egocap.recording.episode_layout import (
     write_yaml_atomic,
 )
 from egocap.recording.episode_store import EpisodeStore, validate_source_specs
+from egocap.recording.produced_by import resolve_early as resolve_produced_by_early
 from egocap.recording.produced_by import stamp as stamp_produced_by
 from egocap.recording.route import (
     assign_output,
@@ -373,6 +374,9 @@ class RecordingService:
         """Hold the configuration; nothing is opened and no task is started until ``open_session``."""
         # One detached snapshot: the caller may keep and mutate its own config (including nested dicts) freely.
         self._config = copy.deepcopy(config)
+        # Which revision this software is takes a question to git: asked now, on a thread of its own, so that
+        # opening a session never asks it where a take is waiting.
+        resolve_produced_by_early()
         if self._config.qc.capture is not None:  # concrete camera rates: stored policy and digest never hold None
             resolved = self._config.qc.capture.resolved(self._config.video_sources)
             self._config = replace(self._config, qc=replace(self._config.qc, capture=resolved))

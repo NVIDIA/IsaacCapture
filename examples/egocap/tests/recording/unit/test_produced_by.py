@@ -3,12 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What a session states of the software that recorded it: the version, the commit of a git checkout and
-whether it was changed, a plain absence without one, and what a session from before the record reads as."""
+whether it was changed, a plain absence without one, what a session from before the record reads as, and that
+opening a session never waits for git."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import threading
 import time
 from importlib import metadata
 from pathlib import Path
@@ -17,7 +20,14 @@ import pytest
 import yaml
 
 from egocap.recording import produced_by as module
-from egocap.recording.produced_by import PRODUCED_BY_KEY, produced_by, read, source_revision, stamp
+from egocap.recording.produced_by import (
+    PRODUCED_BY_KEY,
+    produced_by,
+    read,
+    resolve_early,
+    source_revision,
+    stamp,
+)
 
 ABSENT = {"revision": None, "modified": None}
 NOTHING_STATED = {"software": None, "version": None, "revision": None, "modified": None}
@@ -25,18 +35,22 @@ needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not i
 
 
 def _run_git(directory: Path, *arguments: str) -> str:
-    # The machine's own git settings (signing, hooks, templates) stay out of a repository made for a test.
+    # git's own variables (GIT_DIR and its like, which git sets for hooks) would turn these commands on some
+    # other repository, a developer's real one among them; the machine's settings stay out as well.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     settings = ("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
     done = subprocess.run(
-        ["git", "-C", str(directory), *settings, *arguments], capture_output=True, text=True, check=True
+        ["git", "-C", str(directory), *settings, *arguments],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=environment,
     )
     return done.stdout.strip()
 
 
-@pytest.fixture
-def checkout(tmp_path: Path) -> Path:
-    """A git checkout with one committed source file; the file's path."""
-    root = tmp_path / "checkout"
+def _make_checkout(root: Path) -> Path:
     (root / "pkg").mkdir(parents=True)
     source = root / "pkg" / "module.py"
     source.write_text("VALUE = 1\n")
@@ -47,11 +61,87 @@ def checkout(tmp_path: Path) -> Path:
     return source
 
 
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    """A git checkout with one committed source file; the file's path."""
+    return _make_checkout(tmp_path / "checkout")
+
+
+def _point_git_at(repository: Path, monkeypatch) -> None:
+    # What git exports to a hook it runs, in a linked worktree most of all.
+    monkeypatch.setenv("GIT_DIR", str(repository / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repository))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repository / ".git" / "index"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(repository / ".git"))
+
+
+def _forget() -> None:
+    asking = module._resolving
+    if asking is not None:
+        asking.join(timeout=30)
+    module._resolved = None
+    module._resolving = None
+
+
 @pytest.fixture(autouse=True)
 def _asked_afresh():
-    produced_by.cache_clear()
+    _forget()
     yield
-    produced_by.cache_clear()
+    _forget()
+
+
+@needs_git
+def test_the_tests_own_git_commands_leave_a_repository_named_by_the_environment_untouched(
+    tmp_path: Path, monkeypatch
+):
+    bystander = tmp_path / "bystander"
+    bystander.mkdir()
+    _run_git(bystander, "init", "--quiet")
+    (bystander / "kept.txt").write_text("kept\n")
+
+    def state() -> list[tuple[str, bytes | None]]:
+        return [
+            (str(path), path.read_bytes() if path.is_file() else None) for path in sorted(bystander.rglob("*"))
+        ]
+
+    before = state()
+    _point_git_at(bystander, monkeypatch)
+    source = _make_checkout(tmp_path / "checkout")
+    head = _run_git(source.parent, "rev-parse", "HEAD")
+    assert source_revision(source) == {"revision": head, "modified": False}
+    # Nothing was committed, staged or written there: not by the fixture, not by the question.
+    assert state() == before and not (bystander / ".git" / "index").exists()
+    with pytest.raises(subprocess.CalledProcessError):
+        _run_git(bystander, "rev-parse", "--verify", "HEAD")
+
+
+@needs_git
+def test_a_repository_named_by_the_environment_is_not_the_one_asked_about(tmp_path: Path, monkeypatch):
+    source = _make_checkout(tmp_path / "checkout")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "module.py").write_text("VALUE = 3\n")
+    _run_git(other, "init", "--quiet")
+    _run_git(other, "add", "module.py")
+    _run_git(other, "commit", "--quiet", "-m", "another")
+    head, another = _run_git(source.parent, "rev-parse", "HEAD"), _run_git(other, "rev-parse", "HEAD")
+    assert head != another
+    _point_git_at(other, monkeypatch)
+    monkeypatch.setenv("GIT_NAMESPACE", "elsewhere")
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(other / ".git" / "objects"))
+    assert source_revision(source) == {"revision": head, "modified": False}
+
+
+def test_git_is_given_none_of_its_own_variables_but_the_two_this_module_sets(monkeypatch):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"):
+        monkeypatch.setenv(name, "elsewhere")
+    monkeypatch.setenv("SOMETHING_ELSE", "kept")
+    environment = module._git_environment()
+    assert {name: value for name, value in environment.items() if name.startswith("GIT_")} == {
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    assert environment["SOMETHING_ELSE"] == "kept" and environment["PATH"] == os.environ["PATH"]
 
 
 @needs_git
@@ -165,6 +255,7 @@ def test_the_record_states_the_installed_version_and_asks_git_once_in_a_process(
 
 def test_a_stamp_adds_the_record_beside_a_sessions_own_keys_and_survives_the_file(monkeypatch):
     monkeypatch.setattr(module, "source_revision", lambda _file: dict(ABSENT))
+    produced_by()
     config = {"meta": {"egocap_station_name": "Station 01"}}
     stamp(config)
     assert config["meta"] == {"egocap_station_name": "Station 01"}
@@ -174,6 +265,54 @@ def test_a_stamp_adds_the_record_beside_a_sessions_own_keys_and_survives_the_fil
     # What a session holds is its own copy: changing it changes no later session's record.
     config[PRODUCED_BY_KEY]["version"] = "edited"
     assert produced_by()["version"] == metadata.version("egocap")
+
+
+def test_a_stamp_before_git_has_answered_states_no_revision_and_does_not_wait(monkeypatch):
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow(_file: Path):
+        asked.set()
+        answer.wait(timeout=30)
+        return {"revision": "ef" * 20, "modified": False}
+
+    monkeypatch.setattr(module, "source_revision", slow)
+    early, later = {}, {}
+    try:
+        began = time.monotonic()
+        stamp(early)
+        waited = time.monotonic() - began
+        # The stamp itself set the question going, on another thread.
+        assert asked.wait(timeout=30)
+    finally:
+        answer.set()
+    assert waited < 5
+    version = metadata.version("egocap")
+    assert early[PRODUCED_BY_KEY] == {"software": "egocap", "version": version, **ABSENT}
+    module._resolving.join(timeout=30)
+    stamp(later)
+    assert later[PRODUCED_BY_KEY] == {
+        "software": "egocap",
+        "version": version,
+        "revision": "ef" * 20,
+        "modified": False,
+    }
+
+
+def test_git_is_never_asked_on_the_thread_that_stamps_and_only_once_however_often_it_is_set_going(monkeypatch):
+    askers = []
+
+    def revision(_file: Path):
+        askers.append(threading.current_thread())
+        return dict(ABSENT)
+
+    monkeypatch.setattr(module, "source_revision", revision)
+    resolve_early()
+    resolve_early()
+    stamp({})
+    module._resolving.join(timeout=30)
+    stamp({})
+    assert askers == [module._resolving] and askers[0] is not threading.current_thread()
+    assert askers[0].daemon
 
 
 def test_the_record_of_this_tree_is_one_a_reader_takes_whole():

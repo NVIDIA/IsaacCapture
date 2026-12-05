@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import hashlib
 import json
+import threading
 from importlib import metadata
 from pathlib import Path
 
@@ -70,7 +71,44 @@ async def test_declares_every_source_with_the_defaults_and_only_the_known_frame_
     }
 
 
+def _forget_what_git_said() -> None:
+    asking = produced_by._resolving
+    if asking is not None:
+        asking.join(timeout=30)
+    produced_by._resolved = None
+    produced_by._resolving = None
+
+
+async def test_opening_a_session_asks_git_nothing_on_the_event_loop_and_does_not_wait_for_it(
+    tmp_path, own, monkeypatch
+):
+    askers, answer = [], threading.Event()
+
+    def slow_git(_directory, _deadline, *_arguments):
+        askers.append(threading.current_thread())
+        answer.wait(timeout=30)
+        return None
+
+    _forget_what_git_said()
+    monkeypatch.setattr(produced_by, "_git", slow_git)
+    try:
+        # Making the recorder sets the question going; the session opens while git has yet to answer.
+        written = await asyncio.wait_for(_written(_config(tmp_path / "out"), own), timeout=20)
+        assert not answer.is_set()
+    finally:
+        answer.set()
+        _forget_what_git_said()
+    assert written[PRODUCED_BY_KEY] == {
+        "software": "egocap",
+        "version": metadata.version("egocap"),
+        "revision": None,
+        "modified": None,
+    }
+    assert askers and threading.current_thread() not in askers
+
+
 async def test_a_new_session_states_the_software_that_opened_it(tmp_path, own):
+    produced_by.produced_by()  # git has answered by the time a session opens, as on a station
     written = await _written(_config(tmp_path / "out"), own)
     stated = produced_by.read(written)
     assert written[PRODUCED_BY_KEY] == stated == produced_by.produced_by()

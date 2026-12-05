@@ -8,6 +8,9 @@ A session's ``config.yaml`` holds, under ``produced_by``, the software's name an
 software runs from a git checkout, the commit it runs from and whether that checkout's tracked files were
 changed. Software that runs installed, with no checkout around it, states no revision: none is guessed.
 
+git is asked on a thread of its own, started before a session is opened (:func:`resolve_early`). Opening a
+session only reads what that thread found, and a session opened before it is done states no revision.
+
 The record names no machine, account or path. A session from before the record existed has none, and
 :func:`read` gives None throughout for it.
 """
@@ -18,9 +21,9 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Mapping
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +33,27 @@ logger = logging.getLogger("isaaccapture.egocap.produced_by")
 
 #: The key of the record in a session's ``config.yaml``.
 PRODUCED_BY_KEY = "produced_by"
-#: The time all of the questions asked of git may take together. A session opens without a revision past it.
+#: The time all of the questions asked of git may take together; no revision is stated past it.
 GIT_BUDGET_S = 3.0
 #: A commit id as git prints it in full (SHA-1 or SHA-256).
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.ASCII)
+
+#: The record once git has answered, and the thread that asks. Both are set once in the life of a process.
+_resolved: dict[str, Any] | None = None
+_resolving: threading.Thread | None = None
+_resolve_lock = threading.Lock()
+_start_lock = threading.Lock()
+
+
+def _git_environment() -> dict[str, str]:
+    """The environment git is asked in: this process's, without any of git's own variables.
+
+    ``GIT_DIR``, ``GIT_WORK_TREE``, ``GIT_INDEX_FILE`` and their like, which git sets for the hooks it runs,
+    name a repository other than the one the directory asked about lies in.
+    """
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    # A question must not take the index lock from someone working in the checkout, nor wait for a prompt.
+    return {**environment, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def _git(directory: Path, deadline: float, *arguments: str) -> str | None:
@@ -42,8 +62,6 @@ def _git(directory: Path, deadline: float, *arguments: str) -> str | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
-    # A question must not take the index lock from someone working in the checkout, nor wait for a prompt.
-    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     try:
         done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             ["git", "-C", str(directory), *arguments],  # noqa: S607 - the git on the path is the checkout's own
@@ -51,7 +69,7 @@ def _git(directory: Path, deadline: float, *arguments: str) -> str | None:
             text=True,
             stdin=subprocess.DEVNULL,
             timeout=remaining,
-            env=environment,
+            env=_git_environment(),
             check=False,
         )
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -63,7 +81,8 @@ def source_revision(source_file: Path, budget_s: float = GIT_BUDGET_S) -> dict[s
     """The commit ``source_file`` runs from and whether its checkout was changed: ``{"revision", "modified"}``.
 
     ``revision`` is the full commit id, or None when the file is not a tracked file of a git checkout (installed
-    software, an ignored environment inside some other checkout) or git could not say in time. ``modified`` is
+    software, an ignored environment inside some other checkout) or git is missing, refuses (a checkout owned
+    by another user, for one) or could not say in time. ``modified`` is
     True when a tracked file of the checkout differs from that commit, False when none does, and None when
     there is no revision or git could not say. Files git does not track are not looked at.
     """
@@ -80,27 +99,54 @@ def source_revision(source_file: Path, budget_s: float = GIT_BUDGET_S) -> dict[s
     return {"revision": commit, "modified": None if changed is None else bool(changed.strip())}
 
 
-@cache
 def produced_by() -> dict[str, Any]:
-    """The record of this running software, asked of git once in the life of the process.
+    """The record of this running software, asked of git once in the life of the process; waits for git.
 
-    The answer is that of the first call, so a checkout changed under a running process is not seen.
+    The answer is that of the first call, so a checkout changed under a running process is not seen. Not for
+    a thread that must not wait: see :func:`resolve_early` and :func:`stamp`.
     """
-    record = {"software": SOFTWARE, "version": software_version(), **source_revision(Path(__file__))}
-    logger.info(
-        "sessions are recorded as made by %s %s, revision %s%s",
-        record["software"],
-        record["version"],
-        record["revision"] or "absent",
-        " (modified)" if record["modified"] else "",
-    )
-    return record
+    global _resolved
+    # One caller asks git; any other waits for that answer and takes it.
+    with _resolve_lock:
+        if _resolved is None:
+            record = {"software": SOFTWARE, "version": software_version(), **source_revision(Path(__file__))}
+            logger.info(
+                "sessions are recorded as made by %s %s, revision %s%s",
+                record["software"],
+                record["version"],
+                record["revision"] or "absent",
+                " (modified)" if record["modified"] else "",
+            )
+            _resolved = record
+        return _resolved
+
+
+def resolve_early() -> None:
+    """Start asking git on a thread of its own, once in the life of the process, and return at once.
+
+    Called where a recorder is made, well before its first session opens, so that opening one finds the answer.
+    """
+    global _resolving
+    with _start_lock:
+        if _resolving is None:
+            # A daemon: a process that ends does not wait for git.
+            _resolving = threading.Thread(target=produced_by, name="produced-by", daemon=True)
+            _resolving.start()
 
 
 def stamp(config: dict[str, Any]) -> None:
-    """State this running software in a new session's ``config``, in place, beside its own keys."""
-    # A copy: the cached record must not be changed through a configuration someone edits later.
-    config[PRODUCED_BY_KEY] = dict(produced_by())
+    """State this running software in a new session's ``config``, in place, beside its own keys.
+
+    Never asks git and never waits for it: this runs where a take is being started. A session opened before
+    git has answered states the software and its version with no revision.
+    """
+    resolve_early()
+    record = _resolved
+    if record is None:
+        logger.warning("git has not said which revision this is yet: the session states the version only")
+        record = {"software": SOFTWARE, "version": software_version(), "revision": None, "modified": None}
+    # A copy: the kept record must not be changed through a configuration someone edits later.
+    config[PRODUCED_BY_KEY] = dict(record)
 
 
 def read(config: Any) -> dict[str, Any]:

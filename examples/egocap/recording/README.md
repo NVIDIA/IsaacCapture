@@ -273,7 +273,7 @@ What the recording service writes into each routed group:
 │       ├── config.yaml             # meta.egocap_station_name plus the source declarations time
 │       │                           # alignment reads (video_sources/numeric_sources names and frame
 │       │                           # types, recording defaults), and produced_by: the software
-│       │                           # that recorded the session
+│       │                           # that opened the session
 │       ├── head_camera_intrinsics.json, head_camera_extrinsics.json
 │       ├── left_wrist_camera_intrinsics.json, right_wrist_camera_intrinsics.json
 │       ├── wrist_calibration_offsets.json
@@ -306,7 +306,7 @@ hardcoded group paths instead: `pico_controller/{left,right,head}_pose_interp` a
 backend still maps it to the established recorded source name; renaming the recorded group
 itself breaks conversion.
 
-`config.yaml` also states which software recorded the session, written once when the session is opened
+`config.yaml` also states the software that opened the session, written once when the session is opened
 (`egocap/recording/produced_by.py`):
 
 ```yaml
@@ -317,12 +317,22 @@ produced_by:
   modified: false       # true when a tracked file of that checkout differs from the commit; null when unknown
 ```
 
-- `revision: null` means the software did not run from a tracked file of a git checkout (an installed
-  package), or git was missing or did not answer within a few seconds. No revision is ever guessed.
+- `revision` is `null` when no revision could be stated, and none is ever guessed. The reasons:
+  - the software does not run from a git checkout (an installed package);
+  - the file it runs from is not tracked by the checkout around it (an environment inside some checkout);
+  - git is not installed;
+  - git refuses the checkout (one owned by another user, for one) or fails in any other way;
+  - git did not answer within a few seconds;
+  - the session was opened before git had answered (see below).
 - `modified` looks at tracked files only; a file git does not track is not seen. It is `null` with no
   revision, and when git gave the commit and could not say the rest in time.
-- git is asked once in the life of a process, at the first session it opens, never per take. A checkout
-  changed while the process runs is not seen until the next start.
+- git is asked once in the life of a process, on a thread of its own that starts when the first recording
+  service is made, never per take. Opening a session only reads that answer and never waits for it: a
+  session opened before git has answered states the software and its version with `revision: null`, and
+  a later session of the same process states the revision. A checkout changed while the process runs is
+  not seen until the next start.
+- git's own environment variables (`GIT_DIR`, `GIT_WORK_TREE` and their like) are not passed on to the
+  question, so it is always about the checkout the software lies in.
 - A routed group's `config.yaml` is the copy made from the session that first filed a take into it.
 - A session recorded before the record existed has no `produced_by`; `produced_by.read()` gives `None`
   for every field of it, and nothing that reads `config.yaml` requires the key. Take manifests
