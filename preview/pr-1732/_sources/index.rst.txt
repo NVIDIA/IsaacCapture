@@ -113,6 +113,7 @@ Table of Contents
    references/device_provider_monitoring
    references/televiz
    references/camera_streaming
+   references/pose_provider
    references/mcap_record_replay
    references/cloudxr
    references/oob_teleop_control
