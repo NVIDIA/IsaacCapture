@@ -7,9 +7,11 @@
 Takes are built in the test (see synthetic.py) and recorded through the real service.
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -170,6 +172,28 @@ async def test_a_take_interrupted_while_it_is_recorded_writes_one_line_with_the_
         "interrupted",
     )
     assert line["reasons"] == ["capture lost: a required source stopped"]
+    # The take's index in its session, and the recorder's own name for it.
+    assert line["episode"] == episode.episode_id == f"{session.session_id}/episode_{line['episode_id']}"
+
+
+async def test_a_reason_that_names_a_file_says_it_from_the_output_root(tmp_path, own):
+    root = tmp_path / "out"
+    service, session = await _open(make_config(root), own)
+    episode = await service.start_episode("t", "op")
+    await submit_all(service, episode.episode_id, take_samples(seconds=0.5))
+    video = session.session_path / "episode_0.pending" / "cam.mp4"
+    await service.interrupt_episode(episode.episode_id, f"write failed: [Errno 5] input/output error: '{video}'")
+    (line,) = _lines(session.session_path)
+    said = f"write failed: [Errno 5] input/output error: '{session.session_id}/episode_0.pending/cam.mp4'"
+    assert line["reasons"] == [said] and str(tmp_path) not in json.dumps(line)
+
+
+async def test_a_pipe_in_the_logs_place_does_not_hold_the_take(tmp_path, own):
+    service, session = await _open(make_config(tmp_path / "out", quarantine=True), own)
+    os.mkfifo(session.session_path / ERROR_LOG_FILENAME)
+    # A log that waited for the pipe's other end would leave the take finalizing for ever.
+    result = await asyncio.wait_for(record(service, take_samples(frozen=True)), timeout=30)
+    assert result.disposition is Disposition.QUARANTINED and service.pending_episodes() == ()
 
 
 async def test_an_interruption_with_an_unwritable_log_still_retains_the_take(tmp_path, own):

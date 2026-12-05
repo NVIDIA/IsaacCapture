@@ -40,7 +40,6 @@ _ALLOWED_THIRD_PARTY_MODULES = frozenset(
         "zarr",
         "yaml",
         "ruamel",
-        "loguru",
         "PIL",
         "scipy",
         "cv2",

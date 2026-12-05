@@ -154,6 +154,20 @@ checks' reasons, written when the verdict is made (a take judged after a restart
 writes nothing, a take is not written twice for the same verdict, and a line that cannot be written is
 a warning that changes nothing about the take.
 
+- **What a line says.** `episode_id` is the take's index within its session (the `N` of `episode_N`) and
+  `episode` the recorder's own name for it. `verdict` is what the checks decided (`flagged`,
+  `quarantined`, `rejected`) or `interrupted`, not what finally became of the take: a quarantined take
+  whose move failed and that was then discarded keeps its `quarantined` line. A path under the recording
+  output is written from the output's root; other text of a reason is the recorder's own.
+- **What is not logged.** Only the checks' verdicts and live interruptions are. A take retained for another
+  reason (a write that failed at its stop, a seal that failed, a check that could not run) writes no line;
+  a take whose check could not run gets its line when a recovery judges it.
+- **Where it stays.** On the station: the log is not uploaded, not copied beside the time-aligned copies,
+  and not shown in the recordings browser.
+- **What it is written to.** A regular file only: a link, a pipe or a directory in its place is refused
+  with a warning. Only the end of the file is read to tell a repeat, so a damaged or cut-short line
+  costs that line alone.
+
 `capture_qc.py` judges a finished take from its recorded timestamps and values. Its camera rate rule
 asks two things of each camera with the same ratio: the rate over the camera's own frames, once they
 span ten frame intervals, and the number of frames against what a take of that length holds less

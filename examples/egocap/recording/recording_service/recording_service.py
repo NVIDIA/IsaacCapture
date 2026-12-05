@@ -1789,9 +1789,14 @@ class RecordingService:
 
         The verdict stands whatever happens here: a line that cannot be written is a warning.
         """
-        index = take.manifest.episode_index
+        m = take.manifest
+        # A reason that quotes a failure names files by their place on this computer: said from the output root.
+        root = f"{self._config.output_root}{os.sep}"
+        reasons = [reason.replace(root, "") for reason in reasons]
         try:
-            await self._call(take, log_episode_errors, self._root(""), index, kind, reasons, verdict)
+            await self._call(
+                take, log_episode_errors, self._root(""), m.episode_index, kind, reasons, verdict, m.episode_id
+            )
         except Exception as exc:  # noqa: BLE001 - the log is a convenience, the manifest is the record
             logger.warning("the failure log line of episode %s was not written: %s", take.episode_id, exc)
 
