@@ -358,8 +358,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             notes=notes,
         )
 
+        stop_asked = []
+
         def _on_signal(signum, frame):
             print(f"televiz_cameras: stopping (signal {signum})...", flush=True)
+            stop_asked.append(signum)
             runner.stop()
 
         signal.signal(signal.SIGINT, _on_signal)
@@ -373,6 +376,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if controls is not None:
             controls.__enter__()
         runner.start()
+        if stop_asked:
+            # A signal that came while the controls were starting, such as a
+            # run limit that had passed: start() cleared the stop it asked for.
+            runner.stop()
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None

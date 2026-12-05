@@ -26,6 +26,10 @@ sys.path.insert(0, str(repo_root() / "examples" / "televiz" / "cameras" / "pytho
 def not_on_a_jetson_orin(monkeypatch):
     """The viewer refuses some headset runs on a Jetson Orin. The tests give
     the same result on every machine, an Orin among them."""
-    from isaaccapture_examples.televiz_cameras import viewer
-
+    try:
+        from isaaccapture_examples.televiz_cameras import viewer
+    except ImportError:
+        # No isaaccapture.viz here: the tests that need the viewer fail on
+        # their own import, and the others run.
+        return
     monkeypatch.setattr(viewer, "_on_jetson_orin", lambda: False)
