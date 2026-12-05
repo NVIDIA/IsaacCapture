@@ -289,9 +289,10 @@ A site usually has several stations, and an operator picks the one they are at. 
     recorded by its hash and uploaded like them, for uncorrected video too. It is never required: a take is
     not held for it, and a session opened before it existed is reopened as it is. Its name is no part of the
     configuration a take is held to when it is finished later (`CalibrationAsset.in_configuration` is false
-    for it, the only asset that says so): a take left interrupted before the file existed is recovered and
+    for it, and for `camera_latency.json`, which a station gained after takes were recorded without it): a take left interrupted before the file existed is recovered and
     kept as ever, and nothing is written into its session. The record has one reader,
-    `session_roles.recorded_roles`: the take tools ask it which role a recorded camera filled before they
+    `session_roles.recorded_roles` (the library's `egocap.calibration.session_camera_roles.recorded_roles`,
+    which the command-line tools ask as well): the take tools ask it which role a recorded camera filled before they
     fall back on the station's roles of today (`role_told_by`, above). The time-aligned copy of a session
     carries the file beside the calibration files it explains
     (`aligned_writer.ALIGNED_SESSION_SIDECARS`), so upload sends it with the aligned takes too.

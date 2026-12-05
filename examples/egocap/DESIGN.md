@@ -181,18 +181,21 @@ it. A take the integrity check rejected is listed with Discard only while its se
 open for recording; afterwards its data stays on disk and is removed there.
 
 Whichever of the station's calibration files are actually installed — the head camera's
-intrinsics and extrinsics, each wrist camera's intrinsics, and the controller-to-glove wrist
-offsets — are preserved with the recording session alongside its episodes, so a take stays tied to
+intrinsics and extrinsics, each wrist camera's intrinsics, the controller-to-glove wrist
+offsets, and the cameras' measured latencies (`camera_latency.json`) — are preserved with the recording session alongside its episodes, so a take stays tied to
 the calibration active when it was captured rather than whatever calibration is live on the station
 later. When the capture stack corrected a camera's video before it was recorded, the session's files
 describe the video it holds: that camera's intrinsics file is the camera of the corrected picture,
 the lens calibration it was corrected from is kept beside it under a lens name, and
 `rectification.json` records the correction in full. At a station with gloves the session also keeps
 a copy of the two glove calibration files the capture session ran with, the operator's own. Camera
-latency remains a station-setup requirement this copying does
-not archive; the one exception is the head camera's lag found when its position was solved, which
-is stored in the extrinsics file, and which time alignment takes off the pictures' times so that a
-picture is paired with the tracking of the moment it shows. Calibration files are optional unless the deployment requires
+latency is archived in two of those files. The head camera's lag against the tracking, found when
+its position was solved, is stored in the extrinsics file, and time alignment takes it off the
+pictures' times so that a picture is paired with the tracking of the moment it shows. How far each
+camera's frame times lag a time code it filmed is stored in `camera_latency.json` when the station
+ran that measurement, and time alignment takes the difference between a wrist camera's figure and
+the head camera's off the wrist camera's times besides. A station that never ran the measurement
+has no such file, and its wrist cameras are taken to stamp their frames as the head camera does. Calibration files are optional unless the deployment requires
 them: a station missing one can still record, just without that sidecar present, and is held from
 recording only while the
 operator setting that requires them is on. Keeping a take commits all of this to the local record; discarding one removes
