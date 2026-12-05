@@ -7,7 +7,7 @@
  * holds the hand view, the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
  */
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
 import type { PreviewSnapshot } from "./captureProtocol";
@@ -18,6 +18,8 @@ import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTa
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
+import { ENDED_SENTENCE, UPLOAD_ANSWERS } from "./uploadTestDoubles";
+import { UPLOAD_IDLE_REFRESH_MS } from "./useUploadStatus";
 import { useCaptureSession, type CaptureSessionState } from "./useCaptureSession";
 
 vi.mock("./useCaptureSession", async (importOriginal) => {
@@ -25,10 +27,20 @@ vi.mock("./useCaptureSession", async (importOriginal) => {
   return { ...actual, useCaptureSession: vi.fn() };
 });
 
+/** The window's width as the test environment gives it; a test that changes it gets this back afterwards. */
+const DEFAULT_WINDOW_WIDTH = window.innerWidth;
+
+/** Sets the width the page reads from the window. */
+function windowWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+}
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.unstubAllGlobals();
+  // Here and not at the end of a test, where a failed assertion would skip it and leave the width to the next.
+  windowWidth(DEFAULT_WINDOW_WIDTH);
 });
 
 function snapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot {
@@ -114,7 +126,7 @@ describe("operator page layout", () => {
     expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
   });
 
-  it("always shows the side panel, the 3D view above the details under the hand view, with no drawer to open", () => {
+  it("shows the side panel until it is closed, the 3D view above the details under the hand view, with no drawer over the page", () => {
     const { container } = mount({ snapshot: snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } }) });
     const panels = Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((p) => p.getAttribute("aria-label"));
     expect(panels).toEqual(["Hand view", "3D view", "Details"]);
@@ -128,6 +140,14 @@ describe("operator page layout", () => {
     const { container } = mount({ phase: "unavailable", snapshot: null, recordingSnapshot: null });
     expect(container.querySelector(".op-sidebar")).toBeNull();
     expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("offers no button for a side panel that is not there while the feed is unavailable", () => {
+    window.localStorage.setItem("egocap.sidebar", "closed");
+    const { container } = mount({ phase: "unavailable", snapshot: null, recordingSnapshot: null });
+    expect(screen.queryByRole("button", { name: /side panel/ })).toBeNull();
+    expect(container.querySelector(".op-rail")).toBeNull();
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
   });
 
   it("frames the cameras in red only for a live take", () => {
@@ -192,7 +212,10 @@ describe("hand view on the recording screen", () => {
 
   it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {
     const { container } = mount({ trackingSample: hands() });
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("");
+    // One live region speaks for the side panel, and it is outside the panel, which leaves the page when closed.
+    expect(container.querySelectorAll(".op-body [role='status']")).toHaveLength(1);
+    expect(container.querySelector(".op-sidebar [role='status']")).toBeNull();
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("");
     const hide = screen.getByRole("button", { name: "Hide the hand view" });
     hide.focus();
     fireEvent.click(hide);
@@ -201,7 +224,7 @@ describe("hand view on the recording screen", () => {
     expect(window.localStorage.getItem("egocap.handView")).toBe("off");
     // The button is gone with the panel: focus is on the side panel, not dropped to the top of the page.
     expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "3D view and details" }));
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
     // The rest of the page is as it was.
     expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
     expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
@@ -232,6 +255,315 @@ describe("hand view on the recording screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
     expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
+describe("opening and closing the side panel", () => {
+  const ready = () => snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } });
+  const closeButton = () => screen.getByRole("button", { name: "Close side panel" });
+  const openButton = () => screen.getByRole("button", { name: "Open side panel" });
+  const said = (container: HTMLElement) => container.querySelector(".op-rail [role='status']")?.textContent;
+  const widthOf = (container: HTMLElement) => (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
+
+  it("is open by default, with a button on its edge that names the panel it closes", () => {
+    const { container } = mount({ snapshot: ready() });
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect(screen.queryByRole("button", { name: "Open side panel" })).toBeNull();
+    expect(closeButton().getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(closeButton().getAttribute("aria-controls") ?? "")).toBe(container.querySelector(".op-sidebar"));
+    // The button sits on the boundary, ahead of the divider and the panel it closes.
+    expect(container.querySelector(".op-body > .op-main + .op-rail + .op-sidebar")).not.toBeNull();
+    expect(container.querySelector(".op-rail > .op-sidebar-toggle")).toBe(closeButton());
+    // The arrow is decoration: the button is named by its words alone.
+    expect(closeButton().querySelector("[aria-hidden='true']")?.textContent).toBe("»");
+  });
+
+  it("closes from its button: the panel, its divider and the 3D view leave the page, and the main column is marked full width", () => {
+    const { container } = mount({ snapshot: ready(), trackingSample: handSample(handDisplay(syntheticHand("left")), handDisplay(syntheticHand("right"))) });
+    expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
+    fireEvent.click(closeButton());
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    // Gone for a screen reader too: no landmark, no divider, nothing left inside the hidden element.
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
+    const panel = container.querySelector(".op-sidebar") as HTMLElement;
+    expect(panel.hidden).toBe(true);
+    expect(panel.childElementCount).toBe(0);
+    // The 3D view is not kept alive behind a closed panel.
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector(".hand-view")).toBeNull();
+    // The rest of the page is as it was.
+    expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
+    expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Operator status" })).not.toBeNull();
+    // The same button now opens it, and still names an element that exists.
+    expect(screen.queryByRole("button", { name: "Close side panel" })).toBeNull();
+    expect(openButton().getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(openButton().getAttribute("aria-controls") ?? "")).toBe(panel);
+    expect(openButton().querySelector("[aria-hidden='true']")?.textContent).toBe("«");
+  });
+
+  it("opens again from the same place, with the hand view, the 3D view and the details back in order", () => {
+    const { container } = mount({ snapshot: ready() });
+    fireEvent.click(closeButton());
+    fireEvent.click(openButton());
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect((container.querySelector(".op-sidebar") as HTMLElement).hidden).toBe(false);
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
+    expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
+    expect(closeButton().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("moves focus to the button that undoes the change, when closing and when opening", () => {
+    mount();
+    const settings = screen.getByRole("button", { name: "Settings" });
+    settings.focus();
+    fireEvent.click(closeButton());
+    expect(document.activeElement).toBe(openButton());
+    settings.focus();
+    fireEvent.click(openButton());
+    expect(document.activeElement).toBe(closeButton());
+  });
+
+  it("says what happened in a polite status line, and nothing before the operator acts", () => {
+    const { container } = mount();
+    expect(container.querySelector(".op-rail [role='status']")).not.toBeNull();
+    expect(said(container)).toBe("");
+    fireEvent.click(closeButton());
+    expect(said(container)).toBe("The side panel is closed. The cameras take the full width.");
+    fireEvent.click(openButton());
+    expect(said(container)).toBe("The side panel is open.");
+  });
+
+  it("remembers the choice in this browser and starts closed on the next load, without announcing it", () => {
+    const first = mount();
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("closed");
+    first.unmount();
+    const { container } = mount({ snapshot: ready() });
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(said(container)).toBe("");
+    fireEvent.click(openButton());
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("open");
+  });
+
+  it("still opens and closes when the browser blocks storage, starting open", () => {
+    const blocked = () => {
+      throw new Error("blocked");
+    };
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    try {
+      const { container } = mount();
+      expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+      fireEvent.click(closeButton());
+      expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+      fireEvent.click(openButton());
+      expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+
+  it("keeps the chosen width while closed and gives it back on opening", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize side panel" }), { key: "ArrowLeft", shiftKey: true });
+    expect(widthOf(container)).toBe("556px");
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("556");
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("556px");
+    expect(screen.getByRole("separator", { name: "Resize side panel" }).getAttribute("aria-valuenow")).toBe("556");
+  });
+
+  it("opens at the remembered width when it was closed on the last load", () => {
+    windowWidth(1600);
+    window.localStorage.setItem("egocap.sidebarWidth", "620");
+    window.localStorage.setItem("egocap.sidebar", "closed");
+    const { container } = mount();
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("620px");
+  });
+
+  it("refits a closed panel's width to a smaller window, so it opens leaving the main column its room", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize side panel" }), { key: "End" });
+    fireEvent.click(closeButton());
+    windowWidth(1200);
+    fireEvent(window, new Event("resize"));
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("640px"); // 1200 - 560
+    // The refit is the window's doing, not the operator's choice.
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("1000");
+  });
+
+  it("leaves the hand view's own setting alone: shown stays shown and hidden stays hidden across a close and open", () => {
+    const { container } = mount();
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.handView")).toBeNull();
+    fireEvent.click(openButton());
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide the hand view" }));
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    fireEvent.click(openButton());
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    expect(screen.getByRole("complementary", { name: "3D view and details" })).not.toBeNull();
+  });
+
+  it("opens and closes from Settings, Display, with the page behind following at once and focus staying in the dialog", () => {
+    const { container } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Display" }));
+    const setting = within(dialog).getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement;
+    expect(setting.checked).toBe(true);
+    setting.focus();
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(false);
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    expect((container.querySelector(".op-sidebar") as HTMLElement).hidden).toBe(true);
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("closed");
+    expect(said(container)).toBe("The side panel is closed. The cameras take the full width.");
+    // The dialog owns focus: the page's button does not take it.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(true);
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("open");
+    // The hand view's switch beside it is a separate setting.
+    expect((within(dialog).getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("shows the setting switched off after the panel was closed from its button", () => {
+    mount();
+    fireEvent.click(closeButton());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
+    expect((screen.getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("leaves the recording shortcuts working while the panel is closed and its button has focus", () => {
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    mount({ sendRecordingCommand: send, recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 }) });
+    fireEvent.click(closeButton());
+    expect(document.activeElement).toBe(openButton());
+    fireEvent.keyDown(window, { key: "w" });
+    expect(send).toHaveBeenCalledTimes(1);
+    // Closing and opening are layout only: neither sends a command.
+    fireEvent.click(openButton());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  describe("Space, the voice shortcut, after the button was used", () => {
+    /** A recognizer that does nothing: its presence is what makes the page offer voice commands. */
+    class SilentRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onstart = null;
+      onspeechstart = null;
+      onresult = null;
+      onerror = null;
+      onend = null;
+      start(): void {}
+      stop(): void {}
+    }
+    const voice = () => screen.getByRole("button", { name: /^voice:/i }).getAttribute("aria-pressed");
+    const isClosed = (container: HTMLElement) => (container.querySelector(".op-body")?.className ?? "").includes("op-body--sidebar-closed");
+
+    /** A press with a mouse or a finger, as a browser delivers it: the button takes focus, then a click that
+     * counts one press. */
+    function pointerClick(button: HTMLElement) {
+      button.focus();
+      fireEvent.click(button, { detail: 1 });
+    }
+
+    /** A key pressed and let go where focus is, with what a browser does by itself: Enter or Space on a focused
+     * button presses it (a click that counts no pointer press), unless the page took the key for itself. */
+    function pressKey(key: " " | "Enter") {
+      const target = document.activeElement ?? document.body;
+      const untaken = fireEvent.keyDown(target, { key });
+      fireEvent.keyUp(target, { key });
+      if (untaken && target instanceof HTMLButtonElement) fireEvent.click(target, { detail: 0 });
+    }
+
+    function mountWithVoice() {
+      vi.stubGlobal("SpeechRecognition", SilentRecognition);
+      return mount();
+    }
+
+    it("switches voice and leaves the panel closed after a pointer click on Close", () => {
+      const { container } = mountWithVoice();
+      expect(voice()).toBe("false");
+      pointerClick(closeButton());
+      expect(isClosed(container)).toBe(true);
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(true);
+      // And off again: the key is the page's, press after press.
+      pressKey(" ");
+      expect(voice()).toBe("false");
+      expect(isClosed(container)).toBe(true);
+    });
+
+    it("switches voice and leaves the panel open after a pointer click on the edge tab", () => {
+      window.localStorage.setItem("egocap.sidebar", "closed");
+      const { container } = mountWithVoice();
+      pointerClick(openButton());
+      expect(isClosed(container)).toBe(false);
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(false);
+    });
+
+    it("leaves focus on no button after a pointer click, so the next key is the page's", () => {
+      mountWithVoice();
+      pointerClick(closeButton());
+      expect(document.activeElement).toBe(document.body);
+      pointerClick(openButton());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("stays a button for someone who reached it with Tab: Enter and Space press it, and voice is left alone", () => {
+      const { container } = mountWithVoice();
+      closeButton().focus();
+      pressKey("Enter");
+      expect(isClosed(container)).toBe(true);
+      // Focus stays on the button that undoes what was just done.
+      expect(document.activeElement).toBe(openButton());
+      pressKey(" ");
+      expect(isClosed(container)).toBe(false);
+      expect(document.activeElement).toBe(closeButton());
+      pressKey(" ");
+      expect(isClosed(container)).toBe(true);
+      expect(voice()).toBe("false");
+    });
+
+    it("switches voice while the divider has focus, which no key but its own moves", () => {
+      const { container } = mountWithVoice();
+      const divider = screen.getByRole("separator", { name: "Resize side panel" });
+      const width = widthOf(container);
+      divider.focus();
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(false);
+      expect(widthOf(container)).toBe(width);
+    });
+  });
+
+  it("keeps the red frame of a live take around the cameras while closed", () => {
+    const { container } = mount({ recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeElapsedMs: 5000 }) });
+    fireEvent.click(closeButton());
+    expect(container.querySelector(".op-stage")?.className).toContain("op-stage--recording");
   });
 });
 
@@ -313,6 +645,142 @@ describe("the last take's outcome on the page", () => {
     const card = await screen.findByRole("region", { name: "Takes waiting for a decision" });
     expect((within(card).getByRole("button", { name: "Discard take 7" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(card).getByText("Finish the take being recorded first")).not.toBeNull();
+  });
+});
+
+describe("upload's line in the header", () => {
+  it("shows the backend's words beside a shape, read with the control token, and opens the Upload tab", async () => {
+    const fetched = stubRoutes({ "/api/upload": UPLOAD_ANSWERS.paused_recording });
+    mount();
+    const line = await screen.findByRole("button", { name: "Upload paused while recording" });
+    expect(line.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--paused");
+    expect(line.closest("header")?.className).toBe("app-header");
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/upload") ?? [];
+    expect((init?.headers as Record<string, string>)["X-Control-Token"]).toBe("token");
+    fireEvent.click(line);
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(settings).getByRole("button", { name: "Upload" }).getAttribute("aria-current")).toBe("page");
+    expect(await within(settings).findByRole("heading", { name: "Uploading is paused while a take is being recorded." })).toBeTruthy();
+  });
+
+  it("says that takes are held, with the attention shape and the backend's words, and opens the tab that says what to do", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.takes_held });
+    mount();
+    const line = await screen.findByRole("button", { name: "Upload needs attention: 3 takes held" });
+    // The shape is the mark's own outline, beside the words: neither is the colour alone.
+    expect(line.className).toBe("upload-line upload-line--attention");
+    expect(line.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--attention");
+    expect(line.querySelector(".upload-line-text")?.textContent).toBe("Upload needs attention: 3 takes held");
+    fireEvent.click(line);
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(await within(settings).findByRole("heading", { name: "3 takes are held: a file in them cannot be sent as it is." })).toBeTruthy();
+    expect(within(within(settings).getByRole("list", { name: "What to check" })).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("ends an upload's line with the held takes while others are being sent", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.held_while_uploading });
+    mount();
+    const line = await screen.findByRole("button", { name: "Uploading: 22 of 38 takes; 2 takes held" });
+    expect(line.className).toBe("upload-line upload-line--active");
+  });
+
+  it("is not drawn without the control token, or while upload's state cannot be read", async () => {
+    const fetched = stubRoutes({ "/api/upload": UPLOAD_ANSWERS.waiting });
+    mount({ controlToken: null });
+    await waitFor(() => expect(readsOf(fetched, "/api/station-uptime")).toBe(1));
+    expect(readsOf(fetched, "/api/upload")).toBe(0);
+    expect(document.querySelector(".upload-line")).toBeNull();
+    cleanup();
+    const unanswered = stubRoutes({});
+    mount();
+    await waitFor(() => expect(readsOf(unanswered, "/api/upload")).toBe(1));
+    expect(document.querySelector(".upload-line")).toBeNull();
+  });
+
+  it("is read every few seconds, every second while something is sent, and at once when a dialog closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const routes: Record<string, unknown> = { "/api/upload": UPLOAD_ANSWERS.waiting };
+      const fetched = stubRoutes(routes);
+      mount();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(screen.getByRole("button", { name: "Upload off: 2 batches waiting" })).toBeTruthy();
+      routes["/api/upload"] = UPLOAD_ANSWERS.uploading;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(UPLOAD_IDLE_REFRESH_MS - 1)));
+      expect(readsOf(fetched, "/api/upload")).toBe(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(screen.getByRole("button", { name: "Uploading: 22 of 38 takes" })).toBeTruthy();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+      expect(readsOf(fetched, "/api/upload")).toBe(3);
+      // Settings opened and closed: the line is read at each, not at its next turn.
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(readsOf(fetched, "/api/upload")).toBe(4);
+      routes["/api/upload"] = UPLOAD_ANSWERS.up_to_date;
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(screen.getByRole("button", { name: "Upload up to date" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("upload's form and question over the page", () => {
+  it("suspend the recording shortcuts and keep the page behind them inert, whichever control has focus", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.waiting });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ sendRecordingCommand: send });
+    fireEvent.click(await screen.findByRole("button", { name: "Upload off: 2 batches waiting" }));
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    // The Forget key question, opened over Settings.
+    fireEvent.click(await within(settings).findByRole("button", { name: "Forget key" }));
+    const question = screen.getByRole("alertdialog", { name: "Forget this station's access key?" });
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector(".op-body")?.contains(question)).toBe(false);
+    for (const key of ["a", "w", "s", "r", "t", " "]) fireEvent.keyDown(document.activeElement as Element, { key });
+    fireEvent.click(within(question).getByRole("button", { name: "Keep the key" }));
+    // The key form: a letter typed into a key box is a letter of the key, never a command.
+    fireEvent.click(within(settings).getByRole("button", { name: "Replace key" }));
+    const secret = within(settings).getByLabelText("Secret key");
+    secret.focus();
+    for (const key of ["a", "w", "s", "r", "t", " "]) {
+      fireEvent.keyDown(secret, { key });
+      fireEvent.keyDown(window, { key });
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+  });
+});
+
+describe("upload at the end of the day, on the page", () => {
+  it("tells upload the day is ending when the report is saved, not when End of day opens, and goes to the Upload tab from its card", async () => {
+    const fetched = stubRoutes({
+      "/api/setup": SETUP_READY,
+      "/api/day-report": DAY_REPORT_FIXTURE,
+      "/api/day-report/save": { ...DAY_REPORT_FIXTURE, saved: { report: "bench_a_2026-03-09_report.json", activity_log: "bench_a_2026-03-09_activity.json" } },
+      "/api/upload": UPLOAD_ANSWERS.uploading,
+      "/api/upload/end-of-day": { ...UPLOAD_ANSWERS.uploading, ended_open_batch: true, ended_sentence: ENDED_SENTENCE },
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Wrap up/ }));
+    const dialog = screen.getByRole("dialog", { name: "End of day" });
+    // Before the report is saved the card says what saving will do, and nothing was sent.
+    expect(await within(dialog).findByText(/^Saving the report ends the open batch/)).toBeTruthy();
+    expect(readsOf(fetched, "/api/upload/end-of-day")).toBe(0);
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Save report" }));
+    expect(await within(dialog).findByText(ENDED_SENTENCE, { exact: false })).toBeTruthy();
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/upload/end-of-day") ?? [];
+    expect([init?.method, (init?.headers as Record<string, string>)["X-Control-Token"], init?.body]).toEqual(["POST", "token", "{}"]);
+    expect(readsOf(fetched, "/api/upload/end-of-day")).toBe(1);
+    // The report was saved before the command was sent.
+    const order = fetched.mock.calls.map(([url]) => url).filter((url) => url === "/api/day-report/save" || url === "/api/upload/end-of-day");
+    expect(order).toEqual(["/api/day-report/save", "/api/upload/end-of-day"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Upload" }));
+    expect(screen.queryByRole("dialog", { name: "End of day" })).toBeNull();
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(settings).getByRole("button", { name: "Upload" }).getAttribute("aria-current")).toBe("page");
+    expect(await within(settings).findByRole("region", { name: "Upload state" })).toBeTruthy();
   });
 });
 
@@ -700,10 +1168,6 @@ describe("resizing the side panel", () => {
     (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
   const handle = () => screen.getByRole("separator", { name: "Resize side panel" });
 
-  function windowWidth(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
-
   it("starts at the default width and describes itself to assistive tech", () => {
     windowWidth(1600);
     const { container } = mount();
@@ -774,6 +1238,24 @@ describe("resizing the side panel", () => {
     expect(body.className).not.toContain("op-body--resizing");
   });
 
+  it("ends a drag the panel is closed under: the 3D view takes the pointer again and the width is remembered", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    const body = container.querySelector(".op-body") as HTMLElement;
+    fireEvent.pointerDown(handle(), { pointerId: 1, clientX: 1140 });
+    fireEvent.pointerMove(handle(), { pointerId: 1, clientX: 1000 });
+    expect(body.className).toContain("op-body--resizing");
+    // The divider goes with the panel, so no pointer-up will ever reach it.
+    fireEvent.click(screen.getByRole("button", { name: "Close side panel" }));
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
+    expect(body.className).not.toContain("op-body--resizing");
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("600");
+    // Reopened, a key press on the divider is saved at once again.
+    fireEvent.click(screen.getByRole("button", { name: "Open side panel" }));
+    fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("624");
+  });
+
   it("ignores pointer movement when no drag started", () => {
     windowWidth(1600);
     const { container } = mount();
@@ -811,6 +1293,22 @@ describe("resizing the side panel", () => {
     windowWidth(1200);
     fireEvent(window, new Event("resize"));
     expect(widthOf(container)).toBe("640px"); // 1200 - 560
-    windowWidth(1024);
+  });
+});
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the side panel's edge under the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  it("stands beside the main column, never over its edge, where the column's scrollbar is", () => {
+    const rules = Array.from(stylesheet.matchAll(/^ *\.op-rail \{\n([^}]*)\}/gm), (rule) => rule[1]);
+    expect(rules.length).toBeGreaterThan(0);
+    // A negative margin is what would pull the rail over the column.
+    for (const rule of rules) expect(rule).not.toMatch(/margin[^;]*[ (]-\d/);
+    // The room comes out of the column's own padding instead.
+    expect(stylesheet).toMatch(/^\.op-main:has\(\+ \.op-rail\) \{\n {2}padding-right: calc\(var\(--space-4\) - var\(--space-3\)\);\n\}/m);
   });
 });

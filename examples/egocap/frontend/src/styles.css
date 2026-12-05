@@ -3046,14 +3046,21 @@ below for the narrow/stacked layout). */
   font-size: 14px;
 }
 
-/* The name and live rate sit on the picture, so the camera and its health read as one thing. */
+/* The name and live rate sit on the picture, so the camera and its health read as one thing. A small tile cannot
+   hold the name, the role and the rate on one line: they wrap as whole parts and stay inside the tile, and a tile
+   too short for them all keeps the name and drops what comes last. */
 .op-stage .camera-tile figcaption {
   position: absolute;
   left: var(--space-2);
   bottom: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-2));
+  max-height: calc(100% - 2 * var(--space-2));
+  overflow: hidden;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
+  overflow-wrap: anywhere;
   padding: 4px 10px;
   border-radius: var(--radius-chip);
   background: rgb(0 0 0 / 62%);
@@ -3070,6 +3077,13 @@ below for the narrow/stacked layout). */
   margin-top: 0;
   color: #cbd5e1;
   font-weight: 400;
+  white-space: nowrap;
+}
+
+/* The caption's own gap spaces the role from the name, on one line or two. */
+.op-stage .camera-tile figcaption .camera-role {
+  margin-left: 0;
+  white-space: nowrap;
 }
 
 .op-stage .camera-tile.tone-warning {
@@ -3161,18 +3175,6 @@ below for the narrow/stacked layout). */
   margin: 0;
 }
 
-/* The drawer is narrow: let the recorded tracking tables scroll instead of overflowing it. */
-@media (max-width: 1100px) {
-  .op-bar {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .op-counts,
-  .op-health {
-    grid-column: 1 / -1;
-  }
-}
-
 @media (max-width: 760px) {
   .op-dock {
     flex-direction: column;
@@ -3261,7 +3263,7 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-/* --- Side panel: always showing, hand view (when on) then 3D view above Details, width chosen by the divider --- */
+/* --- Side panel: hand view (when on) then 3D view above Details, width chosen by the divider, closed from its edge --- */
 
 .op-body {
   flex: 1 1 auto;
@@ -3280,22 +3282,91 @@ below for the narrow/stacked layout). */
   background: var(--canvas);
 }
 
-/* The divider: a wide, easy-to-grab strip with a thin line that lights up on hover, focus and while dragging. */
+/* Closed, the panel's element stays in the page for its button to name; it must take no room. */
+.op-sidebar[hidden] {
+  display: none;
+}
+
+/* The boundary between the main column and the side panel: the open/close button over the divider. It is beside
+   the main column, never over it: the column scrolls, and a rail drawn over its edge would cover the scrollbar. */
+.op-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 24px;
+}
+
+/* Next to the rail the main column gives up most of its right padding, so the rail costs the cameras little. */
+.op-main:has(+ .op-rail) {
+  padding-right: calc(var(--space-4) - var(--space-3));
+}
+
+/* The words run down the rail, so the button is as slim as the divider it sits on. */
+.op-sidebar-toggle {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-3);
+  padding: var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.op-sidebar-toggle:hover {
+  background: var(--surface-raised);
+  border-color: var(--accent);
+  color: var(--text-main);
+}
+
+.op-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  color: var(--text-main);
+}
+
+.op-sidebar-toggle-arrow {
+  font-size: 14px;
+}
+
+.op-sidebar-toggle-label {
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+
+/* Closed: the whole rail is the button, a tab down the page's right edge beside the full-width main column. */
+.op-body--sidebar-closed .op-sidebar-toggle {
+  flex: 1 1 auto;
+  margin-bottom: var(--space-4);
+  border-right: 0;
+  border-radius: var(--radius-chip) 0 0 var(--radius-chip);
+}
+
+/* The divider: a wide, easy-to-grab strip below the open/close button, with a thin line that lights up on hover,
+   focus and while dragging. */
 .op-resizer {
   position: relative;
-  flex: none;
-  width: 12px;
+  flex: 1 1 auto;
   cursor: col-resize;
   touch-action: none;
   outline: none;
 }
 
+/* The line keeps its distance from the side panel, whatever the rail's width. */
 .op-resizer::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 5px;
+  right: 5px;
   width: 2px;
   border-radius: 1px;
   background: var(--border);
@@ -3360,7 +3431,8 @@ below for the narrow/stacked layout). */
   padding-right: var(--space-1);
 }
 
-/* A narrow window cannot share a row: the panel goes below the main column and the divider goes away. */
+/* A narrow window cannot share a row: the panel goes below the main column and the divider goes away. The
+   open/close button stays, as a bar across the page between the two. */
 @media (max-width: 900px) {
   .app-shell--operator {
     height: auto;
@@ -3370,8 +3442,43 @@ below for the narrow/stacked layout). */
     flex-direction: column;
   }
 
+  /* Stacked, the main column is as tall as its content: left to shrink, the panel below would be drawn over it. */
+  .op-main {
+    flex: none;
+  }
+
   .op-resizer {
     display: none;
+  }
+
+  .op-rail {
+    width: auto;
+    margin: 0 var(--space-4) var(--space-3);
+  }
+
+  /* Stacked, the rail is below the main column, not beside it. */
+  .op-main:has(+ .op-rail) {
+    padding-right: var(--space-4);
+  }
+
+  .op-sidebar-toggle,
+  .op-body--sidebar-closed .op-sidebar-toggle {
+    flex: none;
+    flex-direction: row;
+    justify-content: center;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+  }
+
+  .op-sidebar-toggle-label {
+    writing-mode: horizontal-tb;
+  }
+
+  /* The panel is below the bar here, so the arrow turns to point down the page to open and up it to close. */
+  .op-sidebar-toggle-arrow {
+    transform: rotate(-90deg);
   }
 
   .op-sidebar {
@@ -3404,6 +3511,18 @@ below for the narrow/stacked layout). */
   .op-chips {
     flex: 1 1 0;
     min-width: 0;
+  }
+}
+
+/* Narrower still, the task would be squeezed between the state and the counts: the counts take a row of their own.
+   Also by the column's width, so a window that is small but has its side panel closed keeps them on the first row. */
+@container op-main (max-width: 720px) {
+  .op-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .op-counts {
+    grid-column: 1 / -1;
   }
 }
 
@@ -4542,5 +4661,574 @@ view count as in view and are fetched. */
 @media (max-width: 900px) {
   .glovecal-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Upload: the header's line, the Upload tab of Settings, and End of day's card ---------------------------- */
+
+/* Each mark has its own outline; the colour only repeats what the outline and the words beside it say. */
+.upload-mark--off,
+.upload-mark--paused {
+  color: var(--text-secondary);
+}
+
+.upload-mark--waiting,
+.upload-mark--retry,
+.upload-mark--warning {
+  color: var(--warning);
+}
+
+.upload-mark--active {
+  color: var(--accent);
+}
+
+.upload-mark--attention,
+.upload-mark--failed {
+  color: var(--critical);
+}
+
+.upload-mark--ok {
+  color: var(--positive);
+}
+
+/* Upload's line in the header: a quiet button that opens the Upload tab. */
+.upload-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.upload-line:hover {
+  border-color: var(--border);
+}
+
+.upload-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upload-line--attention {
+  color: var(--text-main);
+}
+
+@media (max-width: 720px) {
+  /* The shape alone; the words stay for a screen reader. */
+  .upload-line-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* Each holds text or a file chooser that is on the page for a screen reader only. Those are placed out of the
+flow, and without a positioned box of their own to be placed in they would lie past the dialog's edge and make the
+dialog itself scroll. */
+.upload-state,
+.upload-setup-row,
+.upload-entry {
+  position: relative;
+}
+
+/* The state line: one sentence, the line under it, and the buttons it offers. */
+.upload-state {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--text-secondary);
+  border-radius: var(--radius-card);
+}
+
+.upload-state--active,
+.upload-state--entering {
+  border-left-color: var(--accent);
+}
+
+.upload-state--waiting,
+.upload-state--retry {
+  border-left-color: var(--warning);
+}
+
+.upload-state--attention {
+  border-left-color: var(--critical);
+}
+
+.upload-state--ok {
+  border-left-color: var(--positive);
+}
+
+.upload-state--compact {
+  padding: var(--space-3) var(--space-4);
+}
+
+.upload-state-mark {
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+}
+
+.upload-state--compact .upload-state-mark {
+  width: 20px;
+  height: 20px;
+}
+
+.upload-state-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.upload-state-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.upload-state-headline {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.upload-state--compact .upload-state-headline {
+  font-size: 15px;
+}
+
+.upload-state-headline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.upload-state-detail {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.upload-state-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.upload-steps {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+.upload-steps li + li {
+  margin-top: 2px;
+}
+
+/* A refusal, in the backend's sentence. */
+.upload-refusal {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--critical);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.upload-refusal > p {
+  margin: 0;
+}
+
+.upload-refusal > p + p {
+  margin-top: var(--space-1);
+}
+
+.upload-notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-notice strong {
+  color: var(--text-main);
+}
+
+.upload-notice--memory,
+.upload-notice--takes_held,
+.upload-notice--state_unreadable {
+  border-left-color: var(--warning);
+}
+
+/* The attention mark of a notice that asks for something to be done, in line with its first words. */
+.upload-notice > .upload-mark {
+  vertical-align: text-bottom;
+}
+
+/* The one switch: a track and a thumb, with its word beside it. */
+.upload-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.upload-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-chip);
+}
+
+.upload-switch[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.upload-switch-track {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+}
+
+.upload-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: left 120ms;
+}
+
+.upload-switch[aria-checked="true"] .upload-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.upload-switch[aria-checked="true"] .upload-switch-thumb {
+  left: 23px;
+  background: var(--canvas);
+}
+
+.upload-switch-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.upload-switch-word {
+  color: var(--text-secondary);
+}
+
+/* Batches, set-up rows and the test's checks: a mark, what it is, and its word at the end of the row. */
+.upload-batches,
+.upload-setup,
+.upload-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload-batch,
+.upload-setup-row,
+.upload-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.upload-batch > .outcome-icon,
+.upload-setup-row > .outcome-icon,
+.upload-check > .outcome-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.upload-batch-main,
+.upload-setup-main,
+.upload-check-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.upload-batch-main .settings-note,
+.upload-setup-main .settings-note,
+.upload-check-main .settings-note {
+  margin: 0;
+}
+
+.upload-batch-word,
+.upload-check-word {
+  flex: none;
+  max-width: 40%;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.upload-check--off .upload-check-word,
+.upload-batch--off .upload-batch-word {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.upload-progress progress,
+.upload-test-bar {
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.upload-progress progress {
+  flex: 0 1 240px;
+}
+
+.upload-test-bar {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.upload-setup-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.upload-setup-buttons:empty {
+  display: none;
+}
+
+.upload-test-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.upload-test-head h3 {
+  flex: 1 1 auto;
+}
+
+.upload-test-count {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-group-note {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.upload-report {
+  width: 100%;
+  height: auto;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.upload-rules > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload-rules .data-table th,
+.upload-rules .data-table td {
+  text-align: left;
+}
+
+.upload-rules > summary:focus-visible,
+.upload-more > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upload-setting-up {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-setting-up strong {
+  color: var(--text-main);
+}
+
+.upload-setting-up li + li {
+  margin-top: var(--space-2);
+}
+
+/* The entry form: where recordings go, and the access key. */
+.upload-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.upload-entry-part {
+  min-width: 0;
+  margin: 0;
+}
+
+.upload-entry-part > legend {
+  padding: 0 var(--space-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.upload-import {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.upload-import .settings-note {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.upload-fields {
+  display: grid;
+  grid-template-columns: minmax(150px, 34%) 1fr;
+  gap: var(--space-3);
+  align-items: start;
+  margin: var(--space-2) 0;
+}
+
+.upload-fields > label,
+.upload-fields > span {
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.upload-fields .settings-input:not(.upload-number):not(select) {
+  width: 100%;
+}
+
+.upload-fields .settings-note {
+  display: block;
+  margin: 2px 0 0;
+}
+
+.upload-fields .settings-check {
+  margin-top: var(--space-1);
+}
+
+.upload-number {
+  width: 96px;
+}
+
+/* A part of the access key: a text box whose characters are drawn as dots. It is not a password box, so a
+   browser has no reason to offer to remember it. The box sets the same on itself, in case this sheet is late. */
+.upload-key-box {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+
+/* Said beside a box in place of the value an imported settings file sets for it. */
+.upload-fields .upload-from-file {
+  font-weight: 600;
+}
+
+.upload-more {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.upload-more > summary {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload-more > summary .settings-note {
+  font-weight: 400;
+}
+
+.upload-callout {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--positive);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-callout strong {
+  color: var(--text-main);
+}
+
+.upload-callout--warning,
+.upload-warning-note {
+  border-left-color: var(--warning);
+}
+
+.upload-warning-note {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-chip);
+}
+
+.upload-forget-dialog h3 {
+  margin: 0 0 var(--space-1);
+  font-size: 14px;
+}
+
+.upload-forget-dialog ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .upload-state {
+    flex-wrap: wrap;
+  }
+
+  .upload-state-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+  }
+
+  .upload-fields {
+    grid-template-columns: 1fr;
   }
 }

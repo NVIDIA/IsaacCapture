@@ -48,6 +48,15 @@ _TRACKING_SOURCES = ("pico_controller", "manus_glove")
 #: The writer used when a station names none: software H.264.
 DEFAULT_VIDEO_ENCODER = "ffmpeg_h264"
 
+#: Names that can be nothing but a storage credential, wherever they stand. A station file may sit in a source
+#: tree, so none belongs in it: the upload key lives in the keychain (upload_keychain.py). Names with other
+#: honest uses (an endpoint, a bucket, a session token of a camera or a streaming room) are not refused.
+_CREDENTIAL_KEYS = frozenset({"access_key", "access_key_id", "secret_key", "secret_access_key"})
+#: The section that could only be an attempt to configure upload here. A plain yes or no under this name is
+#: another tool's flag and is left alone, and so is every other name: ``storage`` is an ordinary word for a
+#: station's own disk.
+_UPLOAD_SECTIONS = frozenset({"upload"})
+
 
 class StationConfigError(ValueError):
     """Raised for a configured-but-invalid station YAML. Must block new recordings, never be
@@ -229,6 +238,47 @@ def _resolve_data_check(station_id: str, entry: dict) -> dict[str, Any] | None:
     return section
 
 
+def _refuse_credentials(node: Any) -> None:
+    """Refuse a station file that holds a storage credential's name anywhere in it.
+
+    The name is reported and never its value: the message goes to the backend log.
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.lower() in _CREDENTIAL_KEYS:
+                raise StationConfigError(
+                    f"the station file has the key {key!r}: the upload access key is entered on the page's "
+                    "Upload tab and kept in the keychain, never in this file"
+                )
+            _refuse_credentials(value)
+    elif isinstance(node, list):
+        for item in node:
+            _refuse_credentials(item)
+
+
+def _refuse_upload_sections(entry: Any) -> None:
+    """Refuse an ``upload`` section at the top of a station file or of one station's entry, unless it is a
+    plain yes or no: where recordings are uploaded is not configured here."""
+    if not isinstance(entry, dict):
+        return
+    for key, value in entry.items():
+        if isinstance(key, str) and key.lower() in _UPLOAD_SECTIONS and not isinstance(value, bool):
+            raise StationConfigError(
+                f"the station file has a section {key!r}: where recordings are uploaded is entered on the "
+                "page's Upload tab, never in this file"
+            )
+
+
+def _refuse_upload_values(data: dict) -> None:
+    """Refuse a station file that tries to configure upload or holds a storage credential (see the two
+    checks). Looked at before anything is read from the file."""
+    _refuse_credentials(data)
+    _refuse_upload_sections(data)
+    stations = data.get("stations")
+    for entry in stations.values() if isinstance(stations, dict) else ():
+        _refuse_upload_sections(entry)
+
+
 def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> ResolvedStation:
     """Build a :class:`ResolvedStation` from one station's parsed mapping."""
     if not isinstance(entry, dict):
@@ -300,6 +350,8 @@ def load_station_config(path: Path | None) -> ResolvedStation | None:
         raise StationConfigError(f"station configuration {path} is not valid: {exc}") from exc
     if not isinstance(data, dict):
         raise StationConfigError(f"station configuration {path} must be a mapping")
+    # Before anything is read from it: a file that names a storage is refused whole.
+    _refuse_upload_values(data)
 
     config_dir = path.resolve().parent
     if "stations" in data:

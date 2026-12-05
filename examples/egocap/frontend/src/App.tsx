@@ -26,6 +26,8 @@ import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
+import { SidebarToggle } from "./SidebarToggle";
+import { loadSidebarOpen, saveSidebarOpen } from "./sidebarOpen";
 import {
   SIDEBAR_DEFAULT_PX,
   SIDEBAR_MIN_PX,
@@ -43,6 +45,9 @@ import { RectificationDialog } from "./RectificationDialog";
 import { SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { StepRail, type OpenableStep } from "./StepRail";
 import { UptimeChip } from "./UptimeChip";
+import type { UploadLine } from "./uploadApi";
+import { UploadMark, markShape } from "./uploadMarks";
+import { useUploadStatus } from "./useUploadStatus";
 import { useSetup } from "./useSetup";
 import { WrapUpDialog } from "./WrapUpDialog";
 import { useOperatorSettings } from "./useOperatorSettings";
@@ -220,17 +225,36 @@ function providerTone(status: ProviderStatus["status"]): Tone {
   return PROVIDER_TONE[status] ?? "neutral";
 }
 
-/** The page's top bar: app title, capture mode, feed-health status and the Settings button.
+/** Upload's one line in the header: a shape and a few words, as the backend sent them, opening the Upload tab.
+ * Nothing is drawn until the status has been read, which needs the control token. */
+function UploadHeaderLine({ line, onOpen }: { line: UploadLine | null; onOpen: () => void }) {
+  if (line === null) return null;
+  const shape = markShape(line.shape);
+  return (
+    <button type="button" className={`upload-line upload-line--${shape}`} onClick={onOpen} aria-haspopup="dialog">
+      <UploadMark shape={shape} />
+      {/* The words stay for a screen reader where a narrow window shows the shape alone. */}
+      <span className="upload-line-text">{line.text}</span>
+    </button>
+  );
+}
+
+/** The page's top bar: app title, upload's line, capture mode, feed-health status and the Settings button.
  * There is no page/tab navigation -- the generic capture display and the
  * Ego Capture UI recording panel are always-present siblings on one page, and
  * Settings, the end-of-day report and the calibration tools open as dialogs over them rather than replacing them. */
 function AppHeader({
   response,
   feedHealthLabel,
+  uploadLine,
+  onOpenUpload,
   onOpenSettings,
 }: {
   response: CaptureStatusResponse | null;
   feedHealthLabel: string;
+  /** Upload's line as last read; null before the first answer. */
+  uploadLine: UploadLine | null;
+  onOpenUpload: () => void;
   onOpenSettings: () => void;
 }) {
   return (
@@ -239,6 +263,7 @@ function AppHeader({
         <span className="app-name">Ego Capture UI</span>
       </div>
       <div className="header-right">
+        <UploadHeaderLine line={uploadLine} onOpen={onOpenUpload} />
         <span className="mode-badge">{modeLabel(response?.mode ?? null)}</span>
         {/* Announces feed-health changes (e.g. "Delayed") but not the
          * separately-rendered sample-age ticker, so visitors using a
@@ -441,6 +466,9 @@ function SessionDetails({
   );
 }
 
+/** The side panel's element id, which its open/close button names as the thing it controls. */
+const SIDEBAR_ID = "op-sidebar";
+
 const FEED_HEALTH_LABEL: Record<string, string> = {
   connecting: "connecting",
   ok: "current",
@@ -477,9 +505,9 @@ export default function App() {
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
   const recording = presentation.live && recordingSnapshot?.episodePhase === "RECORDING";
   const [panelPhase, setPanelPhase] = useState<RecordingPhase>("idle");
-  // The side panel is always showing: the hand view while it is on, then the 3D view above the raw data. Its width
-  // is the operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it
-  // leaves. The choice is remembered.
+  // The side panel holds the hand view while it is on, then the 3D view above the raw data. Its width is the
+  // operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it leaves.
+  // The choice is remembered, and is kept while the panel is closed.
   const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebarWidth(loadSidebarWidth(), window.innerWidth));
   const [resizing, setResizing] = useState(false);
   // The latest clamped width, readable from event handlers without a stale closure (a drag end must save the final value).
@@ -497,7 +525,29 @@ export default function App() {
     window.addEventListener("resize", refit);
     return () => window.removeEventListener("resize", refit);
   }, []);
+  // Open or closed is this browser's choice too, flipped by the button on the panel's edge and by Settings.
+  const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
+  // What the operator last did to the side panel (opened it, closed it, hid its hand view), for a screen reader.
+  // Empty until one of those happens.
+  const [sidebarNotice, setSidebarNotice] = useState("");
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  /** Open or close the side panel, remember the choice and say what happened. */
+  const showSidebar = useCallback((open: boolean) => {
+    setSidebarOpen(open);
+    saveSidebarOpen(open);
+    setSidebarNotice(open ? "The side panel is open." : "The side panel is closed. The cameras take the full width.");
+  }, []);
+  /** Open or close from the panel's own button. Pressed with a mouse or a finger, the button gives focus up:
+   * Space is the page's voice shortcut and yields to a focused button, so a button left focused would take the
+   * operator's next Space and undo the press. Pressed with a key, it keeps focus, as the one control that
+   * undoes what was just done; whoever tabbed to it presses it with Enter or Space like any button. */
+  const toggleSidebar = (byPointer: boolean) => {
+    showSidebar(!sidebarOpen);
+    if (byPointer) sidebarToggleRef.current?.blur();
+    else sidebarToggleRef.current?.focus();
+  };
   // The hand view is this browser's choice, flipped by the setting in Settings and by the panel's own Hide button.
+  // It is independent of the side panel being open: closing the panel leaves it as it was.
   const [handViewShown, setHandViewShown] = useState(loadHandViewShown);
   const sidebarRef = useRef<HTMLElement | null>(null);
   /** Show or hide the hand view and remember the choice. */
@@ -510,6 +560,7 @@ export default function App() {
    * not a button, so Space still switches voice commands afterwards. */
   const hideHandView = useCallback(() => {
     showHandView(false);
+    setSidebarNotice("The hand view is hidden. Show it again in Settings, under Display.");
     sidebarRef.current?.focus();
   }, [showHandView]);
   const unavailable = response === null && feedHealth === "unavailable";
@@ -540,6 +591,8 @@ export default function App() {
   // control token goes with it, so the reply says which address the headset connects to.
   const [setupGeneration, refreshSetup] = useReducer((n: number) => n + 1, 0);
   const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${takesOfBatch}`, { controlToken, scope: response?.station_label ?? "" });
+  // Upload's line in the header. Read again at once when a dialog that can change upload closes or opens.
+  const upload = useUploadStatus(controlToken, { refreshKey: dialog });
   /** Open Settings on the given tab, as a fresh dialog. */
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
@@ -592,13 +645,24 @@ export default function App() {
 
   return (
     <div className="app-shell app-shell--operator">
-      <AppHeader response={response} feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]} onOpenSettings={() => openSettings("station")} />
+      <AppHeader
+        response={response}
+        feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]}
+        uploadLine={upload.status?.line ?? null}
+        onOpenUpload={() => openSettings("upload")}
+        onOpenSettings={() => openSettings("station")}
+      />
       <StepRail steps={setup?.steps ?? null} onOpen={openStep} />
       {/* Mounted only while open, so every opening starts from a fresh report and an empty notes draft. */}
       {dialog === "wrap_up" && (
         <WrapUpDialog
           open
           onClose={closeWrapUp}
+          onOpenUpload={() => {
+            // The same as closing, then Settings on its Upload tab.
+            refreshSetup();
+            openSettings("upload");
+          }}
           controlToken={controlToken}
           pending={
             recordingSnapshot === null
@@ -621,11 +685,14 @@ export default function App() {
         key={settingsOpenings}
         initialTab={settingsTab}
         initialFocusTool={leftForTool}
+        operatorName={operatorToken}
         open={settingsOpen}
         onClose={closeSettings}
         sidebarWidth={sidebarWidth}
         sidebarDefault={SIDEBAR_DEFAULT_PX}
         onResetSidebar={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+        sidebarOpen={sidebarOpen}
+        onSidebarOpen={showSidebar}
         handViewShown={handViewShown}
         onHandViewShown={showHandView}
         controlToken={controlToken}
@@ -635,7 +702,7 @@ export default function App() {
       />
       <div
         inert={modalOpen}
-        className={`op-body${resizing ? " op-body--resizing" : ""}`}
+        className={`op-body${resizing ? " op-body--resizing" : ""}${unavailable || sidebarOpen ? "" : " op-body--sidebar-closed"}`}
         style={{ "--op-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
       >
         <main className="app-main op-main">
@@ -693,41 +760,61 @@ export default function App() {
         </main>
         {!unavailable && (
           <>
-            <SidebarResizer
-              width={sidebarWidth}
-              min={SIDEBAR_MIN_PX}
-              max={maxSidebarWidth(window.innerWidth)}
-              // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
-              onResize={(width) => applyWidth(width, !resizing)}
-              onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
-              onDragChange={(dragging) => {
-                setResizing(dragging);
-                if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
-              }}
-            />
-            <aside ref={sidebarRef} tabIndex={-1} className="op-sidebar" aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}>
-              {handViewShown && (
-                <section className="op-panel op-panel--hands" aria-label="Hand view">
-                  <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
-                </section>
-              )}
-              {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
+            {/* The boundary between the main column and the side panel: the open/close button, then the divider. */}
+            <div className="op-rail">
+              <SidebarToggle ref={sidebarToggleRef} open={sidebarOpen} controls={SIDEBAR_ID} onToggle={toggleSidebar} />
+              {/* The side panel's one live region. It stands outside the panel, which leaves the page when closed,
+                  so a screen reader hears that the panel or its hand view went, and how to get the hand view back. */}
               <p className="visually-hidden" role="status">
-                {handViewShown ? "" : "The hand view is hidden. Show it again in Settings, under Display."}
+                {sidebarNotice}
               </p>
-              <section className="op-panel op-panel--3d" aria-label="3D view">
-                <PoseViserPanel
-                  visualization={snapshot?.visualization ?? null}
-                  backendInstanceId={snapshot?.backend_instance_id ?? null}
+              {sidebarOpen && (
+                <SidebarResizer
+                  width={sidebarWidth}
+                  min={SIDEBAR_MIN_PX}
+                  max={maxSidebarWidth(window.innerWidth)}
+                  // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
+                  onResize={(width) => applyWidth(width, !resizing)}
+                  onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+                  onDragChange={(dragging) => {
+                    setResizing(dragging);
+                    if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
+                  }}
                 />
-              </section>
-              <section className="op-panel op-panel--details" aria-label="Details">
-                <CaptureTree
-                  trackingSample={presentation.live ? trackingSample : null}
-                  diagnostic={snapshot?.tracking?.diagnostic ?? null}
-                />
-                <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
-              </section>
+              )}
+            </div>
+            {/* The element stays while closed, hidden and empty, so the button always names something that exists.
+             * Its content is mounted only while open: a closed panel draws nothing and the 3D view holds no connection. */}
+            <aside
+              id={SIDEBAR_ID}
+              hidden={!sidebarOpen}
+              ref={sidebarRef}
+              tabIndex={-1}
+              className="op-sidebar"
+              aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}
+            >
+              {sidebarOpen && (
+                <>
+                  {handViewShown && (
+                    <section className="op-panel op-panel--hands" aria-label="Hand view">
+                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
+                    </section>
+                  )}
+                  <section className="op-panel op-panel--3d" aria-label="3D view">
+                    <PoseViserPanel
+                      visualization={snapshot?.visualization ?? null}
+                      backendInstanceId={snapshot?.backend_instance_id ?? null}
+                    />
+                  </section>
+                  <section className="op-panel op-panel--details" aria-label="Details">
+                    <CaptureTree
+                      trackingSample={presentation.live ? trackingSample : null}
+                      diagnostic={snapshot?.tracking?.diagnostic ?? null}
+                    />
+                    <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
+                  </section>
+                </>
+              )}
             </aside>
           </>
         )}

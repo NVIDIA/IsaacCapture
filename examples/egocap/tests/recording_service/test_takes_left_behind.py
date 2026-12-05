@@ -1250,3 +1250,26 @@ async def test_a_discard_clears_the_claim_an_interrupted_quarantine_left_in_the_
     own_files = (f"{session.session_id}/episode_0.pending/", f"{session.session_id}/.recording/quarantine_claim/")
     assert removed and all(path.startswith(own_files) for path in removed) and added == set()
     assert modified == {f"{session.session_id}/.recording/episode_0.json"}
+
+
+async def test_a_recorder_refuses_to_open_a_session_whose_lock_file_is_a_link_and_writes_nothing(tmp_path):
+    root = tmp_path / "out"
+    session, _left = await _left_by_a_recorder_that_is_gone(root)
+    lock_file = session.session_path / ".recording" / "session.lock"
+    elsewhere = tmp_path / "elsewhere.lock"
+    lock_file.rename(elsewhere)
+    lock_file.symlink_to(elsewhere)
+    before = tree(root), elsewhere.read_bytes()
+    service = RecordingService(_config(root))
+    # A reader does not look through the link, so a recorder holding the session through it would not be seen.
+    with pytest.raises(StateError, match="cannot be opened: its lock file is a link"):
+        await service.open_session(session.session_id)
+    assert (tree(root), elsewhere.read_bytes()) == before
+    assert service.snapshot().session is None
+    assert (await service.close()).released
+    # With an ordinary file back in its place the session opens as before.
+    lock_file.unlink()
+    elsewhere.rename(lock_file)
+    again = RecordingService(_config(root))
+    assert (await again.open_session(session.session_id)).session_id == session.session_id
+    assert (await again.close()).released

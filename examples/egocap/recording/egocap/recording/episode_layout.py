@@ -47,10 +47,10 @@ from .constants import PENDING_SUFFIX
 logger = logging.getLogger("isaaccapture.egocap.episode_layout")
 
 MANIFEST_DIR = ".recording"
-MANIFEST_SCHEMA_VERSION = 5
+MANIFEST_SCHEMA_VERSION = 6
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
-READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
+READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6)
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -108,6 +108,10 @@ class EpisodeManifest:
     # True for a take started as exempt from the capture checks (a calibration recording): it is finalized
     # unjudged. Frozen at the start, so a recovery after a restart treats the take the same way.
     capture_checks_exempt: bool = False
+    # Whether the take's capture came from a synthetic source (a mock or a replayed recording) and not from live
+    # hardware, as whoever started the take was told by the capture side: True, False, or None when it was not
+    # known (and on manifests written before it existed). Frozen at the start; a practice take stays one.
+    synthetic_capture: bool | None = None
     # True once a discard of this take was asked for, recorded before anything is deleted. Its data may be partly
     # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
     # own: a discard interrupted at any point can be repeated.
@@ -718,32 +722,60 @@ def session_beat(session_path: Path) -> tuple[bytes, int] | None:
     reader looks twice, :data:`BEAT_WATCH_SECONDS` apart or more, and a session whose value changed in between
     is open. The file is opened anew for each look, so a file server's cached attributes are not trusted.
     """
+    descriptor = _lock_file_for_a_look(session_path)
+    if descriptor is None:
+        return None
     try:
-        with open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, "rb") as handle:
-            return handle.read(64), os.fstat(handle.fileno()).st_mtime_ns
+        return os.read(descriptor, 64), os.fstat(descriptor).st_mtime_ns
+    finally:
+        os.close(descriptor)
+
+
+def _lock_file_for_a_look(session_path: Path) -> int | None:
+    """A session's lock file opened for reading, for the caller to close; None when the session has none.
+
+    A look never waits and reads only a file of the session's own. A name that is no file must not make the
+    open wait, as a pipe with no writer would; a link is not followed; and a folder or a pipe under the name
+    is not read. What stands elsewhere, or is no file, is no word of a recorder of this session, so it counts
+    as no lock file, as :class:`SessionHold` refuses such a one.
+    """
+    try:
+        descriptor = os.open(
+            session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
     except FileNotFoundError:
         return None
+    except OSError as refused:
+        # A link in the lock file's place is refused with this error, and with no other.
+        if refused.errno == errno.ELOOP:
+            return None
+        raise
+    # Judged on what was opened, so nothing can be put under the name between a look and the open.
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        return None
+    return descriptor
 
 
 def session_lock_is_free(session_path: Path) -> bool:
     """Whether no recorder has the session open, asked without waiting and without keeping the lock.
 
     For a reader that must leave alone the sessions another recorder is writing. A session nobody ever opened
-    has no lock file, and nobody holds it. Nothing is created.
+    has no lock file, and nobody holds it; neither does anybody hold a session through a link, a folder or a
+    pipe put under the lock file's name. Nothing is created.
     """
-    try:
-        handle = open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE)  # noqa: SIM115 - closed below
-    except FileNotFoundError:
+    descriptor = _lock_file_for_a_look(session_path)
+    if descriptor is None:
         return True
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
     else:
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
         return True
     finally:
-        handle.close()
+        os.close(descriptor)
 
 
 class LockFileNotPlain(OSError):
@@ -833,11 +865,32 @@ class SessionLock:
     """
 
     def __init__(self, session_path: Path) -> None:
-        """Take a non-blocking exclusive lock; raises BlockingIOError if another owner holds the session."""
+        """Take a non-blocking exclusive lock, creating the lock file of a session that has none.
+
+        ``BlockingIOError`` if another owner holds the session. :class:`LockFileNotPlain` when what stands under
+        the lock file's name is a link, a folder, a pipe or a file with a second name: a reader does not look
+        through such a one (see :func:`session_beat`), so a recorder that held the session through it would be
+        holding a session every reader takes for free, and would write its beat somewhere else. The session
+        directory itself may be reached through a link; only the lock file must be the session's own.
+        """
         directory = session_path / MANIFEST_DIR
         directory.mkdir(parents=True, exist_ok=True)
-        # Opened without truncating: an opener that is then refused must not wipe the owner's beat.
-        descriptor = os.open(directory / SESSION_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            # Opened without truncating: an opener that is then refused must not wipe the owner's beat. A link
+            # is not followed, and a name that is no file must not make the open wait.
+            descriptor = os.open(
+                directory / SESSION_LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644
+            )
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.EISDIR):
+                raise LockFileNotPlain("the session's lock is not an ordinary file") from None
+            raise
+        try:
+            # Judged on what was opened, so nothing can be put under the name between a look and the open.
+            _require_plain(os.fstat(descriptor))
+        except BaseException:
+            os.close(descriptor)
+            raise
         self._handle = os.fdopen(descriptor, "r+")  # held for the session's lifetime
         try:
             try:

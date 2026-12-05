@@ -68,6 +68,7 @@ from egocap.recording.episode_layout import (
     UNRESOLVED_PHASES,
     AlreadyPublished,
     EpisodeManifest,
+    LockFileNotPlain,
     SessionLock,
     destination_path,
     discardable_pending,
@@ -384,7 +385,13 @@ class RecordingService:
         return await self._run(self._open_impl(session_id))
 
     async def start_episode(
-        self, task: str, operator: str = "", task_details: str = "", *, exempt_from_capture_checks: bool = False
+        self,
+        task: str,
+        operator: str = "",
+        task_details: str = "",
+        *,
+        exempt_from_capture_checks: bool = False,
+        synthetic_capture: bool | None = None,
     ) -> EpisodeInfo:
         """Allocate an episode, open real writers, and return only once samples can be admitted.
 
@@ -392,8 +399,14 @@ class RecordingService:
         which holds still or covers a lens on purpose): it is checked for storage integrity only, finalized as
         kept with the decision SKIPPED, and its metadata says it was exempt. It is the caller's own decision,
         made in its code; an ordinary take never sets it.
+
+        ``synthetic_capture`` says whether what is about to be recorded comes from a synthetic source and not
+        from live hardware, as the capture side reported it to the caller; None when the caller does not know.
+        It is written into the take's record and its metadata as given, and changes nothing else here.
         """
-        return await self._run(self._start_impl(task, operator, task_details, exempt_from_capture_checks))
+        return await self._run(
+            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture)
+        )
 
     def submit_sample(self, episode_id: str, sample: NumericSample | VideoSample) -> SubmissionResult:
         """Validate, copy and enqueue one sample without waiting.
@@ -906,6 +919,12 @@ class RecordingService:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
             raise StateError(f"session {session_id!r} is owned by another recorder") from exc
+        except LockFileNotPlain as exc:
+            # Nothing is recorded into a session whose lock leads elsewhere: no reader would see it held.
+            raise StateError(
+                f"session {session_id!r} cannot be opened: its lock file is a link, a folder or a file with a "
+                "second name; put an ordinary file there, or remove it, and open the session again"
+            ) from exc
         self._session = SessionInfo(session_id, root, path)
         try:
             self._prepare_session_assets(path, is_new)
@@ -1217,7 +1236,9 @@ class RecordingService:
             {"kind": "video", **asdict(s)} for s in cfg.video_sources
         ]
 
-    async def _start_impl(self, task: str, operator: str, task_details: str, exempt: bool = False) -> EpisodeInfo:
+    async def _start_impl(
+        self, task: str, operator: str, task_details: str, exempt: bool = False, synthetic: bool | None = None
+    ) -> EpisodeInfo:
         """Checkpoint a WRITING manifest, then open the real store; enter RECORDING only on success."""
         if self._session is None or self._closing:
             raise StateError("no open session")
@@ -1252,6 +1273,9 @@ class RecordingService:
             # The studio is decided now, so a later change of task cannot reroute a take waiting for QC.
             studio=resolve_studio(task, self._config.routing) if self._config.routing is not None else None,
             capture_checks_exempt=exempt,
+            # Frozen with the take, like the exemption: what a recovery or a reader finds later is what was
+            # known when the take began.
+            synthetic_capture=synthetic,
         )
         take = _Take(manifest, list(self._source_kinds), None)
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
@@ -1579,6 +1603,8 @@ class RecordingService:
             "quarantined": m.finalization == FINALIZATION_QUARANTINE,
             # Why an episode recorded under a capture policy still says SKIPPED: it was started as exempt.
             "capture_qc_exempt": m.capture_checks_exempt,
+            # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
+            **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
             "config_digest": m.config_digest,
             "sources": m.sources,
         }

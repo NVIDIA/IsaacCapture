@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** The end-of-day dialog: the day's takes and their outcomes, the station's time and notes, correcting a task or a studio, saving. */
+/** The end-of-day dialog: the day's takes and their outcomes, the station's time and notes, correcting a task or
+ * a studio, saving, and upload's part of the day. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CorrectionRefused, type CorrectionReply, type DayReportReply, type StudioCorrectionReply } from "./dayReportApi";
@@ -30,6 +31,8 @@ import {
 } from "./recordingTestDoubles";
 import type { RecordingCommandResult } from "./recordingTypes";
 import { SettingsHttpError } from "./settingsApi";
+import { UploadHttpError } from "./uploadApi";
+import { ENDED_SENTENCE, fakeUploadBackend, uploadAnswer } from "./uploadTestDoubles";
 import { WrapUpDialog, type WrapUpBackend, type WrapUpDialogProps } from "./WrapUpDialog";
 
 afterEach(cleanup);
@@ -53,9 +56,11 @@ function fakeBackend(reply: DayReportReply | Error = DAY_REPORT_FIXTURE): WrapUp
 }
 
 function renderDialog(overrides: Partial<WrapUpDialogProps> = {}, backend = fakeBackend()) {
-  const props: WrapUpDialogProps = { open: true, onClose: vi.fn(), controlToken: "tok", backend, ...overrides };
+  // A station where upload is not set up, unless a test is about upload.
+  const uploadBackend = fakeUploadBackend("not_set_up");
+  const props: WrapUpDialogProps = { open: true, onClose: vi.fn(), controlToken: "tok", backend, uploadBackend, ...overrides };
   render(<WrapUpDialog {...props} />);
-  return { props, backend };
+  return { props, backend, uploadBackend };
 }
 
 const region = (name: string) => screen.findByRole("region", { name });
@@ -82,7 +87,7 @@ describe("WrapUpDialog", () => {
     expect(backend.load).toHaveBeenCalledWith("tok", expect.any(AbortSignal));
     expect(screen.getByRole("heading", { name: "End of day — Bench A, 2026-03-09" })).toBeTruthy();
     const body = document.querySelector(".settings-content-body") as HTMLElement;
-    expect(Array.from(body.children).map((part) => part.getAttribute("aria-label") ?? part.textContent)).toEqual(["Takes", "Station time", "Sessions", "Save report"]);
+    expect(Array.from(body.children).map((part) => part.getAttribute("aria-label") ?? part.textContent)).toEqual(["Upload", "Takes", "Station time", "Sessions", "Save reportThe report is saved on this station. The report itself is never uploaded."]);
     expect(body.querySelector('input[type="date"], input[type="checkbox"]')).toBeNull();
   });
 
@@ -1012,7 +1017,8 @@ describe("a correction beside takes that wait", () => {
     renderBoth(controls());
     const sessions = await region("Sessions");
     const body = document.querySelector(".settings-content-body") as HTMLElement;
-    expect(Array.from(body.children).slice(0, 4).map((card) => card.getAttribute("aria-label"))).toEqual(["Takes waiting for a decision", "Takes", "Station time", "Sessions"]);
+    // Upload's card follows the takes that wait; the report's own cards are in their order after it.
+    expect(Array.from(body.children).slice(0, 5).map((card) => card.getAttribute("aria-label"))).toEqual(["Takes waiting for a decision", "Upload", "Takes", "Station time", "Sessions"]);
     expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong"]);
     expect(within(sessions).getByRole("group", { name: "Correct a task" })).toBeTruthy();
     expect(within(sessions).getByRole("group", { name: "Correct the studio" })).toBeTruthy();
@@ -1315,5 +1321,232 @@ describe("takes waiting to be recovered or discarded", () => {
     renderWith(null);
     await region("Takes");
     expect(screen.queryByRole("region", { name: "Takes waiting for a decision" })).toBeNull();
+  });
+});
+
+describe("upload at the end of the day", () => {
+  const uploadCard = () => region("Upload");
+  const uploadCommands = (backend: ReturnType<typeof fakeUploadBackend>) => backend.calls.filter((call) => call.name !== "load");
+
+  it("changes nothing when the dialog opens, and says before the report is saved what saving will do", async () => {
+    const uploadBackend = fakeUploadBackend("uploading");
+    renderDialog({ uploadBackend });
+    const card = await uploadCard();
+    expect(await within(card).findByRole("heading", { name: "Uploading yesterday's batch 4: 22 of 38 takes." })).toBeTruthy();
+    // Only the status was read: opening End of day ends no batch.
+    expect(uploadCommands(uploadBackend)).toEqual([]);
+    expect(within(card).getByText("Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.")).toBeTruthy();
+    expect(within(card).getByText("Whether the day's takes have left this station. Never where to.")).toBeTruthy();
+    expect(within(card).getByText("1.7 GB to go, then today's batch 1. Recording can carry on: uploading waits while a take is being recorded.")).toBeTruthy();
+    const rows = within(within(card).getByRole("list", { name: "Batches" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".upload-batch-word")?.textContent)).toEqual(["Uploading", "Next", "Not yet"]);
+    expect(within(card).getByText(/^Never uploaded: pending, rejected and discarded takes, calibration takes, takes recorded with mock capture, and the day's report and notes\./)).toBeTruthy();
+  });
+
+  it("says in the card that takes are held: as the state when nothing else is left, as the backend's notice beside an upload", async () => {
+    renderDialog({ uploadBackend: fakeUploadBackend("takes_held") });
+    let card = await uploadCard();
+    expect(await within(card).findByRole("heading", { name: "3 takes are held: a file in them cannot be sent as it is." })).toBeTruthy();
+    expect(within(within(card).getByRole("list", { name: "What to check" })).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(card).queryByRole("note")).toBeNull();
+    cleanup();
+    const sending = uploadAnswer("held_while_uploading");
+    renderDialog({ uploadBackend: fakeUploadBackend(sending) });
+    card = await uploadCard();
+    const notice = await within(card).findByRole("note");
+    expect(notice.textContent?.trim()).toBe(`${sending.notices[0].headline} ${sending.notices[0].detail}`);
+    expect(notice.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+    // The card shows that one notice and no other.
+    cleanup();
+    renderDialog({ uploadBackend: fakeUploadBackend("memory") });
+    card = await uploadCard();
+    await within(card).findByRole("list", { name: "Batches" });
+    expect(within(card).queryByRole("note")).toBeNull();
+  });
+
+  it("says nothing about saving while saving would end nothing: the switch off, or upload not set up", async () => {
+    renderDialog({ uploadBackend: fakeUploadBackend("waiting") });
+    const card = await uploadCard();
+    await within(card).findByRole("heading", { name: "2 batches are waiting to be uploaded: 75 takes, 7.9 GB." });
+    expect(within(card).queryByText(/^Saving the report ends the open batch/)).toBeNull();
+    cleanup();
+    const { uploadBackend } = renderDialog();
+    expect(await within(await uploadCard()).findByRole("heading", { name: "Upload is not set up on this station." })).toBeTruthy();
+    expect(screen.queryByText(/^Saving the report ends the open batch/)).toBeNull();
+    cleanup();
+    const closed = renderDialog({ controlToken: null });
+    expect(closed.uploadBackend.calls).toEqual([]);
+    expect(uploadCommands(uploadBackend)).toEqual([]);
+  });
+
+  it("tells upload the day is ending once the report is saved, and then shows what the backend says it did", async () => {
+    const uploadBackend = fakeUploadBackend("uploading");
+    uploadBackend.ended = { ended_open_batch: true, ended_sentence: ENDED_SENTENCE };
+    const { backend } = renderDialog({ uploadBackend });
+    const card = await uploadCard();
+    await within(card).findByText(/^Saving the report ends the open batch/);
+    fireEvent.click(await screen.findByRole("button", { name: "Save report" }));
+    expect(await within(card).findByText(ENDED_SENTENCE, { exact: false })).toBeTruthy();
+    // The report was saved first, and the command sent once, with the control token.
+    expect(backend.save).toHaveBeenCalledTimes(1);
+    expect(uploadCommands(uploadBackend)).toEqual([{ name: "endOfDay", args: ["tok"] }]);
+    // What saving will do is no longer said: it has been done.
+    expect(within(card).queryByText(/^Saving the report ends the open batch/)).toBeNull();
+    // Saving again tells again; with nothing open by then, the backend ends nothing and no sentence is shown.
+    uploadBackend.ended = { ended_open_batch: false, ended_sentence: null };
+    fireEvent.click(screen.getByRole("button", { name: "Save report" }));
+    await waitFor(() => expect(uploadCommands(uploadBackend)).toHaveLength(2));
+    await waitFor(() => expect(within(card).queryByText(ENDED_SENTENCE, { exact: false })).toBeNull());
+  });
+
+  it("sends no command when the report could not be saved", async () => {
+    const uploadBackend = fakeUploadBackend("uploading");
+    const backend = fakeBackend();
+    backend.save = vi.fn(async () => {
+      throw new SettingsHttpError("could not save the report");
+    });
+    renderDialog({ uploadBackend }, backend);
+    const card = await uploadCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Save report" }));
+    expect(await screen.findByText("Not saved: could not save the report")).toBeTruthy();
+    expect(uploadCommands(uploadBackend)).toEqual([]);
+    // The card still says what saving will do.
+    expect(within(card).getByText(/^Saving the report ends the open batch/)).toBeTruthy();
+  });
+
+  it("shows the backend's sentence when a take is being recorded as the report is saved, and asks again on Try again", async () => {
+    const uploadBackend = fakeUploadBackend("queued");
+    const busy = "The open batch cannot be ended while a take is being recorded or finished. Stop the take first.";
+    uploadBackend.next.endOfDay = new UploadHttpError(busy, 409);
+    const { backend } = renderDialog({ uploadBackend });
+    const card = await uploadCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Save report" }));
+    const alert = await within(card).findByRole("alert");
+    expect(alert.textContent).toBe(`${busy} Try again`);
+    // The report itself is saved, and the state is still shown, from the card's own read.
+    expect(backend.save).toHaveBeenCalledTimes(1);
+    expect(within(card).getByRole("heading", { name: "2 batches are waiting to be uploaded: 75 takes, 7.9 GB." })).toBeTruthy();
+    uploadBackend.ended = { ended_open_batch: true, ended_sentence: ENDED_SENTENCE };
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await within(card).findByText(ENDED_SENTENCE, { exact: false })).toBeTruthy();
+    expect(within(card).queryByRole("alert")).toBeNull();
+    // Trying again sends the command alone: the report is not saved a second time.
+    expect(backend.save).toHaveBeenCalledTimes(1);
+    expect(uploadCommands(uploadBackend).map((call) => call.name)).toEqual(["endOfDay", "endOfDay"]);
+  });
+
+  it("says why when upload's state cannot be read at all, and why the command was refused after a save", async () => {
+    const uploadBackend = fakeUploadBackend("waiting");
+    uploadBackend.endOfDay = () => Promise.reject(new UploadHttpError("Upload is not available yet; the station is still starting.", 503));
+    uploadBackend.load = () => Promise.reject(new UploadHttpError("Upload is not available yet; the station is still starting.", 503));
+    renderDialog({ uploadBackend });
+    const card = await uploadCard();
+    expect(await within(card).findByText("Upload's state is unavailable: Upload is not available yet; the station is still starting.")).toBeTruthy();
+    expect(within(card).queryByRole("alert")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Save report" }));
+    expect((await within(card).findByRole("alert")).textContent).toMatch(/^Upload is not available yet/);
+  });
+
+  it("pauses, carries on and uploads from the card, and offers no control that types or tests", async () => {
+    const uploadBackend = fakeUploadBackend("uploading");
+    renderDialog({ uploadBackend, onOpenUpload: vi.fn() });
+    const card = await uploadCard();
+    const buttons = () => within(card).getAllByRole("button").map((button) => button.textContent);
+    await waitFor(() => expect(buttons()).toEqual(["Pause uploading", "Open Upload"]));
+    fireEvent.click(within(card).getByRole("button", { name: "Pause uploading" }));
+    await waitFor(() => expect(buttons()).toEqual(["Carry on", "Open Upload"]));
+    fireEvent.click(within(card).getByRole("button", { name: "Carry on" }));
+    await waitFor(() => expect(buttons()).toEqual(["Pause uploading", "Open Upload"]));
+    expect(uploadCommands(uploadBackend).map((call) => call.name)).toEqual(["pause", "resume"]);
+    cleanup();
+    // A state whose buttons would open the entry form, or test, has none of them here.
+    const failed = fakeUploadBackend("failed_request_refused");
+    renderDialog({ uploadBackend: failed, onOpenUpload: vi.fn() });
+    await waitFor(async () => expect(within(await uploadCard()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Open Upload"]));
+    cleanup();
+    const waiting = fakeUploadBackend("waiting");
+    renderDialog({ uploadBackend: waiting });
+    const plain = await uploadCard();
+    await waitFor(() => expect(within(plain).getAllByRole("button").map((button) => button.textContent)).toEqual(["Upload now"]));
+    waiting.next.uploadNow = new UploadHttpError("Upload now and Upload automatically are held until the test passes.", 409, null, "not_ready");
+    fireEvent.click(within(plain).getByRole("button", { name: "Upload now" }));
+    expect(await within(plain).findByText("Upload now and Upload automatically are held until the test passes.")).toBeTruthy();
+  });
+
+  it("leaves for the Upload tab from the card, asking first while notes are unsaved", async () => {
+    const onOpenUpload = vi.fn();
+    const { props } = renderDialog({ onOpenUpload });
+    const card = await uploadCard();
+    fireEvent.click(within(card).getByRole("button", { name: "Open Upload" }));
+    expect(onOpenUpload).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    // With notes typed and not saved, the same question as for Close is asked, and its answer goes to Upload.
+    fireEvent.change(notesField(await region("Station time")), { target: { value: "typed and not saved" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Open Upload" }));
+    expect(onOpenUpload).toHaveBeenCalledTimes(1);
+    const question = screen.getByRole("group", { name: "Discard unsaved changes?" });
+    fireEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+    expect(onOpenUpload).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(card).getByRole("button", { name: "Open Upload" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard" }));
+    expect(onOpenUpload).toHaveBeenCalledTimes(2);
+    expect(props.onClose).not.toHaveBeenCalled();
+    // Close still closes.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(onOpenUpload).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists a take's studio and whether it was uploaded side by side, with both correction forms under them", async () => {
+    const session = DAY_REPORT_FIXTURE.report.sessions[0];
+    const labelled = session.episodes.map((episode, index) => ({ ...episode, studio: "Kitchen", upload: index === 0 ? { state: "uploaded", at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08" } : { state: "waiting", at: null, word: "Waiting" } }));
+    const report = { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: labelled }] } };
+    renderDialog({}, fakeBackend(report));
+    const sessions = await region("Sessions");
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong", "Upload"]);
+    const first = within(sessions).getAllByRole("row")[1];
+    expect(Array.from(first.children).map((cell) => cell.textContent)).toContain("Kitchen");
+    expect(first.lastElementChild?.textContent).toBe("Uploaded 14:08");
+    // The card says what it lists and what can be corrected in it, once each.
+    expect(within(sessions).getByText("Each recording session of the day and its takes, and whether each take was uploaded, never where to. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.")).toBeTruthy();
+    expect(within(sessions).getByRole("group", { name: "Correct a task" })).toBeTruthy();
+    expect(within(sessions).getByRole("group", { name: "Correct the studio" })).toBeTruthy();
+  });
+
+  it("says in each take's row whether it was uploaded, in the backend's words, and never where to", async () => {
+    const uploads = [
+      { state: "uploaded", at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08" },
+      { state: "waiting", at: null, word: "Waiting" },
+      { state: "mock", at: null, word: "Mock capture: never uploaded" },
+      // A take held over one of its files has the state "never" and its own word.
+      { state: "never", at: null, word: "Held: a file in it cannot be sent as it is" },
+      // A backend that sends no words has its state shown as it came.
+      { state: "later_word", at: null, word: null },
+      null,
+    ];
+    const session = DAY_REPORT_FIXTURE.report.sessions[0];
+    const report = { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: session.episodes.map((episode, index) => ({ ...episode, upload: uploads[index] })) }] } };
+    renderDialog({}, fakeBackend(report));
+    const sessions = await region("Sessions");
+    expect(within(sessions).getByText(/and whether each take was uploaded, never where to\./)).toBeTruthy();
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Operator", "What was wrong", "Upload"]);
+    const cells = within(sessions).getAllByRole("row").slice(1).map((row) => row.lastElementChild?.textContent);
+    expect(cells).toEqual(["Uploaded 14:08", "Waiting", "Mock capture: never uploaded", "Held: a file in it cannot be sent as it is", "later_word", "—"]);
+    expect(screen.getByText("The report is saved on this station. The report itself is never uploaded.")).toBeTruthy();
+  });
+
+  it("reads upload's state again while the dialog is open, every second while something is sent", async () => {
+    vi.useFakeTimers();
+    try {
+      const uploadBackend = fakeUploadBackend("uploading");
+      renderDialog({ uploadBackend });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      uploadBackend.status = uploadAnswer("up_to_date");
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+      expect(screen.getByRole("heading", { name: "Every finished batch is uploaded." })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -112,13 +112,14 @@ def test_the_switch_never_keeps_a_camera_rejection_or_moves_data_that_failed_int
 
 
 def test_the_quarantined_phase_and_intent_are_part_of_the_current_manifest_schema(tmp_path):
-    assert MANIFEST_SCHEMA_VERSION == 5 and MANIFEST_SCHEMA_VERSION in READABLE_SCHEMA_VERSIONS
+    # The phase came with version 5 of the record; every version since holds it.
+    assert MANIFEST_SCHEMA_VERSION >= 5 and MANIFEST_SCHEMA_VERSION in READABLE_SCHEMA_VERSIONS
     assert "QUARANTINED" in PHASES
     session = _session(tmp_path)
     write_manifest(session, _manifest(phase="QUARANTINED"))
     (stored,), problems = scan_manifests(session)
     assert problems == [] and stored.storage_phase == "QUARANTINED"
-    assert stored.finalization == FINALIZATION_QUARANTINE and stored.schema_version == 5
+    assert stored.finalization == FINALIZATION_QUARANTINE and stored.schema_version == MANIFEST_SCHEMA_VERSION
 
 
 def test_a_reader_of_the_previous_schema_would_refuse_the_record_rather_than_misread_it(tmp_path):
@@ -126,7 +127,8 @@ def test_a_reader_of_the_previous_schema_would_refuse_the_record_rather_than_mis
     write_manifest(session, _manifest(phase="QUARANTINED"))
     path = session / ".recording" / "episode_0.json"
     data = json.loads(path.read_text())
-    assert data["schema_version"] == 5  # what an older reader checks first, and does not know
+    # What an older reader checks first, and does not know.
+    assert data["schema_version"] == MANIFEST_SCHEMA_VERSION
     data["storage_phase"] = "SOMEWHERE_ELSE"
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="unsupported storage_phase"):

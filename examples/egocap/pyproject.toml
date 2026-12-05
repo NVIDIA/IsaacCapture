@@ -39,6 +39,11 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "viser==0.2.23",             # the 3D tracking view, on by default and embedded by iframe
                                  # (backend/egocap_web/viser_scene.py); EGOCAP_VISER_ENABLED=0 turns it off.
+    "botocore>=1.36",            # the S3-compatible client behind upload (backend/egocap_web/upload_client.py),
+                                 # called operation by operation; 1.36 is the first with the checksum settings
+                                 # the client pins.
+    "keyring>=25",               # hands the upload access key to the operating system's keychain
+                                 # (backend/egocap_web/upload_keychain.py); the key is in no file of ours.
 ]
 
 [project.optional-dependencies]
@@ -49,6 +54,7 @@ dev = [
     "pytest-cov",
     "ruff",
     "httpx",
+    "trustme",                   # a certificate authority made at test time, for the upload tests' TLS stand-in
 ]
 livekit = [
     # Receives the offered LiveKit camera video for recording (backend/egocap_web/livekit_receiver.py) and

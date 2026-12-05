@@ -111,6 +111,28 @@ describe("the day report", () => {
     expect(parsed.report.sessions[0].episodes[0]).toMatchObject({ disposition: "rejected", reasons: [], warnings: [], media_removed: null });
   });
 
+  it("reads whether each take was uploaded with the backend's words for it, and nothing where the backend does not say", () => {
+    const session = DAY_REPORT_FIXTURE.report.sessions[0];
+    const uploads: unknown[] = [
+      { state: "uploaded", at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08", to: "never shown" },
+      { state: "mock", at: null, word: "Mock capture: never uploaded" },
+      { state: "never" },
+      { at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08" },
+      "uploaded",
+      undefined,
+    ];
+    const episodes = session.episodes.map(({ upload: _dropped, ...episode }, index) => (uploads[index] === undefined ? episode : { ...episode, upload: uploads[index] }));
+    const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }] } });
+    expect(parsed.report.sessions[0].episodes.map((episode) => episode.upload)).toEqual([
+      { state: "uploaded", at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08" },
+      { state: "mock", at: null, word: "Mock capture: never uploaded" },
+      { state: "never", at: null, word: null },
+      null,
+      null,
+      null,
+    ]);
+  });
+
   it("keeps a disposition it does not know as the backend's own word", () => {
     const [session] = DAY_REPORT_FIXTURE.report.sessions;
     const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [{ ...session.episodes[0], disposition: "archived" }] }] } });

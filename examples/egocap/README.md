@@ -35,7 +35,9 @@ plus two independent Vite/TypeScript frontends:
 See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras
 and each operator's gloves, and for choosing how each camera's picture
-is corrected (rectified) before it is shown and recorded, and
+is corrected (rectified) before it is shown and recorded,
+[`UPLOAD.md`](UPLOAD.md) for uploading finished recordings to a station's remote storage (the operator's guide,
+the checklist for a new station, and what has not been verified against a real storage), and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
 ## Install

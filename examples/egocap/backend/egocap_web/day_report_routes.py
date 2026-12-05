@@ -32,7 +32,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,6 +66,7 @@ from .recording_command import MAX_TASK_DETAILS_CHARS, control_token_valid, inte
 from .request_body import read_authorized_json
 from .session_locks import ALIGNER, CORRECTION, SessionLocks
 from .take_outcome import describe_manifest
+from .upload_text import UPLOAD_WORDS
 
 logger = logging.getLogger("isaaccapture.egocap.day_report_routes")
 
@@ -187,6 +188,29 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any) -> dict[str, Any]:
     }
 
 
+def _with_upload(gathered: dict[str, Any], upload: Any) -> dict[str, Any]:
+    """Add to each take of a report whether it was uploaded: ``uploaded`` with when, ``waiting`` or ``never``.
+
+    Whether, and never where to: the report can be saved and passed on. Without an uploader, or for a batch
+    the uploader can say nothing about, the report is as it was: the day's report never fails over upload.
+    Reads the upload records; in the worker thread with the rest.
+    """
+    if upload is None:
+        return gathered
+    for session in gathered["report"]["sessions"]:
+        try:
+            states = upload.take_states(session["session_id"])
+        except Exception as exc:  # noqa: BLE001 -- whatever the uploader's own files do
+            logger.error("The uploader could not say what was uploaded: %s", type(exc).__name__)
+            states = None
+        for episode in session["episodes"] if states is not None else ():
+            # A take the uploader has no word about is one whose record it could not read: never uploaded.
+            episode["upload"] = states.get(
+                episode["episode_id"], {"state": "never", "at": None, "word": UPLOAD_WORDS["never"]}
+            )
+    return gathered
+
+
 @router.get("/api/day-report")
 async def read_day_report(request: Request) -> JSONResponse:
     """Today's takes for the station in use, by session, with totals per disposition and the station's time."""
@@ -195,13 +219,14 @@ async def read_day_report(request: Request) -> JSONResponse:
         return _reply({"detail": "the report is not available yet"}, 503)
     if not control_token_valid(request.headers.get("x-control-token"), state[0].control_token):
         return _reply({"detail": "control token rejected"}, 403)
-    return _reply(await asyncio.to_thread(_gather, state, state[0].coordinator.snapshot()))
+    upload, snapshot = getattr(request.app.state, "upload", None), state[0].coordinator.snapshot()
+    return _reply(await asyncio.to_thread(lambda: _with_upload(_gather(state, snapshot), upload)))
 
 
-def _save(state: tuple[Any, Any, Any, Path], snapshot: Any) -> dict[str, Any]:
+def _save(state: tuple[Any, Any, Any, Path], snapshot: Any, upload: Any = None) -> dict[str, Any]:
     """Write the report beside the daily log and refresh that log's recorded time; in a worker thread."""
     _context, _stations, uptime, _root = state
-    gathered = _gather(state, snapshot)
+    gathered = _with_upload(_gather(state, snapshot), upload)
     station = gathered["station_in_use"]
     saved = {**gathered, "generated_at": datetime.datetime.now().isoformat(timespec="seconds")}
     name = uptime.save_report(station, saved)
@@ -221,7 +246,8 @@ async def save_day_report(request: Request) -> JSONResponse:
     if body is None:
         return refused  # type: ignore[return-value]
     try:
-        return _reply(await asyncio.to_thread(_save, state, state[0].coordinator.snapshot()))
+        upload = getattr(request.app.state, "upload", None)
+        return _reply(await asyncio.to_thread(_save, state, state[0].coordinator.snapshot(), upload))
     except OSError:
         logger.exception("Could not save the day report")
         return _reply({"detail": "could not save the report"}, 503)
@@ -457,6 +483,7 @@ def _corrected(
     body: dict[str, Any],
     locks: SessionLocks,
     kind: _Kind,
+    upload: Any = None,
 ) -> dict[str, Any]:
     """Apply one correction to the session ``body`` names, under every rule a correction is held to; runs in
     a worker thread. ``kind`` checks the body's own fields and gives the write, which rewrites the labels of
@@ -494,6 +521,10 @@ def _corrected(
     except RelabelError as exc:
         # The sentence names the session's own files and says what became of its labels.
         logger.exception("A %s correction could not be written", kind.label)
+        if exc.left_changed:
+            # Some labels could not be put back, and which takes hold them is not known take by take: every
+            # take of the group is taken for changed, so none stays uploaded as it no longer is.
+            _tell_upload(upload, target, _take_names(target))
         raise DayReportError(str(exc), exc.left_changed) from None
     except SessionConfigError as exc:
         # Found before anything was written.
@@ -504,7 +535,29 @@ def _corrected(
         raise DayReportError("the session's metadata could not be updated") from None
     finally:
         locks.release(target)
+    # The corrected takes' files are no longer what was uploaded: they are sent again.
+    _tell_upload(upload, target, changed["updated"])
     return {"session": target.relative_to(root.resolve()).as_posix(), **changed}
+
+
+def _take_names(group: Path) -> list[str]:
+    """The directory names of the takes a session or a routed group holds, as a correction names them."""
+    try:
+        return sorted(entry.name for entry in group.iterdir() if _EPISODE_DIR.fullmatch(entry.name))
+    except OSError:
+        return []
+
+
+def _tell_upload(upload: Any, group: Path, names: Collection[str]) -> None:
+    """Tell the uploader, where the application has one, that takes of a group had their files rewritten, so
+    they and their time-aligned copies are sent again. The correction is on disk by now, so whatever keeps the
+    uploader from noting it is logged and never turns the correction's answer into a failure."""
+    if upload is None or not names:
+        return
+    try:
+        upload.takes_changed(group, names)
+    except Exception as exc:  # noqa: BLE001 -- whatever the uploader's own files do
+        logger.error("The uploader could not be told of a correction: %s", type(exc).__name__)
 
 
 def _task_correction(body: dict[str, Any]) -> Callable[[Path, _GroupRoute], dict[str, Any]]:
@@ -582,7 +635,8 @@ async def _correction(request: Request, kind: _Kind) -> JSONResponse:
         # Read here, not in the worker: the coordinator's state changes on this loop, so a thread could see
         # its fields part-way through a change.
         snapshot = state[0].coordinator.snapshot()
-        return _reply(await asyncio.to_thread(_corrected, state, snapshot, body, locks, kind))
+        upload = getattr(request.app.state, "upload", None)
+        return _reply(await asyncio.to_thread(_corrected, state, snapshot, body, locks, kind, upload))
     except DayReportError as exc:
         refusal: dict[str, Any] = {"detail": str(exc)}
         # Said only by a correction that failed part-way and could not put every label back.

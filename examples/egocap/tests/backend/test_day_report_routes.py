@@ -1252,3 +1252,137 @@ def test_a_correction_by_another_spelling_of_a_directory_finds_it_held_by_the_al
     )
     assert (refused.status_code, refused.json()) == (400, {"detail": reason})
     assert _tree(tmp_path) == before
+
+
+class _Uploads:
+    """What the uploader tells the report, and what the correction tells the uploader."""
+
+    def __init__(self):
+        self.changed: list[tuple[Path, list[str]]] = []
+
+    def take_states(self, session_id: str) -> dict:
+        return {
+            f"{session_id}/episode_0": {"state": "uploaded", "at": "2026-11-27T11:53:00", "word": "Uploaded 11:53"}
+        }
+
+    def takes_changed(self, group: Path, names) -> None:
+        self.changed.append((group, list(names)))
+
+
+def test_the_report_says_whether_each_take_was_uploaded_and_never_where(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = _Uploads()
+    _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "DISCARDED")))
+    report = client.get("/api/day-report", headers=AUTH).json()["report"]
+    uploads = [episode["upload"] for episode in report["sessions"][0]["episodes"]]
+    assert uploads == [
+        {"state": "uploaded", "at": "2026-11-27T11:53:00", "word": "Uploaded 11:53"},
+        {"state": "never", "at": None, "word": "Never"},
+    ]
+    saved = client.post("/api/day-report/save", headers=AUTH, json={})
+    assert saved.status_code == 200
+    stored = json.loads((tmp_path / "station_status" / saved.json()["saved"]["report"]).read_text())
+    assert [episode["upload"]["state"] for episode in stored["report"]["sessions"][0]["episodes"]] == [
+        "uploaded",
+        "never",
+    ]
+    # Without an uploader the report is as it always was.
+    del client.app.state.upload
+    plain = client.get("/api/day-report", headers=AUTH).json()["report"]
+    assert "upload" not in plain["sessions"][0]["episodes"][0]
+
+
+def test_a_corrected_take_is_handed_to_the_uploader_to_send_again(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "FINALIZED")))
+    body = {"session": SESSION, "episodes": "1", "task": "Pour juice."}
+    assert client.post("/api/day-report/correct", headers=AUTH, json=body).status_code == 200
+    assert uploads.changed == [(session.resolve(), ["episode_1"])]
+
+
+class _FailingUploads:
+    """An uploader whose own files fail it."""
+
+    def take_states(self, session_id: str) -> dict:
+        raise PermissionError("/a/path")
+
+    def takes_changed(self, group: Path, names) -> None:
+        raise PermissionError("/a/path")
+
+
+def test_neither_the_report_nor_a_correction_fails_over_the_uploader(tmp_path: Path, caplog):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = _FailingUploads()
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    report = client.get("/api/day-report", headers=AUTH)
+    assert report.status_code == 200 and "upload" not in report.json()["report"]["sessions"][0]["episodes"][0]
+    # The correction is applied and answered as applied; that the uploader could not be told is logged.
+    body = {"session": SESSION, "episodes": "0", "task": "Pour juice."}
+    corrected = client.post("/api/day-report/correct", headers=AUTH, json=body)
+    assert corrected.status_code == 200 and corrected.json()["updated"] == ["episode_0"]
+    attributes = json.loads((session / "episode_0" / "zarr.json").read_text())["attributes"]
+    assert attributes["task_description"] == "Pour juice."
+    assert "could not be told of a correction: PermissionError" in caplog.text and "/a/path" not in caplog.text
+
+
+def test_an_uploader_that_knows_nothing_of_a_batch_leaves_the_report_as_it_was(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = SimpleNamespace(take_states=lambda session_id: None)
+    _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    report = client.get("/api/day-report", headers=AUTH).json()["report"]
+    assert "upload" not in report["sessions"][0]["episodes"][0]
+
+
+def test_a_studio_correction_hands_every_relabelled_take_to_the_uploader_to_send_again(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "FINALIZED")))
+    corrected = _studio(client, session=SESSION, studio="Pantry")
+    assert corrected.status_code == 200 and corrected.json()["updated"] == ["episode_0", "episode_1"]
+    # The label is in each take's own metadata, so what was uploaded of each is no longer what is on disk.
+    assert uploads.changed == [(session.resolve(), ["episode_0", "episode_1"])]
+
+
+def test_a_correction_that_changed_nothing_tells_the_uploader_nothing(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    _session(tmp_path, takes=(_manifest(0, "DISCARDED"),))
+    corrected = _studio(client, session=SESSION, studio="Pantry")
+    assert corrected.status_code == 200 and corrected.json()["updated"] == []
+    assert uploads.changed == []
+
+
+def test_a_correction_that_could_not_put_every_label_back_has_every_take_of_the_session_sent_again(
+    tmp_path, monkeypatch
+):
+    client, _ = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    _settled_day(tmp_path)
+    real = relabel._replace_file
+    wrote: list[Path] = []
+
+    def disk(path: Path, content: bytes) -> None:
+        wrote.append(path)
+        # The session's own label cannot be written, and after that neither can the first take: it stays.
+        if path.name == "config.yaml" or (path.parent.name == "episode_0" and len(wrote) > 2):
+            raise OSError(5, "Input/output error")
+        real(path, content)
+
+    monkeypatch.setattr(relabel, "_replace_file", disk)
+    refused = _studio(client, session=SESSION, studio="Pantry")
+    assert refused.status_code == 400 and refused.json()["left_changed"] == ["episode_0"]
+    # The correction failed, and a take's files are not what they were all the same. Which takes hold a label
+    # that stayed is not told take by take, so the uploader is handed every take the session holds.
+    ((group, names),) = uploads.changed
+    assert group == (tmp_path / SESSION).resolve()
+    assert names == sorted(path.name for path in (tmp_path / SESSION).glob("episode_*"))
+    assert "episode_0" in names and len(names) > 1
+
+
+def test_a_session_whose_takes_cannot_be_listed_after_a_failed_correction_tells_the_uploader_nothing(tmp_path):
+    assert day_report_routes._take_names(tmp_path / "no-such-session") == []

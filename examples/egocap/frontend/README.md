@@ -146,7 +146,13 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   open. A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
   holds keyboard focus and returns it to the control that opened it; the discard question can open over End of
   day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
-- **Settings (dialog).** Tabs: Station, Devices, Tasks, Display, Advanced (`SettingsPanel.tsx`).
+- **Header.** Beside the capture mode and the feed's health stands upload's one line (`UploadHeaderLine` in
+  `App.tsx`): a shape and a few words, both as the backend sent them in `line` of `GET /api/upload`, and a
+  button that opens Settings on its Upload tab. It is read with the control token, every five seconds, every
+  second while a connection test or an upload runs, and at once when a dialog opens or closes
+  (`useUploadStatus.ts`); nothing is drawn before the first answer. Like the page's other reads it carries on
+  while the browser tab is hidden.
+- **Settings (dialog).** Tabs: Station, Devices, Tasks, Upload, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
     filling each role, the tracking devices it requires, and why it cannot record yet. *Edit* opens the row's inline
     editor for its name, camera type, the camera per role and *Required tracking devices* (a box per device the
@@ -178,8 +184,71 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
     followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
     own dialog (see "Calibration tools" below).
-  - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)) and the side
-    panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
+  - *Upload* (`UploadTab.tsx`) shows whether finished recordings leave the station for its remote storage; the
+    operator's guide is [`../UPLOAD.md`](../UPLOAD.md). The tab reads `GET /api/upload` once a second while it is
+    shown and draws everything from that one answer: the state line (a mark, the backend's `headline`, `detail` and
+    `steps`, and a button for each of its `actions`), the last connection test with every check, the "Upload
+    automatically" switch, the batches, the set-up rows and where each kind of take goes. Every sentence is the
+    backend's, shown as sent; the page adds the buttons' labels (`uploadParts.tsx`), the marks (`uploadMarks.tsx`,
+    one outline for each state, so none is told by colour alone), the form's labels, the Forget key question and
+    one notice of its own. A command's answer is shown at once and a read sent before it is dropped. A control that
+    cannot be used now is held, not disabled: it keeps its place and can be focused, with the reason it points
+    at beside it. When a command changes the state line and the pressed button goes with the old state, focus
+    moves to the state line.
+    - *The form* (`UploadEntryForm.tsx`) is where a storage setting and the key are typed: for a first set-up,
+      for a change (every box empty, only the filled ones sent, to be merged), or for the key alone. Nothing
+      typed is put in React state: the boxes are uncontrolled, read when the operator saves and emptied as soon
+      as their part is sent. So no typed value is written into an attribute of the document, web storage, the
+      address or a log line, and leaving the form by any way leaves none (`uploadNothingKept.test.tsx` proves
+      it). Save and test sends the settings, then the key, then starts the test, and stops at the first refusal
+      with the backend's sentence. A refused setting keeps the settings as typed and empties the key's boxes; a
+      refused key is emptied from the page and pasted again; a 403 empties everything and closes the form.
+      Escape cancels the form without closing Settings. A refusal's `field` is looked up in the form's own
+      table of boxes and is never part of a selector.
+    - *An imported settings file is never shown.* "Import settings file" reads the file as text in the browser
+      and keeps its values in a ref of the open form until the save or Cancel. No box is filled: each box the
+      file sets stays empty and says "Set by the settings file.", and a typed value replaces the file's for
+      that box. A file with anything named like a key, at any depth, is refused before anything of it is kept
+      or sent (`readSettingsFile` in `uploadApi.ts`), and a file larger than the backend takes is not read. The
+      certificate authority file is held the same way, and is not read when it is too large.
+    - *No browser is invited to remember the key.* The form is a `div` with `role="form"`, not a `<form>`, with
+      no submit button; Enter in a box is handled by the page. No box has a `name`. The key's boxes are text
+      boxes drawn as dots (`-webkit-text-security`, by the class `upload-key-box` and on the box itself), with
+      copy, cut and drag prevented; where a browser cannot draw the dots (`canMaskText`) they are password
+      boxes marked `one-time-code`. The attributes are the shared ones of `secretBox.ts`, the same box the
+      control token is typed into. [`../UPLOAD.md`](../UPLOAD.md#the-keys-boxes) says why.
+    - *Only at the station computer.* The form is offered when the backend's answer says `at_station` and the
+      page was opened under `localhost`, `127.0.0.1` or `[::1]` (`typedHere` in `uploadParts.tsx`); the second
+      half is the page's own check, for a forwarder the backend cannot see. Anywhere else the controls that
+      open the form, and switching "Upload automatically" on, are held with a notice as the reason: the
+      backend's `remote` or `address` notice, or the page's own when only the page can tell. The switch also
+      shows the backend's own sentence for why it cannot be switched on here (`auto.held`). The form is drawn
+      only while the rule holds: a status that says otherwise, a status that is gone (the control token
+      changed) or a 403 closes it and empties it, and the tab says so (`uploadEntryGuard.test.tsx`). It is not
+      opened while a take is being recorded or while the newest read of the status failed; an open form stays
+      through both, and sends nothing until the status is read again.
+    - *What the page words itself.* Button labels, the form's labels and hints, and fixed sentences for what
+      only the page knows. Nothing the backend decides: not where the key is kept, which addresses it takes or
+      what an unset number comes to. An answer that is not the backend's is never quoted: `uploadFailure` in
+      `uploadApi.ts` gives the backend's sentence, the HTTP status or one of the page's fixed sentences for
+      whatever a call rejected with, and every upload request is sent with `cache: "no-store"` and
+      `redirect: "error"`. A batch row's own line "Never uploaded: 2 discarded, 1 pending." counts only the
+      reasons the page words (pending, rejected, discarded, calibration, no data found); takes recorded with
+      mock capture, takes held over a file that cannot be sent as it is, and any reason a newer backend
+      counts are said by the backend's sentence for the row, and a reason's name is never shown as sent.
+    - *Takes that are held.* The state `takes_held` is drawn like any other state, with the backend's three
+      steps under it and the attention mark; it is not a state that is read every second. Beside another
+      state the backend sends the notice `takes_held`, which the tab and End of day's Upload card draw with the
+      attention mark before its words, as the tab does the notice `state_unreadable`; the header's line shows
+      the backend's words ("...; 2 takes held", or "Upload needs attention: 2 takes held" with the attention
+      shape). No count is composed by the page: the status's `takes_held` field is read and not shown.
+    - *Forget key* asks first in a dialog of the page (`ForgetKeyDialog.tsx`), opened over Settings, with "Keep
+      the key" focused; Escape and a click beside it keep the key. The question says that the station is asked
+      and promises no removal; the tab then shows the station's answer.
+    - *When drawing the tab fails*, `UploadBoundary` (`uploadParts.tsx`) shows one fixed sentence in its place
+      and the rest of Settings stays; the form's boxes leave the page with the tab.
+  - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)), then *Show the
+    side panel* and the side panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
   - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
     judged by: whether a take marked bad is quarantined or flagged, the camera minimum rate, the frozen-stream limit,
     the defaults file's name and SHA-256, and what the station file changed. They are set in files, never from the page.
@@ -315,10 +384,19 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
-  the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong), a
-  form that corrects the task of one take or a range, and a form that corrects the studio the whole session is
-  labelled with; *Save report*, which writes the report on the station and names the files.
+  upload's card; the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong,
+  and whether it was uploaded, in the backend's own words for the column), a form that corrects the task of one
+  take or a range, and a form that corrects the studio the whole session is labelled with; *Save report*, which
+  writes the report on the station and names the files. The report itself is never uploaded.
+  - *Upload* (`UploadDayCard.tsx`). Opening the dialog changes nothing. Each successful *Save report* sends
+    `POST /api/upload/end-of-day`, after the report is on disk; a save that failed sends nothing. With "Upload
+    automatically" on, the backend then ends the open batch so that it is uploaded. Before the save the card
+    shows the status's `end_of_day` sentence (what saving will do, or nothing when it will do nothing), and
+    afterwards the answer's `ended_sentence`. While a take is being recorded the backend refuses, and the card
+    shows its sentence with *Try again*, which sends the command alone. The card then shows the state line and the batches
+    as the Upload tab does, offers Pause uploading, Carry on and Upload now, and *Open Upload* leaves for the
+    Upload tab (after the question about unsaved notes, when there are any). It opens no form and starts no test.
   - *Takes waiting for a decision* (`PendingTakesCard.tsx`) lists every take of the recording snapshot's
     `pending_takes`, not of the report: the open session's and those of earlier sessions, of any day. Which takes wait
     is the backend's to say. A row is marked *Pending*; *Rejected, data kept* for a take of the open session that a
@@ -359,22 +437,53 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   the number of takes of the batch changes, so it does not lag the bar above. It is read without the control token, so it never
   carries the day's notes, and after a change of the station in use it shows nothing until that station's own
   uptime has arrived.
-- **Camera stage (middle).** It takes every pixel the bar above and the dock below leave. The head camera (the one named
-  `head*`, otherwise the first) takes the left two-thirds and the others stack on the right; each tile carries its name and
-  measured / advertised Hz and latency on the picture. A live take puts a red frame around the stage.
+- **Camera stage (middle).** It takes every pixel the bar above and the dock below leave. The main camera (the one
+  assigned the ego role, otherwise the one named `head*`, otherwise the first) takes the left two-thirds and the others
+  stack on the right, in the order the session lists them; each tile carries its name and measured / advertised Hz and
+  latency on the picture, and in a small tile that caption wraps onto further lines inside the tile. A picture is
+  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. The
+  stage is filled when its shape is that of the pictures laid side by side as the tiles are (the main one large,
+  the others stacked beside it); a narrower main column (a wide side panel) leaves black above and below the
+  pictures, a wider one beside them. A live take puts a red frame around the stage.
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
-- **Side panel (right).** Always showing: the hand view on top while it is switched on, then the 3D tracking view, then
-  the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D view are never pushed
-  off the screen; with the hand view above them a short window has no room for all three, and the side panel scrolls
-  to Details instead). **Drag the divider** between it and the main column
+  The control token is typed into a text box drawn as dots, in no form element and with no name (`secretBox.ts`),
+  so a browser does not take it for a login and offer to save it; what is typed stays in the box, never in the
+  page's markup, and the box is emptied as the token is set. The cost of a text box: a screen reader may read
+  out the characters typed into it where it would not for a password box, and an input method sees them; unlike
+  upload's key, the token is typed and not pasted. `secretBox.ts` is the one place a secret's box is built:
+  upload's key boxes take the same attributes from it. The recordings browser is a page of its own
+  (`../recordings_frontend`) and still signs in through a password box in a form.
+- **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
+  tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
+  view are never pushed off the screen; with the hand view above them a short window has no room for all three, and
+  the side panel scrolls to Details instead).
+- **Closing the side panel.** The button at the top of the divider, *Close side panel*, takes the panel and the
+  divider out of the page, and the cameras, the status bar and the controls take the full width. The same button
+  stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`), and a status
+  line tells a screen reader what happened. *Show the side panel* in Settings, Display, is the same
+  switch. The choice is remembered in this browser (`sidebarOpen.ts`, `localStorage`, open if storage is blocked), and
+  so is the width while the panel is closed. The hand view's own setting is separate and is not changed by it.
+  - The panel's content is in the page only while it is open, so a closed panel draws nothing and the 3D view holds
+    no connection. The cost is that the 3D view starts again on opening, at its default camera position, and the
+    disclosures under Details are collapsed again.
+  - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys that act whenever no
+    text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
+    finger; the button is reached with Tab and pressed with Enter or Space.
+  - Space stays the voice shortcut after the button is clicked. Clicked with a mouse or a finger, in either state,
+    the button gives focus up, so the next Space switches voice commands and does not undo the click. Reached with
+    Tab, it is a button like any other: Enter and Space press it, focus stays on it, and voice is left alone until
+    focus moves off it.
+- **Resizing the side panel.** **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
   round. The divider also works from the keyboard (focus it, then Left / Right arrows, Shift for bigger steps, Home / End for
   the limits) and double-click resets it. The width is clamped between 400 px and 1000 px and never leaves the main column
   under 560 px; it is remembered in this browser (`localStorage`, silently the default if storage is blocked). The status
-  bar rearranges itself by the main column's width (chips drop to their own row when it is narrow). On a window under 900 px
-  there is no room for two columns, so the panel goes below the page and the divider is hidden.
+  bar rearranges itself by the main column's width, not the window's: the chips drop to their own row when it is narrow,
+  and the saved count and last take to a row under the task when it is narrower still. On a window under 900 px
+  there is no room for two columns, so the panel goes below the page and the divider is hidden; the open/close button
+  is then a bar across the page above the panel.
 - The 3D view's iframe is never narrower than 640 px: Viser switches to a layout that hides its scene at 576 px and below, and
   crashes its own page when resized across that breakpoint.
 

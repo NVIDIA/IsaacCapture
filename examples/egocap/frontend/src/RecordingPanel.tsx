@@ -31,6 +31,7 @@ import { createPortal } from "react-dom";
 import { DiscardTakeDialog } from "./DiscardTakeDialog";
 import { formatElapsed } from "./formatElapsed";
 import { NO_CONTROL_TOKEN_REASON, NO_OPERATOR_REASON, computeEligibility, withOperatorGate } from "./recordingEligibility";
+import { canMaskText, secretBoxProps } from "./secretBox";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
@@ -183,13 +184,27 @@ export function RecordingPanel({
   // The pending take the last Recover or Discard was sent for, so the backend's answer is shown beside that take.
   const [commandTake, setCommandTake] = useState<string | null>(null);
   const [operatorDraft, setOperatorDraft] = useState(operatorToken ?? "");
-  const [controlDraft, setControlDraft] = useState(controlToken ?? "");
-  // controlToken can become null from outside a local Clear click too (a
-  // stale-token auto-clear when the backend restarts) -- without this, the
-  // reappearing entry form would silently pre-fill the now-rejected value.
+  // What is typed into the control token's box stays in the box: kept in state it would be written into the
+  // page's markup. Only whether anything is typed is state, for the button beside it.
+  const controlBoxRef = useRef<HTMLInputElement | null>(null);
+  const [controlTyped, setControlTyped] = useState(false);
+  const [maskedBox] = useState(() => canMaskText());
+  // The box is on the page only while no token is entered, so one that comes back after the token was cleared
+  // (from here or from outside) is a new, empty box by itself. What does not follow by itself is the button
+  // beside it: "something is typed" is this panel's state and outlives the box, so it is put back here.
   useEffect(() => {
-    if (controlToken === null) setControlDraft("");
+    if (controlToken === null) setControlTyped(false);
   }, [controlToken]);
+  /** Hand the typed control token over and empty its box; a box that holds only spaces sets nothing. */
+  const enterControlToken = () => {
+    const box = controlBoxRef.current;
+    if (box === null || box.value.trim() === "") return;
+    const typed = box.value;
+    // Emptied before it is handed on, so the token is in the box no longer than it takes to set it.
+    box.value = "";
+    setControlTyped(false);
+    setControlToken(typed);
+  };
   // Prefills the DRAFT (never commits) from the configured default once to an untouched entry,
   // preserving user edits/clearing -- and only when the station opted in (off by default): the
   // operator still has to press "Set operator" either way, this only saves them typing the name.
@@ -783,29 +798,34 @@ export function RecordingPanel({
           </p>
         )}
         {controlToken === null ? (
-          <form
-            className="recording-control-token-entry"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (controlDraft.trim() !== "") setControlToken(controlDraft);
-            }}
-          >
-            <label htmlFor="recording-control-token-input">Control token</label>
+          // Not a form element and not a password box: a browser would take those for a login and offer to save
+          // the token, which with a signed-in profile leaves the station.
+          <div className="recording-control-token-entry">
+            {/* The box's id says nothing of what it holds: a password manager reads ids as it reads names. */}
+            <label htmlFor="recording-control-entry">Control token</label>
             <div className="recording-control-token-row">
               <input
-                id="recording-control-token-input"
-                type="password"
-                value={controlDraft}
-                onChange={(event) => setControlDraft(event.target.value)}
+                id="recording-control-entry"
+                ref={controlBoxRef}
+                {...secretBoxProps(maskedBox)}
+                onChange={(event) => setControlTyped(event.target.value.trim() !== "")}
+                onKeyDown={(event) => {
+                  // Enter sets the token, as it did when this was a form. An Enter that confirms an input
+                  // method's composition belongs to the composition and sets nothing.
+                  if (event.key === "Enter") {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    event.preventDefault();
+                    enterControlToken();
+                  }
+                }}
                 placeholder="Enter control token"
-                autoComplete="off"
               />
-              <button type="submit" className="recording-button recording-button--secondary" disabled={controlDraft.trim() === ""}>
+              <button type="button" className="recording-button recording-button--secondary" disabled={!controlTyped} onClick={enterControlToken}>
                 Set control token
               </button>
             </div>
             <p className="recording-control-token-help">Use the token shown in the backend console.</p>
-          </form>
+          </div>
         ) : (
           <p className="recording-control-token-current">
             Control token entered
@@ -813,7 +833,6 @@ export function RecordingPanel({
               type="button"
               className="recording-button recording-button--secondary recording-button--small"
               onClick={() => {
-                setControlDraft("");
                 clearControlToken();
               }}
             >

@@ -265,11 +265,17 @@ class RecordingSessionCoordinator:
         station_names: Callable[[], Collection[str]] | None = None,
         watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
+        capture_is_synthetic: Callable[[], bool | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
+        # Whether what the capture side serves now is synthetic (a mock, a replay), by its own report; None
+        # while that is not known. Injected like the readiness check and for the same reason. It is asked when
+        # a take starts and written into that take's record: no command carries it, so the page can neither
+        # set nor clear it. Without it a take's record says nothing about its source.
+        self._capture_is_synthetic = capture_is_synthetic
         # Every name the station in use has had, so that what it left under an earlier name is still listed.
         # It may read files, so it is asked in the worker thread that reads the output. Without it the scanning
         # configuration's own station name is the only one.
@@ -659,6 +665,8 @@ class RecordingSessionCoordinator:
             frozen_context.operator,
             task_details=frozen_context.task_details,
             exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
+            # Asked now, after the readiness recheck above: the capture session that take's frames come from.
+            synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
         )
         # Recheck readiness AND the service's own phase after the await:
         # start_episode can succeed at the storage level after something

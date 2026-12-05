@@ -459,7 +459,11 @@ are reachable from the backend's own host; a cross-host timestamp comparison rel
 clock relationship the deployment itself establishes between hosts.
 
 Recorded data is written to the station's own local storage, which a deployment manages like any
-other local output — moving, backing up, or uploading it is the deployment's own responsibility.
+other local output — moving it and backing it up are the deployment's own responsibility. Uploading
+is the one exception: a station that has been given a destination and an access key uploads its
+finished batches to an S3-compatible remote storage from the page's Upload tab, reading the
+recordings and changing nothing of them. Where they go and the key belong to the station and are
+kept outside every source tree; see [`UPLOAD.md`](UPLOAD.md).
 Camera and tracking timestamps mark each source's own host-sampling moment at host-sampling
 resolution, giving each sample's own timing as captured rather than a hardware exposure time or a
 frame-exact synchronization across sensors.
