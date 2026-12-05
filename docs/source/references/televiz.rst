@@ -131,23 +131,22 @@ Setup
 
 Run every command from the repository root.
 
-1. **The example.** One script builds its environment, in ``examples/televiz/cameras/.venv``.
-   Activate it in every terminal you run from:
+0. **Isaac Capture.** Build it from source if you have not already, for Python 3.12
+   (:doc:`/development/build_from_source/index` lists the prerequisites):
 
    .. code-block:: bash
 
-      examples/televiz/televiz.sh setup
+      cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12
+      cmake --build build --parallel && cmake --install build
+
+1. **The example.** One script builds its environment, in ``examples/televiz/cameras/.venv``,
+   with the wheel from step 0; ``--python`` is the Python that wheel was built for. Activate
+   the environment in every terminal you run from:
+
+   .. code-block:: bash
+
+      examples/televiz/televiz.sh setup --python 3.12 --wheel install/wheels/isaaccapture-*-cp312-*.whl
       source examples/televiz/cameras/.venv/bin/activate
-
-   While no release of this checkout's series is on the package index, setup asks before it
-   builds Isaac Capture from the checkout, which takes a few minutes. Answer yes, or pass
-   ``--build-from-source``; a run without a terminal (over SSH, in a script) needs the flag.
-
-   .. note::
-
-      That build has no CloudXR runtime: the window and ``--mode none`` work with it, the
-      headset view does not. For the headset, build the wheel and give it to setup; see
-      :ref:`the headset view after a source build <televiz-headset-after-source-build>`.
 
 2. **cuVSLAM**, for the tracked view only. It is not part of Isaac Capture and has its own
    license: read :ref:`televiz-cuvslam` below first.
@@ -203,11 +202,10 @@ added (:ref:`camera-streaming-jetson-cuda`):
 
 .. code-block:: bash
 
-   examples/televiz/televiz.sh setup --jetson --build-from-source
+   examples/televiz/televiz.sh setup --jetson --python 3.12 --wheel install/wheels/isaaccapture-*-cp312-*.whl
    source examples/televiz/cameras/.venv/bin/activate
    python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
 
-- The source build takes about four minutes on a Thor and eight on an Orin.
 - ``fetch_cuvslam`` installs cuVSLAM's wheel on a Thor and builds its Python package on an
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
@@ -241,7 +239,8 @@ Argus and the ZED are opt-in:
    * - Flag
      - Effect
    * - ``--build-from-source``
-     - Build ``isaaccapture`` from this checkout without asking.
+     - Without ``--wheel``: build ``isaaccapture`` from this checkout without asking. That
+       build has no CloudXR runtime, so the headset view cannot start with it.
    * - ``--wheel PATH``
      - Install an ``isaaccapture`` wheel you built; its ``cp`` tag must match ``--python``.
    * - ``--python VERSION``
@@ -1208,19 +1207,9 @@ Troubleshooting
 .. _televiz-headset-after-source-build:
 
 - **"The CloudXR service exited during startup"**, and ``~/.cloudxr/logs/service.log`` ends
-  with **"CloudXR SDK missing native/libcloudxr.so"** — Isaac Capture was built by setup from
-  the checkout, and that build has no CloudXR runtime. Build the wheel, which has it, for the
-  environment's Python (3.12 unless you chose another), and rerun setup with it. This needs
-  the prerequisites of :doc:`/development/build_from_source/index` and takes a few minutes:
-
-  .. code-block:: bash
-
-     cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12
-     cmake --build build --parallel && cmake --install build
-     examples/televiz/televiz.sh setup --wheel install/wheels/isaaccapture-*-cp312-*.whl
-
-  Add the flags of your first setup (``--jetson``, ``--with-zed``, ...). cuVSLAM stays
-  installed. A release from the package index has the runtime and needs none of this.
+  with **"CloudXR SDK missing native/libcloudxr.so"** — setup built Isaac Capture itself, and
+  that build has no CloudXR runtime. Do step 0 of :ref:`televiz-setup`, then rerun step 1 with
+  the flags of your first setup. cuVSLAM stays installed.
 
 - **The run waits for the headset, or the XR session fails to create** — connect a headset as
   in :ref:`connect-xr-headset`; ``--mode window`` needs none. The runtime's logs are in
