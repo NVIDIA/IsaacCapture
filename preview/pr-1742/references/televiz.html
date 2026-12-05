@@ -489,10 +489,11 @@ Your configs are read as before.</p>
 <nav class="contents local" id="on-this-page">
 <p class="topic-title">On this page</p>
 <ul class="simple">
-<li><p><a class="reference internal" href="#what-runs-with-what" id="id6">What runs with what</a></p></li>
-<li><p><a class="reference internal" href="#requirements" id="id7">Requirements</a></p></li>
-<li><p><a class="reference internal" href="#setup" id="id8">Setup</a></p>
+<li><p><a class="reference internal" href="#what-runs-with-what" id="id5">What runs with what</a></p></li>
+<li><p><a class="reference internal" href="#requirements" id="id6">Requirements</a></p></li>
+<li><p><a class="reference internal" href="#setup" id="id7">Setup</a></p>
 <ul>
+<li><p><a class="reference internal" href="#cuvslam" id="id8">cuVSLAM</a></p></li>
 <li><p><a class="reference internal" href="#on-a-jetson" id="id9">On a Jetson</a></p></li>
 <li><p><a class="reference internal" href="#setup-flags" id="id10">Setup flags</a></p></li>
 <li><p><a class="reference internal" href="#using-an-external-virtual-environment" id="id11">Using an external virtual environment</a></p></li>
@@ -506,56 +507,48 @@ Your configs are read as before.</p>
 <ul>
 <li><p><a class="reference internal" href="#first-run-without-tracking-a-recording" id="id17">First run without tracking — a recording</a></p></li>
 <li><p><a class="reference internal" href="#first-session-checklist" id="id18">First-session checklist</a></p></li>
-<li><p><a class="reference internal" href="#replaying-your-own-recording" id="id19">Replaying your own recording</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#supported-sources" id="id20">Supported sources</a></p></li>
-<li><p><a class="reference internal" href="#running-with-a-real-camera" id="id21">Running with a real camera</a></p>
+<li><p><a class="reference internal" href="#supported-sources" id="id19">Supported sources</a></p></li>
+<li><p><a class="reference internal" href="#running-with-a-real-camera" id="id20">Running with a real camera</a></p>
 <ul>
-<li><p><a class="reference internal" href="#zed" id="id22">ZED</a></p></li>
-<li><p><a class="reference internal" href="#oak-d" id="id23">OAK-D</a></p></li>
-<li><p><a class="reference internal" href="#a-recording" id="id24">A recording</a></p></li>
-<li><p><a class="reference internal" href="#tracked-or-untracked-which-one-a-config-runs" id="id25">Tracked or untracked: which one a config runs</a></p></li>
-<li><p><a class="reference internal" href="#untracked-usb-oak-d-zed-and-jetson-cameras" id="id26">Untracked: USB, OAK-D, ZED and Jetson cameras</a></p></li>
+<li><p><a class="reference internal" href="#zed" id="id21">ZED</a></p></li>
+<li><p><a class="reference internal" href="#oak-d" id="id22">OAK-D</a></p></li>
+<li><p><a class="reference internal" href="#your-own-recording" id="id23">Your own recording</a></p></li>
+<li><p><a class="reference internal" href="#tracked-or-untracked-which-one-a-config-runs" id="id24">Tracked or untracked: which one a config runs</a></p></li>
+<li><p><a class="reference internal" href="#untracked-usb-oak-d-zed-and-jetson-cameras" id="id25">Untracked: USB, OAK-D, ZED and Jetson cameras</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#display-modes" id="id27">Display modes</a></p>
+<li><p><a class="reference internal" href="#display-modes" id="id26">Display modes</a></p>
 <ul>
-<li><p><a class="reference internal" href="#placement-and-lock-modes" id="id28">Placement and lock modes</a></p></li>
-<li><p><a class="reference internal" href="#controller-bindings" id="id29">Controller bindings</a></p></li>
-<li><p><a class="reference internal" href="#stereo-plane-distance" id="id30">Stereo plane distance</a></p></li>
-<li><p><a class="reference internal" href="#recenter" id="id31">Recenter</a></p></li>
+<li><p><a class="reference internal" href="#placement-and-lock-modes" id="id27">Placement and lock modes</a></p></li>
+<li><p><a class="reference internal" href="#controller-bindings" id="id28">Controller bindings</a></p></li>
+<li><p><a class="reference internal" href="#stereo-plane-distance" id="id29">Stereo plane distance</a></p></li>
+<li><p><a class="reference internal" href="#recenter" id="id30">Recenter</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#display-surfaces" id="id32">Display surfaces</a></p>
+<li><p><a class="reference internal" href="#display-surfaces" id="id31">Display surfaces</a></p>
 <ul>
-<li><p><a class="reference internal" href="#aiming-an-equirect" id="id33">Aiming an equirect</a></p></li>
+<li><p><a class="reference internal" href="#aiming-an-equirect" id="id32">Aiming an equirect</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#cuvslam" id="id34">cuVSLAM</a></p>
+<li><p><a class="reference internal" href="#cloudxr-runtime-flags" id="id33">CloudXR runtime flags</a></p></li>
+<li><p><a class="reference internal" href="#configuration" id="id34">Configuration</a></p>
 <ul>
 <li><p><a class="reference internal" href="#tracker-modes" id="id35">Tracker modes</a></p></li>
+<li><p><a class="reference internal" href="#a-camera-list-s-configuration" id="id36">A camera list’s configuration</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#cloudxr-runtime-flags" id="id36">CloudXR runtime flags</a></p></li>
-<li><p><a class="reference internal" href="#camera-streaming" id="id37">Camera streaming</a></p></li>
-<li><p><a class="reference internal" href="#configuration" id="id38">Configuration</a></p>
-<ul>
-<li><p><a class="reference internal" href="#a-camera-list-s-configuration" id="id39">A camera list’s configuration</a></p></li>
-</ul>
-</li>
-<li><p><a class="reference internal" href="#status-panel" id="id40">Status panel</a></p></li>
-<li><p><a class="reference internal" href="#statistics" id="id41">Statistics</a></p></li>
-<li><p><a class="reference internal" href="#troubleshooting" id="id42">Troubleshooting</a></p></li>
-<li><p><a class="reference internal" href="#how-it-works" id="id43">How it works</a></p></li>
-<li><p><a class="reference internal" href="#sharing-the-xr-session-with-teleopsession" id="id44">Sharing the XR session with TeleopSession</a></p></li>
-<li><p><a class="reference internal" href="#tests" id="id45">Tests</a></p></li>
-<li><p><a class="reference internal" href="#external-materials" id="id46">External materials</a></p></li>
-<li><p><a class="reference internal" href="#next-steps" id="id47">Next steps</a></p></li>
+<li><p><a class="reference internal" href="#status-panel" id="id37">Status panel</a></p></li>
+<li><p><a class="reference internal" href="#statistics" id="id38">Statistics</a></p></li>
+<li><p><a class="reference internal" href="#troubleshooting" id="id39">Troubleshooting</a></p></li>
+<li><p><a class="reference internal" href="#how-it-works" id="id40">How it works</a></p></li>
+<li><p><a class="reference internal" href="#sharing-the-xr-session-with-teleopsession" id="id41">Sharing the XR session with TeleopSession</a></p></li>
+<li><p><a class="reference internal" href="#next-steps" id="id42">Next steps</a></p></li>
 </ul>
 </nav>
 <section id="what-runs-with-what">
-<span id="televiz-what-runs"></span><h2><a class="toc-backref" href="#id6" role="doc-backlink">What runs with what</a><a class="headerlink" href="#what-runs-with-what" title="Link to this heading">#</a></h2>
+<span id="televiz-what-runs"></span><h2><a class="toc-backref" href="#id5" role="doc-backlink">What runs with what</a><a class="headerlink" href="#what-runs-with-what" title="Link to this heading">#</a></h2>
 <p>One command runs every config. Which view a config gets follows from its camera:</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -617,7 +610,7 @@ compositor is required (<a class="reference internal" href="#televiz-jetson"><sp
 </ul>
 </section>
 <section id="requirements">
-<h2><a class="toc-backref" href="#id7" role="doc-backlink">Requirements</a><a class="headerlink" href="#requirements" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Requirements</a><a class="headerlink" href="#requirements" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
 <a class="reference internal" href="requirements.html"><span class="doc">system requirements</span></a>.</p></li>
@@ -643,7 +636,7 @@ in a desktop window instead. XR controllers adjust the view.</p></li>
 </ul>
 </section>
 <section id="setup">
-<span id="televiz-setup"></span><h2><a class="toc-backref" href="#id8" role="doc-backlink">Setup</a><a class="headerlink" href="#setup" title="Link to this heading">#</a></h2>
+<span id="televiz-setup"></span><h2><a class="toc-backref" href="#id7" role="doc-backlink">Setup</a><a class="headerlink" href="#setup" title="Link to this heading">#</a></h2>
 <p>Run every command from the repository root.</p>
 <ol class="arabic">
 <li><p><strong>The example.</strong> One script builds its environment, in <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/.venv</span></code>.
@@ -663,7 +656,7 @@ headset view does not. For the headset, build the wheel and give it to setup; se
 </div>
 </li>
 <li><p><strong>cuVSLAM</strong>, for the tracked view only. It is not part of Isaac Capture and has its own
-license: read <a class="reference internal" href="#televiz-cuvslam"><span class="std std-ref">cuVSLAM</span></a> first.</p>
+license: read <a class="reference internal" href="#televiz-cuvslam"><span class="std std-ref">cuVSLAM</span></a> below first.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz.fetch_cuvslam<span class="w"> </span>--accept-license
 </pre></div>
 </div>
@@ -673,6 +666,34 @@ and no headset.</p></li>
 <li><p><strong>Your camera.</strong> A ZED needs <code class="docutils literal notranslate"><span class="pre">setup</span> <span class="pre">--with-zed</span></code> and an OAK-D a udev rule; see
 <a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Running with a real camera</span></a>.</p></li>
 </ol>
+<section id="cuvslam">
+<span id="televiz-cuvslam"></span><h3><a class="toc-backref" href="#id8" role="doc-backlink">cuVSLAM</a><a class="headerlink" href="#cuvslam" title="Link to this heading">#</a></h3>
+<p>Step 2 installs cuVSLAM
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1" rel="noopener noreferrer" target="_blank">17.0.1</a>: its wheel where the
+release has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
+Jetson Thor), and otherwise a build from its C++ SDK and source. Downloads are kept in
+<code class="docutils literal notranslate"><span class="pre">~/cuvslam</span></code> (<code class="docutils literal notranslate"><span class="pre">--prefix</span></code> names another directory), and <code class="docutils literal notranslate"><span class="pre">--build</span></code> builds where there is a
+wheel too.</p>
+<p>cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE" rel="noopener noreferrer" target="_blank">NVIDIA Community License</a>,
+dated February 25, 2026, which includes a restriction to NVIDIA Platforms; <code class="docutils literal notranslate"><span class="pre">--accept-license</span></code>
+accepts it. The ZED SDK, for a ZED camera, also keeps its own license. The Apache-2.0 license
+of Isaac Capture applies to neither.</p>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">Notice on software this example downloads</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with
+external materials. Those retrieved materials are not distributed with this software and are
+governed solely by separate terms, conditions and licenses. You are solely responsible for
+finding, reviewing and complying with all applicable terms, conditions, and licenses, and for
+verifying the security, integrity and suitability of any retrieved materials for your
+specific use case. This software is provided “AS IS”, without warranty of any kind. The
+author makes no representations or warranties regarding any retrieved materials, and assumes
+no liability for any losses, damages, liabilities or legal consequences from your use or
+inability to use this software or any retrieved materials. Use this software and the
+retrieved materials at your own risk.</p>
+</div>
+</details></section>
 <section id="on-a-jetson">
 <span id="televiz-jetson"></span><h3><a class="toc-backref" href="#id9" role="doc-backlink">On a Jetson</a><a class="headerlink" href="#on-a-jetson" title="Link to this heading">#</a></h3>
 <p>The steps are the same on an Orin with JetPack 6 and a Thor with JetPack 7, with <code class="docutils literal notranslate"><span class="pre">--jetson</span></code>
@@ -934,6 +955,7 @@ certificate, and click <strong>Connect</strong> (<a class="reference internal" h
 televiz_cameras  xr · local · 1 camera
 </pre></div>
 </div>
+<p>To play a file of your own, see <a class="reference internal" href="#televiz-own-recording"><span class="std std-ref">Your own recording</span></a>.</p>
 </section>
 <section id="first-session-checklist">
 <span id="camera-streaming-first-session"></span><h3><a class="toc-backref" href="#id18" role="doc-backlink">First-session checklist</a><a class="headerlink" href="#first-session-checklist" title="Link to this heading">#</a></h3>
@@ -958,32 +980,9 @@ the config.</p></li>
 flicker or wrong colors. Then press <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code> and rerun. If a check fails, see
 <a class="reference internal" href="#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>.</p>
 </section>
-<section id="replaying-your-own-recording">
-<h3><a class="toc-backref" href="#id19" role="doc-backlink">Replaying your own recording</a><a class="headerlink" href="#replaying-your-own-recording" title="Link to this heading">#</a></h3>
-<p>Point <code class="docutils literal notranslate"><span class="pre">path</span></code> at any file OpenCV’s FFmpeg backend reads (mp4, mkv or webm with H.264, HEVC,
-AV1 and so on). A missing or unreadable file fails at once:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">local</span>
-
-<span class="nt">cameras</span><span class="p">:</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">replay</span>
-<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">video</span>
-<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../test_data/recording.mp4</span><span class="w">   </span><span class="c1"># required; relative to this YAML's directory</span>
-<span class="w">    </span><span class="nt">loop</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                         </span><span class="c1"># false = hold the last frame at end of file</span>
-<span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">                             </span><span class="c1"># 0 = the file's native rate</span>
-<span class="w">    </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">                      </span><span class="c1"># true = split a side-by-side recording into eyes</span>
-
-<span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">xr</span><span class="w">                             </span><span class="c1"># or: window</span>
-<span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">replay</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> lock_mode</span><span class="p">:</span><span class="w"> </span><span class="nv">lazy</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">1.5</span><span class="w"> </span><span class="p p-Indicator">}</span>
-</pre></div>
-</div>
-<p>With <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">rtp</span></code>, <code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code> and <code class="docutils literal notranslate"><span class="pre">fps</span></code> are required and <code class="docutils literal notranslate"><span class="pre">stereo</span></code> is
-rejected; see <a class="reference internal" href="camera_streaming.html#split-mode"><span class="std std-ref">Split mode — robot → workstation over RTP</span></a>. To track a stereo recording, see <a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Running with a real camera</span></a>.</p>
-</section>
 </section>
 <section id="supported-sources">
-<span id="camera-streaming-sources"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">Supported sources</a><a class="headerlink" href="#supported-sources" title="Link to this heading">#</a></h2>
+<span id="camera-streaming-sources"></span><h2><a class="toc-backref" href="#id19" role="doc-backlink">Supported sources</a><a class="headerlink" href="#supported-sources" title="Link to this heading">#</a></h2>
 <p>The <code class="docutils literal notranslate"><span class="pre">type</span></code> of a camera entry selects its source:</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -1023,7 +1022,7 @@ furnished room for a slowly turning pair of eyes (Linux with the NVIDIA driver�
 </div>
 </section>
 <section id="running-with-a-real-camera">
-<span id="televiz-cameras"></span><h2><a class="toc-backref" href="#id21" role="doc-backlink">Running with a real camera</a><a class="headerlink" href="#running-with-a-real-camera" title="Link to this heading">#</a></h2>
+<span id="televiz-cameras"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">Running with a real camera</a><a class="headerlink" href="#running-with-a-real-camera" title="Link to this heading">#</a></h2>
 <p>The tracked view needs both eyes of one capture and a stereo calibration. Start from the
 camera’s config in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs" rel="noopener noreferrer" target="_blank">configs/</a>:</p>
 <div class="pst-scrollable-table-container"><table class="table">
@@ -1068,31 +1067,42 @@ the first two seconds while gravity is measured. A camera that delivers nothing 
 after 15 seconds with an error. When tracking is lost the picture stays where it is, and the
 headset says <code class="docutils literal notranslate"><span class="pre">tracking</span> <span class="pre">lost</span></code> until it is back.</p>
 <section id="zed">
-<h3><a class="toc-backref" href="#id22" role="doc-backlink">ZED</a><a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
+<h3><a class="toc-backref" href="#id21" role="doc-backlink">ZED</a><a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
 <p>Install the ZED SDK, then rerun setup with <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> (and <code class="docutils literal notranslate"><span class="pre">--zed-sdk</span> <span class="pre">PATH</span></code> for an SDK
-outside <code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>). The ZED SDK has its own license; see
-<a class="reference internal" href="#televiz-external-materials"><span class="std std-ref">External materials</span></a>.</p>
+outside <code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>). The ZED SDK has its own license.</p>
 </section>
 <section id="oak-d">
-<h3><a class="toc-backref" href="#id23" role="doc-backlink">OAK-D</a><a class="headerlink" href="#oak-d" title="Link to this heading">#</a></h3>
+<h3><a class="toc-backref" href="#id22" role="doc-backlink">OAK-D</a><a class="headerlink" href="#oak-d" title="Link to this heading">#</a></h3>
 <p>The machine needs the Luxonis udev rule (<a class="reference internal" href="#camera-streaming-oakd-usb"><span class="std std-ref">OAK-D USB permissions</span></a>). <code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code>
 tracks the gray pair and shows the colour camera’s picture (<code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo_rgb</span></code>), which needs
 the OV9782 colour sensor of the OAK-D models whose name ends in 97. <code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo</span></code> shows the
 gray pair and runs on any OAK-D.</p>
 </section>
-<section id="a-recording">
-<h3><a class="toc-backref" href="#id24" role="doc-backlink">A recording</a><a class="headerlink" href="#a-recording" title="Link to this heading">#</a></h3>
-<p>The recording is one video with the left and the right eye side by side, unrectified. In
-<code class="docutils literal notranslate"><span class="pre">replay.yaml</span></code> set <code class="docutils literal notranslate"><span class="pre">source.camera.path</span></code> to it and <code class="docutils literal notranslate"><span class="pre">source.calibration</span></code> to its calibration
-file, in the format of <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/calibrations/calibration_params.yaml" rel="noopener noreferrer" target="_blank">configs/calibrations/calibration_params.yaml</a>: <code class="docutils literal notranslate"><span class="pre">K1</span></code>, <code class="docutils literal notranslate"><span class="pre">D1</span></code>, <code class="docutils literal notranslate"><span class="pre">K2</span></code>,
+<section id="your-own-recording">
+<span id="televiz-own-recording"></span><h3><a class="toc-backref" href="#id23" role="doc-backlink">Your own recording</a><a class="headerlink" href="#your-own-recording" title="Link to this heading">#</a></h3>
+<p><strong>Untracked</strong>, any video file: in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/replay.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/replay.yaml</a> point <code class="docutils literal notranslate"><span class="pre">path</span></code> at a file OpenCV’s FFmpeg
+backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">cameras</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">replay</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">video</span>
+<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../test_data/recording.mp4</span><span class="w">   </span><span class="c1"># relative to this YAML's directory</span>
+<span class="w">    </span><span class="nt">loop</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                         </span><span class="c1"># false = hold the last frame at end of file</span>
+<span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">                             </span><span class="c1"># 0 = the file's native rate</span>
+<span class="w">    </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">                      </span><span class="c1"># true = split a side-by-side recording into eyes</span>
+</pre></div>
+</div>
+<p><strong>Tracked</strong>, a stereo recording: one video with the left and the right eye side by side,
+unrectified. In <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/replay.yaml" rel="noopener noreferrer" target="_blank">configs/replay.yaml</a> set
+<code class="docutils literal notranslate"><span class="pre">source.camera.path</span></code> to it and <code class="docutils literal notranslate"><span class="pre">source.calibration</span></code> to its calibration file, in the format
+of <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/calibrations/calibration_params.yaml" rel="noopener noreferrer" target="_blank">configs/calibrations/calibration_params.yaml</a> (<code class="docutils literal notranslate"><span class="pre">K1</span></code>, <code class="docutils literal notranslate"><span class="pre">D1</span></code>, <code class="docutils literal notranslate"><span class="pre">K2</span></code>,
 <code class="docutils literal notranslate"><span class="pre">D2</span></code>, <code class="docutils literal notranslate"><span class="pre">R</span></code> and <code class="docutils literal notranslate"><span class="pre">T</span></code> in OpenCV’s conventions, and one eye’s <code class="docutils literal notranslate"><span class="pre">image_width</span></code> and
-<code class="docutils literal notranslate"><span class="pre">image_height</span></code>. Two recordings, one per eye, become one with:</p>
+<code class="docutils literal notranslate"><span class="pre">image_height</span></code>). Two recordings, one per eye, become one with:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-i<span class="w"> </span>left.mp4<span class="w"> </span>-i<span class="w"> </span>right.mp4<span class="w"> </span>-filter_complex<span class="w"> </span>hstack<span class="w"> </span>sbs.mp4
 </pre></div>
 </div>
 </section>
 <section id="tracked-or-untracked-which-one-a-config-runs">
-<span id="televiz-camera-lists"></span><h3><a class="toc-backref" href="#id25" role="doc-backlink">Tracked or untracked: which one a config runs</a><a class="headerlink" href="#tracked-or-untracked-which-one-a-config-runs" title="Link to this heading">#</a></h3>
+<span id="televiz-camera-lists"></span><h3><a class="toc-backref" href="#id24" role="doc-backlink">Tracked or untracked: which one a config runs</a><a class="headerlink" href="#tracked-or-untracked-which-one-a-config-runs" title="Link to this heading">#</a></h3>
 <p>There are two kinds of config, and the same command runs both:</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -1138,7 +1148,7 @@ an OAK-D in a stereo mode, the drawn room) is tracked too, if cuVSLAM is install
 or <code class="docutils literal notranslate"><span class="pre">window</span></code>; <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> and <code class="docutils literal notranslate"><span class="pre">--stats</span></code> belong to the tracked view.</p>
 </section>
 <section id="untracked-usb-oak-d-zed-and-jetson-cameras">
-<span id="camera-streaming-live-camera"></span><h3><a class="toc-backref" href="#id26" role="doc-backlink">Untracked: USB, OAK-D, ZED and Jetson cameras</a><a class="headerlink" href="#untracked-usb-oak-d-zed-and-jetson-cameras" title="Link to this heading">#</a></h3>
+<span id="camera-streaming-live-camera"></span><h3><a class="toc-backref" href="#id25" role="doc-backlink">Untracked: USB, OAK-D, ZED and Jetson cameras</a><a class="headerlink" href="#untracked-usb-oak-d-zed-and-jetson-cameras" title="Link to this heading">#</a></h3>
 <p>These run from a camera list, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">examples/televiz/cameras/configs/</a>.</p>
 <p>Attach the camera, keep <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>, and edit the config’s device, resolution and frame
 rate to match it. <code class="docutils literal notranslate"><span class="pre">v4l2.yaml</span></code> defaults to a ZED Mini’s 2560×720 UVC mode; list what your
@@ -1171,7 +1181,7 @@ Some SENSING driver stacks also need <code class="docutils literal notranslate">
 </section>
 </section>
 <section id="display-modes">
-<span id="televiz-display-modes"></span><h2><a class="toc-backref" href="#id27" role="doc-backlink">Display modes</a><a class="headerlink" href="#display-modes" title="Link to this heading">#</a></h2>
+<span id="televiz-display-modes"></span><h2><a class="toc-backref" href="#id26" role="doc-backlink">Display modes</a><a class="headerlink" href="#display-modes" title="Link to this heading">#</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">display.mode</span></code> in the config, or <code class="docutils literal notranslate"><span class="pre">--mode</span></code> on the command line, selects where the view goes:</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -1200,7 +1210,7 @@ zooms, <code class="docutils literal notranslate"><span class="pre">R</span></co
 </table>
 </div>
 <section id="placement-and-lock-modes">
-<span id="televiz-placement"></span><h3><a class="toc-backref" href="#id28" role="doc-backlink">Placement and lock modes</a><a class="headerlink" href="#placement-and-lock-modes" title="Link to this heading">#</a></h3>
+<span id="televiz-placement"></span><h3><a class="toc-backref" href="#id27" role="doc-backlink">Placement and lock modes</a><a class="headerlink" href="#placement-and-lock-modes" title="Link to this heading">#</a></h3>
 <p>Where a picture sits is set with the same keys in both views: in <code class="docutils literal notranslate"><span class="pre">placement</span></code> for the tracked
 view, and per camera under <code class="docutils literal notranslate"><span class="pre">display.placements.&lt;name&gt;</span></code> in a camera list. <code class="docutils literal notranslate"><span class="pre">lock_mode</span></code> says
 how the picture follows you. In the tracked view it also turns with the camera, in every mode
@@ -1238,21 +1248,15 @@ camera’s field of view, so what it shows keeps its true angular size; <code cl
 in metres makes it a screen of that size.</p>
 </section>
 <section id="controller-bindings">
-<span id="camera-streaming-controls"></span><span id="televiz-controls"></span><h3><a class="toc-backref" href="#id29" role="doc-backlink">Controller bindings</a><a class="headerlink" href="#controller-bindings" title="Link to this heading">#</a></h3>
+<span id="camera-streaming-controls"></span><span id="televiz-controls"></span><h3><a class="toc-backref" href="#id28" role="doc-backlink">Controller bindings</a><a class="headerlink" href="#controller-bindings" title="Link to this heading">#</a></h3>
 <p>In the headset the controllers retune the view live. Both views use one layout: the right hand
-changes how the picture reads, the left its size and shape. Only <code class="docutils literal notranslate"><span class="pre">X</span></code> differs.</p>
+changes how the picture reads, the left its size and shape. Only <code class="docutils literal notranslate"><span class="pre">X</span></code> differs, and the
+tracked view’s picture is always a flat plane.</p>
 <figure class="align-default" id="id4">
-<a class="reference internal image-reference" href="../_images/televiz-controls.png"><img alt="Televiz XR controller bindings: the left controller sets the picture's size and height, switches the stabilization and resets the view; the right controller sets depth, lock mode, mono or stereo, and recenters." src="../_images/televiz-controls.png" style="width: 100%;" />
+<a class="reference internal image-reference" href="../_images/televiz-controller-guide.png"><img alt="Televiz XR controller bindings: the left controller sets the picture's size, height and shape and resets the view; the right controller sets depth, lock mode, mono or stereo, and recenters. X switches the stabilization in the tracked view and cycles the shape in the untracked view." src="../_images/televiz-controller-guide.png" style="width: 100%;" />
 </a>
 <figcaption>
-<p><span class="caption-text">The tracked view’s bindings at a glance.</span><a class="headerlink" href="#id4" title="Link to this image">#</a></p>
-</figcaption>
-</figure>
-<figure class="align-default" id="id5">
-<a class="reference internal image-reference" href="../_images/camera-viz-controls.png"><img alt="televiz XR controller bindings: left controller adjusts surface and shape; right controller adjusts depth and placement." src="../_images/camera-viz-controls.png" style="width: 100%;" />
-</a>
-<figcaption>
-<p><span class="caption-text">The untracked view’s bindings at a glance.</span><a class="headerlink" href="#id5" title="Link to this image">#</a></p>
+<p><span class="caption-text">The bindings at a glance. The green tags mark where the two views differ.</span><a class="headerlink" href="#id4" title="Link to this image">#</a></p>
 </figcaption>
 </figure>
 <div class="pst-scrollable-table-container"><table class="table">
@@ -1341,7 +1345,7 @@ that every binding acts only while the left grip is held.</p>
 limits of each control.</p>
 </section>
 <section id="stereo-plane-distance">
-<h3><a class="toc-backref" href="#id30" role="doc-backlink">Stereo plane distance</a><a class="headerlink" href="#stereo-plane-distance" title="Link to this heading">#</a></h3>
+<h3><a class="toc-backref" href="#id29" role="doc-backlink">Stereo plane distance</a><a class="headerlink" href="#stereo-plane-distance" title="Link to this heading">#</a></h3>
 <p>A stereo layer draws each eye’s image on its own plane. <code class="docutils literal notranslate"><span class="pre">stereo_</span><wbr><span class="pre">plane_</span><wbr><span class="pre">distance_</span><wbr><span class="pre">cm</span></code> sets the
 gap between them: at zero both eyes share one plane, and widening it pushes the scene back.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
@@ -1356,7 +1360,7 @@ shows the current and a suggested value (for example <code class="docutils liter
 camera’s lens baseline, and has no effect on an equirect sphere.</p>
 </section>
 <section id="recenter">
-<span id="televiz-recenter"></span><h3><a class="toc-backref" href="#id31" role="doc-backlink">Recenter</a><a class="headerlink" href="#recenter" title="Link to this heading">#</a></h3>
+<span id="televiz-recenter"></span><h3><a class="toc-backref" href="#id30" role="doc-backlink">Recenter</a><a class="headerlink" href="#recenter" title="Link to this heading">#</a></h3>
 <p>Recentering puts the picture back in front of you: press <strong>space</strong> in the terminal or in the
 window, or the controller input bound to <code class="docutils literal notranslate"><span class="pre">recenter</span></code> (a click of the right stick).</p>
 <p>In the tracked view a recenter also starts the tracker over, which clears drift and a tilted
@@ -1365,7 +1369,7 @@ the example too.</p>
 </section>
 </section>
 <section id="display-surfaces">
-<span id="televiz-untracked-view"></span><h2><a class="toc-backref" href="#id32" role="doc-backlink">Display surfaces</a><a class="headerlink" href="#display-surfaces" title="Link to this heading">#</a></h2>
+<span id="televiz-untracked-view"></span><h2><a class="toc-backref" href="#id31" role="doc-backlink">Display surfaces</a><a class="headerlink" href="#display-surfaces" title="Link to this heading">#</a></h2>
 <p>An untracked list shows one surface per camera. The default is a flat plane; wide and
 panoramic sources look better on a curved one. Set <code class="docutils literal notranslate"><span class="pre">shape</span></code> per camera under
 <code class="docutils literal notranslate"><span class="pre">display.placements.&lt;name&gt;</span></code>:</p>
@@ -1399,7 +1403,7 @@ apply.</p></td>
 <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> uses the visualization module’s compositor instead, which a Jetson
 Orin needs (<a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>).</p>
 <section id="aiming-an-equirect">
-<h3><a class="toc-backref" href="#id33" role="doc-backlink">Aiming an equirect</a><a class="headerlink" href="#aiming-an-equirect" title="Link to this heading">#</a></h3>
+<h3><a class="toc-backref" href="#id32" role="doc-backlink">Aiming an equirect</a><a class="headerlink" href="#aiming-an-equirect" title="Link to this heading">#</a></h3>
 <p>The middle of the texture points where the headset faced when it last recentered. Aim a camera
 mounted facing another way with <code class="docutils literal notranslate"><span class="pre">equirect_yaw_deg</span></code>; positive turns left:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
@@ -1413,33 +1417,8 @@ mounted facing another way with <code class="docutils literal notranslate"><span
 YAML value.</p>
 </section>
 </section>
-<section id="cuvslam">
-<span id="televiz-cuvslam"></span><h2><a class="toc-backref" href="#id34" role="doc-backlink">cuVSLAM</a><a class="headerlink" href="#cuvslam" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code> installs cuVSLAM
-<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1" rel="noopener noreferrer" target="_blank">17.0.1</a>: the release’s wheel
-where it has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
-Jetson Thor), and otherwise its C++ SDK and the source of <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM" rel="noopener noreferrer" target="_blank">cuVSLAM</a> at tag <code class="docutils literal notranslate"><span class="pre">v17.0.1</span></code>, from
-which it builds the Python package. Every download is checked against a SHA-256 and kept in
-<code class="docutils literal notranslate"><span class="pre">~/cuvslam</span></code> (<code class="docutils literal notranslate"><span class="pre">--prefix</span></code> names another directory). <code class="docutils literal notranslate"><span class="pre">--build</span></code> builds where there is a
-wheel too, and <code class="docutils literal notranslate"><span class="pre">--cuda</span> <span class="pre">12</span></code> or <code class="docutils literal notranslate"><span class="pre">--cuda</span> <span class="pre">13</span></code> overrides the CUDA version it takes from CuPy.</p>
-<p>cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
-<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE" rel="noopener noreferrer" target="_blank">NVIDIA Community License</a>,
-dated February 25, 2026, which includes a restriction to NVIDIA Platforms; <code class="docutils literal notranslate"><span class="pre">--accept-license</span></code>
-accepts it. This example’s Apache-2.0 license does not apply to cuVSLAM. Read
-<a class="reference internal" href="#televiz-external-materials"><span class="std std-ref">External materials</span></a> before running the script.</p>
-<section id="tracker-modes">
-<span id="televiz-tracker-modes"></span><h3><a class="toc-backref" href="#id35" role="doc-backlink">Tracker modes</a><a class="headerlink" href="#tracker-modes" title="Link to this heading">#</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">pose.mode</span></code> chooses how cuVSLAM tracks the camera:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code>, the default: visual odometry with loop closure, which keeps the orientation from
-drifting (within a degree over 15 minutes with the drawn room).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code>: visual odometry alone. The orientation drifts one to two degrees a minute; a
-recenter puts the picture back in front of you.</p></li>
-</ul>
-</section>
-</section>
 <section id="cloudxr-runtime-flags">
-<span id="camera-cloudxr-runtime"></span><h2><a class="toc-backref" href="#id36" role="doc-backlink">CloudXR runtime flags</a><a class="headerlink" href="#cloudxr-runtime-flags" title="Link to this heading">#</a></h2>
+<span id="camera-cloudxr-runtime"></span><h2><a class="toc-backref" href="#id33" role="doc-backlink">CloudXR runtime flags</a><a class="headerlink" href="#cloudxr-runtime-flags" title="Link to this heading">#</a></h2>
 <p>In XR mode the example attaches to the running CloudXR runtime, or starts one if none is
 serving. Useful flags:</p>
 <ul class="simple">
@@ -1468,15 +1447,8 @@ differ; with <code class="docutils literal notranslate"><span class="pre">--no-l
 runtime resolved, read the settings dump at the top of the newest
 <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/cxr_server.*.log</span></code>.</p>
 </section>
-<section id="camera-streaming">
-<span id="televiz-camera-streaming"></span><h2><a class="toc-backref" href="#id37" role="doc-backlink">Camera streaming</a><a class="headerlink" href="#camera-streaming" title="Link to this heading">#</a></h2>
-<p>The cameras can be captured on a robot and shown on a workstation: a sender on the robot
-streams each camera as RTP H.264, and this example shows the streams as an untracked camera
-list. <a class="reference internal" href="camera_streaming.html"><span class="doc">Camera Streaming</span></a> describes that split mode, the sender, and how to
-deploy and try it.</p>
-</section>
 <section id="configuration">
-<span id="televiz-configuration"></span><h2><a class="toc-backref" href="#id38" role="doc-backlink">Configuration</a><a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<span id="televiz-configuration"></span><h2><a class="toc-backref" href="#id34" role="doc-backlink">Configuration</a><a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
 <p>A single YAML drives the example. In the tracked form every key is shown below with its
 default. An unknown key is an error, and a relative path is resolved against the config file’s
 directory. <code class="docutils literal notranslate"><span class="pre">--check</span></code> prints the resolved values, and
@@ -1581,8 +1553,18 @@ directory. <code class="docutils literal notranslate"><span class="pre">--check<
 <code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code>, needs <code class="docutils literal notranslate"><span class="pre">render.stereo:</span> <span class="pre">false</span></code>, and <code class="docutils literal notranslate"><span class="pre">anchor_eye:</span> <span class="pre">midpoint</span></code> puts that picture
 between the eyes.</p>
 </div>
-</details><section id="a-camera-list-s-configuration">
-<span id="televiz-list-configuration"></span><h3><a class="toc-backref" href="#id39" role="doc-backlink">A camera list’s configuration</a><a class="headerlink" href="#a-camera-list-s-configuration" title="Link to this heading">#</a></h3>
+</details><section id="tracker-modes">
+<span id="televiz-tracker-modes"></span><h3><a class="toc-backref" href="#id35" role="doc-backlink">Tracker modes</a><a class="headerlink" href="#tracker-modes" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">pose.mode</span></code> chooses how cuVSLAM tracks the camera:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code>, the default: visual odometry with loop closure, which keeps the orientation from
+drifting (within a degree over 15 minutes with the drawn room).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code>: visual odometry alone. The orientation drifts one to two degrees a minute; a
+recenter puts the picture back in front of you.</p></li>
+</ul>
+</section>
+<section id="a-camera-list-s-configuration">
+<span id="televiz-list-configuration"></span><h3><a class="toc-backref" href="#id36" role="doc-backlink">A camera list’s configuration</a><a class="headerlink" href="#a-camera-list-s-configuration" title="Link to this heading">#</a></h3>
 <p>In the list form each entry of <code class="docutils literal notranslate"><span class="pre">cameras</span></code> becomes its own surface (and, in split mode, its
 own RTP port). <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">cameras/configs/</a> has a commented
 YAML per source kind. Abbreviated:</p>
@@ -1650,7 +1632,7 @@ YAML per source kind. Abbreviated:</p>
 </details></section>
 </section>
 <section id="status-panel">
-<span id="televiz-status-panel"></span><h2><a class="toc-backref" href="#id40" role="doc-backlink">Status panel</a><a class="headerlink" href="#status-panel" title="Link to this heading">#</a></h2>
+<span id="televiz-status-panel"></span><h2><a class="toc-backref" href="#id37" role="doc-backlink">Status panel</a><a class="headerlink" href="#status-panel" title="Link to this heading">#</a></h2>
 <p>In a terminal, a list shown without tracking redraws a snapshot in place:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>televiz_cameras  xr · local · 1 camera
 ────────────────────────────────────────────────────────────────────
@@ -1669,7 +1651,7 @@ apply. When stderr is not a terminal, the viewer prints one line every five seco
 same numbers.</p>
 </section>
 <section id="statistics">
-<span id="televiz-statistics"></span><h2><a class="toc-backref" href="#id41" role="doc-backlink">Statistics</a><a class="headerlink" href="#statistics" title="Link to this heading">#</a></h2>
+<span id="televiz-statistics"></span><h2><a class="toc-backref" href="#id38" role="doc-backlink">Statistics</a><a class="headerlink" href="#statistics" title="Link to this heading">#</a></h2>
 <p>With <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code>, or <code class="docutils literal notranslate"><span class="pre">pipeline.</span><wbr><span class="pre">stats_</span><wbr><span class="pre">interval_</span><wbr><span class="pre">s</span></code> in the config, the tracked view prints one
 line per stage every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>--- pipeline stats @ monotonic 1205058.7s ---
@@ -1683,14 +1665,13 @@ stage is done with it, and <code class="docutils literal notranslate"><span clas
 <code class="docutils literal notranslate"><span class="pre">render:quad</span></code>, gives the view; its <code class="docutils literal notranslate"><span class="pre">age</span></code> is the end-to-end latency.</p>
 </section>
 <section id="troubleshooting">
-<span id="camera-streaming-troubleshooting"></span><span id="televiz-troubleshooting"></span><h2><a class="toc-backref" href="#id42" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<span id="camera-streaming-troubleshooting"></span><span id="televiz-troubleshooting"></span><h2><a class="toc-backref" href="#id39" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <ul>
 <li><p><strong>“No module named ‘isaaccapture_examples’”</strong>, or <strong>“… the camera package, which is not in
 this environment”</strong> — the environment is not active, or the example is not installed in it.
 Activate it, or rerun step 1 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
 <li><p><strong>“pose.type cuvslam needs the cuvslam Python package”</strong> — run step 2 of
 <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>. If the wheel cannot be installed, rerun that command with <code class="docutils literal notranslate"><span class="pre">--build</span></code>.</p></li>
-<li><p><strong>“ZedSource requires CuPy + pyzed”</strong> — rerun setup with <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code>.</p></li>
 <li><p><strong>A source fails asking for CuPy / CUDA</strong>, or <strong>CUDA kernel errors</strong> — check the CUDA
 headers and NVRTC (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a> on a Jetson), rerun setup, and test
 from <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras</span></code>; expect <code class="docutils literal notranslate"><span class="pre">CuPy</span> <span class="pre">kernel</span> <span class="pre">check</span> <span class="pre">passed</span></code>:</p>
@@ -1698,8 +1679,6 @@ from <code class="docutils literal notranslate"><span class="pre">examples/telev
 </pre></div>
 </div>
 </li>
-<li><p><strong>Thor: ``CUDA_ERROR_NO_BINARY_FOR_GPU``</strong> — select your JetPack’s CUDA 13.x toolkit and
-rerun setup. As a temporary workaround, run with <code class="docutils literal notranslate"><span class="pre">CUPY_COMPILE_WITH_PTX=1</span></code>.</p></li>
 </ul>
 <ul id="televiz-headset-after-source-build">
 <li><p><strong>“The CloudXR service exited during startup”</strong>, and <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/service.log</span></code> ends
@@ -1715,49 +1694,24 @@ examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>
 <p>Add the flags of your first setup (<code class="docutils literal notranslate"><span class="pre">--jetson</span></code>, <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code>, …). cuVSLAM stays
 installed. A release from the package index has the runtime and needs none of this.</p>
 </li>
-<li><p><strong>The run waits at “waiting for the headset to connect”</strong> — connect a headset as in
-<a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>. <code class="docutils literal notranslate"><span class="pre">--xr-wait</span> <span class="pre">S</span></code> gives up after <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds, and <code class="docutils literal notranslate"><span class="pre">--mode</span>
-<span class="pre">window</span></code> needs no headset.</p></li>
-<li><p><strong>The XR session fails to create</strong> — check <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/cxr_server.*.log</span></code> and
-<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/runtime_worker_stderr.log</span></code>. <code class="docutils literal notranslate"><span class="pre">XR_</span><wbr><span class="pre">ERROR_</span><wbr><span class="pre">FORM_</span><wbr><span class="pre">FACTOR_</span><wbr><span class="pre">UNAVAILABLE</span></code> (-35)
-means the runtime is up and no headset has connected yet.</p></li>
+<li><p><strong>The run waits for the headset, or the XR session fails to create</strong> — connect a headset as
+in <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>; <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> needs none. The runtime’s logs are in
+<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/</span></code>.</p></li>
 <li><p><strong>On a Jetson Orin: the plane is black, the runtime exits when the headset connects, or
 there is no video</strong> — set <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> (in a camera list <code class="docutils literal notranslate"><span class="pre">compositor:</span>
 <span class="pre">builtin</span></code> under the camera’s <code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry), and select <strong>H.264</strong> as <strong>Video
-Codec</strong> in the CloudXR web client before you connect; the Quest 3 profile’s default is AV1.
-If the client then says Running and shows no image, try <strong>H.265</strong> and reconnect. See
+Codec</strong> in the CloudXR web client before you connect. If the client then says Running and
+shows no image, try <strong>H.265</strong> and reconnect. See
 <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>.</p></li>
 <li><p><strong>“display.mode window needs a desktop session”</strong>, or no window over SSH — <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code>
 needs a local display; run on the machine you are sitting at.</p></li>
-<li><p><strong>“the display is on CUDA device N and the camera stages on device M”</strong> — set
-<code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code> to the GPU that drives the display.</p></li>
 <li><p><strong>“camera … delivered nothing within 15 s of starting”</strong> — the camera did not open; its
-own messages are above the error. Check the cable and the port (USB 3 for an OAK-D), the
-udev rule for an OAK-D, and <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> for a ZED.</p></li>
-<li><p><strong>“source.camera: no recording at …”</strong>, or <strong>“video source: no such file”</strong> — a relative
-<code class="docutils literal notranslate"><span class="pre">path</span></code> is resolved against the YAML’s directory. The tracked <code class="docutils literal notranslate"><span class="pre">replay.yaml</span></code> ships without
-a recording: name your own.</p></li>
-<li><p><strong>“this camera is shown as the picture of its one colour sensor, so render.stereo must be
-false”</strong> — set <code class="docutils literal notranslate"><span class="pre">render.stereo:</span> <span class="pre">false</span></code>, as <code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code> does.</p></li>
-<li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
-once at start. The room is still drawn; judge by the rates that follow.</p></li>
-<li><p><strong>“tracking lost”</strong> — the tracker lost the scene, for example with the lens covered. The
-picture stays where it was and turns with the camera again when tracking is back.</p></li>
-<li><p><strong>The world is tilted, or the picture is no longer where the camera looks</strong> — recenter with
-the camera still. With <code class="docutils literal notranslate"><span class="pre">pose.mode:</span> <span class="pre">vo</span></code> the orientation drifts
-(<a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>).</p></li>
-<li><p><strong>``type: argus`` is unavailable, or capture stalls</strong> — rerun setup on the Jetson with
-<code class="docutils literal notranslate"><span class="pre">--with-argus</span></code>, confirm the <code class="docutils literal notranslate"><span class="pre">sensor_id</span></code> values with <code class="docutils literal notranslate"><span class="pre">/usr/sbin/nvargus_nvraw</span> <span class="pre">--lps</span></code>,
-and see the note on <code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> under <a class="reference internal" href="#camera-streaming-live-camera"><span class="std std-ref">Untracked: USB, OAK-D, ZED and Jetson cameras</span></a>.</p></li>
-<li><p><strong>Split mode renders nothing</strong> — check that the sender is up (<code class="docutils literal notranslate"><span class="pre">televiz.sh</span>
-<span class="pre">service-status</span></code>), that <code class="docutils literal notranslate"><span class="pre">$STREAMING_HOST</span></code> was the workstation’s IP at deploy time, and
-that the UDP ports (default 5000+) aren’t firewalled.</p></li>
-<li><p><strong>Not sure which side is slow or stuck?</strong> — run the tracked view with <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">5</span></code>
-(<a class="reference internal" href="#televiz-statistics"><span class="std std-ref">Statistics</span></a>); in a camera list set <code class="docutils literal notranslate"><span class="pre">verbose:</span> <span class="pre">true</span></code> at the top of the YAML.</p></li>
+own messages are next to the error. Check the cable and the port (USB 3 for an OAK-D), the
+udev rule for an OAK-D, and <code class="docutils literal notranslate"><span class="pre">setup</span> <span class="pre">--with-zed</span></code> for a ZED.</p></li>
 </ul>
 </section>
 <section id="how-it-works">
-<h2><a class="toc-backref" href="#id43" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id40" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
 <p>A tracked run is a pipeline of stages, each on its own thread, that hand each other the newest
 result: <code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">-&gt;</span> <span class="pre">tracker</span> <span class="pre">-&gt;</span> <span class="pre">view</span></code>. An untracked list is run by the camera package’s viewer.</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>examples/televiz/
@@ -1795,7 +1749,7 @@ whatever pose the application sets.</p></li>
 </ul>
 </section>
 <section id="sharing-the-xr-session-with-teleopsession">
-<h2><a class="toc-backref" href="#id44" role="doc-backlink">Sharing the XR session with TeleopSession</a><a class="headerlink" href="#sharing-the-xr-session-with-teleopsession" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id41" role="doc-backlink">Sharing the XR session with TeleopSession</a><a class="headerlink" href="#sharing-the-xr-session-with-teleopsession" title="Link to this heading">#</a></h2>
 <p>Only one OpenXR session is allowed per process, so when this example runs alongside
 teleoperation the <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> owns the session and hands its handles to <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code>:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">cfg</span><span class="o">.</span><span class="n">required_extensions</span> <span class="o">=</span> <span class="n">DeviceIOSession</span><span class="o">.</span><span class="n">get_required_extensions</span><span class="p">(</span><span class="n">trackers</span><span class="p">)</span>
@@ -1811,35 +1765,11 @@ teleoperation the <code class="docutils literal notranslate"><span class="pre">V
 <p>See the <em>Sharing the XR session</em> section of <a class="reference internal" href="../development/visualization.html"><span class="doc">Visualization Module</span></a> for the full
 pattern, and <a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a> for the <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> side.</p>
 </section>
-<section id="tests">
-<h2><a class="toc-backref" href="#id45" role="doc-backlink">Tests</a><a class="headerlink" href="#tests" title="Link to this heading">#</a></h2>
-<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/tests/python/examples/televiz" rel="noopener noreferrer" target="_blank">tests/python/examples/televiz</a> runs without a GPU, a
-camera, or a headset. After a <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">source build by hand</span></a>,
-which leaves the <code class="docutils literal notranslate"><span class="pre">build</span></code> directory that setup’s own build does not:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-L<span class="w"> </span>televiz<span class="w"> </span>--output-on-failure
-</pre></div>
-</div>
-</section>
-<section id="external-materials">
-<span id="televiz-external-materials"></span><h2><a class="toc-backref" href="#id46" role="doc-backlink">External materials</a><a class="headerlink" href="#external-materials" title="Link to this heading">#</a></h2>
-<p>The cuVSLAM script and the ZED SDK’s <code class="docutils literal notranslate"><span class="pre">get_python_api.py</span></code> retrieve software from their own
-projects. Each keeps its own license; the Apache-2.0 license of Isaac Capture does not apply to
-it.</p>
-<p>NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with external
-materials. Those retrieved materials are not distributed with this software and are governed
-solely by separate terms, conditions and licenses. You are solely responsible for finding,
-reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the
-security, integrity and suitability of any retrieved materials for your specific use case. This
-software is provided “AS IS”, without warranty of any kind. The author makes no representations or
-warranties regarding any retrieved materials, and assumes no liability for any losses, damages,
-liabilities or legal consequences from your use or inability to use this software or any retrieved
-materials. Use this software and the retrieved materials at your own risk.</p>
-</section>
 <section id="next-steps">
-<h2><a class="toc-backref" href="#id47" role="doc-backlink">Next steps</a><a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id42" role="doc-backlink">Next steps</a><a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p><a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Connect a camera</span></a>, or replay
-<a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">your own recording</span></a>.</p></li>
+<a class="reference internal" href="#televiz-own-recording"><span class="std std-ref">your own recording</span></a>.</p></li>
 <li><p><a class="reference internal" href="#televiz-controls"><span class="std std-ref">Change what the controllers do</span></a>, or bind nothing beside a teleop
 stack.</p></li>
 <li><p><a class="reference internal" href="#televiz-untracked-view"><span class="std std-ref">Show several cameras at once</span></a>, or
@@ -1907,6 +1837,7 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-runs-with-what">What runs with what</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#requirements">Requirements</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#setup">Setup</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cuvslam">cuVSLAM</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#on-a-jetson">On a Jetson</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#setup-flags">Setup flags</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#using-an-external-virtual-environment">Using an external virtual environment</a></li>
@@ -1919,14 +1850,13 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#first-run-a-drawn-room-no-camera-required">First run — a drawn room, no camera required</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#first-run-without-tracking-a-recording">First run without tracking — a recording</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#first-session-checklist">First-session checklist</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#replaying-your-own-recording">Replaying your own recording</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#supported-sources">Supported sources</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#running-with-a-real-camera">Running with a real camera</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#zed">ZED</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#oak-d">OAK-D</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#a-recording">A recording</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#your-own-recording">Your own recording</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tracked-or-untracked-which-one-a-config-runs">Tracked or untracked: which one a config runs</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#untracked-usb-oak-d-zed-and-jetson-cameras">Untracked: USB, OAK-D, ZED and Jetson cameras</a><ul class="nav section-nav flex-column">
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#jetson-argus-gmsl-cameras">Jetson Argus / GMSL cameras</a></li>
@@ -1945,13 +1875,9 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#aiming-an-equirect">Aiming an equirect</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cuvslam">cuVSLAM</a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tracker-modes">Tracker modes</a></li>
-</ul>
-</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cloudxr-runtime-flags">CloudXR runtime flags</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-streaming">Camera streaming</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tracker-modes">Tracker modes</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#a-camera-list-s-configuration">A camera list’s configuration</a></li>
 </ul>
 </li>
@@ -1960,8 +1886,6 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-works">How it works</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sharing-the-xr-session-with-teleopsession">Sharing the XR session with TeleopSession</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tests">Tests</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#external-materials">External materials</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#next-steps">Next steps</a></li>
 </ul>
   </nav></div>
