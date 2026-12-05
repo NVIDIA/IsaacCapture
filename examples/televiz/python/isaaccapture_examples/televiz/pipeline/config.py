@@ -17,6 +17,7 @@ from typing import Any, Optional, Type, TypeVar
 
 import yaml
 
+from .. import cameras
 from .actions import CONTROLLER_AXES, CONTROLLER_INPUTS, UNBOUND, Action, Axis
 
 D = TypeVar("D")
@@ -179,7 +180,7 @@ class CorrectionsConfig:
 
 #: What installs the camera_viz example, whose cameras, placements and
 #: controls this one uses. The guide's "Setup" gives the same line.
-CAMERA_VIZ_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
+CAMERA_VIZ_INSTALL = cameras.INSTALL
 
 #: How the picture follows the operator (render/placement.py).
 LOCK_MODES = ("world", "head", "gimbal", "lazy")

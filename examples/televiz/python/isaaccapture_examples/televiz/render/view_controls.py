@@ -20,6 +20,7 @@ import logging
 import time
 from typing import Callable, Optional
 
+from .. import cameras
 from ..pipeline.actions import ACTIONS, AXES, Action, ActionStream, Axis, AxisValues
 from ..pipeline.config import LOCK_MODES, ControlsConfig, PlacementConfig
 from .placement import CameraPlacement
@@ -45,7 +46,7 @@ def camera_viz_controls():
     """camera_viz's controls, or None where they cannot be loaded: its
     panel draws with Pillow, which comes with isaaccapture's cloudxr extra."""
     try:
-        from isaaccapture_examples.camera_viz import controls
+        controls = cameras.controls()
     except ImportError as exc:
         log.warning("the controls of the camera_viz example cannot be loaded: %s", exc)
         return None

@@ -37,6 +37,7 @@ from typing import Callable, NamedTuple, Optional, Tuple
 
 import numpy as np
 
+from .. import cameras
 from ..pipeline.config import CAMERA_VIZ_INSTALL, LOCK_MODES, ConfigError
 from .viewpoint import quat_wxyz
 
@@ -44,7 +45,7 @@ from .viewpoint import quat_wxyz
 def camera_viz_placements():
     """camera_viz's placement strategies, which this example does not copy."""
     try:
-        from isaaccapture_examples.camera_viz import placements
+        placements = cameras.placements()
     except ImportError as exc:
         raise ConfigError(
             "the picture is placed by the camera_viz example, which cannot be "

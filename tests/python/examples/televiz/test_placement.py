@@ -13,10 +13,7 @@ import pytest
 from _app import ZED_SOURCE
 from scipy.spatial.transform import Rotation
 
-from isaaccapture_examples.camera_viz import placements as camera_viz_placements
-from isaaccapture_examples.camera_viz.placements import (
-    PlacementConfig as CameraVizPlacement,
-)
+from isaaccapture_examples.televiz import cameras
 from isaaccapture_examples.televiz.pipeline.config import (
     LOCK_MODES,
     AppConfig,
@@ -30,6 +27,10 @@ from isaaccapture_examples.televiz.render.placement import (
     true_size,
 )
 from isaaccapture_examples.televiz.render.viewpoint import quat_wxyz
+
+# The camera package's own placements, to compare against.
+camera_viz_placements = cameras.placements()
+CameraVizPlacement = camera_viz_placements.PlacementConfig
 
 MODEL = CameraModel(1280, 720, 800.0, 800.0, 639.5, 359.5)
 EYE = np.array([0.2, 1.6, -0.3])
@@ -394,19 +395,13 @@ def test_a_placement_the_picture_cannot_take_is_refused(tmp_path, section, compl
 
 def test_a_placement_that_cannot_be_imported_says_what_installs_it(monkeypatch):
     """camera_viz itself, or a package its placements import."""
-    import builtins
-
     from isaaccapture_examples.televiz.pipeline.config import CAMERA_VIZ_INSTALL
     from isaaccapture_examples.televiz.render import placement as module
 
-    real = builtins.__import__
+    def no_camera_viz():
+        raise ImportError("No module named 'scipy'")
 
-    def no_camera_viz(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "isaaccapture_examples.camera_viz" and "placements" in fromlist:
-            raise ImportError("No module named 'scipy'")
-        return real(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", no_camera_viz)
+    monkeypatch.setattr(cameras, "placements", no_camera_viz)
     with pytest.raises(ConfigError) as refused:
         module.camera_viz_placements()
     assert "cannot be imported here" in str(refused.value)

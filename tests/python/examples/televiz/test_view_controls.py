@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from isaaccapture_examples.camera_viz import controls as camera_viz_controls
+from isaaccapture_examples.televiz import cameras
 from isaaccapture_examples.televiz.pipeline.actions import (
     ACTIONS,
     SOURCE_CONTROLLER,
@@ -43,6 +43,8 @@ from isaaccapture_examples.televiz.render.quad_stage import QuadRenderStage
 from isaaccapture_examples.televiz.render.recenter import COORDINATOR
 from isaaccapture_examples.televiz.render.view_controls import ViewControls
 from isaaccapture_examples.televiz.render.viewpoint import Viewpoint
+
+camera_viz_controls = cameras.controls()  # the camera package's own
 
 MODEL = CameraModel(1280, 720, 800.0, 800.0, 639.5, 359.5)  # 3.2 m x 1.8 m at 2 m
 IPD_MM = 63.0

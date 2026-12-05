@@ -73,10 +73,11 @@ Run every command from the repository root.
 
       source .venv/bin/activate
 
-2. **The examples.** Run both commands, whatever your camera: every camera is opened by the
-   code of ``camera_viz``. The ``oakd`` extra adds depthai for an OAK-D and does no harm
-   without one. A ZED needs no extra here: its Python API comes from the ZED SDK, in step 6.
-   ``--no-sources`` keeps the wheel installed
+2. **The examples.** Run both commands, whatever your camera, and ``camera_viz`` first:
+   every camera is opened by its code, ``televiz`` requires it, and it is on no package index.
+   The ``oakd`` extra adds depthai for an OAK-D and does no harm without one. A ZED needs no
+   extra here: its Python API comes from the ZED SDK, in step 6. ``--no-sources`` keeps the
+   wheel installed
    (:ref:`why <build-from-source-editable-examples>`):
 
    .. code-block:: bash
