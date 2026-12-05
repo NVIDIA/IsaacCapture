@@ -73,7 +73,7 @@ LOST = "tracking lost"
 #: without a pose is not worth a message.
 LOST_SAID_AFTER_S = 0.5
 
-#: The head as camera_viz's panel takes it: a position and an orientation
+#: The head as the camera package's panel takes it: a position and an orientation
 #: (w, x, y, z) in the XR world.
 _HeadPose = namedtuple("_HeadPose", "position orientation")
 

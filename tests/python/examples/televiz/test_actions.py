@@ -152,9 +152,9 @@ def test_a_config_that_binds_nothing_acts_on_no_controller_input(tmp_path):
     assert AppConfig.load(path).bindings == BindingsConfig()
 
 
-#: The layout of the camera_viz example, with the stabilization on its
+#: The layout of the camera package, with the stabilization on its
 #: shape button.
-CAMERA_VIZ_LAYOUT = BindingsConfig(
+VIEWER_LAYOUT = BindingsConfig(
     recenter="right_thumbstick",
     lock_mode="right_primary",
     mono_stereo="right_secondary",
@@ -169,12 +169,12 @@ CAMERA_VIZ_LAYOUT = BindingsConfig(
 @pytest.mark.parametrize(
     "config", ["zed.yaml", "oakd.yaml", "replay.yaml", "synthetic.yaml"]
 )
-def test_the_shipped_configs_bind_camera_viz_s_layout(config, tmp_path):
+def test_the_shipped_configs_bind_the_camera_package_s_layout(config, tmp_path):
     shutil.copytree(EXAMPLE_DIR / "configs", tmp_path / "configs")
     # replay.yaml loads only with the recording it names, the user's own.
     (tmp_path / "test_data").mkdir()
     (tmp_path / "test_data" / "stereo_sbs.mp4").touch()
-    assert AppConfig.load(tmp_path / "configs" / config).bindings == CAMERA_VIZ_LAYOUT
+    assert AppConfig.load(tmp_path / "configs" / config).bindings == VIEWER_LAYOUT
 
 
 def test_a_config_can_bind_rebind_and_unbind(tmp_path):

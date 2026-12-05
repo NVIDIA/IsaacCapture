@@ -10,21 +10,31 @@ looking. The camera's orientation is tracked with
 [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM), and the picture is shown on
 a flat plane that turns with the camera and moves with your head. For now the
 stabilization is rotation only: the picture follows the camera's turns, not
-its movement from place to place. Use it for a camera on something that moves
-on its own, such as a robot's head; for a feed that is simply placed in front
-of you, see [camera_viz](../camera_viz).
+its movement from place to place. That is what it does with one stereo
+camera on something that moves on its own, such as a robot's head.
 
-The [Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
+It also shows cameras without tracking them, each simply placed in front of
+you: several at once, single-view cameras, recordings, and cameras streamed
+from a robot to a workstation. Those cameras, the streaming and the setup
+script are the example's camera package, in [cameras/](cameras/), which also
+installs on a robot without the rest.
+
+`televiz.sh setup` builds the example's environment. The
+[Televiz guide](https://nvidia.github.io/IsaacCapture/main/references/televiz.html)
 is the primary documentation for setup, the first run without a camera,
 supported cameras, display modes, configuration, and troubleshooting.
+[Camera Streaming](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html)
+covers cameras streamed from a robot to a workstation.
 
-The [guide source](../../docs/source/references/televiz.rst) is included in
-this checkout for offline reading and documentation updates.
-Sample configurations are in [configs/](configs/).
+The guide sources ([televiz.rst](../../docs/source/references/televiz.rst),
+[camera_streaming.rst](../../docs/source/references/camera_streaming.rst)) are
+included in this checkout for offline reading and documentation updates.
+Sample configurations are in [configs/](configs/) and
+[cameras/configs/](cameras/configs/).
 
 ## External materials
 
-Setup runs `fetch_cuvslam`, which downloads cuVSLAM
+The guide's setup has you run `fetch_cuvslam`, which downloads cuVSLAM
 [17.0.1](https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1): its
 wheel where the release has one for your Python and system, and otherwise its
 C++ SDK and source, from which it builds the Python package.

@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Where the picture sits: camera_viz's placement of a plane, in a frame
+"""Where the picture sits: the camera package's placement of a plane, in a frame
 that turns with the camera.
 
-camera_viz seats a plane from the operator's head alone, by one of four
+The camera package seats a plane from the operator's head alone, by one of four
 rules, its ``lock_mode``. Here the same rules run in a frame that carries
 the camera's orientation and pivots on where the operator's eye was when
 the picture was last seated:
@@ -23,10 +23,10 @@ re-seats every kind of view would belong in the Viewpoint
 (render/viewpoint.py).
 
 With the stabilization off, the frame is left out: the plane is seated by
-camera_viz's own rule, from the head alone, and no longer turns with the
+the camera package's own rule, from the head alone, and no longer turns with the
 camera.
 
-Pure NumPy over camera_viz's strategies: no session and no layer.
+Pure NumPy over the camera package's strategies: no session and no layer.
 """
 
 from __future__ import annotations
@@ -38,18 +38,19 @@ from typing import Callable, NamedTuple, Optional, Tuple
 import numpy as np
 
 from .. import cameras
-from ..pipeline.config import CAMERA_VIZ_INSTALL, LOCK_MODES, ConfigError
+from ..pipeline.config import CAMERA_PACKAGE_INSTALL, LOCK_MODES, ConfigError
 from .viewpoint import quat_wxyz
 
 
-def camera_viz_placements():
-    """camera_viz's placement strategies, which this example does not copy."""
+def camera_package_placements():
+    """The camera package's placement strategies, which this example does
+    not copy."""
     try:
         placements = cameras.placements()
     except ImportError as exc:
         raise ConfigError(
-            "the picture is placed by the camera_viz example, which cannot be "
-            f"imported here: run `{CAMERA_VIZ_INSTALL}` (the guide's 'Setup'): "
+            "the picture is placed by the camera package, which cannot be "
+            f"imported here: run `{CAMERA_PACKAGE_INSTALL}` (the guide's 'Setup'): "
             f"{exc}"
         ) from exc
     return placements
@@ -62,11 +63,11 @@ def true_size(model, distance: float) -> Tuple[float, float]:
 
 
 def placement_config(settings, model):
-    """camera_viz's ``PlacementConfig`` for the config's ``placement``
+    """The camera package's ``PlacementConfig`` for the config's ``placement``
     section. A picture whose size is left out covers the field of view of
     the camera ``model`` describes."""
     size = settings.size
-    return camera_viz_placements().PlacementConfig(
+    return camera_package_placements().PlacementConfig(
         size_meters=(
             true_size(model, settings.distance)
             if size is None
@@ -102,7 +103,7 @@ def _rotation(quat) -> np.ndarray:
     )
 
 
-#: A head that looks along its frame's -z, as camera_viz takes one.
+#: A head that looks along its frame's -z, as the camera package takes one.
 _AHEAD = (1.0, 0.0, 0.0, 0.0)
 
 
@@ -136,9 +137,9 @@ class CameraPlacement:
             raise ConfigError(
                 f"placement.lock_mode must be {'|'.join(LOCK_MODES)}, got {lock_mode!r}"
             )
-        self._placements = camera_viz_placements()
+        self._placements = camera_package_placements()
         self._lock_mode = lock_mode
-        self._config = config  # camera_viz's PlacementConfig
+        self._config = config  # the camera package's PlacementConfig
         self._clock = clock  # what the lazy rule's delay and glide go by
         self._stabilized = True  # the picture turns with the camera
         self._strategy = None
@@ -169,7 +170,7 @@ class CameraPlacement:
 
     def set_stabilized(self, stabilized: bool) -> None:
         """Let the picture turn with the camera, or place it from the head
-        alone, as camera_viz does. Either way it is seated anew."""
+        alone, as the camera package does. Either way it is seated anew."""
         self._stabilized = bool(stabilized)
         self.seat()
 
@@ -224,7 +225,7 @@ class CameraPlacement:
         return Plane(centre, rotation, tuple(placed.size_meters))
 
     def _by_the_head(self, eye, head) -> Plane:
-        """The plane as camera_viz places it: its strategy for the lock
+        """The plane as the camera package places it: its strategy for the lock
         mode, in the XR world, seated by the head at its first update."""
         if self._strategy is None:
             self._strategy = self._placements.build(self._lock_mode, self._config)
@@ -243,7 +244,7 @@ class CameraPlacement:
         operator for the delay, glide its seat to where it would be seated
         as the glide ends, about the eye and at the camera's tilt.
 
-        Judged here and not by camera_viz's lazy lock, which goes by the
+        Judged here and not by the camera package's lazy lock, which goes by the
         head alone in a level world: this picture also leaves with a turn
         of the camera, and the camera's frame can be tilted."""
         now, config = self._clock(), self._config

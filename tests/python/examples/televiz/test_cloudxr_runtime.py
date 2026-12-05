@@ -326,7 +326,7 @@ def test_the_config_s_runtime_settings_reach_the_launcher_as_its_file(launched):
     )
     assert launched.run(text) == 0
     settings = {line for line in launched.env if not line.startswith("#")}
-    # camera_viz's two defaults, one of them replaced, and the new variable;
+    # the camera package's two defaults, one of them replaced, and the new variable;
     # false in the one spelling the runtime reads as false.
     assert settings == {
         "NV_ENABLE_POSE_WAIT=false",
@@ -400,7 +400,7 @@ def test_the_key_takes_a_mapping(tmp_path):
 def test_a_tracked_camera_of_a_list_gets_the_viewer_s_runtime_defaults(
     launched, monkeypatch
 ):
-    """As when the camera_viz example runs the same file."""
+    """As when the camera package runs the same file."""
     from isaaccapture_examples.televiz.pipeline import plan
 
     monkeypatch.setattr(plan, "tracker_installed", lambda: True)

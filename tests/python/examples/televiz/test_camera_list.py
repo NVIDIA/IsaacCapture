@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""A config written as a camera list, the camera_viz example's form: which
+"""A config written as a camera list, the camera package's form: which
 camera is tracked, and what shows the list when none is."""
 
 from __future__ import annotations
@@ -19,13 +19,13 @@ from _app import EXAMPLE_DIR
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz import cameras
 from isaaccapture_examples.televiz.pipeline.config import (
-    CAMERA_VIZ_LAYOUT,
+    VIEWER_LAYOUT,
     AppConfig,
     ConfigError,
 )
 from isaaccapture_examples.televiz.pipeline.plan import plan_run
 
-CAMERA_VIZ_CONFIGS = EXAMPLE_DIR.parent / "camera_viz" / "configs"
+CAMERA_PACKAGE_CONFIGS = EXAMPLE_DIR / "cameras" / "configs"
 
 ZED = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
 MONO = {"name": "cam", "type": "v4l2", "device": "/dev/video0"}
@@ -42,12 +42,12 @@ def plan(tmp_path, config, **options):
     return plan_run(write(tmp_path, config), **options)
 
 
-# -- the camera_viz example's own configs -------------------------------------
+# -- the camera package's own configs -------------------------------------
 
 
-#: Every config of the camera_viz example: whether its camera is tracked
+#: Every config of the camera package: whether its camera is tracked
 #: here, and the reason given.
-CAMERA_VIZ_PLANS = [
+CAMERA_PACKAGE_PLANS = [
     ("zed.yaml", True, "camera 'zed' is tracked"),
     ("synthetic_room.yaml", True, "camera 'room' is tracked"),
     ("multi_camera.yaml", False, "2 cameras are enabled"),
@@ -62,17 +62,17 @@ CAMERA_VIZ_PLANS = [
 ]
 
 
-@pytest.mark.parametrize("name, tracked, why", CAMERA_VIZ_PLANS)
-def test_every_config_of_the_camera_viz_example_has_a_plan(name, tracked, why):
-    made = plan_run(CAMERA_VIZ_CONFIGS / name, has_tracker=lambda: True)
+@pytest.mark.parametrize("name, tracked, why", CAMERA_PACKAGE_PLANS)
+def test_every_config_of_the_camera_package_has_a_plan(name, tracked, why):
+    made = plan_run(CAMERA_PACKAGE_CONFIGS / name, has_tracker=lambda: True)
     assert (made.tracked is not None) is tracked
     assert why in made.reason
     assert made.listed is not None  # the file as read, for the viewer
 
 
-def test_no_config_of_the_camera_viz_example_is_left_out():
-    listed = {name for name, _tracked, _why in CAMERA_VIZ_PLANS}
-    assert listed == {path.name for path in CAMERA_VIZ_CONFIGS.glob("*.yaml")}
+def test_no_config_of_the_camera_package_is_left_out():
+    listed = {name for name, _tracked, _why in CAMERA_PACKAGE_PLANS}
+    assert listed == {path.name for path in CAMERA_PACKAGE_CONFIGS.glob("*.yaml")}
 
 
 # -- the two forms -------------------------------------------------------------
@@ -216,9 +216,9 @@ def test_the_built_in_compositor_s_earlier_name_is_taken_too(tmp_path):
     assert made.tracked.render.composition == "builtin"
 
 
-def test_a_tracked_camera_of_a_list_gets_the_camera_viz_controller_layout(tmp_path):
+def test_a_tracked_camera_of_a_list_gets_the_camera_package_controller_layout(tmp_path):
     bound = plan(tmp_path, {"cameras": [ZED]}).tracked.bindings
-    assert {k: getattr(bound, k) for k in CAMERA_VIZ_LAYOUT} == CAMERA_VIZ_LAYOUT
+    assert {k: getattr(bound, k) for k in VIEWER_LAYOUT} == VIEWER_LAYOUT
     shipped = AppConfig.load(EXAMPLE_DIR / "configs" / "zed.yaml").bindings
     assert bound == shipped  # the layout the shipped configs write out
 
@@ -609,7 +609,7 @@ def test_without_the_camera_package_an_untracked_list_names_the_install_step(
     tmp_path, monkeypatch, caplog
 ):
     path = write(tmp_path, {"cameras": [MONO, ZED]})
-    for part in ("", ".camera_viz", ".config", ".controls"):
+    for part in ("", ".viewer", ".config", ".controls"):
         monkeypatch.setitem(sys.modules, f"{cameras.PACKAGE}{part}", None)
     with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
         assert televiz.main([path, "--check"]) == 2

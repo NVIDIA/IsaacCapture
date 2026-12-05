@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The operator's live changes to the view, as the camera_viz example has
+"""The operator's live changes to the view, as the camera package has
 them: the lock mode, mono or stereo, the picture's size and height, the gap
 between the two eyes' planes, and back to the config's values. One is this
 example's own: the stabilization, off and on again.
 
 They arrive as actions and axes (pipeline/actions.py), whoever posts them,
 and nothing is written back to the config. What a change does to a size, a
-height or a gap is camera_viz's own code, and so is the panel that shows
+height or a gap is the camera package's own code, and so is the panel that shows
 it in the headset.
 
 Used on the frame loop's thread only.
@@ -38,23 +38,23 @@ _LONGEST_STEP_S = 0.1
 #: message down by itself after its hold, which is longer than this.
 _SHOW_AGAIN_S = 1.0
 #: How far a reading of the eyes' distance must move to be taken, as in
-#: camera_viz: each frame's would flicker a gap that sits at its limit.
+#: the camera package: each frame's would flicker a gap that sits at its limit.
 _IPD_STEP_MM = 0.1
 
 
-def camera_viz_controls():
-    """camera_viz's controls, or None where they cannot be loaded: its
+def camera_package_controls():
+    """The camera package's controls, or None where they cannot be loaded: its
     panel draws with Pillow, which comes with isaaccapture's cloudxr extra."""
     try:
         controls = cameras.controls()
     except ImportError as exc:
-        log.warning("the controls of the camera_viz example cannot be loaded: %s", exc)
+        log.warning("the controls of the camera package cannot be loaded: %s", exc)
         return None
     return controls
 
 
 class _Target:
-    """What camera_viz's stick control changes: the placement's tuning."""
+    """What the camera package's stick control changes: the placement's tuning."""
 
     name = "picture"
 
@@ -90,10 +90,10 @@ class ViewControls:
         self._axes = axes
         self._clock = clock
         self._then: Optional[float] = None
-        self._camera_viz = camera_viz_controls()
-        self._tuning = None  # camera_viz's ControlsConfig: rates and limits
-        if self._camera_viz is not None:
-            self._tuning = self._camera_viz.ControlsConfig(
+        self._camera_package = camera_package_controls()
+        self._tuning = None  # the camera package's ControlsConfig: rates and limits
+        if self._camera_package is not None:
+            self._tuning = self._camera_package.ControlsConfig(
                 deadzone=self._config.deadzone,
                 size_rate_m_per_s=self._config.size_rate_m_per_s,
                 offset_rate_m_per_s=self._config.offset_rate_m_per_s,
@@ -122,7 +122,9 @@ class ViewControls:
     @property
     def wants_hud(self) -> bool:
         return (
-            self._config.hud and self._camera_viz is not None and not self._hud_failed
+            self._config.hud
+            and self._camera_package is not None
+            and not self._hud_failed
         )
 
     def attach_hud(self, session) -> None:
@@ -133,7 +135,7 @@ class ViewControls:
         try:
             if old is not None:
                 old.remove(session)
-            self._hud = self._camera_viz.make_hud(session, True)
+            self._hud = self._camera_package.make_hud(session, True)
         except Exception as exc:  # noqa: BLE001 - the view runs without it
             log.warning("no readout in the headset: %s", exc)
         self._stood_at = None  # a message that stays up goes on the new panel
@@ -163,9 +165,9 @@ class ViewControls:
         self._first_tuning = tuning
         if self._tuning is None:
             return
-        low, high = self._camera_viz.ControlsConfig().size_range_m
+        low, high = self._camera_package.ControlsConfig().size_range_m
         width = tuning.size_meters[0]
-        low_y, high_y = self._camera_viz.ControlsConfig().offset_y_range_m
+        low_y, high_y = self._camera_package.ControlsConfig().offset_y_range_m
         self._tuning = dataclasses.replace(
             self._tuning,
             size_range_m=(min(low, width), max(high, width)),
@@ -263,7 +265,7 @@ class ViewControls:
         across, up = self._axes.get(Axis.SIZE), self._axes.get(Axis.HEIGHT)
         if self._tuning is None or (across == 0.0 and up == 0.0):
             return
-        changed = self._camera_viz.shapes.for_shape("quad").adjust(
+        changed = self._camera_package.shapes.for_shape("quad").adjust(
             _Target(placement), self._tuning, None, across, up, dt
         )
         if changed:
@@ -273,7 +275,7 @@ class ViewControls:
         pushed = self._axes.get(Axis.STEREO_GAP)
         if self._tuning is None or pushed == 0.0 or not self._stereo or self._mono:
             return
-        stereo = self._camera_viz.stereo
+        stereo = self._camera_package.stereo
         limits = (
             self._tuning.plane_distance_min_cm,
             self._tuning.plane_distance_max_cm,
@@ -293,11 +295,11 @@ class ViewControls:
             return
         if layer is not self._gap_layer:  # a new layer starts without a gap
             self._gap_layer, self._gap_applied = layer, None
-        # No gap without camera_viz's bound on it: one wider than the eyes
+        # No gap without the camera package's bound on it: one wider than the eyes
         # are apart would have them diverge.
         gap = 0.0
         if self._tuning is not None:
-            stereo = self._camera_viz.stereo
+            stereo = self._camera_package.stereo
             limits = (
                 self._tuning.plane_distance_min_cm,
                 self._tuning.plane_distance_max_cm,
@@ -344,7 +346,9 @@ class ViewControls:
             if held is not None:
                 self._logged[held] = now
             log.info("view: %s", message)
-        self._on_panel(lambda hud: hud.show(self._camera_viz.split_message(message)))
+        self._on_panel(
+            lambda hud: hud.show(self._camera_package.split_message(message))
+        )
 
     def _stand(self, now: float) -> None:
         """Show the message that stays up, again before the panel hides it."""
@@ -353,7 +357,7 @@ class ViewControls:
         if self._stood_at is not None and now - self._stood_at < _SHOW_AGAIN_S:
             return
         self._stood_at = now
-        lines = self._camera_viz.split_message(self._standing)
+        lines = self._camera_package.split_message(self._standing)
         self._on_panel(lambda hud: hud.show(lines))
 
     def _on_panel(self, use) -> None:

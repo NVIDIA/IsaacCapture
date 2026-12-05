@@ -111,8 +111,8 @@ Table of Contents
    references/generated_trackers
    references/retargeting/index
    references/device_provider_monitoring
-   references/camera_streaming
    references/televiz
+   references/camera_streaming
    references/pose_provider
    references/mcap_record_replay
    references/cloudxr

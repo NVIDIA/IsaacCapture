@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The camera stage: stereo pairs from a camera of the camera_viz example.
+"""The camera stage: stereo pairs from a camera of the camera package.
 
-The entry in ``source.camera`` is handed to camera_viz, which opens the
+The entry in ``source.camera`` is handed to the camera package, which opens the
 camera or says why it is not a stereo camera. This stage turns each pair
 into the frame the tracker and the view take.
 
@@ -17,7 +17,7 @@ into the frame the tracker and the view take.
   stage's own copy: the camera reuses its buffers. A frame's arrays are
   its alone, so a reader may hold it while later ones are published. Their
   memory goes back to CuPy's pool when the last reader lets go of it.
-- A camera that stops delivering ends the run. Some of camera_viz's
+- A camera that stops delivering ends the run. Some of the camera package's
   sources reconnect on their own, which this stage does not wait for.
 - A recording plays on while the stages set up, so the stage begins it
   again with its first step. One that loops starts over without saying so,
@@ -37,7 +37,7 @@ from typing import Optional
 import numpy as np
 
 from .. import cameras
-from ..pipeline.config import CAMERA_VIZ_INSTALL, ConfigError, SourceConfig
+from ..pipeline.config import CAMERA_PACKAGE_INSTALL, ConfigError, SourceConfig
 from ..pipeline.mailbox import Mailbox
 from ..pipeline.messages import CameraModel, StereoFrame
 from ..pipeline.stage import Stage
@@ -81,17 +81,17 @@ _SIGNATURE_GRID = 16
 #: The lens model this example rectifies: OpenCV's standard one.
 _LENS_MODEL = "brown_conrady"
 
-_INSTALL = CAMERA_VIZ_INSTALL
+_INSTALL = CAMERA_PACKAGE_INSTALL
 
 
-def _camera_viz():
-    """camera_viz's camera sources, the module its viewer and its sender
+def _camera_package():
+    """The camera package's sources, the module its viewer and its sender
     share."""
     try:
         sources = cameras.sources()
     except ImportError as exc:
         raise ConfigError(
-            "the camera is opened by the camera_viz example, which is not in "
+            "the camera is opened by the camera package, which is not in "
             f"this environment: run `{_INSTALL}` (the guide's 'Setup'): {exc}"
         ) from exc
     return sources
@@ -105,14 +105,14 @@ def resolve_camera(entry, base_dir) -> dict:
             f"source.camera: expected a mapping, got {type(entry).__name__}"
         )
     entry = copy.deepcopy(entry)
-    camera_viz, cameras = _camera_viz(), {"cameras": [entry]}
-    camera_viz.resolve_video_paths(cameras, base_dir)
-    camera_viz.resolve_scene_paths(cameras, base_dir)
+    sources, listed = _camera_package(), {"cameras": [entry]}
+    sources.resolve_video_paths(listed, base_dir)
+    sources.resolve_scene_paths(listed, base_dir)
     return entry
 
 
 def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bool:
-    """Raise ConfigError unless camera_viz can open ``entry`` as a stereo
+    """Raise ConfigError unless the camera package can open ``entry`` as a stereo
     camera that the ``source`` section's other two settings suit: its
     calibration is known, its own or the file ``calibration`` names, and
     ``rectify_alpha`` asks for nothing its calibration lacks. Returns
@@ -121,11 +121,11 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
     if entry is None:
         raise ConfigError(
             "source.camera is missing: it describes the camera, in the "
-            "camera_viz example's format (see configs/zed.yaml)"
+            "camera package's format (see configs/zed.yaml)"
         )
-    camera_viz = _camera_viz()
+    sources = _camera_package()
     try:
-        traits = camera_viz.describe_stereo_camera(entry)
+        traits = sources.describe_stereo_camera(entry)
     except (ValueError, TypeError, KeyError) as exc:
         raise ConfigError(f"source.camera: {exc}") from exc
     if not traits.calibrated:
@@ -144,13 +144,13 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
 
 
 def _is_recording(entry) -> bool:
-    # camera_viz's name for a recording, from its sources/__init__.py.
+    # the camera package's name for a recording, from its sources/__init__.py.
     return entry.get("type") == "video"
 
 
 def _loops(entry) -> bool:
     """Whether the camera is a recording that plays in a loop, as
-    camera_viz plays one unless its entry says ``loop: false``: the default
+    the camera package plays one unless its entry says ``loop: false``: the default
     is in its sources/__init__.py."""
     return _is_recording(entry) and bool(entry.get("loop", True))
 
@@ -169,7 +169,7 @@ def _signature(image) -> bytes:
 
 
 def _recording_length_s(entry) -> Optional[float]:
-    """How long one play of the recording takes, at the rate camera_viz
+    """How long one play of the recording takes, at the rate the camera package
     plays it, or None when the file does not say."""
     import cv2
 
@@ -180,7 +180,7 @@ def _recording_length_s(entry) -> Optional[float]:
     finally:
         capture.release()
     try:
-        # camera_viz's rule, in its sources/video_file.py: the entry's fps,
+        # the camera package's rule, in its sources/video_file.py: the entry's fps,
         # or the file's own rate when the entry gives none.
         fps = float(entry.get("fps") or 0.0) or native_fps
     except (TypeError, ValueError):
@@ -297,7 +297,7 @@ class StereoCameraStage(Stage):
         check_camera(
             self._config.camera, self._config.calibration, self._config.rectify_alpha
         )
-        camera = _camera_viz().build_stereo_camera(
+        camera = _camera_package().build_stereo_camera(
             dict(self._config.camera), imu=self._imu
         )
         pixels = getattr(camera.spec, "pixel_format", "rgba8")
@@ -351,7 +351,7 @@ class StereoCameraStage(Stage):
         if frame.image_right is None:
             raise RuntimeError(f"camera {name!r} gave a frame with one eye")
         if frame.stream:
-            # camera_viz's sources finish their writes before publishing.
+            # the camera package's sources finish their writes before publishing.
             raise RuntimeError(f"camera {name!r}: a frame on a CUDA stream of its own")
         last = self._last_timestamp_ns
         if last is not None and frame.timestamp_ns <= last:
@@ -638,7 +638,7 @@ class StereoCameraStage(Stage):
                     (frame.image_right, images["right"], colours[1]),
                 )
             ):
-                # Some of camera_viz's sources hand out a bare view of device
+                # Some of the camera package's sources hand out a bare view of device
                 # memory: as a CuPy array it has strides and suits a kernel.
                 src = cp.asarray(eye)
                 if src.shape[0] < sh or src.shape[1] < sw:

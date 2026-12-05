@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import os
 import tomllib
 
 import pytest
@@ -74,9 +75,10 @@ def test_only_the_seam_names_the_camera_package(folder):
         ("frames", "pipeline"),
         ("placements", "placements"),
         ("controls", "controls"),
-        ("viewer", "camera_viz"),
+        ("viewer", "viewer"),
         ("viewer_config", "config"),
         ("cloudxr_env", "cloudxr_env"),
+        ("setup_records", "cuda_env"),
     ],
 )
 def test_each_part_is_the_camera_package_s_own_module(part, module):
@@ -89,16 +91,72 @@ def test_each_part_is_the_camera_package_s_own_module(part, module):
 
 
 def test_the_install_step_names_the_camera_package_s_folder():
-    folder = cameras.PACKAGE.rsplit(".", 1)[1]
-    assert f"./examples/{folder}" in cameras.INSTALL
-    assert (REPO_ROOT / "examples" / folder / "pyproject.toml").is_file()
+    assert f"./{cameras.FOLDER}" in cameras.INSTALL
+    assert (REPO_ROOT / cameras.FOLDER / "pyproject.toml").is_file()
+    package = cameras.PACKAGE.replace(".", "/")
+    assert (REPO_ROOT / cameras.FOLDER / "python" / package).is_dir()
 
 
 def test_the_example_requires_the_camera_package_and_says_where_it_is():
     """It is on no package index, so the requirement comes with its path."""
-    folder = REPO_ROOT / "examples" / cameras.PACKAGE.rsplit(".", 1)[1]
+    folder = REPO_ROOT / cameras.FOLDER
     name = tomllib.loads((folder / "pyproject.toml").read_text())["project"]["name"]
     example = tomllib.loads((EXAMPLE_DIR / "pyproject.toml").read_text())
     assert name in example["project"]["dependencies"]
     source = example["tool"]["uv"]["sources"][name]
     assert (EXAMPLE_DIR / source["path"]).resolve() == folder
+
+
+def test_setup_installs_each_package_the_example_requires():
+    """Setup installs the example without resolving what it requires, since
+    the camera package's metadata names CuPy for CUDA 12 whatever the
+    toolkit. So the script has to name each requirement itself."""
+    folder = REPO_ROOT / cameras.FOLDER
+    script = (folder / "scripts" / "_install_deps.sh").read_text()
+    # What every setup installs, and what a setup with the viewer adds.
+    always = [line for line in script.splitlines() if line.startswith("PKGS=(")]
+    viewer = [
+        line
+        for line in script.splitlines()
+        if line.startswith('[[ "$MODE" == full ]] && PKGS=(')
+    ]
+    assert len(always) == 1 and len(viewer) == 1
+    installed = always[0] + viewer[0]
+    name = tomllib.loads((folder / "pyproject.toml").read_text())["project"]["name"]
+    example = tomllib.loads((EXAMPLE_DIR / "pyproject.toml").read_text())
+    for requirement in example["project"]["dependencies"]:
+        if requirement == name:
+            assert 'uv pip install --python "$PY" -e "$TELEVIZ_CAMERAS_DIR"' in script
+        elif requirement == "isaaccapture[cloudxr]":
+            assert 'ISAACCAPTURE_EXTRAS="[cloudxr]"' in script
+            assert '"$ISAACCAPTURE_PKG"' in viewer[0]
+        else:
+            assert f'"{requirement}"' in installed, requirement
+
+
+def test_the_app_takes_the_cuda_toolkit_the_setup_script_recorded(
+    tmp_path, monkeypatch
+):
+    """CuPy finds some toolkits only through CUDA_PATH, which setup writes
+    into the environment it builds."""
+    from isaaccapture_examples.televiz import app
+
+    record = cameras.setup_records().RECORD
+    (tmp_path / record).write_text("/opt/a-cuda-toolkit\n")
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
+    monkeypatch.setenv("CUDA_PATH", "")
+    monkeypatch.setenv("CUDA_HOME", "")
+    config = EXAMPLE_DIR / "configs" / "synthetic.yaml"
+    assert app.main([str(config), "--mode", "none", "--check"]) == 0
+    assert os.environ["CUDA_PATH"] == "/opt/a-cuda-toolkit"
+
+
+def test_a_cuda_path_of_your_own_is_kept(tmp_path, monkeypatch):
+    from isaaccapture_examples.televiz import app
+
+    (tmp_path / cameras.setup_records().RECORD).write_text("/opt/a-cuda-toolkit\n")
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
+    monkeypatch.setenv("CUDA_PATH", "/usr/local/cuda")
+    config = EXAMPLE_DIR / "configs" / "synthetic.yaml"
+    assert app.main([str(config), "--mode", "none", "--check"]) == 0
+    assert os.environ["CUDA_PATH"] == "/usr/local/cuda"

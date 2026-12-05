@@ -7,9 +7,8 @@ A file is written in one of two forms, never both:
 - This example's: one camera in ``source.camera``, with its ``placement``.
   The camera is tracked and its picture is stabilized.
 - The camera package's: a ``cameras`` list with ``display.placements``, as
-  the camera_viz example reads it. A single camera that can be tracked is
-  tracked. Every other list is shown by the camera package's own viewer,
-  as camera_viz shows it.
+  the camera package reads it. A single camera that can be tracked is
+  tracked. Every other list is shown by the camera package's own viewer.
 
 A camera can be tracked when it is opened here (not received by RTP), is a
 stereo camera that stores its calibration, and is shown on a flat plane.
@@ -33,7 +32,7 @@ from typing import Callable, Optional
 from .. import cameras
 from .config import (
     _SECTIONS,
-    CAMERA_VIZ_LAYOUT,
+    VIEWER_LAYOUT,
     AppConfig,
     ConfigError,
     PoseConfig,
@@ -163,7 +162,7 @@ def _camera_sources(path: Path):
         return cameras.sources()
     except ImportError as exc:
         raise ConfigError(
-            f"{path}: a camera list is read with the camera_viz example, which "
+            f"{path}: a camera list is read with the camera package, which "
             f"cannot be imported here: run `{cameras.INSTALL}` (the guide's "
             f"'Setup'): {exc}"
         ) from exc
@@ -301,7 +300,7 @@ def _check_as_the_viewer(raw: dict, path: Path) -> None:
         cameras.check_display(raw, "xr")
     except ImportError as exc:
         raise ConfigError(
-            f"{path}: a camera list is read with the camera_viz example, which "
+            f"{path}: a camera list is read with the camera package, which "
             f"cannot be imported here: run `{cameras.INSTALL}` (the guide's "
             f"'Setup'): {exc}"
         ) from exc
@@ -375,7 +374,7 @@ def _own_form(raw: dict, camera: dict, path: Path) -> dict:
             own[section] = raw[section]
     listed_controls = display.get("controls") or {}
     if "bindings" not in own and listed_controls.get("enabled", True):
-        own["bindings"] = dict(CAMERA_VIZ_LAYOUT)
+        own["bindings"] = dict(VIEWER_LAYOUT)
     # The list's stick settings, and over them the keys of a `controls`
     # section, which is this example's.
     shared = {k: listed_controls[k] for k in _CONTROL_KEYS if k in listed_controls}

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Puts the example's package, the camera_viz example it takes its cameras
+"""Puts the example's package, the camera package it takes its cameras
 from, and the tests' shared helpers on sys.path, and keeps every test from
 starting the camera package's viewer."""
 
@@ -18,8 +18,8 @@ if str(_tests_python) not in sys.path:
 from repo_paths import repo_root  # noqa: E402
 
 sys.path.insert(0, str(repo_root() / "examples" / "televiz" / "python"))
-# The cameras are opened by the camera_viz example's code.
-sys.path.insert(0, str(repo_root() / "examples" / "camera_viz" / "python"))
+# The cameras are opened by the camera package's code.
+sys.path.insert(0, str(repo_root() / "examples" / "televiz" / "cameras" / "python"))
 
 
 @pytest.fixture(autouse=True)
