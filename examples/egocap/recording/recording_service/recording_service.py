@@ -56,6 +56,7 @@ from egocap.recording.capture_qc import (
     quality_attributes,
 )
 from egocap.recording.dataset_check import Outcome, check_episode, report_from_dict, report_to_dict
+from egocap.recording.episode_error_log import log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
     FINALIZATION_KEEP,
@@ -227,6 +228,22 @@ def _retained_rejection(session_path: Path, manifest: EpisodeManifest) -> bool:
     """
     kept = manifest.storage_phase == "REJECTED" and manifest.finalization == FINALIZATION_RETAIN
     return kept and (session_path / manifest.pending_path).is_dir()
+
+
+def _refusal(manifest: EpisodeManifest) -> tuple[str, list[str]] | None:
+    """What the checks made of a checked take they refused, and why; ``None`` for a take kept unflagged."""
+    integrity = list((manifest.quality or {}).get("issues", []))
+    capture = list((manifest.capture_quality or {}).get("issues", []))
+    if manifest.finalization == FINALIZATION_RETAIN:
+        return "rejected", integrity
+    if manifest.finalization == FINALIZATION_REMOVE:
+        return "rejected", capture
+    if manifest.finalization == FINALIZATION_QUARANTINE:
+        return "quarantined", capture
+    # Kept among the good takes, marked bad: a station that sets no takes apart.
+    if manifest.qc_decision == QcDecision.FLAGGED_BAD.value:
+        return "flagged", capture
+    return None
 
 
 def _layout_digest(config: ServiceConfig) -> str:
@@ -1713,6 +1730,10 @@ class RecordingService:
                     storage_phase="CHECKED",
                 )
             if m.storage_phase == "CHECKED":
+                # Here, where every judged take passes, a resumed one included: the log drops a repeated line.
+                refusal = _refusal(m)
+                if refusal is not None:
+                    await self._log_refusal(take, "data_check", *refusal)
                 # And whatever it did while the take was checked, before the checkpoint that finishes the take.
                 self._note_beat(take)
                 if m.finalization == FINALIZATION_KEEP:
@@ -1762,6 +1783,17 @@ class RecordingService:
             logger.error("finishing episode %s failed: %s", m.episode_id, exc)
             return await self._retain(take, f"{m.storage_phase.lower()} step failed{self._because(exc)}: {exc}")
         return self._conclude(take)
+
+    async def _log_refusal(self, take: _Take, kind: str, verdict: str, reasons: list[str]) -> None:
+        """Append the refused take's line to its session's failure log, on the take's storage thread.
+
+        The verdict stands whatever happens here: a line that cannot be written is a warning.
+        """
+        index = take.manifest.episode_index
+        try:
+            await self._call(take, log_episode_errors, self._root(""), index, kind, reasons, verdict)
+        except Exception as exc:  # noqa: BLE001 - the log is a convenience, the manifest is the record
+            logger.warning("the failure log line of episode %s was not written: %s", take.episode_id, exc)
 
     async def _refresh_totals(self, take: _Take, group_dir: Path) -> None:
         """Recompute the totals of the group or quarantine folder a take was just renamed into; best effort.
@@ -1960,12 +1992,17 @@ class RecordingService:
             await asyncio.wait({take.worker})
         found = take.error
         if not found:
-            return await self._retain(take, reason)
-        # What the recorder itself found (a write that failed) is kept beside the caller's reason, in the record
-        # and in the result: it is often the cause of it, and the only note that says what was wrong with the disk.
-        take.manifest.issues = [*take.manifest.issues, found]
-        result = await self._retain(take, reason)
-        return replace(result, issues=(found, *result.issues))
+            result = await self._retain(take, reason)
+        else:
+            # What the recorder itself found (a write that failed) is kept beside the caller's reason, in the
+            # record and in the result: it is often the cause of it, and the only note that says what was wrong
+            # with the disk.
+            take.manifest.issues = [*take.manifest.issues, found]
+            result = await self._retain(take, reason)
+            result = replace(result, issues=(found, *result.issues))
+        # After the take is retained, so that the log never holds up the release of its encoders.
+        await self._log_refusal(take, "live_abort", "interrupted", [reason, *([found] if found else [])])
+        return result
 
     def _because(self, exc: BaseException) -> str:
         """The storage problem behind a failure as a mark for a recorder note, or nothing.

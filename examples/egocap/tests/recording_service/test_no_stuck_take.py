@@ -308,6 +308,7 @@ def _outside_the_take(before: dict, after: dict, session_id: str, episode_id: st
         f"_quarantine/{session_id}/{index}/",
         f"_quarantine/{session_id}/zarr.",  # the folder's stamp and totals
         f"_quarantine/{session_id}/config.",  # the session's frozen configuration, copied once
+        f"{session_id}/errors.jsonl",  # the session's failure log, which gains the take's line when it is refused
     )
     removed, added, modified = changed(before, after)
     return {path for path in removed | added | modified if not path.startswith(own)}

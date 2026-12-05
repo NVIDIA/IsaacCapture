@@ -146,9 +146,13 @@ what lets a failure be placed on the recordings disk or not.
 `video_writer_backends.py` and `constants.py` are the local RGB video writer backends
 (OpenCV/FFmpeg/NVENC) and shared recording-layout constants.
 
-`episode_error_log.py`'s `log_episode_errors()` appends one JSONL record per QC/guardrail
-failure to `<session_root>/errors.jsonl` — a tail-able, greppable record independent of the Zarr
-store.
+`episode_error_log.py`'s `log_episode_errors()` appends one JSONL record per refused take to
+`<session_root>/errors.jsonl` — a tail-able, greppable record independent of the Zarr store. The
+recording service is its one caller: a take interrupted while it was recorded gets a `live_abort` line,
+and a take the checks after it flagged, quarantined or rejected gets a `data_check` line with the
+checks' reasons, written when the verdict is made (a take judged after a restart included). A kept take
+writes nothing, a take is not written twice for the same verdict, and a line that cannot be written is
+a warning that changes nothing about the take.
 
 `capture_qc.py` judges a finished take from its recorded timestamps and values. Its camera rate rule
 asks two things of each camera with the same ratio: the rate over the camera's own frames, once they
