@@ -1,0 +1,363 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#include "stereo_pair.hpp"
+
+#include <log_bridge/logger.hpp>
+#include <media_transport/transport.hpp>
+
+#include <SDL.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdint>
+#include <deque>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace mt = isaaccapture::media_transport;
+namespace
+{
+static_assert(std::atomic<bool>::is_always_lock_free, "Signal stop flag must be lock-free");
+std::atomic<bool> stopped{ false };
+void stop(int)
+{
+    stopped.store(true, std::memory_order_relaxed);
+}
+using Clock = std::chrono::steady_clock;
+class Display
+{
+public:
+    Display(bool enabled, const std::vector<std::string>& names)
+        : enabled(enabled), textures(names.size(), nullptr), widths(names.size()), heights(names.size())
+    {
+        for (const auto& name : names)
+        {
+            if (!title.empty())
+                title += " | ";
+            title += name;
+        }
+        if (enabled && SDL_Init(SDL_INIT_VIDEO) != 0)
+            throw std::runtime_error(SDL_GetError());
+    }
+    ~Display()
+    {
+        for (auto* texture : textures)
+            if (texture)
+                SDL_DestroyTexture(texture);
+        if (renderer)
+            SDL_DestroyRenderer(renderer);
+        if (window)
+            SDL_DestroyWindow(window);
+        if (enabled)
+            SDL_Quit();
+    }
+    bool closed()
+    {
+        if (!enabled)
+            return false;
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+            if (event.type == SDL_QUIT || (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE))
+                return true;
+        return false;
+    }
+    void upload(std::size_t index, const mt::DecodedFrame& frame)
+    {
+        const int w = frame.width, h = frame.height;
+        if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || !frame.pixels || frame.byte_size != std::size_t(w) * h * 4)
+            throw std::runtime_error("Invalid decoded RGBA frame");
+        if (!enabled)
+            return;
+        if (!window)
+        {
+            window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                      static_cast<int>(640 * textures.size()), 480, SDL_WINDOW_RESIZABLE);
+            if (!window)
+                throw std::runtime_error(SDL_GetError());
+            renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+            if (!renderer)
+                throw std::runtime_error(SDL_GetError());
+        }
+        if (w != widths[index] || h != heights[index])
+        {
+            if (textures[index])
+                SDL_DestroyTexture(textures[index]);
+            textures[index] = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
+            if (!textures[index])
+                throw std::runtime_error(SDL_GetError());
+            widths[index] = w;
+            heights[index] = h;
+        }
+        if (SDL_UpdateTexture(textures[index], nullptr, frame.pixels.get(), w * 4) != 0)
+            throw std::runtime_error(SDL_GetError());
+    }
+    void present()
+    {
+        if (!enabled || !renderer)
+            return;
+        int w, h;
+        if (SDL_GetRendererOutputSize(renderer, &w, &h) != 0 || SDL_RenderClear(renderer) != 0)
+            throw std::runtime_error(SDL_GetError());
+        const int tile = w / static_cast<int>(textures.size());
+        for (std::size_t i = 0; i < textures.size(); ++i)
+        {
+            if (!textures[i])
+                continue;
+            const double scale = std::min(double(tile) / widths[i], double(h) / heights[i]);
+            const int tw = static_cast<int>(widths[i] * scale), th = static_cast<int>(heights[i] * scale);
+            SDL_Rect rect{ static_cast<int>(i) * tile + (tile - tw) / 2, (h - th) / 2, tw, th };
+            if (SDL_RenderCopy(renderer, textures[i], nullptr, &rect) != 0)
+                throw std::runtime_error(SDL_GetError());
+        }
+        SDL_RenderPresent(renderer);
+    }
+
+private:
+    bool enabled;
+    std::string title;
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    std::vector<SDL_Texture*> textures;
+    std::vector<int> widths, heights;
+};
+}
+int main(int argc, char** argv)
+{
+    try
+    {
+        std::string url, token_file, plugin_path, publisher = "client-camera", stereo;
+        std::vector<std::string> tracks;
+        double seconds = 3600;
+        bool headless = false;
+        for (int i = 1; i < argc; ++i)
+        {
+            const std::string arg = argv[i];
+            if (arg == "--help")
+            {
+                std::cout
+                    << "media_bridge_receiver --transport-plugin /absolute/plugin.so --url wss://HOST:8443 --token-file FILE\n"
+                       "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
+                       "Transport-decoded CPU RGBA.\n";
+                return 0;
+            }
+            if (arg == "--headless")
+            {
+                headless = true;
+                continue;
+            }
+            if (++i == argc)
+                throw std::invalid_argument("Missing value for " + arg);
+            const std::string value = argv[i];
+            if (arg == "--url")
+                url = value;
+            else if (arg == "--transport-plugin")
+                plugin_path = value;
+            else if (arg == "--token-file")
+                token_file = value;
+            else if (arg == "--publisher")
+                publisher = value;
+            else if (arg == "--track")
+                tracks.push_back(value);
+            else if (arg == "--stereo")
+                stereo = value;
+            else if (arg == "--seconds")
+            {
+                std::size_t used = 0;
+                seconds = std::stod(value, &used);
+                if (used != value.size() || !std::isfinite(seconds) || seconds <= 0 || seconds > 3600)
+                    throw std::invalid_argument("seconds must be in (0,3600]");
+            }
+            else
+                throw std::invalid_argument("Unknown argument: " + arg);
+        }
+        if (tracks.empty())
+            tracks.push_back("cam");
+        if (tracks.size() > 8 || std::set<std::string>(tracks.begin(), tracks.end()).size() != tracks.size() ||
+            std::any_of(tracks.begin(), tracks.end(), [](const auto& t) { return t.empty(); }))
+            throw std::invalid_argument("Select between one and eight unique tracks");
+        std::optional<std::pair<std::size_t, std::size_t>> eyes;
+        if (!stereo.empty())
+        {
+            const auto comma = stereo.find(',');
+            if (comma == std::string::npos || stereo.find(',', comma + 1) != std::string::npos)
+                throw std::invalid_argument("--stereo requires LEFT,RIGHT track names");
+            auto left = std::find(tracks.begin(), tracks.end(), stereo.substr(0, comma));
+            auto right = std::find(tracks.begin(), tracks.end(), stereo.substr(comma + 1));
+            if (left == tracks.end() || right == tracks.end() || left == right)
+                throw std::invalid_argument("Both stereo eyes must be distinct selected tracks");
+            eyes = { left - tracks.begin(), right - tracks.begin() };
+        }
+        if (url.empty() || token_file.empty() || publisher.empty())
+            throw std::invalid_argument("Supply URL, token file, publisher and track");
+        std::ifstream input(token_file);
+        if (!input)
+            throw std::runtime_error("Cannot open token file");
+        std::string token((std::istreambuf_iterator<char>(input)), {});
+        while (!token.empty() && (token.back() == '\n' || token.back() == '\r'))
+            token.pop_back();
+        if (token.empty())
+            throw std::runtime_error("Empty token file");
+        std::signal(SIGINT, stop);
+        std::signal(SIGTERM, stop);
+        mt::Plugin plugin(plugin_path);
+        struct Track
+        {
+            std::shared_ptr<mt::Subscriber> reader;
+            std::deque<mt::DecodedFrame> pending;
+            Clock::time_point last_frame = Clock::now();
+            std::uint64_t received = 0, shown = 0, metadata = 0, previous = 0, pairing_dropped = 0;
+            bool ended = false;
+        };
+        std::vector<Track> channels;
+        for (const auto& name : tracks)
+            channels.push_back({ plugin.subscriber({ url, token }, publisher, name) });
+        Display display(!headless, tracks);
+        const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.receiver");
+        logger->info("Receiving {} tracks: CPU RGBA; no CUDA IPC or qualified P2P timing", tracks.size());
+        const auto start = Clock::now();
+        auto report = start, last_pair = start;
+        std::uint64_t pairs = 0, previous_pairs = 0;
+        auto show = [&](std::size_t i)
+        {
+            display.upload(i, channels[i].pending.front());
+            channels[i].pending.pop_front();
+            ++channels[i].shown;
+        };
+        while (!stopped && std::chrono::duration<double>(Clock::now() - start).count() < seconds && !display.closed())
+        {
+            bool changed = false, finished = false;
+            for (std::size_t i = 0; i < channels.size(); ++i)
+            {
+                auto& channel = channels[i];
+                const bool ended = channel.reader->finished();
+                if (auto event = channel.reader->take())
+                {
+                    ++channel.received;
+                    channel.last_frame = Clock::now();
+                    if (event->frame_id && event->sender_timestamp_us)
+                        ++channel.metadata;
+                    if (channel.received == 1)
+                        logger->info("First frame: track={} {}x{} sender_metadata={}", tracks[i], event->width,
+                                     event->height, channel.metadata == 1);
+                    // Decoder drain can emit a frame without metadata; never guess its stereo identity.
+                    if (eyes && (i == eyes->first || i == eyes->second) &&
+                        (!event->frame_id || !event->sender_timestamp_us))
+                    {
+                        ++channel.pairing_dropped;
+                        continue;
+                    }
+                    if (channel.pending.size() == 4)
+                    {
+                        channel.pending.pop_front();
+                        ++channel.pairing_dropped;
+                    }
+                    channel.pending.push_back(std::move(*event));
+                    if (!eyes || (i != eyes->first && i != eyes->second))
+                    {
+                        show(i);
+                        changed = true;
+                    }
+                }
+                else if (ended)
+                    channel.ended = true;
+                if (Clock::now() - channel.last_frame > std::chrono::seconds(15))
+                    throw std::runtime_error("No video frame for 15 seconds: " + tracks[i]);
+                finished = finished || channel.ended;
+            }
+            if (eyes)
+            {
+                auto& left = channels[eyes->first];
+                auto& right = channels[eyes->second];
+                while (!left.pending.empty() && !right.pending.empty())
+                {
+                    const auto match = stereo_match(left.pending.front(), right.pending.front());
+                    if (match == StereoMatch::Pair)
+                    {
+                        show(eyes->first);
+                        show(eyes->second);
+                        changed = true;
+                        ++pairs;
+                        last_pair = Clock::now();
+                    }
+                    else if (match == StereoMatch::DropLeft)
+                    {
+                        left.pending.pop_front();
+                        ++left.pairing_dropped;
+                    }
+                    else if (match == StereoMatch::DropRight)
+                    {
+                        right.pending.pop_front();
+                        ++right.pairing_dropped;
+                    }
+                    else
+                    {
+                        left.pending.pop_front();
+                        right.pending.pop_front();
+                        ++left.pairing_dropped;
+                        ++right.pairing_dropped;
+                    }
+                }
+                if (Clock::now() - last_pair > std::chrono::seconds(15))
+                    throw std::runtime_error(
+                        "No matching stereo pair for 15 seconds; select eyes from the same camera group");
+            }
+            if (changed)
+                display.present();
+            if (finished)
+            {
+                logger->info("A selected video track ended");
+                break;
+            }
+            const auto now = Clock::now();
+            if (now - report >= std::chrono::seconds(5))
+            {
+                for (std::size_t i = 0; i < channels.size(); ++i)
+                {
+                    auto& c = channels[i];
+                    const auto stats = c.reader->stats();
+                    logger->info(
+                        "track={} received={} shown={} interval_fps={:.1f} metadata={} app_overwritten={} pairing_dropped={} decoder={}",
+                        tracks[i], c.received, c.shown,
+                        (c.shown - c.previous) / std::chrono::duration<double>(now - report).count(), c.metadata,
+                        stats.overwritten, c.pairing_dropped, stats.decoder);
+                    c.previous = c.shown;
+                }
+                if (eyes)
+                    logger->info("Stereo pairs={} interval_fps={:.1f}", pairs,
+                                 (pairs - previous_pairs) / std::chrono::duration<double>(now - report).count());
+                previous_pairs = pairs;
+                report = now;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (std::size_t i = 0; i < channels.size(); ++i)
+        {
+            const auto& c = channels[i];
+            if (!c.shown)
+                throw std::runtime_error("No displayed frames: " + tracks[i]);
+            logger->info("Finished: track={} received={} shown={} metadata={} pairing_dropped={}", tracks[i],
+                         c.received, c.shown, c.metadata, c.pairing_dropped);
+        }
+        if (eyes)
+            logger->info("Finished: stereo_pairs={}", pairs);
+        return 0;
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Media bridge receiver: " << e.what() << '\n';
+        return 1;
+    }
+}

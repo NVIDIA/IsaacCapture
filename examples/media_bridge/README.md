@@ -1,0 +1,354 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Media Bridge
+
+Native C++ camera plugin → CameraReader → H.264 encoder → transport plugin →
+receiver/display. LiveKit uses the unmodified C++ SDK. Camera SDKs stay in their
+plugins; the bridge supports host NV12/GRAY8 and, with format conversion,
+BGRA8/RGBA8 and CUDA pixels. Linux clients can use Jetson V4L2/NVENC or the
+optional FFmpeg/libx264 software encoder. No Python or GStreamer process is needed.
+
+The stock receiver returns CPU RGBA. GPU receive, CUDA IPC, immediate playout and
+clock-qualified partial-P2P measurement are separate experiments. Frame metadata
+alone does not synchronize the two machines. Audio/tactile streaming is future work;
+small application-defined records already work through opaque messages.
+
+## One-time preparation — both sites
+
+Clone the same review branch on the host and client, or save local edits and switch
+an existing checkout to it. After merge, use `main`. Set `IC_DIR` in each terminal:
+
+```bash
+git clone --branch jsepulveda/media-bridge-multistream \
+  https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacTeleop"
+cd $IC_DIR
+```
+
+Install the repository [build prerequisites](../../CONTRIBUTING.md) and extract the
+[LiveKit C++ SDK 1.13.1](https://github.com/livekit/client-sdk-cpp/releases/tag/v1.13.1)
+archive matching each machine's OS/architecture outside the checkout. Set
+`LIVEKIT_CPP_DIR` to that installation. Bundles transfer credentials, not source
+or libraries; build at the checkout path you actually use on each computer.
+
+### Host build
+
+Install Docker Engine with Compose separately. This build needs SDL2 and OpenSSL;
+the native setup tool generates certificates and tokens without downloading Python packages.
+
+```bash
+sudo apt-get install -y libsdl2-dev libssl-dev curl
+export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1"
+cd $IC_DIR
+cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
+  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
+cmake --build build-media-bridge --parallel 4 --target \
+  media_bridge_receiver media_bridge_messages media_bridge_setup_network isaac_transport_livekit_native
+```
+
+### Client build
+
+For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
+The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
+
+```bash
+export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-arm64-1.13.1"
+cd $IC_DIR
+cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_MEDIA_BRIDGE_SENDER=ON -DBUILD_MEDIA_BRIDGE_RECEIVER=OFF \
+  -DMEDIA_BRIDGE_V4L2=ON -DMEDIA_BRIDGE_SOFTWARE_ENCODER=OFF \
+  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=native \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
+cmake --build build-media-bridge --parallel 4 \
+  --target media_bridge_sender media_bridge_messages isaac_transport_livekit_native
+```
+
+**Without NVENC:** install `libavcodec-dev libavutil-dev libswscale-dev` and an
+FFmpeg build with `libx264`. Run the client configure above with
+`-DMEDIA_BRIDGE_V4L2=OFF -DMEDIA_BRIDGE_SOFTWARE_ENCODER=ON`, omit the CUDA options,
+and select the SDK archive for your architecture. Use `--encoder software` on
+sender commands. This path needs host-memory camera frames and no CUDA/MMAPI;
+it consumes CPU and may not sustain every resolution/rate. Both backends can be
+built on Jetson and selected explicitly. libx264 is an optional system dependency;
+review its licensing when distributing an FFmpeg installation.
+
+### Camera plugin build — client
+
+Use any compatible CameraReader plugin. Camera and sender run as the same normal
+user. Do not run two plugins with the same group name. The host needs no camera
+YAML: stream names are selected below and dimensions arrive with the video.
+
+**OAK:** install the C++ DepthAI 3 SDK and USB udev rules following the
+[OAK plugin guide](../../src/plugins/camera_oak/README.md). Python `depthai` alone
+is insufficient. Existing working installations can be reused. Adjust these SDK
+and dependency paths (including the architecture triplet):
+
+```bash
+sudo apt-get install -y libusb-1.0-0-dev libssl-dev
+export DEPTHAI_PREFIX="$HOME/media-bridge-deps/depthai-install"
+export DEPTHAI_DEPENDENCIES="$HOME/media-bridge-deps/depthai-build/vcpkg_installed/arm64-linux"
+cd $IC_DIR
+cmake -S . -B build-camera -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_OAK=ON -DBUILD_TESTING=OFF \
+  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+  -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DCMAKE_PREFIX_PATH="$DEPTHAI_PREFIX;$DEPTHAI_DEPENDENCIES"
+cmake --build build-camera --target camera_oak_plugin --parallel 4
+export CAMERA_PLUGIN="$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin"
+```
+
+## Network setup for two computers
+
+### Host Site Setup
+
+**1. Generate matched credentials.** Inspect addresses with:
+
+```bash
+ip -brief -4 address
+```
+
+Stop existing sender/receiver/message processes before replacing credentials.
+Use your reachable LAN/VPN addresses; these are direct-Ethernet examples:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export HOST_IP=192.168.90.1
+export CLIENT_IP=192.168.90.2
+export CLIENT_USER="[username_on_client]"  # Replace with the client's login
+export TRANSPORT=livekit
+export BUNDLE="$HOME/media-bridge-$TRANSPORT"
+cd $IC_DIR
+if [[ -f "$BUNDLE/host/compose.yaml" ]]; then
+  docker compose -f "$BUNDLE/host/compose.yaml" down
+fi &&
+"$IC_DIR/build-media-bridge/src/plugins/transport_livekit/setup/media_bridge_setup_network" \
+  --host-ip "$HOST_IP" --output "$BUNDLE" --replace
+```
+
+`--replace` stages new credentials, replaces only a recognized bundle, and keeps
+no archive after success. Tokens last 24 hours (`--hours` allows 1–168); certificates
+last seven days. Every regeneration requires retransferring the client bundle and
+restarting both sites. Never transfer the host's server secrets. The room is created
+on first join. This is a LAN/VPN test deployment, without TURN or public DNS setup.
+
+**2. Start LiveKit and check TLS.** Stop any older server using its own Compose
+file first; servers cannot share ports.
+
+```bash
+docker compose -f "$BUNDLE/host/compose.yaml" up -d
+curl --fail --silent --show-error --noproxy '*' --connect-timeout 5 \
+  --cacert "$BUNDLE/host/ca.crt" --write-out '\nLiveKit HTTP status: %{http_code}\n' \
+  "https://$HOST_IP:8443/"
+```
+
+Expect `OK` and status `200`; retry if the server is still starting.
+
+**3. Transfer only client credentials** after stopping client processes:
+
+```bash
+export CLIENT_BUNDLE_NAME="media-bridge-$TRANSPORT-client"
+ssh "$CLIENT_USER@$CLIENT_IP" "umask 077; mkdir -p \"\$HOME/$CLIENT_BUNDLE_NAME\"" &&
+scp -r "$BUNDLE/client/." "$CLIENT_USER@$CLIENT_IP:$CLIENT_BUNDLE_NAME/"
+```
+
+Do not restart clients until transfer succeeds. Reuse these stable directories;
+keep recordings and logs elsewhere.
+
+### Firewall Setup
+
+For UFW with outgoing traffic allowed, on the **host**:
+
+```bash
+sudo ufw allow from "$CLIENT_IP" to any port 8443 proto tcp
+sudo ufw allow from "$CLIENT_IP" to any port 7881 proto tcp
+sudo ufw allow from "$CLIENT_IP" to any port 7882 proto udp
+```
+
+On the **client**, set `HOST_IP` to the same host address, then:
+
+```bash
+sudo ufw allow from "$HOST_IP" proto udp
+```
+
+These add rules without enabling/disabling UFW. Client UDP ports are dynamic;
+the rule permits all UDP from that host. Use equivalent rules for other firewalls.
+Port 7880 stays loopback-only. To remove a rule you added, repeat it with
+`ufw delete allow`; preserve pre-existing rules.
+
+### Client Site Processes
+
+**4. Start the camera plugin** in its own terminal. Choose one complete command.
+
+OAK **mono color**:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+"$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
+  --config="$IC_DIR/examples/media_bridge/oak-cameras.yaml"
+```
+
+OAK **two-stream stereo**:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+"$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
+  --config="$IC_DIR/examples/media_bridge/oak-stereo.yaml"
+```
+
+OAK **three streams (stereo + color)**:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+"$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
+  --config="$IC_DIR/examples/media_bridge/oak-three-streams.yaml"
+```
+
+**5. Start the sender**, in a new client terminal:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export TRANSPORT=livekit
+export CLIENT_BUNDLE="$HOME/media-bridge-$TRANSPORT-client"
+source "$CLIENT_BUNDLE/connection.env"
+export SSL_CERT_FILE="$CLIENT_BUNDLE/ca.crt"
+export TRANSPORT_PLUGIN="$IC_DIR/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so"
+export MEDIA_BRIDGE_SENDER="$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender"
+"$MEDIA_BRIDGE_SENDER" --list
+curl --fail --silent --show-error --noproxy '*' --connect-timeout 5 \
+  --cacert "$CLIENT_BUNDLE/ca.crt" --write-out '\nHTTP status: %{http_code}\n' \
+  "${LIVEKIT_URL/wss:/https:}/"
+```
+
+Choose a sender. Add `--encoder software` for the CPU build. `--bitrate` is per track.
+
+**Mono color** (OAK `head/color`, published as `cam`):
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --stream head/color --track cam \
+  --bitrate 4000000 --camera-timeout 10 --seconds 3600 \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+**Two streams** (stereo group `head`):
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --bitrate 4000000 --camera-timeout 10 --seconds 3600 \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+**Three streams** (OAK `head` stereo and `face` color):
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --group face --all-streams \
+  --bitrate 4000000 --camera-timeout 10 --seconds 3600 \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+`--seconds 3600` is a one-hour maximum. `--camera-timeout 10` allows ten seconds
+for camera delivery to recover before the sender exits; it does not restart the
+camera. Multi-stream track names equal camera stream IDs. Stereo eyes retain one
+frame-set identity; independent groups are not exposure-synchronized. An isolated
+encoder test uses `--output /tmp/new-recording.h264` instead of transport options;
+recording refuses an existing filename. No camera discovery means the plugin is
+not running/reachable under this user, not a transport failure.
+
+### Host Site Processes
+
+**6. Receive and display**, in a new host terminal:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export TRANSPORT=livekit
+export HOST_BUNDLE="$HOME/media-bridge-$TRANSPORT/host"
+source "$HOST_BUNDLE/connection.env"
+export SSL_CERT_FILE="$HOST_BUNDLE/ca.crt"
+export TRANSPORT_PLUGIN="$IC_DIR/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so"
+export MEDIA_BRIDGE_RECEIVER="$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver"
+```
+
+**Mono window:**
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera --track cam --seconds 3600
+```
+
+**2 stream window:**
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right --seconds 3600
+```
+
+**3 stream window:**
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --track face/color \
+  --stereo head/left,head/right --seconds 3600
+```
+
+Use `--headless` for a delivery check. Escape/Ctrl+C stops the receiver; stop sender
+and camera separately. Compare received FPS with stereo-pair FPS, not just sender
+FPS. Payload Mbps excludes network overhead. Encoding is sequential across streams.
+A frame timeout is not proof of camera failure: keep camera/sender/receiver logs
+when diagnosing it. Append `2>&1 | tee /path/to/trial.log` if desired; log capture
+is optional and `tee` overwrites that file.
+
+## Optional opaque-message test
+
+Send application-defined binary status/control records without a camera. Start
+both commands within 60 seconds; each fails if no message is received. First run
+the site exports from steps 5/6 in the appropriate terminal.
+
+**Host:**
+
+```bash
+"$IC_DIR/build-media-bridge/examples/media_bridge/messages/media_bridge_messages" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/messages.token" --peer client-session \
+  --topic media-bridge/demo --seconds 60 --verify-payload
+```
+
+**Client:**
+
+```bash
+"$IC_DIR/build-media-bridge/examples/media_bridge/messages/media_bridge_messages" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/messages.token" --peer host-session \
+  --topic media-bridge/demo --seconds 60 --verify-payload
+```
+
+Expect nonzero received totals without payload mismatches. Repeat with
+`--delivery lossy` on both commands. Binary payloads are 1–1024 bytes; use
+`--payload-file FILE` for custom data. Reliable delivery is not application
+acknowledgement or actuator safety; applications own freshness and validation.
+
+## Extending the bridge
+
+Contracts, ownership and error behavior are documented beside their declarations:
+[transport.hpp](../../src/core/media_transport/cpp/inc/media_transport/transport.hpp)
+and [messages.hpp](../../src/core/media_transport/cpp/inc/media_transport/messages.hpp).
+Implement the factories and session interfaces in a selected shared library; match
+the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation stay
+outside the provider. Video handles with the same URL/token share a LiveKit room;
+use unique track names and one process per identity.
