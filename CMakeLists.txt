@@ -75,14 +75,16 @@ option(BUILD_PLUGIN_SHARPA_AVATAR "Build Sharpa AvatarExo Glove plugin (Linux; s
 option(BUILD_PLUGIN_JMEX "Build j-mex AgileMaster plugin (Linux x86_64; skips without the MOXI Receiver SDK, stops if MOXIReceiverSDK_DIR holds none)" OFF)
 option(BUILD_PLUGIN_REALHAND_FFG_GLOVE "Build RealHand FFG Glove USB serial plugin (Linux only)" OFF)
 option(BUILD_PLUGIN_CAMERA_ZED "Build the ZED camera plugin (Linux; skips without the ZED SDK or the CUDA Toolkit)" OFF)
+option(BUILD_PLUGIN_CAMERA_ARGUS "Build the Argus camera plugin of the camera interface (a Jetson; skips without the Jetson Multimedia API)" OFF)
+option(BUILD_PLUGIN_CAMERA_SIPL "Build the SIPL camera plugin of the camera interface (a Jetson; skips without the Jetson SIPL API)" OFF)
 option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interface (Linux; skips without an installed DepthAI 3)" OFF)
-option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge wire codec and TCP transport (Teleop::remote_plugin_session; POSIX sockets, skipped on Windows)" ON)
+option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge (remote_device_bridge app and server) and the RemotePluginSession library (POSIX sockets, skipped on Windows)" ON)
 option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)
 option(BUILD_EXAMPLES "Build examples" ON)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
 option(BUILD_OVXR_CAMERA_QUADS "Build optional application-owned OVXR camera quad support" OFF)
-# Televiz (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
+# The viz module (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
 # Only Vulkan and CUDA gate the default -- without them the machine cannot build
 # viz at all, so a core-only source build still configures. glslangValidator is
 # an apt package, not a GPU stack, so CheckBuildDeps fails on a missing one
@@ -94,7 +96,7 @@ if(Vulkan_FOUND AND CUDAToolkit_FOUND)
 else()
     set(_viz_default OFF)
 endif()
-option(BUILD_VIZ "Build Televiz visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
+option(BUILD_VIZ "Build the visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
 if(BUILD_VIZ AND NOT (Vulkan_FOUND AND CUDAToolkit_FOUND))
     message(WARNING "BUILD_VIZ=ON but Vulkan / the CUDA Toolkit were not detected; the viz build "
                     "may fail. Install the deps or pass -DBUILD_VIZ=OFF.")
@@ -170,7 +172,7 @@ endif()
 # Build interfaces (headers)
 add_subdirectory(deps/cloudxr/openxr_extensions)
 
-# Build the first-party tree: core modules, the Python package, Televiz, plugins.
+# Build the first-party tree: core modules, the Python package, the viz module, plugins.
 add_subdirectory(src)
 
 # Build examples if requested (examples/CMakeLists.txt honours both options).

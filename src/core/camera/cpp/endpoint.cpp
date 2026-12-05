@@ -74,6 +74,23 @@ private:
 // socket stays readable, so the rest is handled in the next round.
 constexpr int MESSAGES_PER_TURN = 32;
 
+// The descriptors of a group's streams: what a reader maps their memory from.
+std::size_t stream_descriptors_of(const GroupDescription& group)
+{
+    std::size_t count = 0;
+    for (const StreamDescription& stream : group.streams)
+    {
+        count += stream.descriptor_count();
+    }
+    return count;
+}
+
+bool in_dmabuf_memory(const GroupDescription& group)
+{
+    return std::any_of(group.streams.begin(), group.streams.end(),
+                       [](const StreamDescription& stream) { return stream.memory == MemoryKind::DMABUF; });
+}
+
 const char* name_of(DeliveryOrder order)
 {
     switch (order)
@@ -114,11 +131,11 @@ public:
     void set_group_memory(GroupId group, std::vector<int> descriptors)
     {
         const GroupDescription description = m_publisher.group_description(group);
-        if (descriptors.size() != description.streams.size() + (description.imu ? 1 : 0))
+        if (descriptors.size() != stream_descriptors_of(description) + (description.imu ? 1 : 0))
         {
             throw std::invalid_argument(
                 "camera group '" + description.id +
-                "' needs one descriptor per stream, and one for its inertial sensor if it has one");
+                "' needs the descriptors of each stream's memory, and one for its inertial sensor if it has one");
         }
         const std::lock_guard<std::mutex> lock(m_memory_mutex);
         // Named once: the endpoint's thread keeps looking at an entry after it has found it.
@@ -358,7 +375,12 @@ private:
             const std::size_t group_count = m_publisher.group_count();
             for (std::size_t i = 0; i < group_count; ++i)
             {
-                response.groups.push_back({ m_publisher.group_description(static_cast<GroupId>(i)), {} });
+                const auto listed = static_cast<GroupId>(i);
+                // A listed group can be subscribed to, so a camera that is being added is left out.
+                if (!memory_of(listed).empty())
+                {
+                    response.groups.push_back({ m_publisher.group_description(listed), {} });
+                }
             }
             // At debug: a reader that looks for its camera asks this of every plugin of its user.
             m_logger->debug("camera reader '{}' asked what is published", connection.name);
@@ -369,6 +391,13 @@ private:
             // reader it is not there yet, which is an answer it asks again after.
             response.error = "this camera plugin publishes no group '" + request.group + "'";
         }
+        else if (response.protocol_version < DMABUF_PROTOCOL_VERSION &&
+                 in_dmabuf_memory(m_publisher.group_description(*group)))
+        {
+            // A reader from before dmabuf memory expects one descriptor per stream.
+            response.error = "group '" + request.group + "' is in dmabuf memory, which a reader of protocol version " +
+                             std::to_string(response.protocol_version) + " cannot be sent";
+        }
         else
         {
             const SubscribeResult result = m_publisher.subscribe(connection, *group, request.options);
@@ -377,10 +406,10 @@ private:
                 connection.subscription = result.id;
                 response.groups.push_back({ m_publisher.group_description(*group), {} });
                 descriptors = memory_of(*group);
-                // A reader from before inertial sensors expects one descriptor per stream.
+                // A reader from before inertial sensors expects the streams' descriptors only.
                 if (response.protocol_version < IMU_PROTOCOL_VERSION)
                 {
-                    descriptors = descriptors.first(response.groups.back().group.streams.size());
+                    descriptors = descriptors.first(stream_descriptors_of(response.groups.back().group));
                 }
             }
             else

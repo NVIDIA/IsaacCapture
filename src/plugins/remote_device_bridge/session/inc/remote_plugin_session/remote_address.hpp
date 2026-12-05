@@ -15,6 +15,9 @@
 namespace remote_plugin_session
 {
 
+//! Port the bridge listens on and clients dial when the address names none.
+constexpr uint16_t kDefaultBridgePort = 47500;
+
 //! Parses "host[:port]" or "[v6-host][:port]"; a missing port falls back to default_port. Throws
 //! std::invalid_argument.
 core::Endpoint parse_endpoint(const std::string& text, uint16_t default_port);

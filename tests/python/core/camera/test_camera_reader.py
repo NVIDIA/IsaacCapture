@@ -23,6 +23,7 @@ import pytest
 
 from isaaccapture.camera import (
     CameraDisconnected,
+    CameraGroupNotPublished,
     CameraReader,
     CameraReaderError,
     CameraWindowExhausted,
@@ -524,6 +525,8 @@ def test_a_camera_says_what_it_knows_of_its_lenses(plugin):
         assert right.pose.orientation == [0.0, 0.0, 0.0, 1.0]
         # And of its sensors: how they expose, and what the capture time marks.
         assert (left.shutter, left.capture_moment) == ("global", "exposure_end")
+        # Its images are not luma and chroma, so it says nothing of their range or matrix.
+        assert (left.color_range, left.color_matrix) == ("unknown", "unknown")
 
         # A camera without an inertial sensor has no samples.
         assert reader.group.imu is None
@@ -579,13 +582,14 @@ def test_a_frame_set_comes_with_the_samples_of_the_inertial_sensor(plugin):
 
 def test_a_reader_says_why_it_could_not_be_opened(plugin, short_directory):
     endpoint, _ = plugin
-    with pytest.raises(CameraReaderError, match="no group 'chest'"):
+    with pytest.raises(CameraGroupNotPublished, match="no group 'chest'"):
         CameraReader.open("chest", endpoint=endpoint)
-    with pytest.raises(CameraReaderError, match="does not fit the pool"):
+    with pytest.raises(CameraReaderError, match="does not fit the pool") as error:
         CameraReader.open("head", endpoint=endpoint, window=8)
+    assert not isinstance(error.value, CameraGroupNotPublished)
     with pytest.raises(ValueError, match="in_order"):
         CameraReader.open("head", endpoint=endpoint, order="sideways")
-    with pytest.raises(CameraReaderError, match="no camera plugin answers on"):
+    with pytest.raises(CameraGroupNotPublished, match="no camera plugin answers on"):
         CameraReader.open("head", endpoint=str(short_directory / "nobody.sock"))
     closed = CameraReader.open("head", endpoint=endpoint)
     closed.close()
@@ -756,8 +760,9 @@ def test_two_plugins_side_by_side_are_both_found_by_group(
     assert [(group.id, group.endpoint) for group in bench] == [
         ("wrist", str(endpoint_directory / "camera-bench.sock"))
     ]
-    with pytest.raises(CameraReaderError, match="no camera plugin answers on"):
+    with pytest.raises(CameraReaderError, match="no camera plugin answers on") as error:
         CameraReader.list(instance="absent")
+    assert not isinstance(error.value, CameraGroupNotPublished)
 
 
 def test_a_group_on_two_plugins_is_an_error_that_names_both(
@@ -770,6 +775,7 @@ def test_a_group_on_two_plugins_is_an_error_that_names_both(
     # The reader does not pick one of them.
     with pytest.raises(CameraReaderError) as error:
         CameraReader.open("head")
+    assert not isinstance(error.value, CameraGroupNotPublished)
     message = str(error.value)
     assert "published by more than one camera plugin" in message
     assert f"'{endpoint_directory / 'camera-second.sock'}'" in message
@@ -784,7 +790,7 @@ def test_a_group_nobody_publishes_is_an_error_that_says_where_the_reader_looked(
     endpoint_directory, start_plugin
 ):
     # No plugin runs.
-    with pytest.raises(CameraReaderError) as error:
+    with pytest.raises(CameraGroupNotPublished) as error:
         CameraReader.open("head")
     message = str(error.value)
     assert f"in '{endpoint_directory}' publishes group 'head'" in message

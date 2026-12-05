@@ -58,7 +58,7 @@ public:
         DisplayMode mode = DisplayMode::kOffscreen;
         uint32_t window_width = 1024;
         uint32_t window_height = 1024;
-        std::string app_name = "televiz";
+        std::string app_name = "isaaccapture.viz";
 
         // Initial clear color for the framebuffer (RGBA, [0..1] each).
         // Layers render on top of this. Defaults to transparent — the
