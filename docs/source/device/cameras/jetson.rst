@@ -4,14 +4,21 @@
 Jetson cameras
 ==============
 
-Two plugins serve the CSI and GMSL cameras of a Jetson, one for each of the board's camera
-SDKs: ``camera_argus`` drives Argus and ``camera_sipl`` drives SIPL. They differ in the SDK,
-not in the connector. Which one a camera needs is decided by the driver its vendor ships for
-the board, and a GMSL camera may come with either.
+Two plugins serve the cameras of a Jetson, one for each of the board's camera frameworks:
+``camera_argus`` drives Argus and ``camera_sipl`` drives SIPL. NVIDIA documents both in the
+`Camera Development`_ section of the Jetson Linux Developer Guide. There, SIPL is the
+primary camera software starting with Jetson Thor, and Argus stays supported without new
+features.
 
-A reader sees no difference between the two. Either SDK writes each image into one of the
-board's hardware buffers, and that buffer is what the reader gets: an ``nv12`` image with a
-CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.
+The two differ in the framework, not in the connector. Argus serves MIPI CSI cameras, and
+GMSL cameras that have a V4L2 sensor driver. SIPL serves GMSL cameras that have a SIPL
+driver, and Camera-over-Ethernet cameras, which ``camera_sipl`` has not been run with. Which
+plugin a camera needs is therefore decided by the driver its vendor ships for the board, and
+a GMSL camera may come with either.
+
+A reader sees no difference between the two. Either framework writes each image into one of
+the board's hardware buffers, and that buffer is what the reader gets: an ``nv12`` image
+with a CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.
 
 Pick your plugin
 ----------------
@@ -23,9 +30,8 @@ Pick your plugin
       :link: jetson-camera-argus
       :link-type: ref
 
-      - **For:** cameras that Argus lists: sensors on the CSI ports, and GMSL cameras whose
-        driver presents them to Argus
-      - **SDK:** Argus, from the Jetson Multimedia API
+      - **For:** MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver
+      - **Framework:** Argus (libargus), from the Jetson Multimedia API
       - **Cameras:** opened one by one; a camera that is missing leaves the others running
       - **Tested on:** Jetson AGX Orin, JetPack 6.2
       +++
@@ -35,9 +41,9 @@ Pick your plugin
       :link: jetson-camera-sipl
       :link-type: ref
 
-      - **For:** GMSL cameras whose vendor ships a SIPL driver, a platform file and tuning
-        files
-      - **SDK:** SIPL, from the Jetson SIPL API
+      - **For:** GMSL cameras that have a SIPL (UDDF) driver, a SIPL query JSON file and
+        NITO tuning files
+      - **Framework:** SIPL, from the Jetson SIPL API package
       - **Cameras:** brought up together; all of the plugin's cameras wait for a missing one
       - **Tested on:** Jetson AGX Thor, JetPack 7.2
       +++
@@ -62,14 +68,14 @@ Both plugins publish the same thing.
 - **Streams.** One sensor is ``<camera>/0``. A pair is ``<camera>/left`` and
   ``<camera>/right``, two sensors that are triggered together and published as one frame
   set. The images are ``nv12``.
-- **A pair is put together by time.** The SDK stamps each image with its sensor's start of
-  frame, and two images less than half a frame apart are of one moment. An image whose
-  partner does not come is dropped and counted.
+- **A pair is put together by time.** The framework stamps each image with its sensor's
+  start of frame, and two images less than half a frame apart are of one moment. An image
+  whose partner does not come is dropped and counted.
 - **Times.** ``capture_ns`` is the sensor's start of frame, read on the board's counter and
   placed on the host's monotonic clock. A gap in a sensor's ``device_frame_id`` is a frame
   that was lost before publication.
-- **No lens and no pose.** Neither SDK gives them, and neither plugin publishes an inertial
-  sensor.
+- **No lens and no pose.** Neither framework gives them, and neither plugin publishes an
+  inertial sensor.
 
 .. list-table::
    :header-rows: 1
@@ -85,6 +91,8 @@ Both plugins publish the same thing.
      - Encode it, or convert it with the board's image hardware
      - A camera that is only streamed or recorded. Blocks are the encoder's own layout, so
        it converts nothing.
+
+In the board's terms, ``rows`` is a pitch-linear buffer and ``blocks`` a block-linear one.
 
 .. _jetson-camera-argus:
 
@@ -152,8 +160,9 @@ configuration to say, so a camera is always named.
      - ``rows``
      - ``rows`` or ``blocks``, as above
 
-**Run.** Argus runs in the plugin's process, which then owns the board's cameras. Stop
-``nvargus-daemon`` first, and run no other camera program beside the plugin.
+**Run.** By default the plugin hosts Argus in its own process, and then owns the board's
+cameras. Stop ``nvargus-daemon`` first, the camera server that Argus applications otherwise
+go through, and run no other camera program beside the plugin.
 
 .. code-block:: bash
 
@@ -192,9 +201,9 @@ camera_sipl
    * - Executable, socket
      - ``camera_sipl_plugin``, ``camera-sipl.sock``
    * - Needs
-     - Jetson SIPL API (``/usr/src/jetson_sipl_api``, or where ``CAMERA_SIPL_ROOT`` says),
-       CUDA Toolkit, and from the camera's vendor: the drivers, the platform file and a
-       tuning file for each camera module
+     - Jetson SIPL API package (``/usr/src/jetson_sipl_api``, or where ``CAMERA_SIPL_ROOT``
+       says), CUDA Toolkit, and from the camera's vendor: its SIPL (UDDF) drivers, a SIPL
+       query JSON file, and a NITO tuning file for each camera module
    * - Source
      - :code-dir:`src/plugins/camera_sipl`
 
@@ -206,7 +215,8 @@ camera_sipl
    cmake --build build --target camera_sipl_plugin --parallel
 
 **Configure.** The plugin does not look for cameras. Which sensors a board has is what its
-platform file says, so a camera is always named.
+SIPL query JSON file says, so a camera is always named. NVIDIA's `SIPL Query JSON Guide`_
+describes that file.
 
 .. code-block:: yaml
 
@@ -228,13 +238,14 @@ platform file says, so a camera is always named.
      - Takes
    * - ``platform_config_json``
      - none, and needed
-     - The board's platform file: the deserializers, the camera modules and their sensors
+     - The SIPL query JSON file of the board and its cameras: the transports, the camera
+       modules and their sensors
    * - ``platform_config_name``
      - none, and needed
-     - The configuration in that file whose sensors the cameras are
+     - The camera configuration in that file whose sensors the cameras are
    * - ``device``
      - 0
-     - One sensor, by its pipeline index
+     - One sensor, by its sensor id
    * - ``left``, ``right``
      - none
      - The two sensors of a pair, by the same index. Given together, and instead of
@@ -248,10 +259,13 @@ platform file says, so a camera is always named.
 
 .. important::
 
-   **A sensor's pipeline index is its place in the configuration**, counted from 0 over the
-   configuration's camera modules in the order the platform file lists them. It is not the
-   number of the link, nor the ``id`` a sensor has in the file. A camera that names an
-   index the configuration does not have is refused with the list of the ones it has.
+   **A sensor is named by its sensor id in the configuration**, the index SIPL gives each
+   sensor: unique and sequential within a configuration, starting at 0. In the
+   configurations the plugin has run with, which set no ids of their own, the sensors are
+   numbered in the order the configuration lists its camera modules. The id is not the
+   number of the GMSL link, and not the ``id`` in a camera module's own ``sensorInfo``. A
+   camera that names an id the configuration does not have is refused with the list of the
+   ones it has.
 
 **Run.** The plugin needs no root: its user is in the groups that own the devices SIPL
 opens, which on JetPack 7.2 are ``video``, ``i2c`` and ``gpio``.
@@ -262,7 +276,7 @@ opens, which on JetPack 7.2 are ``video``, ``i2c`` and ``gpio``.
 
 .. dropdown:: Good to know
 
-   - **One configuration, one process.** The cameras of one plugin name the same platform
+   - **One configuration, one process.** The cameras of one plugin name the same JSON
      file, configuration, tuning directory and layout. No other program that uses SIPL runs
      beside the plugin. ``nvargus-daemon`` does not have to be stopped while no program
      captures through it.
@@ -273,6 +287,9 @@ opens, which on JetPack 7.2 are ``video``, ``i2c`` and ``gpio``.
      answers readers after that.
    - **Colour.** BT.709 over the whole of 0 to 255, and the streams say so.
    - **Frame numbers.** ``device_frame_id`` is the sensor's own frame number.
+   - **Not run with:** Camera-over-Ethernet cameras, which SIPL also serves, and SIPL's
+     stereo modules, where one module has two sensors in a ``sensorGroup``. The plugin
+     pairs two sensors itself, by their start of frame.
    - **Why SIPL failed** is in its own messages, which the plugin logs at debug level
      (``ISAACCAPTURE_LOG_LEVEL=debug``).
 
@@ -299,14 +316,25 @@ camera is back. The two differ in how much one camera takes with it.
        plugin's cameras are opened again.
    * - The configuration is wrong
      - The plugin stops and says why: an unknown option, a sensor named twice.
-     - The plugin stops and says why: a platform file that cannot be read, a sensor or a
-       tuning file that is not there.
+     - The plugin stops and says why: a JSON file that cannot be read, a sensor or a tuning
+       file that is not there.
 
 Both look again every two seconds.
 
 Reference
 ---------
 
-Every detail and the tests are in :code-file:`src/plugins/camera_argus/README.md` and
+NVIDIA's documentation of the two frameworks is the `Camera Development`_ section of the
+Jetson Linux Developer Guide: the `Camera Support Matrix`_, the `Argus Framework`_ and the
+`SIPL Framework`_.
+
+Every detail of the plugins and their tests are in
+:code-file:`src/plugins/camera_argus/README.md` and
 :code-file:`src/plugins/camera_sipl/README.md`. Each plugin's rules are in the ``AGENTS.md``
 beside it.
+
+.. _Camera Development: https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment.html
+.. _Camera Support Matrix: https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/CameraDevelopmentSupportMatrix.html
+.. _Argus Framework: https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/ArgusFramework/ArgusFramework.html
+.. _SIPL Framework: https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/SIPLFramework/SIPLFramework.html
+.. _SIPL Query JSON Guide: https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/SIPLFramework/SIPL-for-L4T/SIPL-JSON-Query-Guide.html
