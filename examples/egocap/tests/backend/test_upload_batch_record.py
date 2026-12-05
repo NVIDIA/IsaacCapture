@@ -11,16 +11,20 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 
+from egocap_web.upload_ledger import ALIGNED as COPIES
 from egocap_web.upload_ledger import LEDGER_DIR, TAKES, UPLOADED, Ledger
 from tests.backend.conftest import STAND_IN_BUCKET, STAND_IN_KEY_ID
 from tests.backend.upload_fakes import FOLDERS, TODAY, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 KEPT, ALIGNED, ASIDE = FOLDERS["kept_folder"], FOLDERS["aligned_folder"], FOLDERS["flagged_folder"]
+#: A directory whose mode forbids writing does not stop the superuser.
+needs_file_modes = pytest.mark.skipif(os.geteuid() == 0, reason="the superuser writes whatever the mode says")
 
 
 @pytest.fixture
@@ -54,6 +58,19 @@ def _ledger_file(station: Station, session: Path) -> Path:
     return station.out / LEDGER_DIR / f"{session.name}.json"
 
 
+def _record_put(method: str, path: str) -> bool:
+    return method == "PUT" and path.endswith(".batch.json")
+
+
+def _stopped_before_its_record(station: Station) -> None:
+    """Every take of what waits is uploaded, the batch's record is not, and the backend starts again."""
+    station.store.fail(5, matches=_record_put)
+    _upload(station)
+    assert station.state() == "stopped" and _batch_records(station) == []
+    station.service = station.new_service()
+    station.service.round()
+
+
 def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept", aligned=True)
@@ -71,7 +88,7 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
     assert sorted(puts[-3:]) == sorted(names) and all(puts.count(name) == 1 for name in names)
     contents = {station.store.objects[(STAND_IN_BUCKET, name)] for name in names}
     assert len(contents) == 1
-    record = json.loads(contents.pop())
+    content = contents.pop()
     take_record = station.store.objects[(STAND_IN_BUCKET, f"{KEPT}/.upload-records/{session.name}/episode_0.json")]
     copy_record = station.store.objects[
         (STAND_IN_BUCKET, f"{ALIGNED}/.upload-records/{session.name}/episode_0.json")
@@ -79,7 +96,7 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
     flagged_record = station.store.objects[
         (STAND_IN_BUCKET, f"{ASIDE}/.upload-records/{session.name}/episode_1.json")
     ]
-    assert record == {
+    assert json.loads(content) == {
         "egocap_batch_complete": 1,
         "batch": session.name,
         "uploaded": [
@@ -105,11 +122,6 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
                 "record_sha256": hashlib.sha256(flagged_record).hexdigest(),
             },
         ],
-        "not_sent": [
-            {"episode": f"{session.name}/episode_2", "why": "rejected"},
-            {"episode": f"{session.name}/episode_3", "why": "discarded"},
-            {"episode": f"{session.name}/episode_4", "why": "calibration"},
-        ],
         "counts": {
             "takes": 5,
             "uploaded": {"kept": 1, "flagged": 1},
@@ -117,6 +129,8 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
             "aligned_copies": 1,
         },
     }
+    # Of the takes that stay on the station it holds how many, and no name of one.
+    assert not any(f"episode_{index}".encode() in content for index in (2, 3, 4))
     # Nothing goes again: not at the next round, a press, or a switch that is on.
     before = len(station.store.requests)
     station.service.round()
@@ -126,16 +140,68 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
     assert len(station.store.requests) == before
 
 
-@pytest.mark.parametrize("outcome", ["pending", "rejected"])
-def test_a_batch_with_a_pending_take_is_not_called_complete(station: Station, outcome: str):
+def test_a_batch_with_a_pending_take_is_not_called_complete(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")
-    add_take(session, 1, outcome)
+    add_take(session, 1, "pending")
     station.set_up()
     _upload(station)
+    # It may still be recovered and sent.
+    assert station.state() == "up_to_date" and _batch_records(station) == []
+
+
+def test_a_take_that_is_never_sent_does_not_keep_its_batch_from_being_complete(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "rejected")
+    station.set_up()
+    _upload(station)
+    assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_a_batch_with_a_take_whose_data_is_missing_and_was_not_uploaded_is_never_called_complete(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    shutil.rmtree(session / "episode_1")
+    station.set_up()
+    _upload(station)
+    # It may be found again, and "no other take will come" must stay true.
+    assert station.state() == "up_to_date" and station.sent(f"{KEPT}/{session.name}/episode_0/")
+    assert _batch_records(station) == []
+
+
+def test_a_take_whose_data_was_removed_after_it_was_uploaded_stays_in_the_record(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", aligned=True)
+    add_take(session, 1, "kept")
+    add_take(session, 2, "flagged")
+    add_take(session, 3, "rejected")
+    station.set_up()
+    _upload(station)
+    names = [_name(folder, session) for folder in (ALIGNED, KEPT, ASIDE)]
+    first = {name: station.store.objects[(STAND_IN_BUCKET, name)] for name in names}
+    assert [take["take"][-9:] for take in json.loads(first[names[1]])["uploaded"]] == [
+        "episode_0",
+        "episode_1",
+        "episode_2",
+    ]
+    # Room is made on the recordings disk: a kept take, the only flagged one and the copy go, and the
+    # backend starts again.
+    shutil.rmtree(session / "episode_1")
+    shutil.rmtree(session / "episode_2")
+    shutil.rmtree(station.out / f"{session.name}_aligned")
+    before = len(station.store.requests)
+    station.service = station.new_service()
+    station.service.round()
+    assert station.service._batches[0].plan.skipped[f"{session.name}/episode_1"] == "missing"
     assert station.state() == "up_to_date"
-    # A pending take may still be recovered and sent; a rejected one never is.
-    assert _batch_records(station) == ([] if outcome == "pending" else [_name(KEPT, session)])
+    _upload(station)
+    station.service.set_auto(True)
+    station.service.round()
+    # The record at the storage still lists every take that is there, and nothing was sent again.
+    assert len(station.store.requests) == before
+    assert {name: station.store.objects[(STAND_IN_BUCKET, name)] for name in names} == first
 
 
 def test_a_batch_with_a_record_that_cannot_be_read_is_not_called_complete(station: Station):
@@ -159,9 +225,7 @@ def test_a_batch_with_a_held_take_is_not_called_complete(station: Station, tmp_p
     assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
 
 
-def test_a_take_found_held_at_its_send_keeps_the_batch_from_being_called_complete(
-    station: Station, tmp_path: Path
-):
+def test_a_take_found_held_at_its_send_keeps_the_batch_from_being_complete(station: Station, tmp_path: Path):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     add_take(session, 1, "kept")
@@ -229,19 +293,26 @@ def test_a_station_stopped_between_the_last_take_and_the_record_sends_it_once_at
     station.set_up()
     station.service.set_auto(True)
     # Every take arrives; the batch's record does not, until the tries run out.
-    station.store.fail(5, matches=lambda method, path: method == "PUT" and path.endswith(".batch.json"))
+    station.store.fail(5, matches=_record_put)
     station.service.round()
     assert station.state() == "stopped" and _batch_records(station) == []
     assert station.service._ledger.is_uploaded(session.name, TAKES, f"{session.name}/episode_1")
     # The backend starts again: nothing of the takes is sent a second time, and the record goes, once.
+    said: list[str] = []
+
+    def while_it_is_sent(method: str, path: str) -> None:
+        if _record_put(method, path):
+            said.append(station.service.describe(True)["line"]["text"])
+
+    station.store.on_request = while_it_is_sent
     station.service = station.new_service()
     station.service.round()
     assert station.state() == "up_to_date"
     assert _batch_records(station) == [_name(KEPT, session), _name(ASIDE, session)]
-    assert (
-        station.puts("head.mp4") == 2
-        and station.puts(f"{KEPT}/.upload-records/{session.name}/episode_0.json") == 1
-    )
+    assert station.puts("head.mp4") == 2
+    assert station.puts(f"{KEPT}/.upload-records/{session.name}/episode_0.json") == 1
+    # While the record was on its way the header did not say that everything is uploaded.
+    assert said == ["Uploading: 2 of 2 takes"] * 2
     before = len(station.store.requests)
     station.service = station.new_service()
     station.service.round()
@@ -249,18 +320,43 @@ def test_a_station_stopped_between_the_last_take_and_the_record_sends_it_once_at
     assert len(station.store.requests) == before
 
 
-def test_with_the_switch_off_a_record_that_is_due_goes_with_the_next_press(station: Station):
+def test_a_record_that_is_due_is_said_as_a_batch_that_waits(station: Station):
+    session = make_session(station.out, session_name(day=TODAY - datetime.timedelta(days=3)))
+    add_take(session, 0, "kept")
+    station.set_up()
+    _stopped_before_its_record(station)
+    # Its takes are all there, and it is days old: it stays on the list all the same, and waits.
+    told = station.service.describe(True)
+    assert told["state"] == "waiting" and told["line"]["text"] == "Upload off: 1 batch waiting"
+    assert told["headline"] == "1 batch is waiting to be uploaded." and told["actions"] == ["upload_now"]
+    assert [row["id"] for row in told["batches"]] == [session.name] and told["older_uploaded"] == 0
+    assert told["batches"][0]["state"] == "waiting" and _batch_records(station) == []
+    _upload(station)
+    told = station.service.describe(True)
+    assert told["state"] == "up_to_date" and told["batches"] == [] and told["older_uploaded"] == 1
+    assert _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_carry_on_takes_up_a_run_that_was_paused_while_only_a_record_was_on_its_way(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
-    station.store.fail(5, matches=lambda method, path: method == "PUT" and path.endswith(".batch.json"))
+    _stopped_before_its_record(station)
+
+    def pause(method: str, path: str) -> None:
+        if _record_put(method, path):
+            station.store.on_request = None
+            station.service.pause()
+            # Long enough for the worker to see the pause before this request is answered.
+            time.sleep(0.5)
+
+    station.store.on_request = pause
     _upload(station)
-    station.service = station.new_service()
+    assert station.state() == "paused" and station.service._ledger.completed(session.name) is None
+    # No second press: the pause and its Carry on belong to one run.
+    station.service.resume()
     station.service.round()
-    # Nothing leaves the station unless someone presses; the page counts no take as waiting.
-    assert station.state() == "up_to_date" and _batch_records(station) == []
-    _upload(station)
-    assert _batch_records(station) == [_name(KEPT, session)]
+    assert station.state() == "up_to_date" and station.service._ledger.completed(session.name) is not None
 
 
 def test_a_take_sent_again_after_a_correction_has_the_batchs_record_sent_again(station: Station):
@@ -298,13 +394,27 @@ def test_a_correction_whose_take_comes_out_the_same_still_has_the_record_sent_ag
     assert station.state() == "up_to_date" and _puts(station).count(_name(KEPT, session)) == 2
 
 
+def test_a_correction_of_a_take_that_was_never_sent_does_not_send_the_record_again(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "rejected")
+    station.set_up()
+    _upload(station)
+    before = len(station.store.requests)
+    station.service.takes_changed(session, ["episode_1"])
+    station.service.round()
+    assert station.state() == "up_to_date"
+    _upload(station)
+    assert len(station.store.requests) == before and _puts(station).count(_name(KEPT, session)) == 1
+
+
 def test_a_correction_reported_while_the_record_is_sent_is_not_lost(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
 
     def correct(method: str, path: str) -> None:
-        if method == "PUT" and path.endswith(".batch.json"):
+        if _record_put(method, path):
             station.store.on_request = None
             station.service.takes_changed(session, ["episode_0"])
 
@@ -363,6 +473,7 @@ def test_a_record_the_key_may_not_write_holds_the_upload_and_is_not_tried_in_a_l
     assert len(station.store.signed_requests()) == before and _batch_records(station) == []
 
 
+@needs_file_modes
 def test_a_record_that_cannot_be_noted_stops_the_upload(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -370,7 +481,7 @@ def test_a_record_that_cannot_be_noted_stops_the_upload(station: Station):
     ledger = station.out / LEDGER_DIR
 
     def block(method: str, path: str) -> None:
-        if method == "PUT" and path.endswith(".batch.json"):
+        if _record_put(method, path):
             station.store.on_request = None
             ledger.chmod(0o500)
 
@@ -402,61 +513,78 @@ def test_a_batch_is_called_complete_only_where_its_takes_lie(station: Station):
     assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
 
 
-def _as_an_earlier_build_left_it(station: Station, session: Path) -> None:
-    """The batch's upload record with no word of where a take lies and no batch record noted."""
-    path = _ledger_file(station, session)
-    kept = json.loads(path.read_text())
-    kept.pop("complete")
-    for entry in kept["takes"].values():
-        entry.pop("sent_to")
-    path.write_text(json.dumps(kept))
-    station.service = station.new_service()
-
-
-def test_a_batch_uploaded_by_an_earlier_build_gets_its_record_also_when_it_left_the_list(station: Station):
-    session = make_session(station.out, session_name(day=TODAY - datetime.timedelta(days=3)))
+def test_a_batch_uploaded_before_takes_said_where_they_lie_gets_no_record(station: Station):
+    session = make_session(station.out)
     add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
     station.set_up()
     _upload(station)
     station.store.objects.pop((STAND_IN_BUCKET, _name(KEPT, session)))
-    _as_an_earlier_build_left_it(station, session)
+    # The batch's upload record as an earlier build left it: no word of where a take lies or what became of
+    # it, and no batch record noted. One take says where and not what.
+    path = _ledger_file(station, session)
+    kept = json.loads(path.read_text())
+    kept.pop("complete")
+    kept["takes"][f"{session.name}/episode_0"].pop("sent_to")
+    kept["takes"][f"{session.name}/episode_1"].pop("outcome")
+    path.write_text(json.dumps(kept))
+    before = len(station.store.requests)
+    station.service = station.new_service()
+    station.service.set_auto(True)
     station.service.round()
-    told = station.service.describe(True)
-    assert told["batches"] == [] and told["older_uploaded"] == 1 and told["state"] == "up_to_date"
     _upload(station)
-    assert _batch_records(station) == [_name(KEPT, session)] and station.puts("head.mp4") == 1
-    assert station.state() == "up_to_date"
+    # The settings were not saved again since, and still the station does not guess.
+    assert station.state() == "up_to_date" and len(station.store.requests) == before
 
 
-def test_a_take_of_an_earlier_build_counts_only_while_its_settings_were_not_saved_again(station: Station):
+def test_the_record_is_worked_out_again_only_when_something_it_is_made_from_changed(station: Station, monkeypatch):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
     _upload(station)
-    station.store.objects.pop((STAND_IN_BUCKET, _name(KEPT, session)))
-    station.service.save_settings({"speed_limit_mb_s": 1}, "alex", merge=True)
-    station.service.start_test()
-    station.service.round()
-    _as_an_earlier_build_left_it(station, session)
+    made: list[str] = []
+    real = station.service._batch_record
+
+    def counted(batch, settings):
+        made.append(batch.plan.session_id)
+        return real(batch, settings)
+
+    monkeypatch.setattr(station.service, "_batch_record", counted)
+    for _ in range(3):
+        station.service.round()
+    assert made == []
+    station.service.takes_changed(session, ["episode_0"])
     _upload(station)
-    # Nothing says the take lies where these settings point.
-    assert station.state() == "up_to_date" and _batch_records(station) == []
+    assert made and station.state() == "up_to_date"
+    again = len(made)
+    station.service.round()
+    assert len(made) == again
 
 
-def test_the_ledger_keeps_the_batchs_record_until_a_take_changed(tmp_path: Path):
+def test_the_ledger_keeps_the_batchs_record_until_a_take_it_lists_changed(tmp_path: Path):
     ledger = Ledger(tmp_path)
-    assert ledger.completed("batch") is None and ledger.total_changes("batch") == 0
+    assert ledger.completed("batch") is None and ledger.unlisted("batch") == 0 and ledger.version("batch") == 0
     assert ledger.record_completed("batch", {"sha256": "digest"}, 0)
     assert Ledger(tmp_path).completed("batch") == {"sha256": "digest"}
     ledger.record("batch", TAKES, "x", {"state": UPLOADED})
-    assert ledger.send_again("batch", {"x", "y"}) == 1
+    ledger.record("batch", TAKES, "y", {"state": "partial"})
+    ledger.record("batch", COPIES, "x", {"state": UPLOADED})
+    assert ledger.uploaded("batch", TAKES) == {"x": {"state": UPLOADED}} and ledger.uploaded("other", TAKES) == {}
+    # A take that was not recorded as uploaded is not one the record lists: the record stands.
+    version = ledger.version("batch")
+    assert ledger.send_again("batch", {"y", "z"}) == 1
+    assert ledger.completed("batch") == {"sha256": "digest"} and ledger.unlisted("batch") == 0
+    assert ledger.version("batch") > version
+    # One that was: the record is forgotten, also for a reader of the file.
+    assert ledger.send_again("batch", {"x"}) == 2
     assert ledger.completed("batch") is None and Ledger(tmp_path).completed("batch") is None
-    assert ledger.total_changes("batch") == 2
-    # Read before the takes changed: what was sent is not kept.
-    assert not ledger.record_completed("batch", {"sha256": "digest"}, 1)
+    assert ledger.unlisted("batch") == 1
+    # Read before the take was forgotten: what was sent is not kept.
+    assert not ledger.record_completed("batch", {"sha256": "digest"}, 0)
     assert ledger.completed("batch") is None
 
 
+@needs_file_modes
 def test_a_batchs_record_that_cannot_be_written_or_trusted_is_not_kept(tmp_path: Path):
     ledger = Ledger(tmp_path)
     ledger.record_completed("batch", {"sha256": "first"}, 0)
@@ -469,5 +597,6 @@ def test_a_batchs_record_that_cannot_be_written_or_trusted_is_not_kept(tmp_path:
     finally:
         (tmp_path / LEDGER_DIR).chmod(0o700)
     assert ledger.completed("batch") == {"sha256": "first"} and ledger.completed("other") is None
-    (tmp_path / LEDGER_DIR / "damaged.json").write_text(json.dumps({"schema": 1, "complete": "yes"}))
-    assert Ledger(tmp_path).completed("damaged") is None
+    damaged = {"schema": 1, "complete": "yes", "takes": {"x": "uploaded"}}
+    (tmp_path / LEDGER_DIR / "damaged.json").write_text(json.dumps(damaged))
+    assert Ledger(tmp_path).completed("damaged") is None and Ledger(tmp_path).uploaded("damaged", TAKES) == {}

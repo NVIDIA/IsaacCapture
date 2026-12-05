@@ -75,6 +75,10 @@ class Ledger:
         self._directory = output_root / LEDGER_DIR
         self._guard = threading.Lock()
         self._batches: dict[str, dict[str, Any]] = {}
+        #: How often each batch's record changed in this run, and how often a take that was recorded as
+        #: uploaded was forgotten: what a reader keeps beside something it worked out from the record.
+        self._versions: dict[str, int] = {}
+        self._unlisted: dict[str, int] = {}
 
     def _path(self, session_id: str) -> Path:
         """The record file of one batch."""
@@ -102,6 +106,28 @@ class Ledger:
             self._batches[session_id] = found
         return found
 
+    def version(self, session_id: str) -> int:
+        """A number that is another after every change to a batch's record in this run: what was worked out
+        from the record still holds while it is the same."""
+        with self._guard:
+            return self._versions.get(session_id, 0)
+
+    def _changed(self, session_id: str) -> None:
+        """Note that a batch's record changed. The guard is held by the caller."""
+        self._versions[session_id] = self._versions.get(session_id, 0) + 1
+
+    def uploaded(self, session_id: str, section: str) -> dict[str, dict[str, Any]]:
+        """A copy of every record of a section that says uploaded whole, by location: also of a take whose
+        data is no longer on this computer."""
+        with self._guard:
+            held = self._batch(session_id)[section]
+            found = {
+                location: entry
+                for location, entry in held.items()
+                if isinstance(entry, dict) and entry.get("state") == UPLOADED
+            }
+            return json.loads(json.dumps(found))
+
     def entry(self, session_id: str, section: str, location: str) -> dict[str, Any] | None:
         """A copy of what is recorded for one take (``TAKES``) or its aligned copy (``ALIGNED``), or None."""
         with self._guard:
@@ -123,6 +149,7 @@ class Ledger:
             held = self._batch(session_id)[section]
             before = held.get(location)
             held[location] = entry
+            self._changed(session_id)
             if save:
                 self._save_or_undo(session_id, held, location, before)
 
@@ -143,6 +170,7 @@ class Ledger:
                 return False
             before = batch[section].get(location)
             batch[section][location] = entry
+            self._changed(session_id)
             self._save_or_undo(session_id, batch[section], location, before)
             return True
 
@@ -165,31 +193,33 @@ class Ledger:
             held = self._batch(session_id)["groups"]
             before = held.get(name)
             held[name] = {SENT_TO: destination, "files": dict(digests)}
+            self._changed(session_id)
             self._save_or_undo(session_id, held, name, before)
 
-    def total_changes(self, session_id: str) -> int:
-        """How often any take of a batch was reported as rewritten so far (see :meth:`send_again`)."""
+    def unlisted(self, session_id: str) -> int:
+        """How often, in this run, a take or copy that was recorded as uploaded was forgotten because its
+        files were reported as rewritten (see :meth:`send_again`)."""
         with self._guard:
-            batch = self._batch(session_id)
-            return sum(_count(batch, location) for location in batch["changes"])
+            return self._unlisted.get(session_id, 0)
 
     def completed(self, session_id: str) -> dict[str, Any] | None:
         """What is recorded of the batch's own record as it was last sent to the storage, or None when none
-        was sent, or none since a take of the batch was last reported as rewritten."""
+        was sent, or none since a take it lists was last reported as rewritten."""
         with self._guard:
             found = self._batch(session_id).get(COMPLETE)
             return dict(found) if isinstance(found, dict) else None
 
-    def record_completed(self, session_id: str, entry: dict[str, Any], changes_seen: int) -> bool:
-        """Record that the batch's own record was sent, unless a take of the batch was reported as rewritten
-        since the sender read ``changes_seen``: what was sent then names a take that goes again, nothing is
-        recorded, and False is returned. Asked and written under one lock, as for a take."""
+    def record_completed(self, session_id: str, entry: dict[str, Any], unlisted_seen: int) -> bool:
+        """Record that the batch's own record was sent, unless an uploaded take of the batch was forgotten
+        since the sender read ``unlisted_seen`` (:meth:`unlisted`): what was sent then lists a take that goes
+        again, nothing is recorded, and False is returned. Asked and written under one lock, as for a take."""
         with self._guard:
             batch = self._batch(session_id)
-            if sum(_count(batch, location) for location in batch["changes"]) != changes_seen:
+            if self._unlisted.get(session_id, 0) != unlisted_seen:
                 return False
             before = batch.get(COMPLETE)
             batch[COMPLETE] = entry
+            self._changed(session_id)
             self._save_or_undo(session_id, batch, COMPLETE, before)
             return True
 
@@ -221,16 +251,19 @@ class Ledger:
 
         Each take's count of changes is raised too, also when nothing was recorded for it yet: a take that is
         being sent at this moment is then not recorded as uploaded when its sending ends. The batch's own
-        record is forgotten with them, so that it is sent again once the takes are.
+        record is forgotten too when one of them was recorded as uploaded, so that it is sent again once
+        that take is; a take it never listed costs no second sending of it.
         """
         with self._guard:
             batch = self._batch(session_id)
-            dropped = sum(
-                batch[section].pop(location, None) is not None for section in SECTIONS for location in locations
-            )
+            forgotten = [batch[section].pop(location, None) for section in SECTIONS for location in locations]
+            dropped = sum(entry is not None for entry in forgotten)
             for location in locations:
                 batch["changes"][location] = _count(batch, location) + 1
-            # What the storage holds as the batch's record names these takes as they were.
-            batch.pop(COMPLETE, None)
+            self._changed(session_id)
+            if any(isinstance(entry, dict) and entry.get("state") == UPLOADED for entry in forgotten):
+                # What the storage holds as the batch's record lists such a take as it was.
+                batch.pop(COMPLETE, None)
+                self._unlisted[session_id] = self._unlisted.get(session_id, 0) + 1
             self._save(session_id)
             return dropped
