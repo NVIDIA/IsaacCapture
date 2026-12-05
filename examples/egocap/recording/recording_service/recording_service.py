@@ -90,6 +90,8 @@ from egocap.recording.episode_layout import (
     write_yaml_atomic,
 )
 from egocap.recording.episode_store import EpisodeStore, validate_source_specs
+from egocap.recording.produced_by import resolve_early as resolve_produced_by_early
+from egocap.recording.produced_by import stamp as stamp_produced_by
 from egocap.recording.route import (
     assign_output,
     claim_quarantine_group,
@@ -372,6 +374,9 @@ class RecordingService:
         """Hold the configuration; nothing is opened and no task is started until ``open_session``."""
         # One detached snapshot: the caller may keep and mutate its own config (including nested dicts) freely.
         self._config = copy.deepcopy(config)
+        # Which revision this software is takes a question to git: asked now, on a thread of its own, so that
+        # opening a session never asks it where a take is waiting.
+        resolve_produced_by_early()
         if self._config.qc.capture is not None:  # concrete camera rates: stored policy and digest never hold None
             resolved = self._config.qc.capture.resolved(self._config.video_sources)
             self._config = replace(self._config, qc=replace(self._config.qc, capture=resolved))
@@ -1142,10 +1147,12 @@ class RecordingService:
 
         Each source is declared by name with the frame type that says how its fields are resampled. A latency is
         written only for a source the configuration gives one, since a latency that was never measured must not
-        be recorded as zero.
+        be recorded as zero. It also states the software that opened the session (``produced_by``).
         """
         config = self._config
         data: dict[str, Any] = {}
+        # Which software recorded the session; written once here, so a reopening build never restates it.
+        stamp_produced_by(data)
         # The station identity analytics tools map a recorded session back to its station with.
         if config.station_label:
             data["meta"] = {"egocap_station_name": config.station_label}
