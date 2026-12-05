@@ -961,17 +961,6 @@ differ; with ``--no-launch-cloudxr-runtime`` the key is not applied. To confirm 
 runtime resolved, read the settings dump at the top of the newest
 ``~/.cloudxr/logs/cxr_server.*.log``.
 
-.. _televiz-camera-streaming:
-
-Camera streaming
-----------------
-
-The cameras can be captured on a robot and shown on a workstation: a sender on the robot
-streams each camera as RTP H.264, and this example shows the streams as an untracked camera
-list. :doc:`/references/camera_streaming` describes that split mode, the sender, and how to
-deploy and try it.
-
-
 .. _televiz-configuration:
 
 Configuration
