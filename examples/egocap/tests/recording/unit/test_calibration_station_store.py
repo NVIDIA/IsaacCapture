@@ -24,6 +24,7 @@ import pytest
 from egocap.calibration import files as calibration_files
 from egocap.calibration import provenance, station_store
 from egocap.calibration.files import (
+    CAMERA_LATENCY,
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
     LEFT_WRIST_INTRINSICS,
@@ -610,6 +611,7 @@ def test_every_known_file_is_listed_in_a_fixed_order_and_an_empty_station_has_no
         LEFT_WRIST_INTRINSICS,
         RIGHT_WRIST_INTRINSICS,
         WRIST_OFFSETS,
+        CAMERA_LATENCY,
     )
     expected = [{"name": name, "present": False} for name in CALIBRATION_FILES]
     assert installed(tmp_path) == expected and installed(tmp_path / "absent") == expected
@@ -665,6 +667,7 @@ def test_each_installed_file_reports_when_it_was_made_and_its_headline_quality(t
             "calibrated_at": "2026-03-04T09:30:00-08:00",
             "n_samples": 42,
         },
+        {"name": CAMERA_LATENCY, "present": False},
     ]
 
 

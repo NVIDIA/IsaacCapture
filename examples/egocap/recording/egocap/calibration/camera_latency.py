@@ -1,0 +1,431 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""How far a camera's recorded frame times lag what the camera saw, measured from a take of a time code.
+
+A display shows the recording clock as a time code (``timecode.py``) and each camera films it in an ordinary
+take, so a frame's time is the one every recording carries. A frame that shows one code was exposed while that
+code was on screen: its recorded time, less the time the code states, is the camera's latency plus the
+display's own lag, plus where in the refresh the exposure fell. Over many frames the last part averages to
+half a refresh period, which is taken off.
+
+What is measured is therefore ``latency + display lag``. The display's lag is the same for every camera that
+films one display, so the difference between two cameras' figures is free of it, and that difference is the
+only thing the time aligner takes from here (``camera_offsets``). CALIBRATION_TOOLS.md, "Camera latency", is
+the operator's account, with the reasons for the limits below.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import secrets
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import provenance, station_store, timecode
+from .board import CalibrationError
+from .camera_lag import MAX_CAMERA_LAG_S
+from .files import CAMERA_LATENCY, HEAD_EXTRINSICS, ROLE_INTRINSICS, CalibrationFileError, absent, read_json_object
+from .take import CalibrationTake
+
+__all__ = [
+    "HEAD_ROLE",
+    "INSTALL_RULE",
+    "MAX_UNCERTAINTY_S",
+    "MIN_READINGS",
+    "ROLE_WORDS",
+    "LatencyRefusal",
+    "Measurement",
+    "camera_offsets",
+    "install",
+    "measure",
+    "measure_take",
+    "session_record",
+]
+
+logger = logging.getLogger("isaaccapture.egocap.camera_latency")
+
+#: The role whose camera the others are compared with, and what an operator reads for each role.
+HEAD_ROLE = "ego"
+ROLE_WORDS = {"ego": "head camera", "wrist_left": "left wrist camera", "wrist_right": "right wrist camera"}
+
+#: The fewest frames that each show one code. Readings lie anywhere within one refresh period, so the middle
+#: of n of them is known to about the period over twice the root of n: with sixty, one second of a 60 fps
+#: camera, that is a millisecond on a 60 Hz display, the step the code itself counts in.
+MIN_READINGS = 60
+#: How far a reading may lie from the middle of the rest beyond half a refresh period before it is one that
+#: no single exposure of one code explains: the code's one-millisecond step and two more for the jitter of a
+#: frame's stamp.
+_JITTER_S = 0.003
+#: The largest share of such readings a measurement is made with. A page that misses a refresh now and then
+#: leaves a few; more than one in ten means the display or the stamps are not steady.
+_MAX_STRAY_SHARE = 0.1
+#: The widest a figure may be uncertain and still be installed: what the recorder already allows the mapping
+#: of a camera's clock to be uncertain by before it holds a take, since both blur the same pairing.
+MAX_UNCERTAINTY_S = 0.005
+#: The rule a file states its figures were installed under.
+INSTALL_RULE = (
+    f"A camera's figure is installed when at least {MIN_READINGS} frames each show one time code, at most "
+    f"{_MAX_STRAY_SHARE:.0%} of them lie apart from the rest, and the figure is known to within "
+    f"{MAX_UNCERTAINTY_S * 1000:.0f} ms."
+)
+#: The share of a picture's height the code's middle should lie within: the middle third. A camera that
+#: exposes its rows one after another stamps a frame once, so the figure holds for the rows the code covered.
+_MIDDLE_ROWS = (1.0 / 3.0, 2.0 / 3.0)
+#: The keys of the installed record this module reads back.
+_ROLES_KEY = "roles"
+
+
+class LatencyRefusal(CalibrationError):
+    """A take that gives no latency for a camera; the message says what an operator should change."""
+
+
+@dataclass(frozen=True)
+class Measurement:
+    """One camera's latency as a take of the time code gives it."""
+
+    #: Seconds the camera's frame times lag the time code they show: the camera's latency plus the display's
+    #: lag.
+    measured_s: float
+    #: How far ``measured_s`` may be off, in seconds: the part of a refresh period the readings did not
+    #: cover, and the scatter of those there are.
+    uncertainty_s: float
+    #: The display's lag as the operator stated it, in seconds; None when none was stated.
+    display_lag_s: float | None
+    #: The frames that each showed one code and agreed, the frames that showed the code at all, and the
+    #: frames looked at.
+    readings: int
+    seen: int
+    pictures: int
+    #: The width the readings spread over, in seconds: up to one refresh period when the camera does not run
+    #: in step with the display.
+    spread_s: float
+    #: The display's refresh period as the code stated it, in seconds.
+    refresh_s: float
+    #: How far down the picture the code lay, as a share of its height.
+    row: float
+
+    @property
+    def latency_s(self) -> float:
+        """The camera's own latency, as far as it is known: what was measured less the display's lag when the
+        operator stated one, and with none stated an upper bound that still holds that lag."""
+        return self.measured_s - (self.display_lag_s or 0.0)
+
+    @property
+    def row_note(self) -> str | None:
+        """What to know of a code filmed away from the middle of the picture; None when it lay there."""
+        if _MIDDLE_ROWS[0] <= self.row <= _MIDDLE_ROWS[1]:
+            return None
+        return (
+            f"the time code lay {self.row:.0%} of the way down the picture: a camera that exposes its rows one "
+            "after another gives a figure for those rows, so film the code in the middle of the picture"
+        )
+
+
+def _too_few(readings: Sequence[timecode.Reading], clean: int) -> str:
+    """Why a take with too few clean readings has so few, with what to change."""
+    seen = sum(1 for reading in readings if reading.seen)
+    need = f"{MIN_READINGS} are needed"
+    # Enough pictures show the code, and the display changed under too many of them.
+    if seen >= MIN_READINGS:
+        return (
+            f"The display changed during the exposure in {seen - clean} of the {seen} pictures that show the "
+            f"time code, so only {clean} show one time ({need}). Shorten the camera's exposure: a brighter "
+            "screen shortens an automatic exposure. A longer take also gives more clean pictures."
+        )
+    unseen = Counter(reading.reason for reading in readings if not reading.seen)
+    most = unseen.most_common(1)[0][0] if unseen else timecode.NOT_FOUND
+    found = f"The time code was read in {clean} of {len(readings)} pictures ({need})"
+    if most == timecode.TOO_SMALL:
+        return f"{found}: it is too small in the picture. Move the camera closer or enlarge the browser window."
+    if most == timecode.LOW_CONTRAST:
+        return (
+            f"{found}: it is too faint in the picture. Raise the screen's brightness, keep lamps and windows "
+            "off the screen, and let the camera's exposure settle before filming."
+        )
+    return (
+        f"{found}. Hold the camera so the whole code and its white margin are in the picture, about square to "
+        "the screen and close enough that the code fills a quarter of the picture, and keep reflections off it."
+    )
+
+
+def _too_uncertain(uncertainty_s: float, refresh_s: float, clean: int, seen: int) -> str:
+    """Why readings that agree still do not place the latency well enough, with what to change."""
+    known = (
+        f"The latency is only known to within {uncertainty_s * 1000:.1f} ms, and "
+        f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most that is installed"
+    )
+    # Many pictures spoilt by a change of the display: the exposure is long, and only a narrow part of each
+    # refresh period gives a clean picture.
+    if seen - clean > seen / 4:
+        return (
+            f"{known}: the display changed during the exposure in {seen - clean} of {seen} pictures, so the "
+            "clean ones all caught the same narrow part of its refresh. Shorten the camera's exposure (a "
+            "brighter screen shortens an automatic exposure) and record again."
+        )
+    return (
+        f"{known}: the camera takes its pictures in step with the display, so each caught the same moment of "
+        f"its {1.0 / refresh_s:.0f} Hz refresh. Set the display to a refresh rate that is no multiple of the "
+        "camera's frame rate (144 Hz suits cameras at 30 and at 60 frames a second), or to 120 Hz or more, and "
+        "record again."
+    )
+
+
+def _lags(times: np.ndarray, ticks: np.ndarray, refresh_s: float) -> np.ndarray:
+    """Each clean frame's recorded time less the middle of the time its code was on screen."""
+    stated = ticks * timecode.TICK_S
+    # The code counts round; a frame's own time says which round, to within half a round either way.
+    stated = stated + np.round((times - stated) / timecode.WRAP_S) * timecode.WRAP_S
+    # A time floored to a step is half a step early on average, and a code stays up for one refresh period,
+    # so the exposures that show it lie about the middle of that period.
+    return times - stated - timecode.TICK_S / 2.0 - refresh_s / 2.0
+
+
+def measure(
+    times: Sequence[float], readings: Sequence[timecode.Reading], display_lag_s: float | None = None
+) -> Measurement:
+    """A camera's latency from its frames' recorded ``times`` and what each frame showed of the time code.
+
+    ``display_lag_s`` is the display's own lag when the operator knows it. ``LatencyRefusal`` when the frames
+    do not give a figure that may be installed, with what to change.
+    """
+    clean = [index for index, reading in enumerate(readings) if reading.reason is None]
+    if len(clean) < MIN_READINGS:
+        raise LatencyRefusal(_too_few(readings, len(clean)))
+    refresh_s = float(np.median([readings[index].refresh_s for index in clean]))
+    stamps = np.asarray([times[index] for index in clean], dtype=np.float64)
+    lags = _lags(stamps, np.asarray([readings[index].tick for index in clean], dtype=np.float64), refresh_s)
+    middle = float(np.median(lags))
+    # Not a latency at all: the code shows another clock than the one the frames are stamped with. A frame
+    # cannot show a code from more than a refresh ahead of it either.
+    if not math.isfinite(middle) or middle > MAX_CAMERA_LAG_S or middle < -refresh_s:
+        raise LatencyRefusal(
+            f"The frames' times and the time code they show are {abs(middle):.1f} s apart, which is no camera's "
+            "latency: the code must show the clock this station records with. Show it from the measurement tool "
+            "running on the station computer, and record again."
+        )
+    # One exposure of one code lies within half a refresh period of the middle; what lies further out saw a
+    # code that stayed up too long or carries a stamp that jumped.
+    limit = refresh_s / 2.0 + _JITTER_S
+    agreeing = lags[np.abs(lags - middle) <= limit]
+    strays = len(lags) - len(agreeing)
+    if strays > _MAX_STRAY_SHARE * len(lags) or len(agreeing) < MIN_READINGS:
+        raise LatencyRefusal(
+            f"The readings do not agree: {strays} of {len(lags)} lie more than {limit * 1000:.0f} ms from the "
+            "rest. The page that shows the code missed refreshes, or frames were stamped late. Close other "
+            "programs on the display's computer, keep the page in front, and record again."
+        )
+    spread = float(agreeing.max() - agreeing.min())
+    # A clean frame was exposed somewhere within one refresh period. The readings cover ``spread`` of it; the
+    # middle may be off by half of what they did not cover, and by the scatter of a median of this many.
+    uncertainty = max(0.0, refresh_s - spread) / 2.0 + spread / (2.0 * math.sqrt(len(agreeing)))
+    seen = sum(1 for reading in readings if reading.seen)
+    if uncertainty > MAX_UNCERTAINTY_S:
+        raise LatencyRefusal(_too_uncertain(uncertainty, refresh_s, len(clean), seen))
+    return Measurement(
+        measured_s=float(np.median(agreeing)),
+        uncertainty_s=uncertainty,
+        display_lag_s=display_lag_s,
+        readings=len(agreeing),
+        seen=seen,
+        pictures=len(readings),
+        spread_s=spread,
+        refresh_s=refresh_s,
+        row=float(np.median([readings[index].row for index in clean])),
+    )
+
+
+def measure_take(
+    take: CalibrationTake,
+    camera: str,
+    *,
+    display_lag_s: float | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> Measurement:
+    """Measure ``camera``'s latency from every frame of a take of the time code.
+
+    ``progress`` is told how many of the frames have been looked at. ``TakeError`` for a camera the take does
+    not hold or a video that cannot be read, ``LatencyRefusal`` for frames that give no figure.
+    """
+    times = take.camera_times(camera)
+    readings: list[timecode.Reading] = []
+    for index, frame in take.frames(camera, range(len(times))):
+        readings.append(timecode.read(frame))
+        if progress is not None:
+            progress(index + 1, len(times))
+    return measure(times, readings, display_lag_s)
+
+
+def _seconds(value: Any) -> float | None:
+    """A JSON value as a lag in seconds when it is a number no larger than a camera's lag can be, else None."""
+    usable = type(value) in (int, float) and -MAX_CAMERA_LAG_S <= value <= MAX_CAMERA_LAG_S
+    return float(value) if usable else None
+
+
+def _entry(measured: Measurement, camera: str, run: str) -> dict[str, Any]:
+    """One role's entry of the installed record: the camera it was measured for and the figures."""
+    return {
+        "camera": camera,
+        "measured_s": measured.measured_s,
+        "uncertainty_s": measured.uncertainty_s,
+        "display_lag_s": measured.display_lag_s,
+        "latency_s": measured.latency_s,
+        "readings": measured.readings,
+        "spread_s": measured.spread_s,
+        "refresh_s": measured.refresh_s,
+        "picture_row": measured.row,
+        "run": run,
+    }
+
+
+def _other_holder(directory: Path, role: str, camera: str) -> str | None:
+    """Why ``camera`` is not taken as the station's ``role``: a calibration file of that role is stamped for
+    another camera. None when no file says otherwise."""
+    names = (ROLE_INTRINSICS[role], HEAD_EXTRINSICS) if role == HEAD_ROLE else (ROLE_INTRINSICS[role],)
+    for name in names:
+        try:
+            stamp = read_json_object(directory / name).get("camera")
+        except CalibrationFileError:
+            # No file, or one that cannot be read, names no camera to hold this one against.
+            continue
+        if isinstance(stamp, str) and stamp and stamp != camera:
+            return (
+                f"{name} names camera {stamp!r} as the station's {ROLE_WORDS[role]}, and the latency was measured "
+                f"for {camera!r} in that role, so nothing was installed. Name each camera with the role it fills "
+                "now, and record the take again if the roles changed after it."
+            )
+    return None
+
+
+def install(
+    directory: Path,
+    measured: Mapping[str, tuple[str, Measurement]],
+    *,
+    operator: str,
+    now: datetime | None = None,
+    run: str | None = None,
+) -> dict[str, Any]:
+    """Install each role's measured latency into the station's calibration directory; returns the ledger
+    entry.
+
+    ``measured`` maps a camera role to the camera measured and its figure. The roles named are replaced in
+    the installed file and every other role's entry stays, through the station store, which keeps the file
+    replaced. The figures of one call share a ``run``: they were made on one display, which is what makes
+    their differences usable. ``StationStoreError``, with nothing written, when a calibration file of a role
+    is stamped for another camera than the one measured, or the installed file is of a newer layout.
+    """
+    moment = now or datetime.now().astimezone()
+    run = run or f"{moment:%Y%m%dT%H%M%S}-{secrets.token_hex(4)}"
+
+    def change(current: dict[str, Any] | None) -> dict[str, Any]:
+        """The installed record with the measured roles replaced; runs while the directory is held."""
+        newer = None if current is None else provenance.layout_problem(current, CAMERA_LATENCY)
+        # Its other roles' entries may mean something else than this build would write back.
+        if newer is not None:
+            raise station_store.StationStoreError(newer)
+        kept = current.get(_ROLES_KEY) if current is not None else None
+        roles = (
+            {role: entry for role, entry in kept.items() if role in ROLE_WORDS} if isinstance(kept, dict) else {}
+        )
+        for role, (camera, figure) in measured.items():
+            problem = _other_holder(directory, role, camera)
+            if problem is not None:
+                raise station_store.StationStoreError(problem)
+            # A camera fills one role: an entry that names this camera under another role is out of date.
+            roles = {
+                other: entry
+                for other, entry in roles.items()
+                if not (isinstance(entry, dict) and entry.get("camera") == camera)
+            }
+            roles[role] = _entry(figure, camera, run)
+        record = {"calibrated_at": moment.isoformat(timespec="seconds"), _ROLES_KEY: roles}
+        provenance.stamp(record, tool=provenance.CAMERA_LATENCY_MEASUREMENT, install_rule=INSTALL_RULE)
+        return record
+
+    # A role this module does not know has no place in the file; refused before the directory is held.
+    unknown = sorted(set(measured) - set(ROLE_WORDS))
+    if unknown or not measured:
+        raise station_store.StationStoreError("a latency is installed for a camera role of the station")
+    return station_store.install_changed(
+        Path(directory),
+        CAMERA_LATENCY,
+        change,
+        kind=station_store.CAMERA_LATENCY_KIND,
+        operator=operator,
+        now=moment,
+    )
+
+
+def _usable(entry: Any) -> tuple[str, float, str] | None:
+    """An installed entry's camera, measured seconds and run, when it states all three."""
+    if not isinstance(entry, Mapping):
+        return None
+    camera, measured, run = entry.get("camera"), _seconds(entry.get("measured_s")), entry.get("run")
+    stated = isinstance(camera, str) and camera and measured is not None and isinstance(run, str) and run
+    return (camera, measured, run) if stated else None
+
+
+def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for: Any = None) -> dict[str, float]:
+    """How much later each of a take's ``cameras`` stamps its frames than the head camera does, in seconds,
+    from an installed latency record. Only cameras with a figure are named; the head camera never is.
+
+    A figure is a camera's latency plus the lag of the display it was measured on, so only the difference of
+    two figures made in one run is used, and only against the head camera: its own lag against the tracking
+    is the headset calibration's to state. ``solved_for`` is the camera that calibration's file is stamped
+    for, when it names one; a record whose head camera is another one gives nothing, since the two figures
+    would then be about different cameras.
+    """
+    recorded = set(cameras)
+    roles = record.get(_ROLES_KEY)
+    roles = roles if isinstance(roles, Mapping) else {}
+    head = _usable(roles.get(HEAD_ROLE))
+    # Without the head camera's own figure, from this take's head camera, there is nothing to compare with.
+    if head is None or head[0] not in recorded:
+        logger.info("%s states no figure for this take's head camera; no camera is offset from it", CAMERA_LATENCY)
+        return {}
+    if isinstance(solved_for, str) and solved_for and solved_for != head[0]:
+        logger.warning(
+            "%s was measured with %r as the head camera and %s is stamped for %r; no camera is offset",
+            CAMERA_LATENCY,
+            head[0],
+            HEAD_EXTRINSICS,
+            solved_for,
+        )
+        return {}
+    offsets: dict[str, float] = {}
+    for role in ROLE_WORDS:
+        other = _usable(roles.get(role))
+        if role == HEAD_ROLE or other is None or other[0] not in recorded or other[0] == head[0]:
+            continue
+        # Figures of two runs may be of two displays, whose lags do not cancel.
+        if other[2] != head[2]:
+            logger.warning(
+                "%s: the %s was not measured in the same run as the head camera; it is not offset",
+                CAMERA_LATENCY,
+                ROLE_WORDS[role],
+            )
+            continue
+        offsets[other[0]] = other[1] - head[1]
+    return offsets
+
+
+def session_record(session: Path) -> dict[str, Any] | None:
+    """The latency record a recorded session carries; None when it carries none or one that cannot be read.
+    A record of a newer layout is returned as it is, for the caller to refuse in its own words."""
+    path = Path(session) / CAMERA_LATENCY
+    if absent(path):
+        return None
+    try:
+        return read_json_object(path)
+    except CalibrationFileError as exc:
+        # A recorded session is never mended; a damaged file states no figure, and the log says why.
+        logger.warning("%s; no camera is offset from the head camera", exc)
+        return None

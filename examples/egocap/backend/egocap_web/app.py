@@ -220,6 +220,7 @@ _STATION_CALIBRATION_FILES = (
     "wrist_calibration_offsets.json",
     "left_wrist_camera_intrinsics.json",
     "right_wrist_camera_intrinsics.json",
+    "camera_latency.json",
 )
 
 

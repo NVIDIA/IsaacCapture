@@ -221,6 +221,8 @@ class AlignedEpisode:
     sources: dict[str, AlignedSource]
     #: Seconds taken off every camera's recorded times before anything was paired.
     camera_lag_s: float = 0.0
+    #: Seconds taken off single cameras' recorded times beyond that, by camera; a camera not named had none.
+    camera_offsets_s: dict[str, float] = field(default_factory=dict)
 
 
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
@@ -280,16 +282,20 @@ def source_rules(config: Mapping[str, object]) -> dict[str, dict[str, FieldRule]
 
 
 def _check_inputs(
-    index_source: str, times: Mapping[str, np.ndarray], downsample: int, camera_lag_s: float
+    index_source: str,
+    times: Mapping[str, np.ndarray],
+    downsample: int,
+    camera_lag_s: float,
+    camera_offsets_s: Mapping[str, float],
 ) -> None:
-    """Refuse input that cannot be aligned: a missing index source, a bad stride, a lag that is no number of
-    seconds, or unusable times."""
+    """Refuse input that cannot be aligned: a missing index source, a bad stride, a lag or an offset that is
+    no number of seconds, or unusable times."""
     if index_source not in times:
         raise AlignmentError(f"the index source {index_source!r} has no times")
     if downsample < 1:
         raise AlignmentError("downsample must be at least 1")
     # A lag that is not finite would turn every camera time into one no range contains.
-    if not np.isfinite(camera_lag_s):
+    if not np.isfinite(camera_lag_s) or not all(np.isfinite(offset) for offset in camera_offsets_s.values()):
         raise AlignmentError("the camera lag must be a finite number of seconds")
     for name, source_times in times.items():
         arr = np.asarray(source_times)
@@ -309,6 +315,7 @@ def align_episode(
     *,
     downsample: int = 1,
     camera_lag_s: float = 0.0,
+    camera_offsets_s: Mapping[str, float] | None = None,
 ) -> AlignedEpisode:
     """Align every source in ``times`` onto ``index_source``.
 
@@ -316,14 +323,19 @@ def align_episode(
     cameras; ``fields[source][name]`` are a source's arrays and ``rules[source][name]`` how each is resampled (a
     field with no rule is not resampled). ``camera_lag_s`` is how much older every camera's picture is than
     its recorded time says, against the other sources' times: it is taken off the cameras' times before
-    anything is paired, so ``valid_timestamps`` of a camera index are its recorded times less the lag. Raises
+    anything is paired, so ``valid_timestamps`` of a camera index are its recorded times less the lag.
+    ``camera_offsets_s`` names cameras whose pictures are older by that many seconds more (fewer, when
+    negative) than the other cameras'; it is taken off those cameras' times as well. Raises
     ``AlignmentError`` if the index source has no frame in the valid range, so an alignment is never an empty
     success.
     """
-    _check_inputs(index_source, times, downsample, camera_lag_s)
+    # Only a camera of the episode has an offset; one named for anything else changes nothing.
+    offsets = {name: float(offset) for name, offset in (camera_offsets_s or {}).items() if name in cameras}
+    _check_inputs(index_source, times, downsample, camera_lag_s, offsets)
     # Taking off a lag of zero leaves a time as it is to the last bit, so an episode with no lag is untouched.
     times = {
-        name: np.asarray(recorded, dtype=np.float64) - (camera_lag_s if name in cameras else 0.0)
+        name: np.asarray(recorded, dtype=np.float64)
+        - ((camera_lag_s + offsets.get(name, 0.0)) if name in cameras else 0.0)
         for name, recorded in times.items()
     }
     index_times = times[index_source]
@@ -361,4 +373,4 @@ def align_episode(
                 else find_nearest_timestamp_indices(source_times, kept)
             )
         sources[name] = AlignedSource(frames, interpolated)
-    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources, float(camera_lag_s))
+    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources, float(camera_lag_s), offsets)
