@@ -98,11 +98,14 @@ class BatchRow:
     bytes: int = 0
     bytes_uploaded: int = 0
     uploaded_at: str | None = None
+    #: Whether its takes are all at the storage and its own record, which says so there, is still to send.
+    record_due: bool = False
 
     @property
     def waits(self) -> bool:
-        """Whether it has ended and something of it is still to send."""
-        return self.ended is True and (self.takes_uploaded < self.takes or self.copies_uploaded < self.copies)
+        """Whether it has ended and something of it is still to send: a take, a copy, or its own record."""
+        behind = self.takes_uploaded < self.takes or self.copies_uploaded < self.copies
+        return self.ended is True and (behind or self.record_due)
 
     @property
     def done(self) -> bool:
@@ -484,6 +487,9 @@ def _waiting_sentence(waiting: dict[str, int]) -> str:
     verb = "is" if waiting["batches"] == 1 else "are"
     takes = f"{text.count(waiting['takes'], 'take')}, " if waiting["takes"] else ""
     batches = text.count(waiting["batches"], "batch", "batches")
+    if not waiting["takes"] and not waiting["bytes"]:
+        # Only a batch's own record is still to send: there is no take and no size to name.
+        return f"{batches} {verb} waiting to be uploaded."
     return f"{batches} {verb} waiting to be uploaded: {takes}{text.size(waiting['bytes'])}."
 
 

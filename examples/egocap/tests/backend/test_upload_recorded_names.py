@@ -121,6 +121,7 @@ def test_nothing_outside_a_session_is_uploaded_on_the_word_of_its_record(station
     kept, name = FOLDERS["kept_folder"], session.name
     assert station.sent() == sorted(
         [
+            f"{kept}/.upload-records/{name}.batch.json",
             f"{kept}/.upload-records/{name}/episode_0.json",
             f"{kept}/{name}/config.yaml",
             f"{kept}/{name}/head_camera_intrinsics.json",
