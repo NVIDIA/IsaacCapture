@@ -100,7 +100,8 @@ async def _with_station_in_use(tmp_path, calibrated: bool = True):
     if calibrated:
         (tmp_path / "calibration").mkdir()
         for name in CALIBRATION:
-            (tmp_path / "calibration" / name).write_text("{}")
+            # As this project's tools write a position: made with the OpenXR poses.
+            (tmp_path / "calibration" / name).write_text('{"pose_source": "openxr"}')
     await setup.refresh()
     return setup, stations, world
 
@@ -184,9 +185,39 @@ async def test_missing_calibration_is_advisory_unless_the_deployment_requires_it
     assert (calibration["label"], calibration["status"]) == ("Camera calibration", "fail")
     (tmp_path / "calibration").mkdir()
     for name in CALIBRATION:
-        (tmp_path / "calibration" / name).write_text("{}")
+        (tmp_path / "calibration" / name).write_text('{"pose_source": "openxr"}')
     await setup.refresh()
     assert setup.block_reason() is None and _steps(setup)["devices"] == ("done", "all checks pass")
+
+
+async def test_a_caller_may_ignore_a_named_item_and_is_still_held_by_everything_else(tmp_path):
+    setup, stations, world = await _with_station_in_use(tmp_path, calibrated=False)
+    world.require_calibration = True
+    await setup.refresh()
+    missing = "Camera calibration: missing: " + ", ".join(CALIBRATION)
+    calibration = frozenset({"calibration"})
+    # A calibration take produces these files, so it cannot wait for them; any other take still does.
+    assert setup.block_reason() == missing and setup.block_reason(ignore=frozenset()) == missing
+    assert setup.block_reason(ignore=calibration) is None
+    assert _status(setup)["blocked_reason"] == missing
+    # Another failing item holds it whatever was ignored, as does ignoring an item that is not the one failing.
+    world.free = 1024**3
+    await setup.refresh()
+    assert setup.block_reason(ignore=calibration) == "Free disk space: 1.0 GB free; 10 GB needed"
+    assert setup.block_reason(ignore=frozenset({"disk"})) == missing
+    world.free = 50 * 1024**3
+    world.facts = _healthy(tracking_fresh=False)
+    await setup.refresh()
+    assert setup.block_reason(ignore=calibration) == "Tracking data: no recent sample"
+    # A result that no longer speaks for the station holds it too...
+    world.facts = _healthy()
+    await setup.refresh()
+    assert setup.block_reason(ignore=calibration) is None
+    world.now += 60
+    assert setup.block_reason(ignore=calibration) == CHECKS_PENDING
+    # ... and so does a station problem, which is not an item of the checklist at all.
+    await stations.select(None)
+    assert setup.block_reason(ignore=calibration) == "select a station before recording"
 
 
 async def test_low_disk_space_holds_a_take(tmp_path):

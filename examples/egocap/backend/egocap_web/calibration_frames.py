@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The newest decoded picture of each camera whose video reaches the recorder over LiveKit, for the calibration
+tools' live guide.
+
+The capture server delivers some cameras as JPEGs, which the backend keeps for its previews; the guide looks at
+those. A camera that arrives over LiveKit has no picture in the backend until a take records: the recorder then
+joins the room and is fed decoded frames. This module notes each of those frames on its way into the take, so a
+calibration take of such a camera is guided by the same pictures it records.
+
+Nothing here changes what is recorded: a frame is noted and then offered on as it came.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import cv2
+import numpy as np
+
+from recording_service import PixelFormat, VideoSample
+
+
+@dataclass(frozen=True)
+class DecodedFrame:
+    """One decoded picture of a camera, as the recorder was handed it."""
+
+    #: The picture, height by width by three channels. The take records this array, so nothing may write to it.
+    image: np.ndarray
+    pixel_format: PixelFormat
+    #: When it was noted, on the monotonic clock the live pictures are aged by.
+    received_monotonic: float
+    #: Counts the frames noted for the camera, so a poll can tell a new picture from the one it looked at.
+    sequence: int
+
+    def bgr(self) -> np.ndarray:
+        """The picture in the channel order the guides and OpenCV take, as an array of its own."""
+        if self.pixel_format is PixelFormat.RGB8:
+            return cv2.cvtColor(self.image, cv2.COLOR_RGB2BGR)
+        return self.image.copy()
+
+
+class NewestFrames:
+    """The newest decoded frame of each camera, by camera name, while a take is fed them.
+
+    Written and read on the event loop: the LiveKit feed offers its frames there, and a poll asks there.
+    """
+
+    def __init__(self, monotonic: Callable[[], float] = time.monotonic) -> None:
+        """``monotonic`` is the clock a frame's age is measured on."""
+        self._monotonic = monotonic
+        self._frames: dict[str, DecodedFrame] = {}
+        self._noted = 0
+
+    def note(self, sample: Any) -> None:
+        """Keep a frame on its way into a take as its camera's newest. Anything but a decoded video frame is
+        nothing to look at and is passed over."""
+        if not isinstance(sample, VideoSample):
+            return
+        self._noted += 1
+        self._frames[sample.source] = DecodedFrame(
+            sample.image, sample.pixel_format, self._monotonic(), self._noted
+        )
+
+    def newest(self, camera: str | None) -> DecodedFrame | None:
+        """The newest frame noted for a camera, or None when none was since the last take ended."""
+        return None if camera is None else self._frames.get(camera)
+
+    def clear(self) -> None:
+        """Forget every frame: the take that was fed them has ended, and the next begins with its own."""
+        self._frames.clear()
+
+
+class _WatchedIngress:
+    """A take's ingress as the LiveKit feed is handed it: each frame offered is noted, then offered on."""
+
+    def __init__(self, ingress: Any, frames: NewestFrames) -> None:
+        """``ingress`` is the take's own ingress, whose answer is passed back unchanged."""
+        self._ingress = ingress
+        self._frames = frames
+
+    def offer(self, sample: Any) -> bool:
+        """Note the frame and offer it to the take; whether the take accepted it."""
+        self._frames.note(sample)
+        return self._ingress.offer(sample)
+
+
+class WatchedLiveKitSource:
+    """The recorder's LiveKit source with the frames it feeds a take noted on the way.
+
+    It stands where the source stood in the recording coordinator and passes every call on, so recording is
+    what it was; the calibration service reads the noted frames.
+    """
+
+    def __init__(self, source: Any, frames: NewestFrames) -> None:
+        """``source`` is the recorder's LiveKit source and ``frames`` where its frames are noted."""
+        self._source = source
+        self._frames = frames
+
+    async def prepare(self) -> None:
+        """Join the room before the take's storage opens, as the source does."""
+        await self._source.prepare()
+
+    def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:
+        """Begin feeding the take, through an ingress that notes each frame."""
+        self._source.start(_WatchedIngress(ingress, self._frames), on_failure)
+
+    def timing_evidence(self) -> dict[str, Any] | None:
+        """The clock mappings the take's video was placed with, as the source reports them."""
+        return self._source.timing_evidence()
+
+    def loss(self) -> dict[str, dict[str, int]] | None:
+        """What the receiver lost on the way to the take in progress, as the source counts it; None when no
+        take is feeding. The recorder asks before it stops the feed and writes the counts into the take."""
+        return self._source.loss()
+
+    async def stop(self) -> None:
+        """Stop feeding and leave the room; the frames noted are of a take that has ended."""
+        try:
+            await self._source.stop()
+        finally:
+            # Also when leaving fails: a picture of the last take must not guide the next one.
+            self._frames.clear()

@@ -1,0 +1,212 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""What every calibration route shares: the refusal a tool raises, the replies, the credential check, the
+checks on what a calibration file or a request says, and pictures as a reply carries them.
+
+The calibration tools are split over several route modules (the recording and the camera solve, the
+rectification plans). They agree on these few things here, so none of them imports another.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import re
+from collections.abc import Awaitable, Mapping
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+
+from egocap.calibration import files, station_store
+
+from .recording_command import control_token_valid
+from .request_body import read_authorized_json
+
+NO_STORE = {"Cache-Control": "no-store"}
+#: A click list or a board is small; nothing a calibration route accepts comes near this.
+MAX_BODY_BYTES = 256 * 1024
+NOT_READY = "calibration is not available yet"
+
+#: The role whose camera sits on the headset; only it has extrinsics.
+HEAD_ROLE = "ego"
+#: How a role's camera is named to the operator, in a task text and in a refusal.
+ROLE_PHRASES = {"ego": "head camera", "wrist_left": "left wrist camera", "wrist_right": "right wrist camera"}
+
+NO_OPERATOR = "enter an operator name before installing a calibration"
+UNKEPT_OPERATOR = (
+    f"the operator name is longer than {station_store.MAX_OPERATOR_LENGTH} characters or holds a character the "
+    "calibration log cannot keep; enter the name again"
+)
+NUMBER_TOO_LARGE = "it holds a number too large to be a calibration value"
+#: Said of a file the station store put in place before its write of the calibration log failed: the file is
+#: the station's, whatever the failed request says.
+INSTALLED_UNLOGGED = "{name} is installed, but the calibration log was not updated"
+
+#: How a finalized take's directory is named under its session, wherever a tool looks for one.
+EPISODE_DIR = re.compile(r"episode_\d+")
+#: Suffixes of the session directories that hold copies made from a recording, which no tool calibrates or
+#: previews from: their times or their pixels are not the cameras'.
+DERIVED_SUFFIXES = ("_aligned", "_rectified")
+
+#: Room for a few of the recorder's reasons; a longer text is cut, since it is shown in a dialog.
+_MAX_DETAIL_CHARS = 300
+_JPEG_QUALITY = 80
+
+
+class CalibrationRefusal(Exception):
+    """Why a calibration request is not carried out: an HTTP status and a short sentence for the operator.
+
+    The sentence is shown in the browser as it is, so it names no directory and carries no exception text.
+    ``extra`` is what the refusal's reply carries beside the sentence, for a page that reads more than words.
+    """
+
+    def __init__(self, status: int, detail: str, extra: Mapping[str, Any] | None = None) -> None:
+        """Keep the status, the operator's sentence and what goes beside it."""
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.extra = dict(extra or {})
+
+
+def bounded(value: Any) -> str:
+    """A text for a refusal, cut to what a dialog shows."""
+    return str(value)[:_MAX_DETAIL_CHARS]
+
+
+def finite(value: Any) -> Any:
+    """A JSON value with every number JSON cannot carry (a NaN, an infinity) replaced by None, so one such
+    number in a solve, a guide or a plan cannot make every later reply fail."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite(item) for item in value]
+    return value
+
+
+def decoded_jpeg(data: bytes) -> np.ndarray | None:
+    """A live JPEG as a BGR image, or None when it does not decode."""
+    # OpenCV raises on an empty buffer where it returns None for a damaged one.
+    return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
+
+
+def jpeg_text(image: np.ndarray) -> str:
+    """A BGR image as the base64 JPEG text a page shows."""
+    _, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, _JPEG_QUALITY])
+    return base64.b64encode(encoded.tobytes()).decode("ascii")
+
+
+def size_wh(image: np.ndarray) -> tuple[int, int]:
+    """An image's size as (width, height)."""
+    return int(image.shape[1]), int(image.shape[0])
+
+
+def install_operator(raw: Any, missing: str = NO_OPERATOR, unkept: str = UNKEPT_OPERATOR) -> str:
+    """The operator an install is recorded under, spelled as the takes carry the name; refused (400) otherwise.
+
+    Every install asks the station store's one rule, so the ledger and the takes never name one person two
+    ways. ``missing`` and ``unkept`` are the tool's own sentences for a name that was not given, and for one
+    that was and that the rule refuses.
+    """
+    name = station_store.operator_name(raw)
+    if name is not None:
+        return name
+    # Told apart only by whether anything was typed: what the rule refuses of a typed name is the store's to say.
+    typed = isinstance(raw, str) and raw.strip() != ""
+    raise CalibrationRefusal(400, unkept if typed else missing)
+
+
+def file_holds(path: Path, record: Mapping[str, Any]) -> bool:
+    """Whether a calibration file's content is ``record``, as the station store would have written it.
+
+    The store puts a file in place before it writes its log, so an install that failed can have gone in all the
+    same; whoever asked for it looks here to tell. A file that cannot be read holds nothing.
+    """
+    try:
+        # Compared as JSON text: a tuple in the record is a list once it has been a file, and a number JSON
+        # writes as NaN equals itself there.
+        return json.dumps(files.read_json_object(Path(path)), sort_keys=True) == json.dumps(record, sort_keys=True)
+    except (files.CalibrationFileError, TypeError, ValueError):
+        return False
+
+
+def sendable(value: Any) -> bool:
+    """Whether a value read from a file is text a reply can carry. A file written by hand can hold half of a
+    surrogate pair, and a reply holding one cannot be encoded at all."""
+    if not isinstance(value, str):
+        return False
+    # Asked by encoding it, as the reply would.
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def other_camera_problem(record: Mapping[str, Any], camera: str | None, name: str) -> str | None:
+    """Why the calibration file ``name``, whose content is ``record``, must not be used for ``camera``, by the
+    library's rule, which the launcher asks too: a solve stamps the camera it was made for, and a role can
+    change hands afterwards. None when the file may be used. The sentence is written for the operator."""
+    return files.other_camera_problem(record, camera, name)
+
+
+def reply(body: dict[str, Any], status: int = 200) -> JSONResponse:
+    """A non-cacheable JSON reply: every calibration answer changes under the page."""
+    return JSONResponse(body, status_code=status, headers=NO_STORE)
+
+
+def refused(refusal: CalibrationRefusal) -> JSONResponse:
+    """The reply for a refusal: its sentence as ``detail``, and whatever it carries beside it."""
+    return reply({**refusal.extra, "detail": refusal.detail}, refusal.status)
+
+
+async def answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
+    """The reply to a service call of either tool: what it returned, or the refusal it raised."""
+    try:
+        return reply(await work)
+    except CalibrationRefusal as refusal:
+        return refused(refusal)
+
+
+def jpeg(data: bytes) -> Response:
+    """A non-cacheable JPEG reply."""
+    return Response(content=data, media_type="image/jpeg", headers=NO_STORE)
+
+
+def service(request: Request) -> tuple[Any, str] | None:
+    """The calibration service and the run's control token, or None before the application has started."""
+    state = request.app.state
+    host, context = getattr(state, "calibration", None), getattr(state, "recording_context", None)
+    return None if host is None or context is None else (host, context.control_token)
+
+
+def admitted(request: Request) -> tuple[Any, JSONResponse | None]:
+    """The calibration service for a read, or the refusal: not started yet, or a wrong control token.
+
+    Reads need the token as well as changes: they return camera pictures and who calibrated what.
+    """
+    found = service(request)
+    if found is None:
+        return None, reply({"detail": NOT_READY}, 503)
+    host, token = found
+    if not control_token_valid(request.headers.get("x-control-token"), token):
+        return None, reply({"detail": "control token rejected"}, 403)
+    return host, None
+
+
+async def admitted_body(request: Request) -> tuple[Any, dict[str, Any] | None, JSONResponse | None]:
+    """The calibration service and the JSON body of a change, or the refusal; the body is size-bounded."""
+    found = service(request)
+    if found is None:
+        return None, None, reply({"detail": NOT_READY}, 503)
+    host, token = found
+    body, refusal = await read_authorized_json(request, token, MAX_BODY_BYTES)
+    return host, body, refusal

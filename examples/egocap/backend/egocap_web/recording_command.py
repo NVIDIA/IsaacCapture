@@ -70,7 +70,7 @@ class RecordingCommand:
     """One parsed, structurally valid recording command from the browser.
     ``operator_token`` is intentionally untyped/unvalidated here -- a
     missing, blank or malformed operator name is an ordinary business
-    rejection (see ``_normalize_operator``), not a protocol violation that
+    rejection (see ``normalize_operator``), not a protocol violation that
     should close the connection. ``control_token`` is likewise
     untyped/unvalidated -- apply()'s own check decides whether it actually
     matches the server's secret, not this parse step. ``repr=False`` so a
@@ -83,12 +83,12 @@ class RecordingCommand:
     control_token: object = field(default=None, repr=False)
 
 
-#: Bound for a normalized operator name (see _normalize_operator and
+#: Bound for a normalized operator name (see normalize_operator and
 #: apply()'s own gate).
 _MAX_OPERATOR_LENGTH = 128
 
 
-def _normalize_operator(raw_value: object) -> str | None:
+def normalize_operator(raw_value: object) -> str | None:
     """Normalizes the operator attribution name by trimming and replacing
     internal whitespace with a single underscore. Returns ``None``
     for anything that isn't a reasonably-sized string, or that normalizes
@@ -237,6 +237,12 @@ class RecordingContext:
     #: take: a setup fact changing mid-take does not stop it, unlike a capture source going stale. It is asked
     #: on the event loop at any time, during a take too, so it must answer from memory.
     setup_gate: Callable[[], str | None] | None = field(default=None, repr=False)
+    #: Brings up to date what another tool holds over the recorder, before the recording facts are read or a
+    #: take is admitted. The calibration tools record their takes under a task text of their own and put the
+    #: operator's back through this, so a calibration take ended from this page never lends its text to the
+    #: next take. Called on the event loop at any time, so it must answer from memory and never raise.
+    #: Keyword-only, so the fields after it keep their places for a caller that passes them by position.
+    settle_tools: Callable[[], None] | None = field(default=None, repr=False, kw_only=True)
     batch_id: str = field(default_factory=_new_batch_id)
     saved_count: int = 0
     last_result: dict[str, Any] | None = None
@@ -335,8 +341,15 @@ class RecordingContext:
         phase_value = service_snapshot.phase.value if service_snapshot is not None else "IDLE"
         return (coordinator_snapshot.status, phase_value, coordinator_snapshot.active_operation, ready, reason)
 
+    def _settle_tools(self) -> None:
+        """Lets another tool put back what it holds over the recorder (see ``settle_tools``), when one does."""
+        if self.settle_tools is not None:
+            self.settle_tools()
+
     def _observe(self) -> tuple[CoordinatorSnapshot, tuple[Any, ...]]:
         """Reads the coordinator and advances ``revision`` if the decision state changed since the last look."""
+        # Before the read, so the task text published is the operator's as soon as a tool's take has ended.
+        self._settle_tools()
         coordinator_snapshot = self.coordinator.snapshot()
         ready, reason = self.coordinator.readiness()
         # Station setup outranks a capture reason: it is the earlier step, and fixing it is the operator's move.
@@ -464,7 +477,7 @@ class RecordingContext:
         # Every action reaching this point already mutates (see
         # _PAYLOAD_VALIDATORS/parse_recording_command), so this is
         # unconditional, not a per-action list to keep in sync.
-        operator = _normalize_operator(command.operator_token)
+        operator = normalize_operator(command.operator_token)
         if operator is None:
             return "rejected", "Enter an operator name before using recording controls"
         try:
@@ -484,6 +497,9 @@ class RecordingContext:
                 self.revision += 1
                 return "ok", None
             if command.action == "start_episode":
+                # A take freezes the task text it starts under, so a tool's own text must be gone by now: no
+                # snapshot may have been read since that tool's take ended.
+                self._settle_tools()
                 if self.coordinator.snapshot().context.task_text.strip() == "":
                     return "rejected", "set a task before starting an episode"
                 # Station setup decides admission here; it never stops a take already recording (see setup_gate).

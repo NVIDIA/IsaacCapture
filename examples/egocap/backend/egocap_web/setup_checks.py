@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from egocap.calibration.files import POSE_SOURCE_KEY, CalibrationFileError, pose_source_problem, read_json_object
+
 #: ``warn`` is advisory: shown with its reason, and never a reason to hold a take.
 PASS, FAIL, WARN, SKIP = "pass", "fail", "warn", "skip"
 
@@ -43,6 +45,9 @@ ROLE_CALIBRATION = {
 }
 #: Needed once a station has any wrist camera.
 WRIST_OFFSETS = "wrist_calibration_offsets.json"
+#: Of those files, the one that holds a transform between tracked poses. Such a transform is right only for the
+#: tracking it was made with, which the file states; a lens file is the same lens whatever tracks the headset.
+POSE_CALIBRATION = ("head_camera_extrinsics.json",)
 
 
 @dataclass(frozen=True)
@@ -168,13 +173,38 @@ def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -
     return items
 
 
+def _untrusted_poses(calibration_dir: Path, names: list[str]) -> tuple[list[str], list[str]]:
+    """For each file among ``names`` that holds a transform between tracked poses and does not say it was made
+    with this project's tracking, the sentence that says so: first those of a file that is wrong or cannot be
+    read, then those of a file that states no tracking at all. Reads the files."""
+    wrong, unstated = [], []
+    for name in names:
+        if name not in POSE_CALIBRATION:
+            continue
+        try:
+            record = read_json_object(calibration_dir / name)
+        except CalibrationFileError as unreadable:
+            # A file that cannot be read cannot say what it was made with. The library's message names the
+            # file and what is wrong with it, and no directory.
+            wrong.append(str(unreadable))
+            continue
+        problem = pose_source_problem(record, name)
+        if problem is not None:
+            # A file that names another tracking is known to be wrong here. One that names none may be right:
+            # a station calibrated by a tool that wrote no such stamp has exactly this file.
+            (unstated if record.get(POSE_SOURCE_KEY) is None else wrong).append(problem)
+    return wrong, unstated
+
+
 def _calibration_item(
     facts: CaptureFacts, roles: Mapping[str, str | None] | None, calibration_dir: Path, required: bool
 ) -> CheckItem:
     """The calibration file each camera role in use needs; skipped for a mock session or with no station.
 
-    Calibration files are optional unless the deployment requires them: a missing or unreadable one fails
-    when ``required`` and otherwise warns, so a station that has not captured its calibration still records.
+    Calibration files are optional unless the deployment requires them: a missing one, and a head-camera
+    position that states another tracking source, fails when ``required`` and otherwise warns, so a station
+    that has not captured its calibration still records. A head-camera position that states no tracking
+    source warns whatever ``required`` is: a station must not stop recording because its file has no stamp.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:
@@ -191,8 +221,14 @@ def _calibration_item(
         # A directory that cannot be searched is reported with its cause, never an exception for the caller.
         detail = f"cannot read the calibration directory: {exc.strerror}"
         return CheckItem("calibration", SYSTEM, "Camera calibration", absent, detail)
-    detail = f"missing: {', '.join(missing)}" if missing else None
-    return CheckItem("calibration", SYSTEM, "Camera calibration", absent if missing else PASS, detail)
+    # A file that is there and was made for other poses is no more a calibration of this station than none.
+    wrong, unstated = _untrusted_poses(calibration_dir, [name for name in needed if name not in missing])
+    holding = ([f"missing: {', '.join(missing)}"] if missing else []) + wrong
+    problems = holding + unstated
+    detail = "; ".join(problems) if problems else None
+    # What only lacks a stamp never does more than warn, beside a problem that holds or alone.
+    status = absent if holding else WARN if unstated else PASS
+    return CheckItem("calibration", SYSTEM, "Camera calibration", status, detail)
 
 
 def _disk_item(output_root: Path, free_bytes: Callable[[Path], int], min_free_bytes: int) -> CheckItem:

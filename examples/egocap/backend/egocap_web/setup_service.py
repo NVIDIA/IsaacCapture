@@ -230,9 +230,14 @@ class SetupService:
         latest = self._latest
         return latest is not None and latest.facts.headset_connected
 
-    def block_reason(self) -> str | None:
+    def block_reason(self, ignore: frozenset[str] = frozenset()) -> str | None:
         """Why station setup does not allow a take now, or None when it does. Reads memory only: it is asked
-        on the event loop, by every viewer's sender and by the uptime sample."""
+        on the event loop, by every viewer's sender and by the uptime sample.
+
+        ``ignore`` names checklist items, by id, whose failure does not hold this take: a calibration take is
+        what produces the calibration files, so it cannot wait for them. A station problem, a result that is
+        still pending and every other item hold it as they hold any take.
+        """
         blocked = self._stations.block_reason()
         if blocked is not None:
             return blocked
@@ -243,7 +248,7 @@ class SetupService:
         # Held rather than guessed: a take admitted on no result could fill a disk nobody measured.
         if current is None:
             return CHECKS_PENDING
-        return first_failure(list(current.items))
+        return first_failure([item for item in current.items if item.id not in ignore])
 
     def status(
         self, *, took_today: bool, saved_count: int, report_saved: bool, headset_address_changed: bool
