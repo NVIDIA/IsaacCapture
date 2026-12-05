@@ -150,7 +150,7 @@ Run every command from the repository root.
       :ref:`the headset view after a source build <televiz-headset-after-source-build>`.
 
 2. **cuVSLAM**, for the tracked view only. It is not part of Isaac Capture and has its own
-   license: read :ref:`televiz-cuvslam` first.
+   license: read :ref:`televiz-cuvslam` below first.
 
    .. code-block:: bash
 
@@ -161,6 +161,24 @@ Run every command from the repository root.
 
 4. **Your camera.** A ZED needs ``setup --with-zed`` and an OAK-D a udev rule; see
    :ref:`televiz-cameras`.
+
+.. _televiz-cuvslam:
+
+cuVSLAM
+^^^^^^^
+
+Step 2 installs cuVSLAM
+`17.0.1 <https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1>`__: its wheel where the
+release has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
+Jetson Thor), and otherwise a build from its C++ SDK and source. Downloads are kept in
+``~/cuvslam`` (``--prefix`` names another directory), and ``--build`` builds where there is a
+wheel too.
+
+cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
+`NVIDIA Community License <https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE>`__,
+dated February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-license``
+accepts it. The notice on software this example downloads is in
+`the example's README <https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/README.md#external-materials>`__.
 
 .. _televiz-jetson:
 
@@ -556,8 +574,7 @@ ZED
 ^^^
 
 Install the ZED SDK, then rerun setup with ``--with-zed`` (and ``--zed-sdk PATH`` for an SDK
-outside ``/usr/local/zed``). The ZED SDK has its own license; see
-:ref:`televiz-external-materials`.
+outside ``/usr/local/zed``). The ZED SDK has its own license.
 
 OAK-D
 ^^^^^
@@ -895,37 +912,6 @@ mounted facing another way with ``equirect_yaw_deg``; positive turns left:
 The right stick pans live, its click centers the panorama on your view, and ``Y`` restores the
 YAML value.
 
-.. _televiz-cuvslam:
-
-cuVSLAM
--------
-
-``fetch_cuvslam`` installs cuVSLAM
-`17.0.1 <https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1>`__: the release's wheel
-where it has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
-Jetson Thor), and otherwise its C++ SDK and the source of `cuVSLAM`_ at tag ``v17.0.1``, from
-which it builds the Python package. Every download is checked against a SHA-256 and kept in
-``~/cuvslam`` (``--prefix`` names another directory). ``--build`` builds where there is a
-wheel too, and ``--cuda 12`` or ``--cuda 13`` overrides the CUDA version it takes from CuPy.
-
-cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
-`NVIDIA Community License <https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE>`__,
-dated February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-license``
-accepts it. This example's Apache-2.0 license does not apply to cuVSLAM. Read
-:ref:`televiz-external-materials` before running the script.
-
-.. _televiz-tracker-modes:
-
-Tracker modes
-^^^^^^^^^^^^^
-
-``pose.mode`` chooses how cuVSLAM tracks the camera:
-
-- ``slam``, the default: visual odometry with loop closure, which keeps the orientation from
-  drifting (within a degree over 15 minutes with the drawn room).
-- ``vo``: visual odometry alone. The orientation drifts one to two degrees a minute; a
-  recenter puts the picture back in front of you.
-
 .. _camera-cloudxr-runtime:
 
 CloudXR runtime flags
@@ -1071,6 +1057,18 @@ directory. ``--check`` prints the resolved values, and
    ``oakd.yaml``, needs ``render.stereo: false``, and ``anchor_eye: midpoint`` puts that picture
    between the eyes.
 
+.. _televiz-tracker-modes:
+
+Tracker modes
+^^^^^^^^^^^^^
+
+``pose.mode`` chooses how cuVSLAM tracks the camera:
+
+- ``slam``, the default: visual odometry with loop closure, which keeps the orientation from
+  drifting (within a degree over 15 minutes with the drawn room).
+- ``vo``: visual odometry alone. The orientation drifts one to two degrees a minute; a
+  recenter puts the picture back in front of you.
+
 .. _televiz-list-configuration:
 
 A camera list's configuration
@@ -1196,7 +1194,6 @@ Troubleshooting
   Activate it, or rerun step 1 of :ref:`televiz-setup`.
 - **"pose.type cuvslam needs the cuvslam Python package"** — run step 2 of
   :ref:`televiz-setup`. If the wheel cannot be installed, rerun that command with ``--build``.
-- **"ZedSource requires CuPy + pyzed"** — rerun setup with ``--with-zed``.
 - **A source fails asking for CuPy / CUDA**, or **CUDA kernel errors** — check the CUDA
   headers and NVRTC (:ref:`camera-streaming-jetson-cuda` on a Jetson), rerun setup, and test
   from ``examples/televiz/cameras``; expect ``CuPy kernel check passed``:
@@ -1204,9 +1201,6 @@ Troubleshooting
   .. code-block:: bash
 
      .venv/bin/python scripts/check_cuda.py
-
-- **Thor: ``CUDA_ERROR_NO_BINARY_FOR_GPU``** — select your JetPack's CUDA 13.x toolkit and
-  rerun setup. As a temporary workaround, run with ``CUPY_COMPILE_WITH_PTX=1``.
 
 .. _televiz-headset-after-source-build:
 
@@ -1225,45 +1219,20 @@ Troubleshooting
   Add the flags of your first setup (``--jetson``, ``--with-zed``, ...). cuVSLAM stays
   installed. A release from the package index has the runtime and needs none of this.
 
-- **The run waits at "waiting for the headset to connect"** — connect a headset as in
-  :ref:`connect-xr-headset`. ``--xr-wait S`` gives up after ``S`` seconds, and ``--mode
-  window`` needs no headset.
-- **The XR session fails to create** — check ``~/.cloudxr/logs/cxr_server.*.log`` and
-  ``~/.cloudxr/logs/runtime_worker_stderr.log``. ``XR_ERROR_FORM_FACTOR_UNAVAILABLE`` (-35)
-  means the runtime is up and no headset has connected yet.
+- **The run waits for the headset, or the XR session fails to create** — connect a headset as
+  in :ref:`connect-xr-headset`; ``--mode window`` needs none. The runtime's logs are in
+  ``~/.cloudxr/logs/``.
 - **On a Jetson Orin: the plane is black, the runtime exits when the headset connects, or
   there is no video** — set ``render.composition: builtin`` (in a camera list ``compositor:
   builtin`` under the camera's ``display.placements`` entry), and select **H.264** as **Video
-  Codec** in the CloudXR web client before you connect; the Quest 3 profile's default is AV1.
-  If the client then says Running and shows no image, try **H.265** and reconnect. See
+  Codec** in the CloudXR web client before you connect. If the client then says Running and
+  shows no image, try **H.265** and reconnect. See
   :ref:`Jetson Orin, XR <orin-openxr-composition>`.
 - **"display.mode window needs a desktop session"**, or no window over SSH — ``--mode window``
   needs a local display; run on the machine you are sitting at.
-- **"the display is on CUDA device N and the camera stages on device M"** — set
-  ``CUDA_VISIBLE_DEVICES`` to the GPU that drives the display.
 - **"camera ... delivered nothing within 15 s of starting"** — the camera did not open; its
-  own messages are above the error. Check the cable and the port (USB 3 for an OAK-D), the
-  udev rule for an OAK-D, and ``--with-zed`` for a ZED.
-- **"source.camera: no recording at ..."**, or **"video source: no such file"** — a relative
-  ``path`` is resolved against the YAML's directory. The tracked ``replay.yaml`` ships without
-  a recording: name your own.
-- **"this camera is shown as the picture of its one colour sensor, so render.stereo must be
-  false"** — set ``render.stereo: false``, as ``oakd.yaml`` does.
-- **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
-  once at start. The room is still drawn; judge by the rates that follow.
-- **"tracking lost"** — the tracker lost the scene, for example with the lens covered. The
-  picture stays where it was and turns with the camera again when tracking is back.
-- **The world is tilted, or the picture is no longer where the camera looks** — recenter with
-  the camera still. With ``pose.mode: vo`` the orientation drifts
-  (:ref:`televiz-tracker-modes`).
-- **``type: argus`` is unavailable, or capture stalls** — rerun setup on the Jetson with
-  ``--with-argus``, confirm the ``sensor_id`` values with ``/usr/sbin/nvargus_nvraw --lps``,
-  and see the note on ``nvargus-daemon`` under :ref:`camera-streaming-live-camera`.
-- **Split mode renders nothing** — check that the sender is up (``televiz.sh
-  service-status``), that ``$STREAMING_HOST`` was the workstation's IP at deploy time, and
-  that the UDP ports (default 5000+) aren't firewalled.
-- **Not sure which side is slow or stuck?** — run the tracked view with ``--stats 5``
-  (:ref:`televiz-statistics`); in a camera list set ``verbose: true`` at the top of the YAML.
+  own messages are next to the error. Check the cable and the port (USB 3 for an OAK-D), the
+  udev rule for an OAK-D, and ``setup --with-zed`` for a ZED.
 
 How it works
 ------------
@@ -1324,36 +1293,6 @@ teleoperation the ``VizSession`` owns the session and hands its handles to ``Tel
 
 See the *Sharing the XR session* section of :doc:`/development/visualization` for the full
 pattern, and :doc:`/teleop/teleop_session` for the ``TeleopSession`` side.
-
-Tests
------
-
-:code-dir:`tests/python/examples/televiz <tests/python/examples/televiz>` runs without a GPU, a
-camera, or a headset. After a :doc:`source build by hand </development/build_from_source/index>`,
-which leaves the ``build`` directory that setup's own build does not:
-
-.. code-block:: bash
-
-   ctest --test-dir build -L televiz --output-on-failure
-
-.. _televiz-external-materials:
-
-External materials
-------------------
-
-The cuVSLAM script and the ZED SDK's ``get_python_api.py`` retrieve software from their own
-projects. Each keeps its own license; the Apache-2.0 license of Isaac Capture does not apply to
-it.
-
-NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with external
-materials. Those retrieved materials are not distributed with this software and are governed
-solely by separate terms, conditions and licenses. You are solely responsible for finding,
-reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the
-security, integrity and suitability of any retrieved materials for your specific use case. This
-software is provided "AS IS", without warranty of any kind. The author makes no representations or
-warranties regarding any retrieved materials, and assumes no liability for any losses, damages,
-liabilities or legal consequences from your use or inability to use this software or any retrieved
-materials. Use this software and the retrieved materials at your own risk.
 
 Next steps
 ----------
