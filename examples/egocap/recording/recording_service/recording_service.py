@@ -90,6 +90,7 @@ from egocap.recording.episode_layout import (
     write_yaml_atomic,
 )
 from egocap.recording.episode_store import EpisodeStore, validate_source_specs
+from egocap.recording.produced_by import stamp as stamp_produced_by
 from egocap.recording.route import (
     assign_output,
     claim_quarantine_group,
@@ -1142,10 +1143,12 @@ class RecordingService:
 
         Each source is declared by name with the frame type that says how its fields are resampled. A latency is
         written only for a source the configuration gives one, since a latency that was never measured must not
-        be recorded as zero.
+        be recorded as zero. It also states the software that opened the session (``produced_by``).
         """
         config = self._config
         data: dict[str, Any] = {}
+        # Which software recorded the session; written once here, so a reopening build never restates it.
+        stamp_produced_by(data)
         # The station identity analytics tools map a recorded session back to its station with.
         if config.station_label:
             data["meta"] = {"egocap_station_name": config.station_label}

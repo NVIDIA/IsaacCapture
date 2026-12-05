@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import hashlib
 import json
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,9 @@ import yaml
 import zarr
 
 import recording_service.recording_service as impl
+from egocap.recording import produced_by
 from egocap.recording.alignment import align_episode, source_rules
+from egocap.recording.produced_by import PRODUCED_BY_KEY
 from recording_service import (
     CaptureQcConfig,
     ConfigurationError,
@@ -59,11 +62,42 @@ async def _written(config: ServiceConfig, own) -> dict:
 
 async def test_declares_every_source_with_the_defaults_and_only_the_known_frame_types(tmp_path, own):
     written = await _written(_config(tmp_path / "out"), own)
+    written.pop(PRODUCED_BY_KEY)
     assert written == {
         "recording": DEFAULTS,
         "video_sources": [{"name": "cam"}, {"name": "wrist"}],
         "numeric_sources": [{"name": "tracker", "frame_type": "PicoTrackingFrame"}, {"name": "plain"}],
     }
+
+
+async def test_a_new_session_states_the_software_that_opened_it(tmp_path, own):
+    written = await _written(_config(tmp_path / "out"), own)
+    stated = produced_by.read(written)
+    assert written[PRODUCED_BY_KEY] == stated == produced_by.produced_by()
+    assert stated["software"] == "egocap" and stated["version"] == metadata.version("egocap")
+
+
+async def test_a_session_from_before_the_record_reopens_records_and_is_not_given_one(tmp_path, own):
+    config = _config(tmp_path / "out", video_sources=())
+    service = own(RecordingService(config))
+    session = await service.open_session()
+    path = session.session_path / "config.yaml"
+    older = yaml.safe_load(path.read_text())
+    del older[PRODUCED_BY_KEY]
+    path.write_text(yaml.safe_dump(older, sort_keys=False))
+    before = path.read_text()
+    await service.close()
+
+    again = own(RecordingService(config))
+    await again.open_session(session.session_id)
+    take = await again.start_episode("t")
+    again.submit_sample(take.episode_id, NumericSample("tracker", 0.0, 0.0, {"v": 1.0}))
+    await again.stop_episode(take.episode_id)
+    # The file is as the older software left it: whoever reopens a session did not open it.
+    assert path.read_text() == before
+    assert produced_by.read(yaml.safe_load(before)) == dict.fromkeys(
+        ("software", "version", "revision", "modified")
+    )
 
 
 async def test_station_meta_is_written_only_with_a_label(tmp_path, own):

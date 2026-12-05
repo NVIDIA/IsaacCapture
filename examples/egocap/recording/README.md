@@ -272,7 +272,8 @@ What the recording service writes into each routed group:
 │       ├── zarr.json              # dataset-level attrs
 │       ├── config.yaml             # meta.egocap_station_name plus the source declarations time
 │       │                           # alignment reads (video_sources/numeric_sources names and frame
-│       │                           # types, recording defaults)
+│       │                           # types, recording defaults), and produced_by: the software
+│       │                           # that recorded the session
 │       ├── head_camera_intrinsics.json, head_camera_extrinsics.json
 │       ├── left_wrist_camera_intrinsics.json, right_wrist_camera_intrinsics.json
 │       ├── wrist_calibration_offsets.json
@@ -304,6 +305,28 @@ hardcoded group paths instead: `pico_controller/{left,right,head}_pose_interp` a
 `manus_glove/{left,right}_hand_pose_interp`. Renaming a wire stream is harmless as long as the
 backend still maps it to the established recorded source name; renaming the recorded group
 itself breaks conversion.
+
+`config.yaml` also states which software recorded the session, written once when the session is opened
+(`egocap/recording/produced_by.py`):
+
+```yaml
+produced_by:
+  software: egocap
+  version: 0.1.0        # the installed version, as calibration files state it; "unknown" when not installed
+  revision: 3f2a...     # the full commit id, when the software runs from a git checkout; null otherwise
+  modified: false       # true when a tracked file of that checkout differs from the commit; null when unknown
+```
+
+- `revision: null` means the software did not run from a tracked file of a git checkout (an installed
+  package), or git was missing or did not answer within a few seconds. No revision is ever guessed.
+- `modified` looks at tracked files only; a file git does not track is not seen. It is `null` with no
+  revision, and when git gave the commit and could not say the rest in time.
+- git is asked once in the life of a process, at the first session it opens, never per take. A checkout
+  changed while the process runs is not seen until the next start.
+- A routed group's `config.yaml` is the copy made from the session that first filed a take into it.
+- A session recorded before the record existed has no `produced_by`; `produced_by.read()` gives `None`
+  for every field of it, and nothing that reads `config.yaml` requires the key. Take manifests
+  (`.recording/episode_<N>.json`) do not carry the record.
 
 Recorded numeric sources, exactly as written by `backend/egocap_web/recording_adapter.py`:
 
