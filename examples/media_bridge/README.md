@@ -110,6 +110,26 @@ cmake --build build-camera --target camera_oak_plugin --parallel 4
 export CAMERA_PLUGIN="$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin"
 ```
 
+**ZED:** install the [ZED SDK](https://www.stereolabs.com/developers/release)
+matching the client's L4T release, including C++ headers (not `runtime_only`).
+Confirm USB 3 enumeration and capture in ZED Explorer first. Build the
+[ZED plugin](../../src/plugins/camera_zed/README.md):
+
+```bash
+cd $IC_DIR
+cmake -S . -B build-camera-zed -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_ZED=ON -DBUILD_TESTING=OFF \
+  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+  -DISAAC_TELEOP_PYTHON_VERSION=3.12 -DZED_SDK_ROOT=/usr/local/zed
+cmake --build build-camera-zed --target camera_zed_plugin --parallel 4
+export CAMERA_PLUGIN="$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin"
+export CAMERA_CONFIG="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
+```
+
+The ZED example supplies GPU BGRA8; use the V4L2/CUDA build above. Software
+encoding requires changing the camera configuration to supported host output.
+
 ## Network setup for two computers
 
 ### Host Site Setup
@@ -214,6 +234,14 @@ OAK **three streams (stereo + color)**:
 export IC_DIR="$HOME/IsaacTeleop"
 "$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
   --config="$IC_DIR/examples/media_bridge/oak-three-streams.yaml"
+```
+
+ZED **two-stream stereo**:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+"$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin" \
+  --config="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
 ```
 
 **5. Start the sender**, in a new client terminal:
