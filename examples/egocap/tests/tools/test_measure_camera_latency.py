@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from egocap.calibration import station_store
-from egocap.calibration.files import CAMERA_LATENCY, LEFT_WRIST_INTRINSICS
+from egocap.calibration.files import CAMERA_LATENCY, LEFT_WRIST_INTRINSICS, SESSION_CAMERA_ROLES
 
 EGOCAP = Path(__file__).resolve().parents[2]
 
@@ -61,7 +61,8 @@ def run(capsys, *argv) -> tuple[int, str, str]:
 def test_each_camera_named_is_measured_and_the_wrist_is_placed_against_the_head(episode, capsys):
     status, out, err = run(capsys, "measure", episode, "--camera", "ego=head", "--camera", "wrist_left=wrist")
     assert status == 0
-    assert "head camera (head): frames are stamped 5" in out and "75 Hz display" in out
+    assert "head camera (head): frames are stamped 5" in out and "75 Hz display's refresh" in out
+    assert "uncertain by about" in out and "covering" in out and ", within " not in out
     assert "that figure holds the display's own lag" in out
     assert "left wrist camera (wrist) stamps its frames +1" in out and "ms later than the head camera" in out
     assert "head: 150 of 150 frames" in err and "Installed" not in out
@@ -99,6 +100,70 @@ def test_an_install_writes_the_figures_into_the_calibration_directory_under_the_
         WRIST_EXTRA_S, abs=0.0015
     )
     assert station_store.ledger(directory)[station_store.CAMERA_LATENCY_KIND]["operator"] == "Alex_Example"
+    assert "Not used" not in out
+
+
+def test_an_install_that_leaves_a_wrist_figure_of_another_run_says_the_aligner_no_longer_uses_it(
+    episode, tmp_path, capsys
+):
+    install = ("--calibration-dir", tmp_path, "--install", "--operator", "Alex")
+    both = ("--camera", "ego=head", "--camera", "wrist_left=wrist")
+    assert run(capsys, "measure", episode, *both, *install)[0] == 0
+    # The head camera alone, measured again: the wrist camera's figure stays, from the earlier run.
+    status, out, _ = run(capsys, "measure", episode, "--camera", "ego=head", *install)
+    assert status == 0 and "Installed:" in out
+    assert (
+        f"Not used: the left wrist camera's figure in {CAMERA_LATENCY} and the head camera's are not of one" in out
+    )
+    assert "it gets what the head camera gets" in out
+    roles = json.loads((tmp_path / CAMERA_LATENCY).read_text())["roles"]
+    assert roles["ego"]["run"] != roles["wrist_left"]["run"]
+
+
+def _linked_into_a_session(episode: Path, session: Path, roles: dict) -> Path:
+    # The same take, linked into a session of its own that states the camera roles it was recorded with.
+    session.mkdir()
+    (session / "config.yaml").write_text("sources: []\n")
+    (session / SESSION_CAMERA_ROLES).write_text(json.dumps({"version": 1, "camera_roles": roles}))
+    (session / "episode_0").symlink_to(episode)
+    return session / "episode_0"
+
+
+@pytest.mark.parametrize(
+    ("named", "said"),
+    [
+        (
+            ["wrist_left=head"],
+            "the take's session recorded 'wrist' as its left wrist camera, and --camera names 'head' in that role",
+        ),
+        (
+            ["wrist_right=wrist"],
+            "the take's session recorded 'wrist' as its left wrist camera, and --camera names it as the right "
+            "wrist camera",
+        ),
+        (
+            ["ego=wrist", "wrist_left=head"],
+            "the take's session recorded 'head' as its head camera, and --camera names 'wrist' in that role",
+        ),
+    ],
+)
+def test_roles_that_the_takes_own_session_gave_to_other_cameras_are_refused_before_anything_is_measured(
+    episode, tmp_path, capsys, named, said
+):
+    take = _linked_into_a_session(episode, tmp_path / "session", {"ego": "head", "wrist_left": "wrist"})
+    cameras = [part for name in named for part in ("--camera", name)]
+    status, out, err = run(
+        capsys, "measure", take, *cameras, "--calibration-dir", tmp_path / "calibration", "--install",
+        "--operator", "Alex",
+    )  # fmt: skip
+    assert status == 1 and out == "" and f"Not measured: {said}" in err
+    assert "frames" not in err and not (tmp_path / "calibration").exists()
+
+
+def test_roles_that_agree_with_the_takes_session_and_a_role_it_left_empty_are_measured(episode, tmp_path, capsys):
+    take = _linked_into_a_session(episode, tmp_path / "session", {"ego": "head", "wrist_right": None})
+    status, out, _ = run(capsys, "measure", take, "--camera", "ego=head", "--camera", "wrist_right=wrist")
+    assert status == 0 and "right wrist camera (wrist) stamps its frames +1" in out
 
 
 def test_a_camera_that_gives_no_figure_is_told_what_to_change_and_the_others_are_still_installed(
@@ -222,6 +287,20 @@ def test_the_display_serves_at_this_computer_alone_until_interrupted_and_closes(
     status, out, _ = run(capsys, "display")
     assert status == 0 and asked == [("127.0.0.1", 8791)] and server.closed
     assert "Showing the time code at http://127.0.0.1:4321/" in out
+
+
+@pytest.mark.parametrize("port", ["70000", "-1", "http"])
+def test_a_port_that_is_none_is_an_argument_error_in_one_line(capsys, port):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["display", "--port", port])
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2 and "expected a port from 0 to 65535" in err and "Traceback" not in err
+
+
+def test_the_help_says_what_serving_at_another_address_hands_out(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["display", "--help"])
+    assert "with no login" in " ".join(capsys.readouterr().out.split())
 
 
 def test_a_port_that_is_taken_is_said_in_one_line(capsys):

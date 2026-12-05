@@ -49,6 +49,7 @@ __all__ = [
     "measure",
     "measure_take",
     "session_record",
+    "unused_roles",
 ]
 
 logger = logging.getLogger("isaaccapture.egocap.camera_latency")
@@ -68,15 +69,27 @@ _JITTER_S = 0.003
 #: The largest share of such readings a measurement is made with. A page that misses a refresh now and then
 #: leaves a few; more than one in ten means the display or the stamps are not steady.
 _MAX_STRAY_SHARE = 0.1
-#: The widest a figure may be uncertain and still be installed: what the recorder already allows the mapping
-#: of a camera's clock to be uncertain by before it holds a take, since both blur the same pairing.
+#: The share of the readings, about their middle, whose width tells how much of a refresh period they cover.
+#: The outer tenth on each side is left out so that a few frames stamped late do not pass for coverage.
+_MIDDLE_SHARE = 0.8
+#: The least share of a refresh period the readings must cover. Sixty exposures that fall anywhere in the
+#: period cover nearly all of it (the chance that all land in one half is under 2 to the power of -58), so
+#: less than half says the camera runs in step with the display: its exposures then sit at one unknown place
+#: in the period, and the figure is off by up to half a period however well the readings agree.
+_MIN_COVERED = 0.5
+#: The widest a figure's stated uncertainty may be and still be installed or used: what the recorder already
+#: allows the mapping of a camera's clock to be uncertain by before it holds a take, since both blur the same
+#: pairing.
 MAX_UNCERTAINTY_S = 0.005
 #: The rule a file states its figures were installed under.
 INSTALL_RULE = (
     f"A camera's figure is installed when at least {MIN_READINGS} frames each show one time code, at most "
-    f"{_MAX_STRAY_SHARE:.0%} of them lie apart from the rest, and the figure is known to within "
-    f"{MAX_UNCERTAINTY_S * 1000:.0f} ms."
+    f"{_MAX_STRAY_SHARE:.0%} of them lie apart from the rest, they cover at least {_MIN_COVERED:.0%} of the "
+    f"display's refresh period, and the figure's stated uncertainty is at most {MAX_UNCERTAINTY_S * 1000:.0f} ms."
 )
+#: The earliest a frame's time can lie before the code it shows: one refresh period, at the longest period the
+#: code states.
+_MAX_REFRESH_S = ((1 << timecode.REFRESH_BITS) - 1) * timecode.REFRESH_UNIT_S
 #: The share of a picture's height the code's middle should lie within: the middle third. A camera that
 #: exposes its rows one after another stamps a frame once, so the figure holds for the rows the code covered.
 _MIDDLE_ROWS = (1.0 / 3.0, 2.0 / 3.0)
@@ -95,8 +108,9 @@ class Measurement:
     #: Seconds the camera's frame times lag the time code they show: the camera's latency plus the display's
     #: lag.
     measured_s: float
-    #: How far ``measured_s`` may be off, in seconds: the part of a refresh period the readings did not
-    #: cover, and the scatter of those there are.
+    #: The stated uncertainty of ``measured_s``, in seconds: half the part of a refresh period the readings
+    #: did not cover, plus one standard deviation of the middle of those there are. It is no bound, and holds
+    #: neither how closely the page placed the clock nor how closely the recorder mapped the camera's.
     uncertainty_s: float
     #: The display's lag as the operator stated it, in seconds; None when none was stated.
     display_lag_s: float | None
@@ -105,8 +119,8 @@ class Measurement:
     readings: int
     seen: int
     pictures: int
-    #: The width the readings spread over, in seconds: up to one refresh period when the camera does not run
-    #: in step with the display.
+    #: The width of a refresh period the readings cover, in seconds, told from their middle four fifths: up
+    #: to one period when the camera does not run in step with the display.
     spread_s: float
     #: The display's refresh period as the code stated it, in seconds.
     refresh_s: float
@@ -157,11 +171,11 @@ def _too_few(readings: Sequence[timecode.Reading], clean: int) -> str:
     )
 
 
-def _too_uncertain(uncertainty_s: float, refresh_s: float, clean: int, seen: int) -> str:
-    """Why readings that agree still do not place the latency well enough, with what to change."""
+def _too_narrow(covered: float, refresh_s: float, clean: int, seen: int) -> str:
+    """Why readings that agree cover too little of the display's refresh period, with what to change."""
     known = (
-        f"The latency is only known to within {uncertainty_s * 1000:.1f} ms, and "
-        f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most that is installed"
+        f"The pictures caught only {covered:.0%} of the display's refresh period, and {_MIN_COVERED:.0%} is the "
+        "least a figure is made from"
     )
     # Many pictures spoilt by a change of the display: the exposure is long, and only a narrow part of each
     # refresh period gives a clean picture.
@@ -173,9 +187,21 @@ def _too_uncertain(uncertainty_s: float, refresh_s: float, clean: int, seen: int
         )
     return (
         f"{known}: the camera takes its pictures in step with the display, so each caught the same moment of "
-        f"its {1.0 / refresh_s:.0f} Hz refresh. Set the display to a refresh rate that is no multiple of the "
-        "camera's frame rate (144 Hz suits cameras at 30 and at 60 frames a second), or to 120 Hz or more, and "
-        "record again."
+        f"its {1.0 / refresh_s:.0f} Hz refresh, and where in the refresh that moment lies cannot be told. Set "
+        "the display to a refresh rate that is no multiple of the camera's frame rate (144 Hz suits cameras at "
+        "30 and at 60 frames a second) and record again; a longer take helps when the two are nearly in step."
+    )
+
+
+def _too_uncertain(uncertainty_s: float, refresh_s: float) -> str:
+    """Why readings that cover enough of a slow refresh still place the latency too loosely, with what to
+    change."""
+    return (
+        f"The latency is uncertain by about {uncertainty_s * 1000:.1f} ms, and "
+        f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most that is installed: at the display's "
+        f"{1.0 / refresh_s:.0f} Hz the part of a refresh the pictures did not cover is that long. Set the "
+        "display to a higher refresh rate that is no multiple of the camera's frame rate (144 Hz suits cameras "
+        "at 30 and at 60 frames a second) and record again."
     )
 
 
@@ -223,13 +249,18 @@ def measure(
             "rest. The page that shows the code missed refreshes, or frames were stamped late. Close other "
             "programs on the display's computer, keep the page in front, and record again."
         )
-    spread = float(agreeing.max() - agreeing.min())
-    # A clean frame was exposed somewhere within one refresh period. The readings cover ``spread`` of it; the
-    # middle may be off by half of what they did not cover, and by the scatter of a median of this many.
-    uncertainty = max(0.0, refresh_s - spread) / 2.0 + spread / (2.0 * math.sqrt(len(agreeing)))
+    # The width the readings cover, from their middle share: stamps that jitter widen the ends, not the middle.
+    low, high = np.percentile(agreeing, [50.0 * (1.0 - _MIDDLE_SHARE), 50.0 * (1.0 + _MIDDLE_SHARE)])
+    spread = min(refresh_s, float(high - low) / _MIDDLE_SHARE)
     seen = sum(1 for reading in readings if reading.seen)
+    # Checked on its own: at a fast refresh the uncertainty below stays small even with nothing covered.
+    if spread < _MIN_COVERED * refresh_s:
+        raise LatencyRefusal(_too_narrow(spread / refresh_s, refresh_s, len(clean), seen))
+    # A clean frame was exposed somewhere within one refresh period. The readings cover ``spread`` of it; the
+    # middle may be off by half of what they did not cover, and scatters as a median of this many does.
+    uncertainty = (refresh_s - spread) / 2.0 + spread / (2.0 * math.sqrt(len(agreeing)))
     if uncertainty > MAX_UNCERTAINTY_S:
-        raise LatencyRefusal(_too_uncertain(uncertainty, refresh_s, len(clean), seen))
+        raise LatencyRefusal(_too_uncertain(uncertainty, refresh_s))
     return Measurement(
         measured_s=float(np.median(agreeing)),
         uncertainty_s=uncertainty,
@@ -264,9 +295,10 @@ def measure_take(
     return measure(times, readings, display_lag_s)
 
 
-def _seconds(value: Any) -> float | None:
-    """A JSON value as a lag in seconds when it is a number no larger than a camera's lag can be, else None."""
-    usable = type(value) in (int, float) and -MAX_CAMERA_LAG_S <= value <= MAX_CAMERA_LAG_S
+def _seconds(value: Any, least: float, most: float) -> float | None:
+    """A JSON value as seconds when it is a number from ``least`` to ``most``, else None."""
+    # The comparison also refuses NaN; a boolean is no number here.
+    usable = type(value) in (int, float) and least <= value <= most
     return float(value) if usable else None
 
 
@@ -365,12 +397,33 @@ def install(
 
 
 def _usable(entry: Any) -> tuple[str, float, str] | None:
-    """An installed entry's camera, measured seconds and run, when it states all three."""
+    """An installed entry's camera, measured seconds and run, when it states all three within the limits a
+    measurement is installed under. A file can have been edited by hand, so what ``measure`` refuses is
+    refused here again: a figure outside a camera's latency, an uncertainty that is absent or over the limit.
+    """
     if not isinstance(entry, Mapping):
         return None
-    camera, measured, run = entry.get("camera"), _seconds(entry.get("measured_s")), entry.get("run")
-    stated = isinstance(camera, str) and camera and measured is not None and isinstance(run, str) and run
-    return (camera, measured, run) if stated else None
+    camera, run = entry.get("camera"), entry.get("run")
+    measured = _seconds(entry.get("measured_s"), -_MAX_REFRESH_S, MAX_CAMERA_LAG_S)
+    uncertainty = _seconds(entry.get("uncertainty_s"), 0.0, MAX_UNCERTAINTY_S)
+    named = isinstance(camera, str) and camera and isinstance(run, str) and run
+    return (camera, measured, run) if named and measured is not None and uncertainty is not None else None
+
+
+def unused_roles(record: Mapping[str, Any]) -> list[str]:
+    """The wrist roles an installed record holds an entry for that the time aligner does not use: the entry or
+    the head camera's states no usable figure, or the two are of different runs."""
+    roles = record.get(_ROLES_KEY)
+    roles = roles if isinstance(roles, Mapping) else {}
+    head = _usable(roles.get(HEAD_ROLE))
+    unused = []
+    for role in ROLE_WORDS:
+        if role == HEAD_ROLE or roles.get(role) is None:
+            continue
+        other = _usable(roles[role])
+        if head is None or other is None or other[2] != head[2]:
+            unused.append(role)
+    return unused
 
 
 def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for: Any = None) -> dict[str, float]:
@@ -402,8 +455,19 @@ def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for
         return {}
     offsets: dict[str, float] = {}
     for role in ROLE_WORDS:
-        other = _usable(roles.get(role))
-        if role == HEAD_ROLE or other is None or other[0] not in recorded or other[0] == head[0]:
+        if role == HEAD_ROLE or roles.get(role) is None:
+            continue
+        other = _usable(roles[role])
+        # Said, since the file looks as if this camera were placed: an entry edited by hand, or one of a build
+        # that installed under other limits.
+        if other is None:
+            logger.warning(
+                "%s: the %s's entry states no figure within the limits one is installed under; it is not offset",
+                CAMERA_LATENCY,
+                ROLE_WORDS[role],
+            )
+            continue
+        if other[0] not in recorded or other[0] == head[0]:
             continue
         # Figures of two runs may be of two displays, whose lags do not cancel.
         if other[2] != head[2]:
@@ -413,7 +477,19 @@ def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for
                 ROLE_WORDS[role],
             )
             continue
-        offsets[other[0]] = other[1] - head[1]
+        difference = other[1] - head[1]
+        # Each figure is within a camera's latency; their difference is held to the same, which no two real
+        # cameras exceed.
+        if abs(difference) > MAX_CAMERA_LAG_S:
+            logger.warning(
+                "%s: the %s is stated %.3f s from the head camera, which is no difference of two cameras' "
+                "latencies; it is not offset",
+                CAMERA_LATENCY,
+                ROLE_WORDS[role],
+                difference,
+            )
+            continue
+        offsets[other[0]] = difference
     return offsets
 
 

@@ -39,6 +39,7 @@ from egocap.calibration.board import CalibrationError
 from egocap.calibration.camera_latency import HEAD_ROLE, ROLE_WORDS, Measurement
 from egocap.calibration.files import CAMERA_LATENCY
 from egocap.calibration.rectification_files import take_sessions
+from egocap.calibration.session_camera_roles import recorded_roles
 from egocap.calibration.take import CalibrationTake
 from egocap.core.data_root import calibration_dir
 
@@ -51,6 +52,8 @@ _DISPLAY, _MEASURE = "display", "measure"
 #: Where the page is served unless told otherwise: this computer alone, since the code must be shown by the
 #: computer whose clock stamps the frames.
 _HOST, _PORT = "127.0.0.1", 8791
+#: The largest port there is.
+_MAX_PORT = 65535
 #: The largest display lag taken, in milliseconds: a display and its browser lag by tens of milliseconds.
 _MAX_DISPLAY_LAG_MS = 500.0
 
@@ -61,6 +64,18 @@ def _role_camera(text: str) -> tuple[str, str]:
     if role not in ROLE_WORDS or not camera:
         raise argparse.ArgumentTypeError(f"expected ROLE=NAME with ROLE one of {', '.join(ROLE_WORDS)}")
     return role, camera
+
+
+def _port(text: str) -> int:
+    """A port to serve at; zero asks for any free one."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = -1
+    # Refused here in a line: a socket asked for a port out of range raises past the one error it is told by.
+    if not 0 <= value <= _MAX_PORT:
+        raise argparse.ArgumentTypeError(f"expected a port from 0 to {_MAX_PORT}")
+    return value
 
 
 def _display_lag(text: str) -> float:
@@ -78,8 +93,13 @@ def _display_lag(text: str) -> float:
 def _add_parsers(commands: Any) -> None:
     """The two subcommands and their arguments."""
     display = commands.add_parser(_DISPLAY, help="serve the page that shows the time code")
-    display.add_argument("--host", default=_HOST, help=f"the address to serve at (default: {_HOST})")
-    display.add_argument("--port", type=int, default=_PORT, help=f"the port to serve at (default: {_PORT})")
+    display.add_argument(
+        "--host",
+        default=_HOST,
+        help=f"the address to serve at (default: {_HOST}). Any other address hands this computer's clock, with "
+        "no login, to whoever reaches it on the network",
+    )
+    display.add_argument("--port", type=_port, default=_PORT, help=f"the port to serve at (default: {_PORT})")
     display.set_defaults(run=_display)
     measure = commands.add_parser(_MEASURE, help="measure cameras' latency from a take of the time code")
     measure.add_argument(
@@ -124,7 +144,11 @@ def _display(args: argparse.Namespace) -> int:
         return 1
     host, port = server.server_address[:2]
     print(f"Showing the time code at http://{host}:{port}/ until interrupted (Ctrl-C).")
-    print("Open it in a browser on this computer, full screen, and film it with each camera in one take.")
+    # Flushed: the command then runs until interrupted, and output sent to a file or a pipe would hold the
+    # address back until it ends.
+    print(
+        "Open it in a browser on this computer, full screen, and film it with each camera in one take.", flush=True
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -145,8 +169,9 @@ def _print_measured(role: str, camera: str, measured: Measurement) -> None:
     """One camera's figure, in lines an operator reads."""
     print(
         f"{ROLE_WORDS[role]} ({camera}): frames are stamped {measured.measured_s * 1000:.1f} ms after the time "
-        f"code they show, within {measured.uncertainty_s * 1000:.1f} ms ({measured.readings} readings of "
-        f"{measured.pictures} pictures, {1.0 / measured.refresh_s:.0f} Hz display)"
+        f"code they show, uncertain by about {measured.uncertainty_s * 1000:.1f} ms ({measured.readings} "
+        f"readings of {measured.pictures} pictures, covering {measured.spread_s / measured.refresh_s:.0%} of the "
+        f"{1.0 / measured.refresh_s:.0f} Hz display's refresh)"
     )
     if measured.display_lag_s is None:
         print("  that figure holds the display's own lag: the camera's latency is no more than it")
@@ -178,6 +203,39 @@ def _print_differences(measured: dict[str, tuple[str, Measurement]]) -> None:
         print(f"{ROLE_WORDS[role]} ({camera}) stamps its frames {difference:+.1f} ms later than the head camera")
 
 
+def _role_problem(episode: Path, named: list[tuple[str, str]]) -> str | None:
+    """Why the roles named do not fit the take: its session's own record of the camera roles gives a role
+    named to another camera, or a camera named to another role. None when the record says nothing against
+    them, which a session that carries no record never does."""
+    then = recorded_roles(episode)
+    for role, camera in named:
+        held = then.get(role)
+        if held is not None and held != camera:
+            return (
+                f"the take's session recorded {held!r} as its {ROLE_WORDS[role]}, and --camera names {camera!r} "
+                "in that role; name each camera with the role it filled in the take"
+            )
+        elsewhere = next((other for other, holder in then.items() if holder == camera and other != role), None)
+        if elsewhere is not None:
+            return (
+                f"the take's session recorded {camera!r} as its {ROLE_WORDS[elsewhere]}, and --camera names it "
+                f"as the {ROLE_WORDS[role]}; name each camera with the role it filled in the take"
+            )
+    return None
+
+
+def _print_unused(directory: Path) -> None:
+    """Which entries of the installed file the time aligner does not use as the file now stands: a partial
+    install leaves a wrist camera's figure beside a head camera's of another run."""
+    record = camera_latency.session_record(directory) or {}
+    for role in camera_latency.unused_roles(record):
+        print(
+            f"Not used: the {ROLE_WORDS[role]}'s figure in {CAMERA_LATENCY} and the head camera's are not of one "
+            "run, so the time aligner does not offset that camera: it gets what the head camera gets, as if it "
+            "had no figure. Film the code with both cameras in one take and install again."
+        )
+
+
 def _measure(args: argparse.Namespace) -> int:
     """Run the ``measure`` subcommand; returns the exit status."""
     roles = [role for role, _ in args.camera]
@@ -204,6 +262,12 @@ def _measure(args: argparse.Namespace) -> int:
             "calibration directory with --calibration-dir",
             file=sys.stderr,
         )
+        return 1
+    # Asked of the take before the station: roles swapped on the command line would otherwise pass wherever no
+    # lens file is stamped for a camera.
+    swapped = _role_problem(args.episode, args.camera)
+    if swapped is not None:
+        print(f"Not measured: {swapped}", file=sys.stderr)
         return 1
     measured: dict[str, tuple[str, Measurement]] = {}
     for role, camera in args.camera:
@@ -235,6 +299,7 @@ def _measure(args: argparse.Namespace) -> int:
         print(f"Not installed: {CAMERA_LATENCY}: {reason}")
         return 1
     print(f"Installed: {CAMERA_LATENCY} in {directory} ({', '.join(ROLE_WORDS[role] for role in measured)})")
+    _print_unused(directory)
     return 0 if whole else 1
 
 

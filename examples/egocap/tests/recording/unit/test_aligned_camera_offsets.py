@@ -30,11 +30,16 @@ RIGHT, ONE_EARLY = 1, 0
 MEASURED = {"head": LAG_S + 0.02, "wrist": LAG_S + EXTRA_S + 0.02}
 
 
-def measurement(head=HEAD, wrist=WRIST, *, wrist_run="r1", **stated):
+def measurement(head=HEAD, wrist=WRIST, *, wrist_run="r1", wrist_uncertainty_s=0.001, **stated):
     return {
         "roles": {
-            "ego": {"camera": head, "measured_s": MEASURED["head"], "run": "r1"},
-            "wrist_left": {"camera": wrist, "measured_s": MEASURED["wrist"], "run": wrist_run},
+            "ego": {"camera": head, "measured_s": MEASURED["head"], "uncertainty_s": 0.001, "run": "r1"},
+            "wrist_left": {
+                "camera": wrist,
+                "measured_s": MEASURED["wrist"],
+                "uncertainty_s": wrist_uncertainty_s,
+                "run": wrist_run,
+            },
         },
         **stated,
     }
@@ -156,6 +161,9 @@ def test_a_session_with_the_measurement_and_no_headset_lag_offsets_the_wrist_cam
         b"{not json",
         measurement(head="another"),
         measurement(wrist_run="r2"),
+        # Edited by hand past what a measurement installs: an uncertainty over the limit, and none stated.
+        measurement(wrist_uncertainty_s=0.05),
+        measurement(wrist_uncertainty_s=None),
         {"roles": {"wrist_left": {"camera": WRIST, "measured_s": 0.1, "run": "r1"}}},
     ],
 )

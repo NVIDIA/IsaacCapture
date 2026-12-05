@@ -417,7 +417,8 @@ def write_aligned_episode(
         raise AlignedWriteError(f"{key} already exists in the aligned session")
     episode = root.require_group(key)
     _copy_attrs(raw_episode, episode)
-    # Said only when the session states a lag, so a reader tells such an episode from one aligned without.
+    # Said only when something came off a camera's times (a stated lag, or an offset between cameras), so a
+    # reader tells such an episode from one aligned on its recorded times.
     if shifted:
         episode.attrs[LATENCY_ATTR] = latency
     if lag is not None:

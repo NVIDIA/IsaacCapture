@@ -38,6 +38,8 @@ def test_the_page_is_given_the_readers_layout_and_the_clocks_limit():
     html = timecode_display.page()
     assert f"const LAYOUT = {json.dumps(timecode.layout())};" in html
     assert f"const MAX_ROUND_TRIP_MS = {timecode_display.MAX_ROUND_TRIP_MS};" in html
+    assert f"const MAX_TIMER_STEP_MS = {timecode_display.MAX_TIMER_STEP_MS};" in html
+    assert timecode_display.MAX_TIMER_STEP_MS < 1.0
     assert "__" not in html.replace("__proto__", "")
 
 
@@ -56,10 +58,47 @@ def test_the_pages_own_encoding_draws_the_cells_the_reader_expects():
         assert np.array_equal(np.array(grid, dtype=bool), timecode.cells(tick, refresh)), (tick, refresh)
 
 
+def test_the_page_shows_no_code_while_the_browsers_timer_is_too_coarse():
+    html = timecode_display.page()
+    assert "const timerFine = TIMER_STEP_MS <= MAX_TIMER_STEP_MS;" in html
+    # The refusal comes before the clock's and the refresh rate's, and draws nothing.
+    refusal = html.index("if (!timerFine || known === null || !statable) {")
+    assert refusal < html.index("this browser's timer is too coarse") < html.index("const grid = cellsFor(")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node to run the page's script")
+def test_the_pages_measure_of_a_timer_tells_a_coarse_one_from_a_fine_one():
+    html = timecode_display.page()
+    measure = html[html.index(timecode_display.TIMER_BEGIN) : html.index(timecode_display.TIMER_END)]
+    # Timers that move one step every few askings, one that pauses once, and one that never moves.
+    script = f"""{measure}
+function stepping(step, every, pauseAt) {{
+  let asked = 0, value = 1000;
+  return {{ now() {{
+    asked++;
+    if (asked === pauseAt) value += 40;
+    else if (asked % every === 0) value += step;
+    return value;
+  }} }};
+}}
+const still = {{ now() {{ return 5; }} }};
+const steps = [stepping(1, 7, 0), stepping(0.1, 3, 0), stepping(0.005, 1, 0), stepping(0.1, 3, 9)]
+  .map(timerStepMs).map((step) => Math.round(step * 1000) / 1000);
+console.log(JSON.stringify({{ steps, still: timerStepMs(still) === Infinity }}));
+"""
+    told = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert told == {"steps": [1, 0.1, 0.005, 0.1], "still": True}
+    limit = timecode_display.MAX_TIMER_STEP_MS
+    assert [step <= limit for step in told["steps"]] == [False, True, True, True]
+
+
 def test_the_server_hands_out_the_page_and_never_lets_it_be_kept(served):
     with urllib.request.urlopen(f"{served}/") as reply:
         assert reply.status == 200 and reply.headers["Content-Type"] == "text/html; charset=utf-8"
         assert reply.headers["Cache-Control"] == "no-store"
+        # What a browser gives a page its finer timer for.
+        assert reply.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+        assert reply.headers["Cross-Origin-Embedder-Policy"] == "require-corp"
         assert reply.read().decode("utf-8") == timecode_display.page()
 
 

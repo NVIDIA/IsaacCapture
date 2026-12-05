@@ -7,6 +7,7 @@
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -24,6 +25,7 @@ from egocap.calibration.camera_latency import (
     measure,
     measure_take,
     session_record,
+    unused_roles,
 )
 from egocap.calibration.files import CAMERA_LATENCY, HEAD_EXTRINSICS, HEAD_INTRINSICS, LEFT_WRIST_INTRINSICS
 from egocap.calibration.station_store import StationStoreError
@@ -46,7 +48,7 @@ def filmed(
     return exposed + latency_s, readings
 
 
-def figure(measured_s=0.05, run="r1", camera="cam") -> Measurement:
+def figure(measured_s=0.05) -> Measurement:
     return Measurement(measured_s, 0.001, None, 100, 120, 150, 0.012, REFRESH_S, 0.5)
 
 
@@ -156,24 +158,51 @@ def test_too_few_readings_left_once_the_stray_ones_are_out_is_refused():
         measure(times, readings)
 
 
-def test_a_camera_in_step_with_a_60_hz_display_is_refused_with_the_refresh_rate_to_set():
+@pytest.mark.parametrize(("rate_hz", "stated_hz"), [(60, 60), (120, 121)])
+def test_a_camera_in_step_with_the_display_is_refused_at_any_refresh_rate_with_the_rate_to_set(rate_hz, stated_hz):
+    # At 120 Hz half a refresh period is under the uncertainty that is installed: the coverage is what refuses.
+    # The code states the period in quarter milliseconds, so 8.33 ms reads back as 8.25.
     with pytest.raises(LatencyRefusal) as refused:
-        measure(*filmed(refresh_s=1 / 60, fps=60.0))
+        measure(*filmed(refresh_s=1 / rate_hz, fps=60.0))
     said = str(refused.value)
-    assert "only known to within 7.9 ms" in said and f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most" in said
-    assert "in step with the display" in said and "60 Hz refresh" in said and "144 Hz" in said
+    # A code that counts in milliseconds leaves the readings a step apart, which is all they cover.
+    covered = re.search(
+        r"The pictures caught only (\d+)% of the display's refresh period, and 50% is the least", said
+    )
+    assert covered is not None and int(covered.group(1)) < 20
+    assert "in step with the display" in said and f"{stated_hz} Hz refresh" in said and "144 Hz" in said
+    assert "120 Hz or more" not in said
 
 
-def test_a_camera_in_step_with_a_120_hz_display_is_known_closely_enough():
-    measured = measure(*filmed(refresh_s=1 / 120, fps=60.0))
-    assert 0.003 < measured.uncertainty_s <= MAX_UNCERTAINTY_S
-    assert measured.measured_s == pytest.approx(LATENCY_S + DISPLAY_LAG_S, abs=measured.uncertainty_s)
+def test_a_few_frames_stamped_late_do_not_pass_for_a_camera_out_of_step():
+    times, readings = filmed(refresh_s=1 / 120, fps=60.0)
+    # Within what one exposure of one code explains, so they stay among the readings, and wider than half a
+    # refresh period end to end.
+    times[::12] += 0.006
+    with pytest.raises(LatencyRefusal, match="in step with the display"):
+        measure(times, readings)
 
 
 def test_a_long_exposure_that_leaves_a_narrow_clean_part_of_a_slow_refresh_is_refused_with_the_exposure():
     with pytest.raises(LatencyRefusal) as refused:
         measure(*filmed(frames=900, refresh_s=1 / 30, exposure_s=0.040))
+    assert "The pictures caught only" in str(refused.value)
     assert "the clean ones all caught the same narrow part of its refresh" in str(refused.value)
+
+
+def test_enough_of_a_slow_refresh_covered_can_still_leave_the_figure_too_uncertain():
+    # Six tenths of a 30 Hz refresh covered leaves a fifth of it, 6.7 ms, unknown either way.
+    with pytest.raises(LatencyRefusal) as refused:
+        measure(*filmed(frames=600, refresh_s=1 / 30, exposure_s=0.8 / 30))
+    said = str(refused.value)
+    assert "The latency is uncertain by about" in said and f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most" in said
+    assert "at the display's 30 Hz" in said and "higher refresh rate" in said
+
+
+def test_the_rule_a_file_is_installed_under_names_every_limit():
+    rule = camera_latency.INSTALL_RULE
+    assert f"at least {MIN_READINGS} frames" in rule and "at least 50% of the display's refresh period" in rule
+    assert "stated uncertainty is at most 5 ms" in rule and "within" not in rule
 
 
 # --- from a take -----------------------------------------------------------------------------------------------
@@ -351,8 +380,8 @@ def test_nothing_is_installed_while_a_change_of_the_camera_roles_is_not_finished
 # --- what the aligner takes from an installed record ------------------------------------------------------------
 
 
-def entry(camera, measured_s, run="r1"):
-    return {"camera": camera, "measured_s": measured_s, "run": run}
+def entry(camera, measured_s, run="r1", uncertainty_s=0.001):
+    return {"camera": camera, "measured_s": measured_s, "run": run, "uncertainty_s": uncertainty_s}
 
 
 RECORD = {
@@ -389,6 +418,13 @@ def test_only_cameras_of_the_take_are_offset():
         {"roles": {"ego": entry("", 0.05), "wrist_left": entry("left", 0.06)}},
         {"roles": {"ego": entry("head", True), "wrist_left": entry("left", 0.06)}},
         {"roles": {"ego": entry("head", 5.0), "wrist_left": entry("left", 0.06)}},
+        # Earlier than any frame can lie before the code it shows.
+        {"roles": {"ego": entry("head", -0.07), "wrist_left": entry("left", 0.06)}},
+        # A figure whose uncertainty is not stated, is no number, or is over what is installed.
+        {"roles": {"ego": {"camera": "head", "measured_s": 0.05, "run": "r1"}, "wrist_left": entry("left", 0.06)}},
+        {"roles": {"ego": entry("head", 0.05, uncertainty_s="0.001"), "wrist_left": entry("left", 0.06)}},
+        {"roles": {"ego": entry("head", 0.05, uncertainty_s=0.02), "wrist_left": entry("left", 0.06)}},
+        {"roles": {"ego": entry("head", 0.05, uncertainty_s=-0.001), "wrist_left": entry("left", 0.06)}},
         {"roles": {"ego": entry("head", 0.05, run=None), "wrist_left": entry("left", 0.06)}},
         {"roles": {"ego": entry("elsewhere", 0.05), "wrist_left": entry("left", 0.06)}},
     ],
@@ -410,10 +446,56 @@ def test_a_camera_measured_in_another_run_than_the_head_camera_is_not_offset(cap
     assert "the left wrist camera was not measured in the same run" in caplog.text
 
 
-@pytest.mark.parametrize("wrist", [None, entry("head", 0.07), entry("left", "0.06"), entry("left", float("nan"))])
-def test_a_wrist_entry_that_states_no_figure_of_its_own_camera_is_passed_over(wrist):
+@pytest.mark.parametrize("wrist", [None, entry("head", 0.07), entry("elsewhere", 0.07)])
+def test_a_wrist_entry_for_no_camera_of_its_own_in_the_take_is_passed_over(wrist, caplog):
     record = {"roles": {"ego": entry("head", 0.05), "wrist_left": wrist}}
-    assert camera_offsets(record, CAMERAS) == {}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(record, CAMERAS) == {}
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize(
+    "wrist",
+    [
+        entry("left", "0.06"),
+        entry("left", float("nan")),
+        entry("left", 0.06, uncertainty_s=0.0051),
+        entry("left", 0.06, uncertainty_s=None),
+        entry("left", 0.06, uncertainty_s=True),
+        entry("left", 1.5),
+        "left",
+    ],
+)
+def test_a_wrist_entry_edited_out_of_the_limits_a_figure_is_installed_under_offsets_nothing_and_is_said(
+    wrist, caplog
+):
+    record = {"roles": {**RECORD["roles"], "wrist_left": wrist}}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(record, CAMERAS) == pytest.approx({"right": -0.005})
+    assert "the left wrist camera's entry states no figure within the limits" in caplog.text
+
+
+def test_a_difference_no_two_cameras_have_is_not_applied(caplog):
+    # Each figure is one a measurement allows; together they are more than a second apart.
+    record = {"roles": {"ego": entry("head", -0.06), "wrist_left": entry("left", 1.0)}}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(record, CAMERAS) == {}
+    assert "the left wrist camera is stated 1.060 s from the head camera" in caplog.text
+    # The widest difference that is applied.
+    record["roles"]["ego"] = entry("head", 0.0)
+    assert camera_offsets(record, CAMERAS) == {"left": 1.0}
+
+
+def test_the_wrist_entries_the_aligner_does_not_use_are_named():
+    assert unused_roles(RECORD) == [] and unused_roles({}) == [] and unused_roles({"roles": [1]}) == []
+    other_run = {"roles": {**RECORD["roles"], "wrist_left": entry("left", 0.062, run="r2")}}
+    assert unused_roles(other_run) == ["wrist_left"]
+    edited = {"roles": {**RECORD["roles"], "wrist_right": entry("right", 0.045, uncertainty_s=0.5)}}
+    assert unused_roles(edited) == ["wrist_right"]
+    # With no usable figure for the head camera every wrist entry is unused; the head's own never is named.
+    no_head = {"roles": {"wrist_left": entry("left", 0.06), "wrist_right": None}}
+    assert unused_roles(no_head) == ["wrist_left"]
+    assert unused_roles({"roles": {"ego": entry("head", 0.05)}}) == []
 
 
 def test_what_an_install_wrote_is_what_the_aligner_reads(tmp_path):

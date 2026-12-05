@@ -7,8 +7,9 @@
 The recorder stamps frames on this machine's monotonic clock, which every process of the machine reads alike.
 The page cannot read that clock, so it asks the server for it over and over, takes the answer of the fastest
 round trip as the difference between that clock and its own timer, and draws the code for the time each of
-its animation frames begins. While no round trip was fast enough to place the clock, or the refresh period is
-not yet known, the page shows no code: a camera then reads nothing, never a wrong time.
+its animation frames begins. While no round trip was fast enough to place the clock, the browser's timer is
+too coarse to time a round trip, or the refresh period is not yet known, the page shows no code: a camera then
+reads nothing, never a wrong time.
 
 The page draws from the layout ``timecode.layout()`` states, which the server writes into it.
 """
@@ -23,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import timecode
 
-__all__ = ["CLOCK_PATH", "MAX_ROUND_TRIP_MS", "page", "serve"]
+__all__ = ["CLOCK_PATH", "MAX_ROUND_TRIP_MS", "MAX_TIMER_STEP_MS", "page", "serve"]
 
 logger = logging.getLogger("isaaccapture.egocap.timecode_display")
 
@@ -33,11 +34,24 @@ CLOCK_PATH = "/clock"
 #: a round trip; four milliseconds keep that within two, and a browser on the station computer itself takes
 #: about one.
 MAX_ROUND_TRIP_MS = 4.0
+#: The coarsest step of the browser's timer the page builds on, in milliseconds. A timer that moves a
+#: millisecond at a time reads a round trip up to a step shorter than it took, so the limit above would pass
+#: trips it should refuse; half a millisecond keeps that error under the one the limit already allows.
+MAX_TIMER_STEP_MS = 0.5
 
 #: The marks round the part of the page's script that turns a time into cells, which is checked against
 #: ``timecode.cells`` on its own.
 ENCODING_BEGIN = "// encoding:begin"
 ENCODING_END = "// encoding:end"
+#: The marks round the part that tells how fine the browser's timer is, checked on its own as well.
+TIMER_BEGIN = "// timer:begin"
+TIMER_END = "// timer:end"
+#: What the page is sent with so that a browser gives it its finer timer: a page isolated from other origins.
+#: The page loads nothing from elsewhere, so the isolation costs it nothing.
+_ISOLATION_HEADERS = (
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Cross-Origin-Embedder-Policy", "require-corp"),
+)
 
 _PAGE = """<!doctype html>
 <html lang="en">
@@ -58,6 +72,7 @@ _PAGE = """<!doctype html>
 "use strict";
 const LAYOUT = __LAYOUT__;
 const MAX_ROUND_TRIP_MS = __MAX_ROUND_TRIP_MS__;
+const MAX_TIMER_STEP_MS = __MAX_TIMER_STEP_MS__;
 // encoding:begin
 function checksum(bytes) {
   let crc = LAYOUT.crc_start;
@@ -85,6 +100,25 @@ function cellsFor(tick, refresh) {
   return rows;
 }
 // encoding:end
+// timer:begin
+// The smallest step a timer takes, in milliseconds, from asking it over and over; Infinity when it took none.
+// The smallest of several is taken, since a pause between two askings looks like a large step.
+function timerStepMs(timer) {
+  let smallest = Infinity, last = timer.now(), steps = 0;
+  for (let i = 0; i < 200000 && steps < 16; i++) {
+    const now = timer.now();
+    if (now !== last) {
+      smallest = Math.min(smallest, now - last);
+      steps++;
+      last = now;
+    }
+  }
+  return smallest;
+}
+// timer:end
+// A round trip timed with a coarse timer reads shorter than it was, so nothing is built on one.
+const TIMER_STEP_MS = timerStepMs(performance);
+const timerFine = TIMER_STEP_MS <= MAX_TIMER_STEP_MS;
 
 const canvas = document.getElementById("code");
 const note = document.getElementById("note");
@@ -146,10 +180,16 @@ function draw(started) {
   const period = refreshMs();
   const refresh = period === null ? 0 : Math.round(period / LAYOUT.refresh_unit_ms);
   const statable = refresh > 0 && refresh < (1 << LAYOUT.refresh_bits);
-  if (known === null || !statable) {
-    note.textContent = known === null
-      ? "No time code: this page cannot place the station's clock closely enough. Open it on the station computer."
-      : "No time code yet: measuring the display's refresh rate.";
+  if (!timerFine || known === null || !statable) {
+    if (!timerFine) {
+      note.textContent = "No time code: this browser's timer is too coarse to place the station's clock."
+        + " Open the page in a browser whose timer is finer than " + MAX_TIMER_STEP_MS + " ms.";
+    } else if (known === null) {
+      note.textContent = "No time code: this page cannot place the station's clock closely enough."
+        + " Open it on the station computer.";
+    } else {
+      note.textContent = "No time code yet: measuring the display's refresh rate.";
+    }
     requestAnimationFrame(draw);
     return;
   }
@@ -188,9 +228,12 @@ requestAnimationFrame(draw);
 
 def page() -> str:
     """The page's HTML, with the code's layout and the clock's limit written into its script."""
-    return _PAGE.replace("__LAYOUT__", json.dumps(timecode.layout())).replace(
-        "__MAX_ROUND_TRIP_MS__", json.dumps(MAX_ROUND_TRIP_MS)
-    )
+    written = {"__LAYOUT__": timecode.layout(), "__MAX_ROUND_TRIP_MS__": MAX_ROUND_TRIP_MS}
+    written["__MAX_TIMER_STEP_MS__"] = MAX_TIMER_STEP_MS
+    html = _PAGE
+    for mark, value in written.items():
+        html = html.replace(mark, json.dumps(value))
+    return html
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -202,6 +245,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in _ISOLATION_HEADERS:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
