@@ -74,12 +74,17 @@ def test_only_the_seam_names_the_camera_package(folder):
         ("frames", "pipeline"),
         ("placements", "placements"),
         ("controls", "controls"),
+        ("viewer", "camera_viz"),
+        ("viewer_config", "config"),
     ],
 )
 def test_each_part_is_the_camera_package_s_own_module(part, module):
-    assert getattr(cameras, part)() is importlib.import_module(
-        f"{cameras.PACKAGE}.{module}"
-    )
+    if part == "viewer":
+        pytest.importorskip("isaaccapture.cloudxr")  # the viewer starts the runtime
+    accessor = getattr(cameras, part)
+    # The tests' guard stands in front of the viewer; ask what it guards.
+    accessor = getattr(accessor, "real", accessor)
+    assert accessor() is importlib.import_module(f"{cameras.PACKAGE}.{module}")
 
 
 def test_the_install_step_names_the_camera_package_s_folder():

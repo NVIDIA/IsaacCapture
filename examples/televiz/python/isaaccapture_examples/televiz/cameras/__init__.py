@@ -22,6 +22,10 @@ PACKAGE = "isaaccapture_examples.camera_viz"
 #: What installs it, for the message when it is missing.
 INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
 
+#: How the package's own messages to the operator begin: an error of its
+#: viewer that starts this way is about the config, and needs no traceback.
+MESSAGE_PREFIX = "camera_viz:"
+
 
 def _part(name: str):
     return importlib.import_module(f"{PACKAGE}.{name}")
@@ -46,3 +50,23 @@ def placements():
 def controls():
     """The panel in the headset, and the rules of the sticks."""
     return _part("controls")
+
+
+def viewer():
+    """The viewer that shows a list of cameras without tracking any: its
+    ``main(argv)`` takes a config file and the display options."""
+    return _part("camera_viz")
+
+
+def viewer_config():
+    """What the viewer reads from a config file's ``display`` section."""
+    return _part("config")
+
+
+def check_display(listed: dict, mode: str) -> None:
+    """What the viewer checks of a camera list's ``display`` section before
+    it opens a camera, by its own code, for a run in ``mode``. Raises as
+    the viewer does. The one place these checks are named: both a list the
+    viewer shows and one that is tracked here go through it."""
+    viewer_config().check_shapes_are_displayable(listed, mode)
+    controls().controls_config_from_yaml(listed.get("display") or {})

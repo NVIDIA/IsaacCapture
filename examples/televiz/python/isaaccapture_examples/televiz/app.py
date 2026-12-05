@@ -23,10 +23,12 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from . import cameras
 from .pipeline.config import AppConfig, ConfigError
 from .pipeline.lifecycle import ShutdownWatchdog, StopFlag
 from .pipeline.mailbox import Mailbox
 from .pipeline.pipeline import Pipeline
+from .pipeline.plan import RunPlan, plan_run
 from .sources import build_source
 
 log = logging.getLogger("isaaccapture.televiz.app")
@@ -391,11 +393,17 @@ def main(argv: Optional[list] = None) -> int:
     _configure_logging(args.verbose)
 
     try:
-        config = AppConfig.load(args.config, display_mode=args.mode)
-        _check_composition(config, args.config)
+        plan = plan_run(args.config, display_mode=args.mode)
+        if plan.tracked is not None:
+            _check_composition(plan.tracked, args.config)
     except ConfigError as exc:
         log.error("%s", exc)
         return 2
+    if plan.tracked is None:
+        return _show_untracked(plan, args, sys.argv[1:] if argv is None else argv)
+    config = plan.tracked
+    if plan.listed is not None:
+        log.info("%s: %s", args.config, plan.reason)
 
     if args.check:
         print(config.describe())
@@ -452,6 +460,93 @@ def main(argv: Optional[list] = None) -> int:
         # Not reached after an unclean stop, which exits inside _run: the
         # runtime is then left up, like the session, under the stuck stage.
         runtime.close()
+
+
+def _viewer_arguments(argv: list) -> list:
+    """``argv`` without the options that are this example's alone. What is
+    left is what the camera package's viewer takes: the config, ``--mode``,
+    ``--xr-wait`` and the CloudXR launcher's."""
+    own = argparse.ArgumentParser(add_help=False)
+    own.add_argument("--check", action="store_true")
+    own.add_argument("--verbose", action="store_true")
+    own.add_argument("--stats")
+    own.add_argument("--max-runtime")
+    return own.parse_known_args(argv)[1]
+
+
+def _check_untracked(listed: dict, mode: str) -> None:
+    """What the camera package's viewer checks of a camera list before it
+    opens a camera, by its own code. Raises as the viewer does."""
+    source = str(listed.get("source") or "local").lower()
+    if source not in ("local", "rtp"):
+        raise ValueError(f"source must be local|rtp, got {source!r}")
+    cameras.check_display(listed, mode)
+
+
+def _show_untracked(plan: RunPlan, args, argv: list) -> int:
+    """Run a camera list none of whose cameras is tracked: the camera
+    package's viewer shows it, as the camera_viz example does."""
+    display = plan.listed.get("display") or {}
+    mode = (args.mode or str(display.get("mode", "xr"))).lower()
+    if mode == "none":
+        log.error(
+            "%s: %s, so the cameras are shown without tracking, and that "
+            "takes a display: --mode xr or window",
+            args.config,
+            plan.reason,
+        )
+        return 2
+    if mode not in ("xr", "window"):
+        log.error("%s: display.mode must be xr|window, got %r", args.config, mode)
+        return 2
+    try:
+        viewer = cameras.viewer()
+        _check_untracked(plan.listed, mode)
+    except ImportError as exc:
+        log.error(
+            "%s: the list is shown by the camera_viz example, which cannot be "
+            "imported here: run `%s` (the guide's 'Setup'): %s",
+            args.config,
+            cameras.INSTALL,
+            exc,
+        )
+        return 2
+    except (ValueError, TypeError, KeyError, SystemExit) as exc:
+        log.error("%s: %s", args.config, exc)
+        return 2
+    if args.check:
+        print(f"shown without tracking: {plan.reason}")
+        print("shown by: the camera package's viewer, as camera_viz shows it")
+        print("check ok (the viewer checks each camera's entry when it opens it)")
+        return 0
+    log.info("%s: shown without tracking: %s", args.config, plan.reason)
+    if args.stats is not None:
+        log.info("--stats is not used: the viewer prints a status of its own")
+    limit_s = plan.max_runtime_s if args.max_runtime is None else args.max_runtime
+    limit = None
+    try:
+        if limit_s is not None:
+            # The viewer stops on Ctrl-C, so the limit is one sent to itself.
+            # It runs from here, the start of the runtime and the wait for
+            # the headset included. Started inside the try: a limit of 0
+            # arrives before start() has returned.
+            limit = threading.Timer(limit_s, os.kill, (os.getpid(), signal.SIGINT))
+            limit.daemon = True
+            limit.start()
+        return viewer.main(_viewer_arguments(argv))
+    except KeyboardInterrupt:
+        # Before the viewer takes Ctrl-C over, as while the runtime starts.
+        log.info("stopped")
+        return 0
+    except ValueError as exc:
+        if not str(exc).startswith(cameras.MESSAGE_PREFIX):
+            raise
+        log.error("%s", exc)  # the viewer's word on the config
+        return 2
+    finally:
+        # A viewer that ended on its own must not get the Ctrl-C later.
+        if limit is not None:
+            limit.cancel()
 
 
 def _destroy_session(session, pipeline) -> None:

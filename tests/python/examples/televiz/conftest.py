@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Puts the example's package, the camera_viz example it takes its cameras
-from, and the tests' shared helpers on sys.path."""
+from, and the tests' shared helpers on sys.path, and keeps every test from
+starting the camera package's viewer."""
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
 
 _tests_python = Path(__file__).resolve().parents[2]
 if str(_tests_python) not in sys.path:
@@ -17,6 +20,31 @@ from repo_paths import repo_root  # noqa: E402
 sys.path.insert(0, str(repo_root() / "examples" / "televiz" / "python"))
 # The cameras are opened by the camera_viz example's code.
 sys.path.insert(0, str(repo_root() / "examples" / "camera_viz" / "python"))
+
+
+@pytest.fixture(autouse=True)
+def no_viewer_is_started(monkeypatch):
+    """The camera package's viewer opens a window or a headset session and
+    attaches to a CloudXR runtime. A test that reaches it fails here
+    instead, whatever is installed on the machine it runs on. Its option
+    parser stays the real one."""
+    from isaaccapture_examples.televiz import cameras
+
+    real = cameras.viewer
+
+    def refuse(argv):
+        raise AssertionError(
+            f"a test started the camera package's viewer with {argv}: stand "
+            "in for cameras.viewer, or plan the run with a tracker"
+        )
+
+    def guarded():
+        return SimpleNamespace(
+            main=refuse, _parse_args=lambda argv: real()._parse_args(argv)
+        )
+
+    guarded.real = real  # for the test of which module the viewer is
+    monkeypatch.setattr(cameras, "viewer", guarded)
 
 
 @pytest.fixture(autouse=True)

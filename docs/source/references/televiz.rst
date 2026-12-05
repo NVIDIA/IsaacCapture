@@ -335,7 +335,71 @@ The camera entry
 ``source.camera`` is one entry of ``camera_viz``'s ``cameras:`` list, passed on as it is, so the
 keys described under :ref:`camera-streaming-sources` work here. An entry that does not give both
 eyes of one capture is refused: a single camera, a camera received over RTP, a single-view
-recording. View those with ``camera_viz``. One camera is shown at a time.
+recording. Those are shown from a camera list, which is next.
+
+.. _televiz-camera-lists:
+
+Camera lists, and cameras that are not tracked
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The example also runs a config written for ``camera_viz``: a ``cameras`` list with its
+``display.placements``, as the :doc:`Camera Streaming guide </references/camera_streaming>`
+describes it. Every config in :code-dir:`examples/camera_viz/configs/
+<examples/camera_viz/configs>` runs here unchanged:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz examples/camera_viz/configs/multi_camera.yaml
+
+A file is in one form or the other, never both: this example's ``source.camera`` and
+``placement``, or the list. What runs a list is decided by its cameras:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 44 56
+
+   * - The list holds
+     - What you see
+   * - One stereo camera that is opened here, stores its calibration and is shown on a flat plane:
+       a ZED, an OAK-D in a stereo mode, the drawn room
+     - Its picture, tracked and stabilized, as with this example's own form. Without cuVSLAM
+       installed it is shown without tracking and the log says so, unless the file asks for
+       tracking.
+   * - Anything else: several cameras, a single-view camera, a camera received over RTP, a
+       cylinder or a panorama
+     - The cameras as ``camera_viz`` shows them, by the same code: its placements, its controller
+       layout and its status panel.
+
+The tracker's sections (``pose``, ``corrections``, ``viewpoint``, ``bindings``, ``controls``,
+``pipeline``) may stand in a list file beside its own keys, and are checked as strictly there:
+
+- ``pose.type: none`` shows the list without tracking, whatever its cameras. The other sections
+  may stay in the file.
+- Any other tracker section asks for tracking, except ``pipeline``, which is about the run. A
+  list that cannot be tracked is then an error that says why, instead of a picture without
+  tracking.
+- ``pose.camera`` names the camera to track, which for now has to be the only one enabled.
+
+A tracked camera of a list takes what its ``display.placements`` entry and ``display.controls``
+give and this example knows (the placement keys of :ref:`televiz-placement` and the stick rates),
+and this example's defaults for the rest: with no ``lock_mode`` it is ``gimbal``, and with no
+``size`` the picture covers the camera's field of view. Its controllers get the layout of
+:ref:`televiz-controls` unless the file has a ``bindings`` section or switches
+``display.controls.enabled`` off. A ``controls`` section sets its keys over those of
+``display.controls``. What only the viewer reads of ``display`` (``xr``,
+``clear_color``, ``app_name``, the shape switch) is not used, and the log names it;
+``--xr-wait`` sets the wait for the headset. The list's own keys are checked as the viewer
+checks them: a compositor it does not know or a misspelt ``display.controls`` key is an error,
+and a misspelt placement key a warning that names the nearest one.
+
+``--check`` says which of the two runs a file, and why. For a list shown without tracking it
+checks what the viewer checks before it opens a camera; each camera's own entry is checked when
+the viewer opens it.
+
+``--mode none`` and ``--stats`` belong to the tracked pipeline. A list shown without tracking
+takes ``--mode xr`` or ``window``. ``--max-runtime``, or the list's ``pipeline.max_runtime_s``,
+stops it as Ctrl-C would, counted from the start of the run, the wait for the headset included.
+A tracked run counts from the start of its pipeline, once the headset has connected.
 
 .. _televiz-display-modes:
 
@@ -587,13 +651,15 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
                                 # stored in the calibration file
 
    pose:
-     type: cuvslam              # cuvslam | none (none: display.mode none only)
+     type: cuvslam              # cuvslam | none (none: display.mode none, or
+                                # a cameras list shown without tracking)
      mode: slam                 # vo: odometry only, smooth but it drifts
                                 # slam: odometry with loop closure
      downsample: 0              # of the pair the tracker reads; the picture
                                 # keeps its resolution. 0: automatic, near
                                 # VGA; 1: off; 2; 4
      sync: false                # slam: loop closure on the tracking thread
+     camera: ""                 # in a cameras list: the camera to track
 
    corrections:
      gravity_align_s: 2.0       # hold the first pose this long and level the
