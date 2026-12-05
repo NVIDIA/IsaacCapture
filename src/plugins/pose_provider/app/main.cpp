@@ -4,6 +4,7 @@
 // The Pose Provider plugin: runs the linked engine adapter through one PoseProvider run.
 
 #include <log_bridge/logger.hpp>
+#include <pose_camera_reader/camera_reader_input.hpp>
 #include <pose_engine_api/pose_engine.hpp>
 #include <pose_provider/pose_provider.hpp>
 #include <sys/eventfd.h>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <iostream>
 #include <poll.h>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -68,8 +70,13 @@ std::string seconds_text(std::chrono::milliseconds duration)
 std::string usage()
 {
     const ProviderConfig defaults{};
-    return "Usage: pose_provider_plugin --output-collection=<id> [--episode-dir=<dir>] [--startup-timeout=<seconds>] "
+    return "Usage: pose_provider_plugin --camera-source=<source> --output-collection=<id> [--episode-dir=<dir>] "
+           "[--downscale=<factor>] [--engine-settings=<text>] [--startup-timeout=<seconds>] "
            "[--drain-timeout=<seconds>] [--plugin-root-id=<id>] [-h|--help]\n"
+           "  --camera-source=<source>     Camera group to read and its left and right streams, as "
+           "GROUP[:OPTION,...]; required. left=STREAM and right=STREAM name the eyes, by default GROUP/left and "
+           "GROUP/right; instance=NAME or endpoint=PATH names the camera plugin, and without either, every camera "
+           "plugin of this user is asked\n"
            "  --output-collection=<id>     se3_tracker collection that receives the poses, new for each run; required, "
            "1 to " +
            std::to_string(kMaxOutputCollectionBytes) +
@@ -78,6 +85,11 @@ std::string usage()
            "run log " +
            std::string(kRunLogFileName) +
            ", which must not exist yet; without it, no file is written\n"
+           "  --downscale=<factor>         Average each factor x factor pixel block of both streams into one and "
+           "scale their lenses to match: 1 to " +
+           std::to_string(kMaxDownscale) +
+           " (default 1, no downscaling)\n"
+           "  --engine-settings=<text>     Passed to the engine adapter unchanged (default empty)\n"
            "  --startup-timeout=<seconds>  Time allowed from launch for the camera input to become ready and the run "
            "to start (default " +
            seconds_text(defaults.startup_timeout) +
@@ -115,6 +127,20 @@ bool parse_seconds(std::string_view text, std::chrono::milliseconds& out)
     return true;
 }
 
+// A whole number in [1, kMaxDownscale], with nothing before or after it.
+bool parse_downscale(std::string_view text, uint32_t& out)
+{
+    uint32_t factor = 0;
+    const char* end = text.data() + text.size();
+    const auto [ptr, error] = std::from_chars(text.data(), end, factor);
+    if (error != std::errc{} || ptr != end || factor < 1 || factor > kMaxDownscale)
+    {
+        return false;
+    }
+    out = factor;
+    return true;
+}
+
 ParseResult parse_options(int argc, char** argv, ProviderConfig& out, std::string& error)
 {
     for (int i = 1; i < argc; ++i)
@@ -131,6 +157,9 @@ ParseResult parse_options(int argc, char** argv, ProviderConfig& out, std::strin
     constexpr std::string_view kRootId = "--plugin-root-id=";
     constexpr std::string_view kOutput = "--output-collection=";
     constexpr std::string_view kEpisode = "--episode-dir=";
+    constexpr std::string_view kCamera = "--camera-source=";
+    constexpr std::string_view kDownscale = "--downscale=";
+    constexpr std::string_view kSettings = "--engine-settings=";
     for (int i = 1; i < argc; ++i)
     {
         const std::string_view arg = argv[i];
@@ -169,9 +198,35 @@ ParseResult parse_options(int argc, char** argv, ProviderConfig& out, std::strin
             }
             out.episode_dir = directory;
         }
+        else if (arg.starts_with(kCamera))
+        {
+            out.camera_source = std::string(arg.substr(kCamera.size()));
+            try
+            {
+                parse_camera_source(out.camera_source);
+            }
+            catch (const std::invalid_argument& e)
+            {
+                error = std::string("invalid --camera-source: ") + e.what();
+                return ParseResult::Error;
+            }
+        }
+        else if (arg.starts_with(kDownscale))
+        {
+            if (!parse_downscale(arg.substr(kDownscale.size()), out.downscale))
+            {
+                error = "invalid --downscale '" + std::string(arg.substr(kDownscale.size())) + "'";
+                return ParseResult::Error;
+            }
+        }
+        else if (arg.starts_with(kSettings))
+        {
+            out.engine_settings = std::string(arg.substr(kSettings.size()));
+        }
         else
         {
-            for (const std::string_view option : { kStartup, kDrain, kRootId, kOutput, kEpisode })
+            for (const std::string_view option :
+                 { kStartup, kDrain, kRootId, kOutput, kEpisode, kCamera, kDownscale, kSettings })
             {
                 if (arg == option.substr(0, option.size() - 1))
                 {
@@ -182,6 +237,11 @@ ParseResult parse_options(int argc, char** argv, ProviderConfig& out, std::strin
             error = "unknown argument '" + std::string(arg) + "'";
             return ParseResult::Error;
         }
+    }
+    if (out.camera_source.empty())
+    {
+        error = "--camera-source=<source> is required";
+        return ParseResult::Error;
     }
     if (out.output_collection.empty())
     {
@@ -232,12 +292,14 @@ try
     isaaccapture::Logger::get(kLoggerName)
         ->info(
             "Pose Provider plugin: adapter {} {}, engine library {} {}; startup timeout {} ms, drain timeout {} "
-            "ms; output collection '{}'; plugin root id '{}'; episode directory '{}'",
+            "ms; camera source '{}'; output collection '{}'; plugin root id '{}'; episode directory '{}'; downscale {}; "
+            "engine settings '{}'",
             identity.adapter, identity.adapter_version, identity.engine_library, identity.engine_library_version,
-            config.startup_timeout.count(), config.drain_timeout.count(), config.output_collection,
-            config.plugin_root_id, config.episode_dir ? config.episode_dir->string() : std::string());
+            config.startup_timeout.count(), config.drain_timeout.count(), config.camera_source,
+            config.output_collection, config.plugin_root_id,
+            config.episode_dir ? config.episode_dir->string() : std::string(), config.downscale, config.engine_settings);
 
-    PoseProvider provider(config, std::move(engine));
+    PoseProvider provider(config, std::move(engine), nullptr, nullptr, make_camera_reader_input);
     // Stands in for the application's start request until the plugin has a control channel.
     provider.request_start();
     bool finish_passed = false;

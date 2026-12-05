@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 // Hand tracking data injection via push devices
@@ -10,17 +10,34 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 namespace plugin_utils
 {
 
 namespace
 {
+//! Callers that cannot link plugin_utils recognize it by name() and read code().value().
+class XrResultCategory final : public std::error_category
+{
+public:
+    const char* name() const noexcept override
+    {
+        return "XrResult";
+    }
+    std::string message(int value) const override
+    {
+        return std::to_string(value);
+    }
+};
+
 void CheckXrResult(XrResult result, const char* message)
 {
+    static const XrResultCategory category;
     if (XR_FAILED(result))
     {
-        throw std::runtime_error(std::string(message) + " failed with XrResult: " + std::to_string(result));
+        // what() reads "<message> failed with XrResult: <code>".
+        throw std::system_error(result, category, std::string(message) + " failed with XrResult");
     }
 }
 } // namespace
@@ -82,6 +99,7 @@ void HandInjector::create_device(XrSession session, XrHandEXT hand, XrSpace base
     strncpy(create_info.serial, hand == XR_HAND_LEFT_EXT ? "LEFT" : "RIGHT", sizeof(create_info.serial) - 1);
     create_info.serial[sizeof(create_info.serial) - 1] = '\0';
 
+    // remote_device_bridge recognizes a hand owned by another process by this "xrCreatePushDeviceNV(" prefix.
     CheckXrResult(pfn_create_(session, &create_info, nullptr, &device_),
                   (std::string("xrCreatePushDeviceNV(") + (hand == XR_HAND_LEFT_EXT ? "left" : "right") + ")").c_str());
 }

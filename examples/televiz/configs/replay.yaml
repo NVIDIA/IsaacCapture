@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Replay of a side-by-side stereo recording: no camera needed.
+#
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/replay.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/replay.yaml --mode none
+#
+# The second form runs the camera and the tracker without a headset and
+# prints their rates.
+
+display:
+  mode: xr
+
+source:
+  # The camera, as the camera package describes one: its Camera
+  # Streaming guide documents the keys.
+  camera:
+    name: replay
+    type: video
+    stereo: true          # each frame holds the left and the right eye
+    # No recording is shipped: name your own here, or the config is
+    # refused. It holds both eyes of each capture next to each other, as
+    # captured (unrectified). Two files, one per eye, become one with
+    #   ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4
+    path: ../test_data/stereo_sbs.mp4
+    loop: true
+    fps: 30
+  # The recording's stereo calibration. Replace it with your rig's.
+  calibration: calibrations/calibration_params.yaml
+  rectify_alpha: 0.0
+
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 0.0   # a recording carries no IMU
+
+# Where the picture sits, in the keys of the camera package's `display.placements`.
+placement:
+  lock_mode: gimbal      # it follows your position and turns with the camera
+  distance: 2.0          # metres from you
+  # size: [3.2, 1.8]     # metres; left out, it covers the camera's field of view
+
+render:
+  stereo: true
+
+# What the controllers do: the layout of the camera package. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
+bindings:
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B
+  reset: left_secondary            # Y: back to this file's values
+  stabilization: left_primary      # X: the picture turns with the camera, or not
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads
+
+pipeline:
+  stats_interval_s: 5.0

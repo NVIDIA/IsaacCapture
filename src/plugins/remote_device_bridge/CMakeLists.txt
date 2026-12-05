@@ -7,3 +7,6 @@ if(NOT TARGET transport::transport_tcp)
 endif()
 
 add_subdirectory(session)
+add_subdirectory(server)
+add_subdirectory(app)
+add_subdirectory(tools)

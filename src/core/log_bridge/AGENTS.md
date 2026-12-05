@@ -45,8 +45,16 @@ through `fopen(name, "wb")` with no `O_NOFOLLOW` — so a symlink standing at th
 base name has its target truncated *before* `after_open` can look at the
 descriptor. `before_open` (`reserve_log_file`) is what vets the name;
 `after_open` (`harden_log_file`) only re-applies 0600 and `FD_CLOEXEC`, which
-that same reopen would otherwise leave at the umask. Keep both, and do not
-assume a check on the opened file can undo what opening it already did.
+that same reopen would otherwise leave at the umask. `after_open` also makes
+the stream unbuffered, before anything is written. spdlog writes each record
+with one `fwrite`, so unbuffered it is one `write(2)` on the `O_APPEND` file
+whatever its size. That matters for processes forked without exec, which share
+the file through copies of the `FILE*`: with a block buffer their records split
+each other and every child repeats what the parent had buffered at fork, and
+line buffering still splits a record longer than the buffer (measured: 92 of
+1001 records of 5 kB). Python's `FileHandler` flushes each record too. Keep
+both hooks, and do not assume a check on the opened file can undo what opening
+it already did.
 
 Neither hook may log — `sink_it_` holds the sink's mutex across them, so
 logging from there deadlocks. Neither can veto, either (`before_open` returns
@@ -64,6 +72,13 @@ descriptor it then owns; `file_helper::open()` offers no such moment — it call
 iteration that succeeds. Closing this needs an RAII guard on the per-record
 logging path, which would pin `/dev/null` onto the host's fd 0/1/2 while held.
 
+**Known gap, not an oversight to re-report:** rotation stays per process.
+Each process's `rotating_file_sink` counts only the bytes it wrote itself, so a
+file shared with forked children can grow past `kFileMaxBytes` unrotated
+(measured: one 30 MB file from a parent and 4 children), and the process that
+rotates first renames the file under its siblings, which go on appending to
+the backup. Records stay whole either way.
+
 ## Socket forwarding is the only C++ route into Python
 
 Each target that statically links `log_bridge_core` owns its own
@@ -79,6 +94,18 @@ moment. `_file.py` owns `<timestamp>.isaaccapture.<pid>.log`; C++ takes `.cpp`
 and, past the first writer, a `-1`/`-2` suffix (`unique_log_path()`). Keep them
 disjoint, and keep any new suffix out of the shape `rotating_file_sink` gives
 its own backups.
+
+## A forwarding connection belongs to one process
+
+A child forked without `exec` (the remote device bridge's per-client children)
+inherits the parent's `SocketForwardSink` and its connected descriptor. Records
+are a length prefix and a payload in separate writes, guarded only by the
+sink's in-process mutex, so two processes on one stream corrupt each other's
+framing. `ensure_connected()` therefore treats a descriptor opened by another
+pid as absent: the child closes its copy and connects on its own. Keep that
+check if the connect path changes. The fork itself must still happen while no
+other thread of the parent is inside the sink, or the child inherits a locked
+mutex.
 
 ## The env-var contract is shared with Python, not parallel to it
 
