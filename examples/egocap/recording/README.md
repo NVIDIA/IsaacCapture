@@ -157,13 +157,14 @@ a warning that changes nothing about the take.
 - **What a line says.** `episode_id` is the take's index within its session (the `N` of `episode_N`) and
   `episode` the recorder's own name for it. `verdict` is what the checks decided (`flagged`,
   `quarantined`, `rejected`) or `interrupted`, not what finally became of the take: a quarantined take
-  whose move failed and that was then discarded keeps its `quarantined` line. A path under the recording
-  output is written from the output's root; other text of a reason is the recorder's own.
+  whose move failed and that was then discarded keeps its `quarantined` line. A path under an absolute
+  recording output is written from the output's root; other text of a reason is the recorder's own.
 - **What is not logged.** Only the checks' verdicts and live interruptions are. A take retained for another
   reason (a write that failed at its stop, a seal that failed, a check that could not run) writes no line;
   a take whose check could not run gets its line when a recovery judges it.
 - **Where it stays.** On the station: the log is not uploaded, not copied beside the time-aligned copies,
-  and not shown in the recordings browser.
+  and not shown in the recordings browser. A calibration asset may not be named `errors.jsonl`, in any
+  case: it would be frozen and uploaded with the refusal lines appended to it.
 - **What it is written to.** A regular file only: a link, a pipe or a directory in its place is refused
   with a warning. Only the end of the file is read to tell a repeat, so a damaged or cut-short line
   costs that line alone.

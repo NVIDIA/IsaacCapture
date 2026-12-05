@@ -64,10 +64,10 @@ def _last_record(tail: str, episode_id: int) -> Optional[dict[str, Any]]:
     """The newest record ``tail`` holds for ``episode_id``; lines that are not records are passed over."""
     last = None
     for line in tail.splitlines():
-        # A line cut short by a crash must not hide the records around it.
+        # A line cut short by a crash, or nested deeper than the parser goes, must not hide the records around it.
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(record, dict) and record.get("episode_id") == episode_id:
             last = record
@@ -113,7 +113,11 @@ def log_episode_errors(
             # A last line a crash or a full disk cut short is ended first, so the record is a line of its own.
             ended = "\n" if torn else ""
             # One write on a descriptor that appends: two takes logged at once never share a line.
-            os.write(descriptor, f"{ended}{json.dumps(record)}\n".encode("utf-8"))
+            line = f"{ended}{json.dumps(record)}\n".encode("utf-8")
+            written = os.write(descriptor, line)
+            # A disk with no room takes part of a line and says so only in the count.
+            if written != len(line):
+                raise OSError(f"only {written} of {len(line)} bytes of the record were written")
         finally:
             os.close(descriptor)
     except Exception as exc:  # noqa: BLE001 - never let logging break a recording session

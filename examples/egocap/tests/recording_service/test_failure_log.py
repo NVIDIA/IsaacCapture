@@ -15,11 +15,12 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from synthetic import make_config, record, submit_all, take_samples
 
 import recording_service.recording_service as impl
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME
-from recording_service import Disposition, Outcome, RecordingService
+from recording_service import CalibrationAsset, ConfigurationError, Disposition, Outcome, RecordingService
 
 
 def _lines(session_path: Path) -> list[dict]:
@@ -186,6 +187,46 @@ async def test_a_reason_that_names_a_file_says_it_from_the_output_root(tmp_path,
     (line,) = _lines(session.session_path)
     said = f"write failed: [Errno 5] input/output error: '{session.session_id}/episode_0.pending/cam.mp4'"
     assert line["reasons"] == [said] and str(tmp_path) not in json.dumps(line)
+
+
+def test_the_output_root_is_taken_off_a_path_and_never_out_of_a_name():
+    sep = os.sep
+    absolute = f"{sep}data{sep}out"
+    inside = f"{absolute}{sep}session_a{sep}cam.mp4"
+    assert (
+        impl._from_output_root(f"write failed: '{inside}'", absolute) == f"write failed: 'session_a{sep}cam.mp4'"
+    )
+    assert impl._from_output_root(f"{inside} and {inside}", Path(absolute)) == (
+        f"session_a{sep}cam.mp4 and session_a{sep}cam.mp4"
+    )
+    # A longer path that only holds the root, a sibling whose name starts like it, and the root alone.
+    for kept in (f"{sep}mnt{absolute}{sep}cam.mp4", f"{absolute}put{sep}cam.mp4", f"under {absolute}"):
+        assert impl._from_output_root(kept, absolute) == kept
+    # A relative root is the start of a source's name, or part of a word: nothing is taken off.
+    for root, kept in (("out", "out/pose: no motion for 2.00s"), ("data", "metadata/pose: rows missing")):
+        assert impl._from_output_root(kept, root) == kept
+
+
+async def test_a_relative_output_root_leaves_a_source_named_like_it_whole(tmp_path, own, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    service, session = await _open(make_config(Path("out")), own)
+    episode = await service.start_episode("t", "op")
+    await submit_all(service, episode.episode_id, take_samples(seconds=0.5))
+    await service.interrupt_episode(episode.episode_id, "out/pose: no samples for 1.2s; metadata/out/pose lost")
+    (line,) = _lines(session.session_path)
+    assert line["reasons"] == ["out/pose: no samples for 1.2s; metadata/out/pose lost"]
+
+
+@pytest.mark.parametrize("name", ["errors.jsonl", "ERRORS.JSONL", "Errors.jsonl"])
+async def test_a_calibration_asset_named_like_the_failure_log_is_refused(tmp_path, name):
+    source = tmp_path / "given.json"
+    source.write_text("{}")
+    root = tmp_path / "out"
+    service = RecordingService(make_config(root, calibration_assets=(CalibrationAsset(name, source),)))
+    with pytest.raises(ConfigurationError, match="failure log"):
+        await service.open_session()
+    # Refused before any effect: no session holds a copy that refusal lines would be appended to.
+    assert not root.exists()
 
 
 async def test_a_pipe_in_the_logs_place_does_not_hold_the_take(tmp_path, own):

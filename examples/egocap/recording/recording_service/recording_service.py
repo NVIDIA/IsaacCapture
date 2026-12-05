@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -56,7 +57,7 @@ from egocap.recording.capture_qc import (
     quality_attributes,
 )
 from egocap.recording.dataset_check import Outcome, check_episode, report_from_dict, report_to_dict
-from egocap.recording.episode_error_log import log_episode_errors
+from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
     FINALIZATION_KEEP,
@@ -244,6 +245,20 @@ def _refusal(manifest: EpisodeManifest) -> tuple[str, list[str]] | None:
     if manifest.qc_decision == QcDecision.FLAGGED_BAD.value:
         return "flagged", capture
     return None
+
+
+def _from_output_root(reason: str, output_root: Path | str) -> str:
+    """``reason`` with each path under the output root said from that root, so no place on this computer is named.
+
+    Only an absolute root is taken off, and only where a path begins with it. A relative root names no place,
+    and its text can be the start of a source's name (``out/pose``), which must stay as it is.
+    """
+    root = str(output_root)
+    if not os.path.isabs(root):
+        return reason
+    # Not in the middle of a longer path or name, and only as a whole directory.
+    prefix = rf"(?<![\w.\-/\\]){re.escape(root.rstrip('/' + os.sep))}[/{re.escape(os.sep)}]"
+    return re.sub(prefix, "", reason)
 
 
 def _layout_digest(config: ServiceConfig) -> str:
@@ -1014,6 +1029,10 @@ class RecordingService:
                 raise ConfigurationError(f"calibration asset name {asset.name!r} is not a safe file name")
             if asset.name in names or asset.name.startswith("episode_") or asset.name == SESSION_CONFIG_FILE:
                 raise ConfigurationError(f"calibration asset name {asset.name!r} collides with recorded data")
+            # The failure log is appended to in the session and stays on the station; an asset is frozen and
+            # uploaded. Whatever its case: a disk that ignores case gives both spellings the one file.
+            if asset.name.casefold() == ERROR_LOG_FILENAME:
+                raise ConfigurationError(f"calibration asset name {asset.name!r} is the session's failure log")
 
     async def _open_impl(self, session_id: str | None) -> SessionInfo:
         """Lock the session directory, scan its manifests and publish the pending set."""
@@ -1790,9 +1809,8 @@ class RecordingService:
         The verdict stands whatever happens here: a line that cannot be written is a warning.
         """
         m = take.manifest
-        # A reason that quotes a failure names files by their place on this computer: said from the output root.
-        root = f"{self._config.output_root}{os.sep}"
-        reasons = [reason.replace(root, "") for reason in reasons]
+        # A reason that quotes a failure names files by their place on this computer.
+        reasons = [_from_output_root(reason, self._config.output_root) for reason in reasons]
         try:
             await self._call(
                 take, log_episode_errors, self._root(""), m.episode_index, kind, reasons, verdict, m.episode_id

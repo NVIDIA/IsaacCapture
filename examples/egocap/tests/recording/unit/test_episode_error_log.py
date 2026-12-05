@@ -7,8 +7,10 @@ import logging
 import os
 import threading
 
-import egocap.recording.episode_error_log as error_log
-from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
+from egocap.recording import episode_error_log as error_log
+
+ERROR_LOG_FILENAME = error_log.ERROR_LOG_FILENAME
+log_episode_errors = error_log.log_episode_errors
 
 
 def test_log_episode_errors_appends_jsonl(tmp_path):
@@ -138,6 +140,34 @@ def test_a_byte_that_is_not_text_does_not_hide_the_records_around_it(tmp_path):
     log_episode_errors(tmp_path, 4, "data_check", ["camera rate"])
     lines = log.read_bytes().splitlines()
     assert len(lines) == 3 and [json.loads(line)["episode_id"] for line in (lines[0], lines[2])] == [2, 4]
+
+
+def test_a_line_nested_deeper_than_the_parser_goes_does_not_stop_later_records(tmp_path, caplog):
+    log = tmp_path / ERROR_LOG_FILENAME
+    log_episode_errors(tmp_path, 2, "data_check", ["frozen stream"])
+    with open(log, "a", encoding="utf-8") as damaged:
+        damaged.write("[" * 20000 + "]" * 20000 + "\n")
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.episode_error_log"):
+        # Still a repeat of the take's own whole record, and a new take is still written.
+        log_episode_errors(tmp_path, 2, "data_check", ["frozen stream"])
+        log_episode_errors(tmp_path, 4, "data_check", ["camera rate"])
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert caplog.text == "" and len(lines) == 3
+    assert [json.loads(line)["episode_id"] for line in (lines[0], lines[2])] == [2, 4]
+
+
+def test_a_record_only_partly_written_is_a_warning(tmp_path, monkeypatch, caplog):
+    real_write = os.write
+    # What a disk with no room does: it takes the start of the line and reports how much.
+    monkeypatch.setattr(error_log.os, "write", lambda descriptor, data: real_write(descriptor, data[:10]))
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.episode_error_log"):
+        log_episode_errors(tmp_path, 2, "data_check", ["frozen stream"])
+    monkeypatch.undo()
+    assert "Failed to append" in caplog.text and "only 10 of" in caplog.text
+    # The next record ends the cut line and is whole.
+    log_episode_errors(tmp_path, 2, "data_check", ["frozen stream"])
+    lines = (tmp_path / ERROR_LOG_FILENAME).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and json.loads(lines[1])["episode_id"] == 2
 
 
 def test_only_the_end_of_a_long_log_is_read_for_a_repeat(tmp_path, monkeypatch):
