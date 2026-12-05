@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
+import re
 import time
 from collections import defaultdict
 from types import SimpleNamespace
@@ -217,6 +219,26 @@ async def test_prepare_joins_with_a_token_for_the_first_streams_room_and_takes_e
     await source.stop()
 
 
+@pytest.mark.parametrize(("slow_after", "level"), [(60.0, logging.INFO), (0.0, logging.WARNING)])
+async def test_getting_the_video_ready_says_where_its_time_went_and_warns_when_the_operator_waited(
+    caplog, monkeypatch, slow_after, level
+):
+    monkeypatch.setattr(lrec, "_SLOW_PREPARE_SECONDS", slow_after)
+    streams = [livekit_stream(16)]
+    source = make_source(streams)
+    with caplog.at_level(logging.INFO):
+        await prepare_with_frames(source, streams)
+    (ready,) = [record for record in caplog.records if record.getMessage().startswith("getting the take's video")]
+    assert ready.levelno == level
+    ms = r"\d+ ms"
+    assert re.fullmatch(
+        rf"getting the take's video ready took {ms} \(joining the room {ms}, first frame of every camera {ms}, "
+        rf"clock mapping {ms}, the rest {ms}\)",
+        ready.getMessage(),
+    )
+    await source.stop()
+
+
 async def test_a_wrong_sized_first_frame_fails_naming_the_stream_and_leaves_the_room():
     streams = [livekit_stream(16)]
     source = make_source(streams)
@@ -258,6 +280,38 @@ async def test_a_quiet_stream_times_out_and_leaves_the_room():
     with pytest.raises(RuntimeError, match="sent no frame"):
         await source.prepare()
     assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_the_source_says_what_prepare_is_waiting_for_and_where_a_failed_one_stopped():
+    streams = [livekit_stream(16)]
+    FakeReceiver.start_gate = asyncio.Event()
+    FakeReceiver.mapping_ready = False
+    source = make_source(streams, timeout=0.05)
+    assert source.stage is None
+
+    async def turns() -> None:
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    task = asyncio.ensure_future(source.prepare())
+    await turns()
+    assert source.stage == lrec.JOINING
+    FakeReceiver.start_gate.set()
+    await turns()
+    assert source.stage == lrec.FIRST_FRAME
+    preload(streams)
+    await turns()
+    assert source.stage == lrec.CLOCK_MAPPING
+    with pytest.raises(RuntimeError, match="did not answer clock-sync requests"):
+        _ = await task
+    # A failed prepare still says how far it had come; the room has been left.
+    assert source.stage == lrec.CLOCK_MAPPING and FakeReceiver.instances[0].stops == 1
+    # One that succeeds is waiting for nothing, and the next begins from nothing.
+    FakeReceiver.start_gate, FakeReceiver.mapping_ready = None, True
+    FakeReceiver.instances.clear()
+    await prepare_with_frames(source, streams)
+    assert source.stage is None
+    await source.stop()
 
 
 async def test_no_clock_mapping_before_the_timeout_fails_naming_clock_sync_and_leaves_the_room():
@@ -365,6 +419,26 @@ async def test_stop_is_idempotent_and_safe_before_prepare():
     await prepare_with_frames(source, streams)
     source.start(FakeIngress(), lambda message: None)
     await source.stop()
+    await source.stop()
+    assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_ending_the_feed_stops_the_take_s_video_at_once_and_keeps_the_room_until_stop():
+    source = make_source([livekit_stream(16)])
+    source.stop_feeding()  # nothing is fed before a take: a no-op
+    streams = [livekit_stream(16)]
+    await prepare_with_frames(source, streams)
+    ingress = FakeIngress()
+    source.start(ingress, lambda message: None)
+    await asyncio.sleep(0)
+    # A frame reaches the feed in the step in which the take is stopped.
+    preload(streams)
+    source.stop_feeding()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert ingress.offered == []
+    # The room is still joined, and what the take lost can still be read, until the source is stopped.
+    assert FakeReceiver.instances[0].stops == 0 and source.loss() is not None
     await source.stop()
     assert FakeReceiver.instances[0].stops == 1
 

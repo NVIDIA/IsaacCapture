@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useCaptureSession, type ConnectionPhase } from "./useCaptureSession";
-import type { PreviewSnapshot } from "./captureProtocol";
+import { liveKitStreams, type PreviewSnapshot } from "./captureProtocol";
 import {
   CaptureMode,
   CaptureStatusType,
@@ -19,10 +19,16 @@ import {
   type DeviceStatus,
   type ProviderStatus,
 } from "./captureStatus";
+import { CALIBRATION_TOOL_IDS, type CalibrationToolId } from "./calibrationTypes";
 import { CaptureTree } from "./CaptureTree";
 import { CameraGrid } from "./CameraGrid";
+import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
+import { GloveOffsetDialog } from "./GloveOffsetDialog";
+import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
+import { SidebarToggle } from "./SidebarToggle";
+import { loadSidebarOpen, saveSidebarOpen } from "./sidebarOpen";
 import {
   SIDEBAR_DEFAULT_PX,
   SIDEBAR_MIN_PX,
@@ -31,16 +37,26 @@ import {
   maxSidebarWidth,
   saveSidebarWidth,
 } from "./sidebarWidth";
-import { deviceTone, retainedTone, type Tone } from "./deviceHealth";
+import { deviceTone, retainedTone, useHandDevices, type Tone } from "./deviceHealth";
+import { HandView } from "./HandView";
+import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
 import { RecordingPanel } from "./RecordingPanel";
+import { RectificationDialog } from "./RectificationDialog";
 import { SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { StepRail, type OpenableStep } from "./StepRail";
 import { UptimeChip } from "./UptimeChip";
+import type { UploadLine } from "./uploadApi";
+import { UploadMark, markShape } from "./uploadMarks";
+import { useUploadStatus } from "./useUploadStatus";
 import { useSetup } from "./useSetup";
+import { PendingTakesContext } from "./WaitingTake";
 import { WrapUpDialog } from "./WrapUpDialog";
 import { useOperatorSettings } from "./useOperatorSettings";
 import { buildRecordingActions } from "./recordingActions";
+import { computeEligibility, withOperatorGate } from "./recordingEligibility";
+import type { PendingTakeControls } from "./PendingTakesCard";
+import type { PendingTake, RecordingActions } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 
 /** Feed health is derived from ConnectionPhase rather than a separate
@@ -128,7 +144,9 @@ function deriveLifecycleFacts(r: CaptureStatusResponse): Pick<Presentation, "hea
     };
   }
   if (r.connecting) {
-    return { headline: "Connecting to capture server", detail: r.message, tone: "neutral" };
+    // While the backend itself restarts capture (to load another operator's glove calibration, or after one was
+    // made), its own account of that is the only detail there is.
+    return { headline: "Connecting to capture server", detail: r.message ?? r.error_message, tone: "neutral" };
   }
   if (r.error_message !== null && r.session_id === null) {
     // A real pre-acceptance failure: rejected/refused/closed before a
@@ -210,17 +228,36 @@ function providerTone(status: ProviderStatus["status"]): Tone {
   return PROVIDER_TONE[status] ?? "neutral";
 }
 
-/** The page's top bar: app title, capture mode, feed-health status and the Settings button.
+/** Upload's one line in the header: a shape and a few words, as the backend sent them, opening the Upload tab.
+ * Nothing is drawn until the status has been read, which needs the control token. */
+function UploadHeaderLine({ line, onOpen }: { line: UploadLine | null; onOpen: () => void }) {
+  if (line === null) return null;
+  const shape = markShape(line.shape);
+  return (
+    <button type="button" className={`upload-line upload-line--${shape}`} onClick={onOpen} aria-haspopup="dialog">
+      <UploadMark shape={shape} />
+      {/* The words stay for a screen reader where a narrow window shows the shape alone. */}
+      <span className="upload-line-text">{line.text}</span>
+    </button>
+  );
+}
+
+/** The page's top bar: app title, upload's line, capture mode, feed-health status and the Settings button.
  * There is no page/tab navigation -- the generic capture display and the
  * Ego Capture UI recording panel are always-present siblings on one page, and
- * Settings and the end-of-day report open as dialogs over them rather than replacing them. */
+ * Settings, the end-of-day report and the calibration tools open as dialogs over them rather than replacing them. */
 function AppHeader({
   response,
   feedHealthLabel,
+  uploadLine,
+  onOpenUpload,
   onOpenSettings,
 }: {
   response: CaptureStatusResponse | null;
   feedHealthLabel: string;
+  /** Upload's line as last read; null before the first answer. */
+  uploadLine: UploadLine | null;
+  onOpenUpload: () => void;
   onOpenSettings: () => void;
 }) {
   return (
@@ -229,6 +266,7 @@ function AppHeader({
         <span className="app-name">Ego Capture UI</span>
       </div>
       <div className="header-right">
+        <UploadHeaderLine line={uploadLine} onOpen={onOpenUpload} />
         <span className="mode-badge">{modeLabel(response?.mode ?? null)}</span>
         {/* Announces feed-health changes (e.g. "Delayed") but not the
          * separately-rendered sample-age ticker, so visitors using a
@@ -321,20 +359,31 @@ function SourceRow({
   );
 }
 
-/** `freshnessLabel` is appended to each group header (e.g. "Tracking —
- * Last known") rather than duplicated per row -- the staleness applies to
- * the whole snapshot, not individual entries within it. */
-function SourceStatusList({
+/** What the session details say of the cameras that arrive over LiveKit, which the capture status does not list:
+ * how many, their names, and where their state is shown. Null when the session offers none. */
+export function liveKitCamerasLine(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const arrive = names.length === 1 ? "1 camera arrives" : `${names.length} cameras arrive`;
+  return `${arrive} over LiveKit: ${names.join(", ")}. Their state is on the camera tiles and in the Devices checklist.`;
+}
+
+/** The tracking devices and cameras of the session details. `freshnessLabel` is appended to each group header
+ * (e.g. "Tracking — Last known") rather than duplicated per row -- the staleness applies to the whole snapshot,
+ * not individual entries within it. `liveKitCameras` names the cameras the session offers over LiveKit. */
+export function SourceStatusList({
   response,
   live,
   freshnessLabel,
+  liveKitCameras = [],
 }: {
   response: CaptureStatusResponse | null;
   live: boolean;
   freshnessLabel: string | null;
+  liveKitCameras?: readonly string[];
 }) {
   const devices = response?.status?.devices ?? [];
   const cameras = response?.status?.cameras ?? [];
+  const liveKitLine = liveKitCamerasLine(liveKitCameras);
   const suffix = freshnessLabel !== null ? ` — ${freshnessLabel}` : "";
   return (
     <div className="source-groups">
@@ -352,15 +401,16 @@ function SourceStatusList({
       </section>
       <section>
         <h3 className="group-sublabel">Cameras{suffix}</h3>
-        {cameras.length === 0 ? (
-          <p className="empty-note">No cameras selected.</p>
-        ) : (
+        {/* Said only of a session with no camera of either kind: LiveKit cameras are not in the capture status. */}
+        {cameras.length === 0 && liveKitLine === null && <p className="empty-note">No cameras selected.</p>}
+        {cameras.length > 0 && (
           <ul className="source-list">
             {cameras.map((c) => (
               <SourceRow key={c.stream_id} label={c.name} status={c.status} reason={c.reason} error={c.error} live={live} />
             ))}
           </ul>
         )}
+        {liveKitLine !== null && <p className="empty-note">{liveKitLine}</p>}
       </section>
     </div>
   );
@@ -373,10 +423,13 @@ function SessionDetails({
   response,
   live,
   freshnessLabel,
+  liveKitCameras,
 }: {
   response: CaptureStatusResponse | null;
   live: boolean;
   freshnessLabel: string | null;
+  /** The names of the cameras the session offers over LiveKit. */
+  liveKitCameras: readonly string[];
 }) {
   const detailsId = useId();
   const providers = response?.status?.providers ?? [];
@@ -421,7 +474,7 @@ function SessionDetails({
             </dl>
           )}
         </section>
-        <SourceStatusList response={response} live={live} freshnessLabel={freshnessLabel} />
+        <SourceStatusList response={response} live={live} freshnessLabel={freshnessLabel} liveKitCameras={liveKitCameras} />
         <details className="technical-details">
           <summary id={detailsId}>Technical details</summary>
           <pre className="technical-json">{JSON.stringify(response, null, 2)}</pre>
@@ -430,6 +483,9 @@ function SessionDetails({
     </details>
   );
 }
+
+/** The side panel's element id, which its open/close button names as the thing it controls. */
+const SIDEBAR_ID = "op-sidebar";
 
 const FEED_HEALTH_LABEL: Record<string, string> = {
   connecting: "connecting",
@@ -462,13 +518,16 @@ export default function App() {
   } = useCaptureSession();
   const feedHealth = feedHealthFromPhase(phase);
   const response = snapshot === null ? null : snapshotToLegacyStatus(snapshot);
+  // The same object until a hand's device changes, so the hand view is not redrawn by every status message.
+  const hands = useHandDevices(response);
   const presentation = derivePresentation(response, phase === "connected");
   const recordingActions = buildRecordingActions(sendRecordingCommand);
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
   const recording = presentation.live && recordingSnapshot?.episodePhase === "RECORDING";
   const [panelPhase, setPanelPhase] = useState<RecordingPhase>("idle");
-  // The side panel is always showing: the 3D view above the raw data. Its width is the operator's to choose by
-  // dragging the divider; the cameras, status bar and controls take whatever it leaves. The choice is remembered.
+  // The side panel holds the hand view while it is on, then the 3D view above the raw data. Its width is the
+  // operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it leaves.
+  // The choice is remembered, and is kept while the panel is closed.
   const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebarWidth(loadSidebarWidth(), window.innerWidth));
   const [resizing, setResizing] = useState(false);
   // The latest clamped width, readable from event handlers without a stale closure (a drag end must save the final value).
@@ -486,14 +545,63 @@ export default function App() {
     window.addEventListener("resize", refit);
     return () => window.removeEventListener("resize", refit);
   }, []);
+  // Open or closed is this browser's choice too, flipped by the button on the panel's edge and by Settings.
+  const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
+  // What the operator last did to the side panel (opened it, closed it, hid its hand view), for a screen reader.
+  // Empty until one of those happens.
+  const [sidebarNotice, setSidebarNotice] = useState("");
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  /** Open or close the side panel, remember the choice and say what happened. */
+  const showSidebar = useCallback((open: boolean) => {
+    setSidebarOpen(open);
+    saveSidebarOpen(open);
+    setSidebarNotice(open ? "The side panel is open." : "The side panel is closed. The cameras take the full width.");
+  }, []);
+  /** Open or close from the panel's own button. Pressed with a mouse or a finger, the button gives focus up:
+   * Space is the page's voice shortcut and yields to a focused button, so a button left focused would take the
+   * operator's next Space and undo the press. Pressed with a key, it keeps focus, as the one control that
+   * undoes what was just done; whoever tabbed to it presses it with Enter or Space like any button. */
+  const toggleSidebar = (byPointer: boolean) => {
+    showSidebar(!sidebarOpen);
+    if (byPointer) sidebarToggleRef.current?.blur();
+    else sidebarToggleRef.current?.focus();
+  };
+  // The hand view is this browser's choice, flipped by the setting in Settings and by the panel's own Hide button.
+  // It is independent of the side panel being open: closing the panel leaves it as it was.
+  const [handViewShown, setHandViewShown] = useState(loadHandViewShown);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  /** Show or hide the hand view and remember the choice. */
+  const showHandView = useCallback((shown: boolean) => {
+    setHandViewShown(shown);
+    saveHandViewShown(shown);
+  }, []);
+  /** Hide the hand view from its own button. The button goes with the panel, so focus is handed to the side
+   * panel it was in: left on a removed element it would fall back to the top of the page. The side panel is
+   * not a button, so Space still switches voice commands afterwards. */
+  const hideHandView = useCallback(() => {
+    showHandView(false);
+    setSidebarNotice("The hand view is hidden. Show it again in Settings, under Display.");
+    sidebarRef.current?.focus();
+  }, [showHandView]);
   const unavailable = response === null && feedHealth === "unavailable";
-  // At most one dialog is open over the page; while one is, the page behind it takes no input.
-  const [dialog, setDialog] = useState<"settings" | "wrap_up" | null>(null);
+  // At most one dialog is open over the page; while one is, the page behind it takes no input. A calibration
+  // tool is one of them: it is opened from Settings and takes its place.
+  const [dialog, setDialog] = useState<"settings" | "wrap_up" | CalibrationToolId | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("station");
   // Counts Settings openings: each one starts the dialog afresh on the tab that was asked for.
   const [settingsOpenings, countSettingsOpening] = useReducer((n: number) => n + 1, 0);
+  // The calibration tool Settings was last left for. Settings reopened by closing that tool hands focus back to
+  // the tool's Open button, as a dialog returns focus to the control that opened it; any other opening has none.
+  const [leftForTool, setLeftForTool] = useState<CalibrationToolId | null>(null);
   const settingsOpen = dialog === "settings";
-  const modalOpen = dialog !== null;
+  // The recording panel's own question before a pending take is discarded: it is a dialog over the page as well.
+  const [discardQuestionOpen, setDiscardQuestionOpen] = useState(false);
+  const modalOpen = dialog !== null || discardQuestionOpen;
+  // Where the recording panel draws the last take's outcome: above the cameras, not in its own dock.
+  const [outcomeSlot, setOutcomeSlot] = useState<HTMLElement | null>(null);
+  // Every take of the batch, whatever became of it: a take that was not kept changes the day's figures as well.
+  const takesOfBatch =
+    (recordingSnapshot?.savedCount ?? 0) + (recordingSnapshot?.flaggedCount ?? 0) + (recordingSnapshot?.quarantinedCount ?? 0) + (recordingSnapshot?.rejectedCount ?? 0);
   // The operator settings the page itself uses (camera roles). Re-read each time Settings closes, so a change
   // saved there reaches the tiles without a reload.
   const [settingsGeneration, setSettingsGeneration] = useState(0);
@@ -502,10 +610,13 @@ export default function App() {
   // is derived from change: the backend's own readiness reason, the station in use and the saved count. The
   // control token goes with it, so the reply says which address the headset connects to.
   const [setupGeneration, refreshSetup] = useReducer((n: number) => n + 1, 0);
-  const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${recordingSnapshot?.savedCount ?? 0}`, { controlToken, scope: response?.station_label ?? "" });
+  const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${takesOfBatch}`, { controlToken, scope: response?.station_label ?? "" });
+  // Upload's line in the header. Read again at once when a dialog that can change upload closes or opens.
+  const upload = useUploadStatus(controlToken, { refreshKey: dialog });
   /** Open Settings on the given tab, as a fresh dialog. */
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
+    setLeftForTool(null);
     countSettingsOpening();
     setDialog("settings");
   };
@@ -515,11 +626,46 @@ export default function App() {
     setSettingsGeneration((n) => n + 1);
     refreshSetup();
   };
+  /** Show a calibration tool in place of Settings; a tool this page does not have opens nothing. */
+  const openTool = (toolId: string) => {
+    const tool = CALIBRATION_TOOL_IDS.find((id) => id === toolId);
+    if (tool === undefined) return;
+    setLeftForTool(tool);
+    setDialog(tool);
+  };
+  /** Close a calibration tool and go back to where it was opened from: Settings, on the Devices tab, with focus
+   * on the tool's Open button. */
+  const closeTool = useCallback(() => {
+    // Installing a calibration changes the checklist the flow is derived from.
+    refreshSetup();
+    setSettingsTab("devices");
+    countSettingsOpening();
+    setDialog("settings");
+  }, []);
   /** Close End of day and read the flow again: a correction or a saved report can change the Wrap up step. */
   const closeWrapUp = useCallback(() => {
     setDialog(null);
     refreshSetup();
   }, []);
+  /** Open End of day, where every take that waits is listed. */
+  const openWrapUp = useCallback(() => setDialog("wrap_up"), []);
+  // Recover and Discard as the End of day dialog sends them: the same two commands the recording screen sends,
+  // under the same rule of when they may be sent.
+  const resolveBlocked = withOperatorGate(computeEligibility(recordingSnapshot, recordingActions, panelPhase), operatorToken, controlToken).resolvePending.reason;
+  /** One of the two commands for a pending take, against the batch that is current when it is sent. */
+  const pendingCommand = (send: RecordingActions["onRecoverPending"]) => (take: PendingTake) =>
+    send === undefined || recordingSnapshot === null ? Promise.reject(new Error("not connected")) : send({ batchId: recordingSnapshot.batchId, episodeId: take.episodeId });
+  // The takes that wait and the two commands, as End of day and the calibration tools are handed them.
+  const pendingControls: PendingTakeControls | null =
+    recordingSnapshot === null
+      ? null
+      : {
+          takes: recordingSnapshot.pendingTakes,
+          lastResult: recordingSnapshot.lastResult,
+          blockedReason: resolveBlocked,
+          recover: pendingCommand(recordingActions.onRecoverPending),
+          discard: pendingCommand(recordingActions.onDiscardPending),
+        };
   /** Open the place a step of the start-of-day flow is dealt with. */
   const openStep = (step: OpenableStep) => {
     if (step === "wrap_up") setDialog("wrap_up");
@@ -530,25 +676,63 @@ export default function App() {
 
   return (
     <div className="app-shell app-shell--operator">
-      <AppHeader response={response} feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]} onOpenSettings={() => openSettings("station")} />
+      <AppHeader
+        response={response}
+        feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]}
+        uploadLine={upload.status?.line ?? null}
+        onOpenUpload={() => openSettings("upload")}
+        onOpenSettings={() => openSettings("station")}
+      />
       <StepRail steps={setup?.steps ?? null} onOpen={openStep} />
       {/* Mounted only while open, so every opening starts from a fresh report and an empty notes draft. */}
-      {dialog === "wrap_up" && <WrapUpDialog open onClose={closeWrapUp} controlToken={controlToken} />}
+      {dialog === "wrap_up" && (
+        <WrapUpDialog
+          open
+          onClose={closeWrapUp}
+          onOpenUpload={() => {
+            // The same as closing, then Settings on its Upload tab.
+            refreshSetup();
+            openSettings("upload");
+          }}
+          controlToken={controlToken}
+          pending={pendingControls}
+        />
+      )}
+      {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress.
+          Each is given the takes that wait and the two commands for them: a tool's take cannot start while one
+          holds the recorder, and the page's own buttons for it are behind the tool. */}
+      <PendingTakesContext.Provider value={pendingControls}>
+        {/* One camera calibration tool behind two entries of the list, each set to its cameras. */}
+        {dialog === "headset_calibration" && <HeadsetCalibrationDialog subject="head" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "wrist_camera_calibration" && <HeadsetCalibrationDialog subject="wrist" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      </PendingTakesContext.Provider>
       <SettingsPanel
         key={settingsOpenings}
         initialTab={settingsTab}
+        initialFocusTool={leftForTool}
+        operatorName={operatorToken}
         open={settingsOpen}
         onClose={closeSettings}
         sidebarWidth={sidebarWidth}
         sidebarDefault={SIDEBAR_DEFAULT_PX}
         onResetSidebar={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+        sidebarOpen={sidebarOpen}
+        onSidebarOpen={showSidebar}
+        handViewShown={handViewShown}
+        onHandViewShown={showHandView}
         controlToken={controlToken}
         cameraSources={cameraSources}
+        // The Station tab shows the run's cameras live, from the streams the session offers the recording screen too.
+        liveKitStreams={liveKitStreams(snapshot?.started)}
         setup={setup}
+        onOpenTool={openTool}
       />
       <div
         inert={modalOpen}
-        className={`op-body${resizing ? " op-body--resizing" : ""}`}
+        className={`op-body${resizing ? " op-body--resizing" : ""}${unavailable || sidebarOpen ? "" : " op-body--sidebar-closed"}`}
         style={{ "--op-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
       >
         <main className="app-main op-main">
@@ -574,12 +758,14 @@ export default function App() {
               <StatusLine
                 response={response}
                 presentation={presentation}
-                uptimeKey={`${recordingSnapshot?.episodePhase ?? ""}|${recordingSnapshot?.notReadyReason ?? ""}|${recordingSnapshot?.savedCount ?? 0}`}
+                uptimeKey={`${recordingSnapshot?.episodePhase ?? ""}|${recordingSnapshot?.notReadyReason ?? ""}|${takesOfBatch}`}
               />
               <StaleOrErrorBanner presentation={presentation} feedHealth={feedHealth} diagnostic={diagnostic} onRetry={retry} />
+              {/* What became of the last take, where the operator is looking when it ends; filled by the recording panel. */}
+              <div className="op-outcome" ref={setOutcomeSlot} />
               {/* The cameras are the page: they take every pixel the status bar above and the controls below leave. */}
               <div className={`op-stage${recording ? " op-stage--recording" : ""}`}>
-                <CameraGrid snapshot={snapshot} live={presentation.live} receivedAtMonotonic={receivedAtMonotonic} cameraRoles={operatorSettings?.camera_roles ?? null} />
+                <CameraGrid snapshot={snapshot} live={presentation.live} receivedAtMonotonic={receivedAtMonotonic} cameraRoles={operatorSettings?.camera_roles ?? null} controlToken={controlToken} />
               </div>
               <div className="op-dock">
                 <RecordingPanel
@@ -594,6 +780,9 @@ export default function App() {
                   clearControlToken={clearControlToken}
                   onPhaseChange={setPanelPhase}
                   interactionBlocked={modalOpen}
+                  outcomeSlot={outcomeSlot}
+                  onModalChange={setDiscardQuestionOpen}
+                  onReviewEarlier={openWrapUp}
                 />
               </div>
             </>
@@ -601,32 +790,67 @@ export default function App() {
         </main>
         {!unavailable && (
           <>
-            <SidebarResizer
-              width={sidebarWidth}
-              min={SIDEBAR_MIN_PX}
-              max={maxSidebarWidth(window.innerWidth)}
-              // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
-              onResize={(width) => applyWidth(width, !resizing)}
-              onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
-              onDragChange={(dragging) => {
-                setResizing(dragging);
-                if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
-              }}
-            />
-            <aside className="op-sidebar" aria-label="3D view and details">
-              <section className="op-panel op-panel--3d" aria-label="3D view">
-                <PoseViserPanel
-                  visualization={snapshot?.visualization ?? null}
-                  backendInstanceId={snapshot?.backend_instance_id ?? null}
+            {/* The boundary between the main column and the side panel: the open/close button, then the divider. */}
+            <div className="op-rail">
+              <SidebarToggle ref={sidebarToggleRef} open={sidebarOpen} controls={SIDEBAR_ID} onToggle={toggleSidebar} />
+              {/* The side panel's one live region. It stands outside the panel, which leaves the page when closed,
+                  so a screen reader hears that the panel or its hand view went, and how to get the hand view back. */}
+              <p className="visually-hidden" role="status">
+                {sidebarNotice}
+              </p>
+              {sidebarOpen && (
+                <SidebarResizer
+                  width={sidebarWidth}
+                  min={SIDEBAR_MIN_PX}
+                  max={maxSidebarWidth(window.innerWidth)}
+                  // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
+                  onResize={(width) => applyWidth(width, !resizing)}
+                  onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+                  onDragChange={(dragging) => {
+                    setResizing(dragging);
+                    if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
+                  }}
                 />
-              </section>
-              <section className="op-panel op-panel--details" aria-label="Details">
-                <CaptureTree
-                  trackingSample={presentation.live ? trackingSample : null}
-                  diagnostic={snapshot?.tracking?.diagnostic ?? null}
-                />
-                <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
-              </section>
+              )}
+            </div>
+            {/* The element stays while closed, hidden and empty, so the button always names something that exists.
+             * Its content is mounted only while open: a closed panel draws nothing and the 3D view holds no connection. */}
+            <aside
+              id={SIDEBAR_ID}
+              hidden={!sidebarOpen}
+              ref={sidebarRef}
+              tabIndex={-1}
+              className="op-sidebar"
+              aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}
+            >
+              {sidebarOpen && (
+                <>
+                  {handViewShown && (
+                    <section className="op-panel op-panel--hands" aria-label="Hand view">
+                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} handDevices={hands} />
+                    </section>
+                  )}
+                  <section className="op-panel op-panel--3d" aria-label="3D view">
+                    <PoseViserPanel
+                      visualization={snapshot?.visualization ?? null}
+                      backendInstanceId={snapshot?.backend_instance_id ?? null}
+                    />
+                  </section>
+                  <section className="op-panel op-panel--details" aria-label="Details">
+                    <CaptureTree
+                      trackingSample={presentation.live ? trackingSample : null}
+                      diagnostic={snapshot?.tracking?.diagnostic ?? null}
+                      handDevices={hands}
+                    />
+                    <SessionDetails
+                      response={response}
+                      live={presentation.live}
+                      freshnessLabel={presentation.freshnessLabel}
+                      liveKitCameras={liveKitStreams(snapshot?.started).map((stream) => stream.name)}
+                    />
+                  </section>
+                </>
+              )}
             </aside>
           </>
         )}

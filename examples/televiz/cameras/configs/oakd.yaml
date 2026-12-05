@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# OAK-D (mono RGB) — same YAML drives televiz_cameras + camera_streamer.
+#
+# Mono-only by design until per-eye QuadLayer binding lands (see memory
+# note "Stereo XR rendering needs per-view QuadLayer buffers"). Stereo
+# OAK-D would otherwise render the same plane to both eyes — misleading.
+#
+# RTP path: OAK-D's USB raw BGR frames go through depthai's
+# getCvFrame() (BGR888p → packed BGR) which the GPU kernel converts to
+# RGBA, then our NVENC encodes to H.264 (BT.709 limited-range). Future
+# work: opt-in to OAK-D's on-device VPU encoder to skip the host-side
+# NVENC entirely (would emit BT.601 full-range and require the decoder
+# to switch matrices — not yet wired).
+
+source: local                   # local | rtp
+streaming:
+  host: 127.0.0.1
+encoder: auto                   # auto | native | gstreamer
+
+cameras:
+  - name: oakd
+    enabled: true
+    type: oakd
+    mode: mono                  # mono | stereo | stereo_rgb (mono only for now)
+    # Opened as a stereo camera, by build_stereo_camera: `stereo` is the
+    # mono pair alone; `stereo_rgb` adds the colour camera's image of the
+    # same instant as the frame's picture, which takes a colour sensor on
+    # the pair's frame sync. rgb_width / rgb_height size that picture; it
+    # runs at the pair's fps, and rgb_fps and camera_socket are not used.
+    # exposure_limit_ms: 8      # stereo camera only: bounds motion blur
+    device_id: ""               # empty → first available; use list-cameras to pick
+    camera_socket: RGB          # mono mode: which sensor
+    width: 1280
+    height: 720
+    fps: 30
+    rtp:
+      port: 5000
+      bitrate_mbps: 15
+      # gop:                    # default: fps*5 (ULL tuning)
+
+display:
+  mode: xr                      # xr | window (xr is the default)
+  window:
+    width: 1280
+    height: 720
+  xr:
+    near_z: 0.05
+    far_z: 100.0
+    # How long create() waits for the headset to connect. -1 (default) waits
+    # forever, so you can start the viewer before putting the Quest on; 0
+    # fails fast.
+    system_wait_seconds: -1
+  clear_color: [0.0, 0.0, 0.0, 0.0]
+  placements:
+    oakd:                       # size defaults to 1.0 m wide × aspect-derived height
+      lock_mode: lazy
+      distance: 1.0
+      # shape: cylinder           # quad (default) | cylinder | equirect
+      # compositor: openxr    # openxr (default: the OpenXR runtime
+      #                       # composites the layer) | builtin (the module's
+      #                       # compositor; quad shape only)
+      # cylinder_radius_m: 1.0    # cylinder only
+      # cylinder_angle_deg: 45    # cylinder only

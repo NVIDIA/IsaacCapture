@@ -4,7 +4,7 @@
 
 import type { useCaptureSession } from "./useCaptureSession";
 import type { RecordingActions, RecordingBatchIdentity, RecordingEpisodeIdentity } from "./recordingTypes";
-import { batchTargetPayload, episodeTargetPayload, setTaskPayload } from "./recordingWire";
+import { batchTargetPayload, episodeTargetPayload, newBatchPayload, setTaskPayload } from "./recordingWire";
 
 type SendRecordingCommand = ReturnType<typeof useCaptureSession>["sendRecordingCommand"];
 
@@ -23,6 +23,8 @@ export function buildRecordingActions(sendRecordingCommand: SendRecordingCommand
     onStartEpisode: (target: RecordingBatchIdentity) => sendRecordingCommand("start_episode", batchTargetPayload(target)),
     onStopEpisode: (target: RecordingEpisodeIdentity) => sendRecordingCommand("stop_episode", episodeTargetPayload(target)),
     onDiscardEpisode: (target: RecordingEpisodeIdentity) => sendRecordingCommand("discard_episode", episodeTargetPayload(target)),
-    onNewBatch: (target: RecordingBatchIdentity) => sendRecordingCommand("new_batch", batchTargetPayload(target)),
+    onNewBatch: (target: RecordingBatchIdentity, practice: boolean) => sendRecordingCommand("new_batch", newBatchPayload(target, practice)),
+    onRecoverPending: (target: RecordingEpisodeIdentity) => sendRecordingCommand("recover_pending", episodeTargetPayload(target)),
+    onDiscardPending: (target: RecordingEpisodeIdentity) => sendRecordingCommand("discard_pending", episodeTargetPayload(target)),
   };
 }

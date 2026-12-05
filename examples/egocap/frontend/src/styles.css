@@ -12,6 +12,8 @@
   --positive: #4ade80;
   --warning: #fbbf24;
   --critical: #f87171;
+  /* A take set aside in quarantine: its own colour, apart from flagged (warning) and rejected (critical). */
+  --quarantine: #a78bfa;
   --radius-card: 10px;
   --radius-card-lg: 14px;
   --radius-chip: 6px;
@@ -295,8 +297,12 @@ body {
   color: var(--text-main);
 }
 
+/* A control held while its request is in flight, or at the end of its range, stays focusable, so it is marked
+rather than disabled. */
 .settings-primary:disabled,
-.settings-quiet:disabled {
+.settings-quiet:disabled,
+.settings-primary[aria-disabled="true"],
+.settings-quiet[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -380,7 +386,69 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   border-top: 1px solid var(--border);
 }
 
-/* A destructive confirmation: only ever shown after the operator asked to delete. */
+/* What changing the station in use will do to the calibration files, with its two buttons: under the row it was
+asked from, across the full width, as the editor is. */
+.station-question {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.station-question .save-forecast:not(:empty) {
+  margin-top: var(--space-1);
+}
+
+/* The tracking devices a station requires: a group of boxes under the editor's fields, named by its legend. */
+.station-required {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.station-required legend {
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.station-required-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+}
+
+/* What a forecast asks about a file that names no camera: the backend's question as the legend, and its two
+answers one under the other, between the forecast and the button that makes the change. */
+.unnamed-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.unnamed-question legend {
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.unnamed-question .settings-check {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+/* "Check again" under a forecast that could not be read: set apart from the line that says why the change is held. */
+.save-forecast > button {
+  margin-top: var(--space-2);
+}
+
+/* A destructive action: a delete, a discard or a reset. */
 .settings-danger {
   height: 32px;
   padding: 0 var(--space-3);
@@ -394,7 +462,8 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   cursor: pointer;
 }
 
-.settings-danger:disabled {
+.settings-danger:disabled,
+.settings-danger[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -465,6 +534,347 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   font-size: 13px;
 }
 
+/* Why the live pictures cannot be had, said once above the camera list: set apart from the fields over it. Inside
+   the identify flow it is one of the step's lines, spaced as they are. */
+.camera-pictures-note {
+  margin: var(--space-3) 0 0;
+}
+
+/* The cameras of a station's editor: a row per camera, its picture beside its name, its role and its port label. */
+.camera-assign {
+  margin-top: var(--space-3);
+}
+
+.camera-assign-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.camera-assign-head .settings-note {
+  margin: 0;
+}
+
+.camera-assign-head .settings-quiet {
+  flex: none;
+}
+
+.camera-assign-list,
+.camera-identify-check {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.camera-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A camera's row: its picture beside its name and controls, in a frame of its own. The whole layout is stated here,
+   so that the row looks the same in a station's editor (inside a row of the stations list, whose own layout it
+   must not take over) and in the Camera setup card (inside no list at all). */
+.camera-assign-list > .camera-assign-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.camera-assign-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.camera-assign-body .settings-note {
+  margin: 0;
+}
+
+/* The line a camera is known by. Its first part, the port label or else the stream id, is what the operator
+looks for on the board, so it is larger and brighter than the parts after it. */
+.camera-assign-name {
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.camera-assign-name strong {
+  font-size: 15px;
+  color: var(--text-main);
+}
+
+.camera-assign-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-1);
+}
+
+.camera-assign-controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.camera-assign-controls input.settings-input {
+  width: 14em;
+}
+
+/* A camera's picture: small beside its row, large for the one camera being identified. The tile inside is the
+recording screen's, whose caption is dropped from the small one because the row beside it names the camera. */
+.camera-picture {
+  flex: none;
+  width: 176px;
+}
+
+.camera-picture--large {
+  width: 100%;
+  max-width: 760px;
+}
+
+.camera-picture .camera-tile {
+  border-radius: var(--radius-chip);
+  background: #000;
+}
+
+.camera-picture .camera-placeholder {
+  height: 99px;
+}
+
+.camera-picture:not(.camera-picture--large) figcaption {
+  display: none;
+}
+
+/* The large picture is at most this tall. In the identify flow it gives way further when its step has more to say:
+see `.camera-identify--step`. */
+.camera-picture--large {
+  --large-picture-height: clamp(160px, calc(92vh - 300px), 420px);
+}
+
+.camera-picture--large .camera-placeholder {
+  height: var(--large-picture-height);
+}
+
+.camera-picture--large video {
+  max-height: var(--large-picture-height);
+  object-fit: contain;
+}
+
+/* Where no picture can be shown, the same frame holds the words that say so. */
+.camera-picture-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--space-2);
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-chip);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.camera-picture--large .camera-picture-none {
+  max-height: var(--large-picture-height);
+  width: 100%;
+}
+
+/* The identify flow, drawn in place of the editor's fields. */
+.camera-identify {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* Each step is brought to the top of the dialog's scrolling body, clear of its edge. */
+  scroll-margin-top: var(--space-3);
+}
+
+/* The panel takes focus only so that a press on its background keeps the keyboard inside it; it is not a control. */
+.camera-identify:focus {
+  outline: none;
+}
+
+.camera-identify-heading {
+  align-self: flex-start;
+  margin: 0;
+  font-size: 16px;
+}
+
+.camera-identify-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.camera-identify-camera,
+.camera-identify .settings-note {
+  margin: 0;
+}
+
+.camera-identify .settings-actions {
+  margin-top: var(--space-1);
+}
+
+/* One camera's step is a column no taller than the dialog's body shows at once (the flow measures that room and
+   states it as --identify-room), and the picture is the only part of it that gives way: the heading above the
+   picture and the role buttons under it stay on screen together, whatever lines are shown between them. */
+.camera-identify--step {
+  max-height: var(--identify-room, none);
+}
+
+.camera-identify--step > * {
+  flex: none;
+}
+
+.camera-identify--step > .camera-picture--large {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 96px;
+}
+
+/* What draws the picture shrinks with its frame: the live tile and its video, or the words that stand in for one. */
+.camera-identify--step > .camera-picture--large > *,
+.camera-identify--step .camera-tile video {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.camera-identify--step .camera-tile {
+  display: flex;
+  flex-direction: column;
+}
+
+.camera-identify--step .camera-tile figcaption {
+  flex: none;
+}
+
+/* The last check: every camera's picture over its role, side by side while there is room. */
+.camera-identify-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+/* One camera of the check, in a frame of its own: picture, role, name, what it lost, Redo. The whole layout is
+   stated here, as for a camera's row, so that it is the same in a station's editor and in the Camera setup card. */
+.camera-identify-check > li {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.camera-identify-check .camera-picture {
+  width: 100%;
+}
+
+/* Redo sits at the foot of its camera, level with the others whatever is said above it. */
+.camera-identify-check .settings-quiet {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.camera-identify-role {
+  font-size: 15px;
+}
+
+@media (max-width: 720px) {
+  .camera-assign-list > .camera-assign-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* What a save of changed camera roles will do to the calibration files, above Save, and what the last change did.
+   Both regions are always drawn, so that what appears in them is announced; they take room only while they say
+   something. */
+.save-forecast:not(:empty),
+.role-files > [role="status"]:not(:empty) {
+  margin-top: var(--space-3);
+}
+
+/* The backend's sentences, one to a line. A station's editor sits inside a row of the stations list, whose own
+   look must not reach them. */
+ul.settings-sentences {
+  list-style: disc;
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-5);
+}
+
+ul.settings-sentences > li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+/* The block takes focus after a confirmation only so that the keyboard is not left on nothing; it is not a control.
+   So does the region that says why Save is held, when Save is taken away under the keyboard. */
+.role-files:focus,
+.save-forecast:focus {
+  outline: none;
+}
+
+.role-files:focus-visible,
+.save-forecast:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The lens files that name no camera, each to be confirmed as its camera's. */
+.role-files-unconfirmed {
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed ul.settings-sentences {
+  list-style: none;
+  padding-left: 0;
+}
+
+/* The file's note, then under it the button that asks, or what confirming says with its two answers. */
+.role-files-unconfirmed ul.settings-sentences > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed .settings-actions {
+  margin-top: 0;
+}
+
+/* The step that confirms all of them stands apart from the last file's note. */
+.role-files-unconfirmed > .settings-actions {
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed .settings-note {
+  margin: 0;
+}
+
+.role-files-unconfirmed > .settings-quiet {
+  margin-top: var(--space-2);
+}
+
 /* The role a camera fills, shown in the tile caption beside its name. */
 .camera-role {
   margin-left: var(--space-2);
@@ -475,6 +885,27 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+/* Whether the run corrects a camera's picture, beside its name. Told apart by the words and by a filled against an
+   outlined chip, not by colour alone. */
+.camera-correction {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--text-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.camera-correction--corrected {
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--canvas);
 }
 
 .visually-hidden {
@@ -759,6 +1190,13 @@ button.step:hover {
   overflow-wrap: anywhere;
 }
 
+/* A device's other name: never in the row's outcome colour, since it states no finding. */
+.check-source {
+  grid-column: 2;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .check-row--pass .check-mark {
   color: var(--positive);
 }
@@ -826,22 +1264,27 @@ button.step:hover {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--text-secondary);
 }
 
-.wrap-up-tile-time {
+.wrap-up-tile-time,
+.wrap-up-tile-hint {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-/* One colour per outcome, shared by the tiles and the table. */
+/* The tile's edge takes the colour of its outcome's mark (see .outcome-mark below). */
 .wrap-up-tile--kept {
   border-left-color: var(--positive);
 }
 
 .wrap-up-tile--flagged,
-.wrap-up-tile--pending {
+.wrap-up-tile--pending,
+.wrap-up-tile--unknown {
   border-left-color: var(--warning);
+}
+
+.wrap-up-tile--quarantined {
+  border-left-color: var(--quarantine);
 }
 
 .wrap-up-tile--rejected {
@@ -852,29 +1295,441 @@ button.step:hover {
   border-left-color: var(--accent);
 }
 
-.wrap-up-outcome {
+/* Practice takes are apart from every outcome: a dashed edge, as on the recording page's own mark. */
+.wrap-up-tile--practice {
+  border-left-style: dashed;
+  border-left-color: var(--warning);
+}
+
+/* Each reason of a take on a line of its own. */
+.wrap-up-finding {
+  display: block;
+}
+
+.wrap-up-finding + .wrap-up-finding {
+  margin-top: 2px;
+}
+
+/* A take's alignment: a word, kept whole; the two states that leave a take without its copy in the warning colour,
+   with a mark, so they are not told by colour alone. */
+.wrap-up-alignment {
+  white-space: nowrap;
+}
+
+.wrap-up-alignment--attention {
+  color: var(--warning);
   font-weight: 600;
 }
 
-.wrap-up-outcome--kept {
-  color: var(--positive);
+.wrap-up-align-again {
+  display: block;
+  margin-top: var(--space-1);
 }
 
-.wrap-up-outcome--flagged,
-.wrap-up-outcome--pending {
-  color: var(--warning);
-}
-
-.wrap-up-outcome--rejected {
-  color: var(--critical);
-}
-
-.wrap-up-outcome--discarded {
+/* A take's warnings, behind its reasons. */
+.wrap-up-findings {
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
-.wrap-up-outcome--recording {
+.wrap-up-findings > summary {
+  cursor: pointer;
+}
+
+.wrap-up-findings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* What this station's checks do differently from the built-in ones: written out above the thresholds, in the
+   warning colour with its mark, because nothing else on the page says so. */
+.capture-check-notices {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.capture-check-notices li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.capture-check-notices .outcome-icon {
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+/* --- Outcome marks: each outcome has its own outline and colour, wherever a take's outcome is named --------- */
+
+.outcome-icon {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+}
+
+/* Drawn over a filled outline, in the colour behind it. */
+.outcome-icon-cut {
+  fill: none;
+  stroke: var(--canvas);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.outcome-icon-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.outcome-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.outcome-mark--kept {
+  color: var(--positive);
+}
+
+.outcome-mark--flagged,
+.outcome-mark--pending,
+.outcome-mark--unknown {
+  color: var(--warning);
+}
+
+.outcome-mark--quarantined {
+  color: var(--quarantine);
+}
+
+.outcome-mark--rejected {
+  color: var(--critical);
+}
+
+.outcome-mark--discarded {
+  color: var(--text-secondary);
+}
+
+.outcome-mark--recording {
   color: var(--accent);
+}
+
+/* --- What became of the last take, above the cameras --------------------------------------------------------- */
+
+.take-outcome-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-outcome {
+  --outcome: var(--text-secondary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--outcome) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--outcome) 45%, var(--border));
+  border-left: 6px solid var(--outcome);
+  border-radius: var(--radius-card);
+}
+
+.take-outcome--kept {
+  --outcome: var(--positive);
+}
+
+.take-outcome--flagged,
+.take-outcome--pending,
+.take-outcome--unknown {
+  --outcome: var(--warning);
+}
+
+.take-outcome--quarantined {
+  --outcome: var(--quarantine);
+}
+
+.take-outcome--rejected {
+  --outcome: var(--critical);
+}
+
+.take-outcome-icon {
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  color: var(--outcome);
+}
+
+.take-outcome-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.take-outcome-headline {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.take-outcome-length {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* The backend's sentences: large enough to read standing at the station. */
+.take-outcome-reasons,
+.take-outcome-notes {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.take-outcome-notes {
+  color: var(--text-secondary);
+}
+
+.take-outcome-effect,
+.take-outcome-where {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-where code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.take-outcome-warnings {
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-warnings > summary {
+  cursor: pointer;
+}
+
+.take-outcome-warnings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* Takes of earlier sessions hold nothing, so they get one quiet line. */
+.take-outcome-earlier {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--warning);
+}
+
+.take-outcome-earlier > span {
+  color: var(--text-main);
+}
+
+/* --- Recover and Discard for a pending take ------------------------------------------------------------------ */
+
+.pending-take-actions {
+  flex: 0 1 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 260px;
+}
+
+.pending-take-note,
+.pending-take-blocked,
+.pending-take-feedback,
+.pending-take-unreadable {
+  margin: 0;
+  font-size: 13px;
+}
+
+.pending-take-unreadable {
+  color: var(--warning);
+}
+
+/* Discard for a complete take that only cannot be finished right now: there, but not put forward. */
+.pending-take-buttons .pending-take-discard--aside {
+  flex: 0 0 auto;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.pending-take-blocked {
+  color: var(--text-secondary);
+}
+
+.pending-take-feedback {
+  color: var(--warning);
+}
+
+.pending-take-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pending-take-buttons .recording-button {
+  flex: 1 1 150px;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+/* A running command holds its button without disabling it, so focus stays where it was. */
+.pending-take-buttons .recording-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+/* Recover is the answer that loses nothing, so it is the filled one. Scoped to the pair of buttons, so it outranks
+   the plain recording button it is drawn as. */
+.pending-take-buttons .recording-button--recover:enabled {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06111f;
+}
+
+.pending-take-buttons .recording-button--recover:enabled:hover {
+  filter: brightness(1.08);
+}
+
+/* The rows of takes waiting, at the top of the day's summary. */
+.pending-takes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pending-take {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-chip);
+}
+
+.pending-take-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+
+.pending-take-facts .settings-note {
+  margin: 0;
+}
+
+.pending-take-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pending-take-holds {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.pending-take-reason {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: 14px;
+}
+
+.pending-take .pending-take-actions {
+  flex: none;
+}
+
+/* In a row of the list the two buttons keep their own width instead of filling the dialog. */
+.pending-take .pending-take-buttons .recording-button {
+  flex: 0 0 auto;
+  min-width: 190px;
+  min-height: 40px;
+}
+
+.pending-takes + .take-outcome {
+  margin-top: var(--space-3);
+}
+
+/* --- The question before a pending take is discarded --------------------------------------------------------- */
+
+/* Above the Settings and End of day dialogs: the question can be asked over either. */
+.discard-take-backdrop {
+  z-index: 42;
+}
+
+.discard-take-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(520px, 92vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--critical);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  z-index: 43;
+}
+
+.discard-take-dialog h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 20px;
+}
+
+.discard-take-dialog p {
+  margin: 0 0 var(--space-3);
+}
+
+.discard-take-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.discard-take-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.discard-take-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.discard-take-buttons button {
+  height: 40px;
+  font-size: 14px;
 }
 
 .wrap-up-time {
@@ -937,15 +1792,26 @@ button.step:hover {
   margin-top: var(--space-2);
 }
 
-/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned. */
-.wrap-up-table th,
-.wrap-up-table td {
+/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned.
+   Named by both classes, so these outrank the tracking tables' right-aligned cells, which are defined further down. */
+.data-table.wrap-up-table thead th,
+.data-table.wrap-up-table td {
   text-align: left;
+  vertical-align: top;
+}
+
+.data-table.wrap-up-table td {
   overflow-wrap: anywhere;
 }
 
-.wrap-up-table th.num-cell,
-.wrap-up-table td.num-cell {
+/* A heading and an outcome are a word or two: broken in the middle they stop being readable. */
+.data-table.wrap-up-table thead th,
+.wrap-up-table .outcome-mark {
+  white-space: nowrap;
+}
+
+.data-table.wrap-up-table thead th.num-cell,
+.data-table.wrap-up-table td.num-cell {
   text-align: right;
 }
 
@@ -1653,6 +2519,47 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* A practice batch is said in words and by a border, never by colour alone. */
+.practice-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 2px dashed var(--warning);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.practice-chip-word {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.practice-chip-note {
+  color: var(--text-secondary);
+}
+
+.practice-chip-question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
+.op-practice {
+  padding: 2px 9px;
+  border: 2px dashed var(--warning);
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .recording-status-elapsed {
   font-variant-numeric: tabular-nums;
   color: var(--text-main);
@@ -1807,11 +2714,24 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.recording-feedback,
-.recording-last-result {
+.recording-feedback {
   margin: 0;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+/* Stands under the take's buttons: the start key takes two presses. Small, since it is read once and then known. */
+.recording-press-twice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* A first press of the start key waits for its second: said so that it is seen from where the operator stands. */
+.recording-press-again {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
 }
 
 .recording-voice-status {
@@ -2023,11 +2943,136 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* --- Hand view ----------------------------------------------------------- */
+
+/* The two hands are an identity, not a state, so they take colours no state uses. Checked against --surface with
+   a palette validator: each is over 3:1 against it, and the pair stays apart under red-green colour-blindness.
+   The outline that stands in for a silent glove is a neutral that still reaches 3:1. */
+:root {
+  --hand-left: #0891b2;
+  --hand-right: #d946ef;
+  --hand-outline: #5a6e8a;
+}
+
+.hand-view {
+  /* Each hand's height follows the window's, as the 3D view under it does, so a short window keeps both. */
+  --hand-view-height: clamp(120px, 17vh, 190px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+}
+
+.hand-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.hand-view-header h3 {
+  margin: 0;
+}
+
+.hand-view-hide {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hand-view-hide:hover {
+  background: var(--surface-raised);
+  color: var(--text-main);
+}
+
+.hand-view-hide:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The drawing keeps its shape, so in a wide side panel it stays its own width with its captions under the hands. */
+.hand-view-figure {
+  width: min(100%, calc(var(--hand-view-height) * 320 / 158));
+  margin: var(--space-2) auto 0;
+}
+
+.hand-view-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 158;
+}
+
+.hand-view-hand--left {
+  color: var(--hand-left);
+}
+
+.hand-view-hand--right {
+  color: var(--hand-right);
+}
+
+.hand-view-bones {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+/* A line across a joint that is missing: thinner and dashed, so it does not read as a bone that was measured. */
+.hand-view-bones--bridged {
+  stroke-width: 2;
+  stroke-dasharray: 3 5;
+}
+
+/* A ring of the panel's own surface keeps joints apart where a bent finger stacks them. */
+.hand-view-joints {
+  fill: currentColor;
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.hand-view-outline {
+  fill: none;
+  stroke: var(--hand-outline);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 4 6;
+}
+
+/* Room for two lines whatever the captions say: a glove dropping out must not push the 3D view down a line. */
+.hand-view-captions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  min-height: 3em;
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* A caption that reports a problem is the message, so it is in the main text colour; the mark carries the tone. */
+.hand-view-caption--problem {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.hand-view-caption-mark {
+  margin-right: 6px;
+}
+
 /* ==========================================================================
  * Operator layout: the cameras are the page.
  *
- * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the 3D
- * view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
+ * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the hand
+ * view, the 3D view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
  * ========================================================================== */
 
 :root {
@@ -2253,6 +3298,18 @@ below for the narrow/stacked layout). */
   line-height: 1;
 }
 
+/* Takes of the batch that were not kept, each kind under its own mark. */
+.op-marked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .op-last {
   min-width: 140px;
 }
@@ -2260,19 +3317,6 @@ below for the narrow/stacked layout). */
 .op-last-value {
   display: block;
   font-size: 14px;
-  font-weight: 600;
-}
-
-.op-last--kept .op-last-value {
-  color: var(--positive);
-}
-
-.op-last--rejected .op-last-value {
-  color: var(--critical);
-}
-
-.op-last--discarded .op-last-value {
-  color: var(--text-secondary);
 }
 
 .op-health {
@@ -2346,6 +3390,41 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* --- Last take's outcome ------------------------------------------------- */
+
+/* Filled by the recording panel; while it holds nothing it takes no room and no gap. */
+.op-outcome:empty {
+  display: none;
+}
+
+/* A take can fail for several cameras at once, each with its own sentence. The cameras keep most of the column:
+   past a third of the window's height the outcome scrolls inside itself. */
+.op-outcome {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+/* In a window too short for the outcome, the cameras and the controls together, the column scrolls: the cameras
+   are never squeezed out of sight to make room. */
+.op-main {
+  overflow-y: auto;
+}
+
+.op-main > .op-stage {
+  min-height: 120px;
+}
+
+/* A narrow main column: the two buttons go under the sentences instead of squeezing them. */
+@container op-main (max-width: 900px) {
+  .take-outcome {
+    flex-wrap: wrap;
+  }
+
+  .take-outcome .pending-take-actions {
+    flex: 1 1 100%;
+  }
+}
+
 /* --- Camera stage -------------------------------------------------------- */
 
 .op-stage {
@@ -2411,6 +3490,11 @@ below for the narrow/stacked layout). */
   grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 
+/* More than four tiles: one row beside the main view for each of the others. */
+.op-stage .camera-grid-items--many {
+  grid-template-rows: repeat(var(--side-count), minmax(0, 1fr));
+}
+
 .op-stage .camera-tile--primary {
   grid-column: 1;
   grid-row: 1 / -1;
@@ -2454,14 +3538,21 @@ below for the narrow/stacked layout). */
   font-size: 14px;
 }
 
-/* The name and live rate sit on the picture, so the camera and its health read as one thing. */
+/* The name and live rate sit on the picture, so the camera and its health read as one thing. A small tile cannot
+   hold the name, the role and the rate on one line: they wrap as whole parts and stay inside the tile, and a tile
+   too short for them all keeps the name and drops what comes last. */
 .op-stage .camera-tile figcaption {
   position: absolute;
   left: var(--space-2);
   bottom: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-2));
+  max-height: calc(100% - 2 * var(--space-2));
+  overflow: hidden;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
+  overflow-wrap: anywhere;
   padding: 4px 10px;
   border-radius: var(--radius-chip);
   background: rgb(0 0 0 / 62%);
@@ -2478,6 +3569,22 @@ below for the narrow/stacked layout). */
   margin-top: 0;
   color: #cbd5e1;
   font-weight: 400;
+  white-space: nowrap;
+}
+
+/* The caption's own gap spaces the role from the name, on one line or two. */
+.op-stage .camera-tile figcaption .camera-role {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.op-stage .camera-tile figcaption .camera-correction {
+  margin-left: 0;
+}
+
+.op-stage .camera-tile figcaption .camera-correction--received {
+  border-color: #cbd5e1;
+  color: #cbd5e1;
 }
 
 .op-stage .camera-tile.tone-warning {
@@ -2503,7 +3610,6 @@ below for the narrow/stacked layout). */
 /* The bar above already shows the state, timer, task, count and last result; the dock keeps only controls. */
 .op-dock .recording-panel-header,
 .op-dock .recording-status,
-.op-dock .recording-last-result,
 .op-dock .recording-actions-divider {
   display: none;
 }
@@ -2564,22 +3670,11 @@ below for the narrow/stacked layout). */
   font-size: 12px;
 }
 
-.op-dock .recording-feedback {
+.op-dock .recording-feedback,
+.op-dock .recording-press-twice {
   order: 10;
   flex: 1 0 100%;
   margin: 0;
-}
-
-/* The drawer is narrow: let the recorded tracking tables scroll instead of overflowing it. */
-@media (max-width: 1100px) {
-  .op-bar {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .op-counts,
-  .op-health {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 760px) {
@@ -2670,26 +3765,7 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.op-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-}
-
-/* The 3D view keeps its own height; Details takes what is left and scrolls inside itself, so opening both never
-   pushes either off the screen. */
-.op-panel--3d {
-  flex: none;
-}
-
-.op-panel--details {
-  flex: 1 1 260px;
-  overflow-y: auto;
-  padding-right: var(--space-1);
-}
-
-/* --- Side panel: always showing, 3D view above Details, width chosen by dragging the divider ------------------ */
+/* --- Side panel: hand view (when on) then 3D view above Details, width chosen by the divider, closed from its edge --- */
 
 .op-body {
   flex: 1 1 auto;
@@ -2708,22 +3784,91 @@ below for the narrow/stacked layout). */
   background: var(--canvas);
 }
 
-/* The divider: a wide, easy-to-grab strip with a thin line that lights up on hover, focus and while dragging. */
+/* Closed, the panel's element stays in the page for its button to name; it must take no room. */
+.op-sidebar[hidden] {
+  display: none;
+}
+
+/* The boundary between the main column and the side panel: the open/close button over the divider. It is beside
+   the main column, never over it: the column scrolls, and a rail drawn over its edge would cover the scrollbar. */
+.op-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 24px;
+}
+
+/* Next to the rail the main column gives up most of its right padding, so the rail costs the cameras little. */
+.op-main:has(+ .op-rail) {
+  padding-right: calc(var(--space-4) - var(--space-3));
+}
+
+/* The words run down the rail, so the button is as slim as the divider it sits on. */
+.op-sidebar-toggle {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-3);
+  padding: var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.op-sidebar-toggle:hover {
+  background: var(--surface-raised);
+  border-color: var(--accent);
+  color: var(--text-main);
+}
+
+.op-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  color: var(--text-main);
+}
+
+.op-sidebar-toggle-arrow {
+  font-size: 14px;
+}
+
+.op-sidebar-toggle-label {
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+
+/* Closed: the whole rail is the button, a tab down the page's right edge beside the full-width main column. */
+.op-body--sidebar-closed .op-sidebar-toggle {
+  flex: 1 1 auto;
+  margin-bottom: var(--space-4);
+  border-right: 0;
+  border-radius: var(--radius-chip) 0 0 var(--radius-chip);
+}
+
+/* The divider: a wide, easy-to-grab strip below the open/close button, with a thin line that lights up on hover,
+   focus and while dragging. */
 .op-resizer {
   position: relative;
-  flex: none;
-  width: 12px;
+  flex: 1 1 auto;
   cursor: col-resize;
   touch-action: none;
   outline: none;
 }
 
+/* The line keeps its distance from the side panel, whatever the rail's width. */
 .op-resizer::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 5px;
+  right: 5px;
   width: 2px;
   border-radius: 1px;
   background: var(--border);
@@ -2758,10 +3903,24 @@ below for the narrow/stacked layout). */
   min-height: 0;
 }
 
-/* The 3D view keeps its own height (a little taller in a wider panel); Details takes what is left and scrolls inside
-   itself, so neither is ever pushed off the screen. */
-.op-panel--3d {
+/* The hand view and the 3D view keep their own height (the 3D view a little taller in a wider panel); Details takes
+   what is left and scrolls inside itself, so without the hand view neither it nor the 3D view is pushed off the
+   screen. */
+.op-panel--3d,
+.op-panel--hands {
   flex: none;
+}
+
+/* The hand view takes its height from Details, which a short window would squeeze to nothing. Under the hand view
+   Details keeps a floor instead, and the side panel scrolls to it. */
+.op-panel--hands ~ .op-panel--details {
+  min-height: 200px;
+}
+
+/* Focus lands here when the hand view is hidden from its own button, which goes with it. */
+.op-sidebar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .op-sidebar .pose-viser-viewport--normal {
@@ -2774,7 +3933,8 @@ below for the narrow/stacked layout). */
   padding-right: var(--space-1);
 }
 
-/* A narrow window cannot share a row: the panel goes below the main column and the divider goes away. */
+/* A narrow window cannot share a row: the panel goes below the main column and the divider goes away. The
+   open/close button stays, as a bar across the page between the two. */
 @media (max-width: 900px) {
   .app-shell--operator {
     height: auto;
@@ -2784,8 +3944,43 @@ below for the narrow/stacked layout). */
     flex-direction: column;
   }
 
+  /* Stacked, the main column is as tall as its content: left to shrink, the panel below would be drawn over it. */
+  .op-main {
+    flex: none;
+  }
+
   .op-resizer {
     display: none;
+  }
+
+  .op-rail {
+    width: auto;
+    margin: 0 var(--space-4) var(--space-3);
+  }
+
+  /* Stacked, the rail is below the main column, not beside it. */
+  .op-main:has(+ .op-rail) {
+    padding-right: var(--space-4);
+  }
+
+  .op-sidebar-toggle,
+  .op-body--sidebar-closed .op-sidebar-toggle {
+    flex: none;
+    flex-direction: row;
+    justify-content: center;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+  }
+
+  .op-sidebar-toggle-label {
+    writing-mode: horizontal-tb;
+  }
+
+  /* The panel is below the bar here, so the arrow turns to point down the page to open and up it to close. */
+  .op-sidebar-toggle-arrow {
+    transform: rotate(-90deg);
   }
 
   .op-sidebar {
@@ -2821,6 +4016,18 @@ below for the narrow/stacked layout). */
   }
 }
 
+/* Narrower still, the task would be squeezed between the state and the counts: the counts take a row of their own.
+   Also by the column's width, so a window that is small but has its side panel closed keeps them on the first row. */
+@container op-main (max-width: 720px) {
+  .op-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .op-counts {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Direct LiveKit preview tiles: a <video> sized like the MJPEG <img>, with any status text laid over it. */
 .camera-tile video {
   width: 100%;
@@ -2841,4 +4048,2404 @@ below for the narrow/stacked layout). */
   inset: 0;
   height: auto;
   background: rgba(0, 0, 0, 0.6);
+}
+
+/* --- Calibration tools: the take recorder, the headset calibration dialog, the rectification tool ------------- */
+
+.calib-modal {
+  width: min(1040px, 96vw);
+  height: min(780px, 94vh);
+}
+
+/* The question that stands in for Close while a take records: its answers wrap rather than push the title out. */
+.calib-close-guard {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Where the tool is: its steps in a row, numbered, the current one lit. */
+.calib-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+  counter-reset: calib-step;
+}
+
+.calib-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  counter-increment: calib-step;
+}
+
+.calib-step::before {
+  content: counter(calib-step);
+  font-weight: 700;
+}
+
+.calib-step--on {
+  border-color: var(--accent);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.calib-instructions,
+.calib-hints,
+.calib-feedback,
+.calib-reasons {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+.calib-instructions {
+  color: var(--text-secondary);
+}
+
+.calib-figures {
+  margin-top: var(--space-2);
+}
+
+/* The recorder: the instructions, then the live picture beside the guide, then the buttons that end the take. */
+.calib-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.calib-recorder .settings-actions,
+.calib-recorder .settings-note {
+  margin-top: 0;
+}
+
+/* A tool that is recording a take is drawn as large as the window allows: the live picture is what the operator
+   steers by, from where the board is held. */
+.calib-modal:has(.calib-live) {
+  width: min(1320px, 96vw);
+  height: 94vh;
+}
+
+/* The take as it records: the one thing to do now across the top, then the live picture beside its measures.
+   --calib-room is how tall the picture may be drawn for the whole of it, the lead above it and the buttons under
+   it to be in view at once: the dialog's height less what stands above and below the picture. */
+.calib-live {
+  --calib-room: max(180px, calc(94vh - 340px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The picture's column stays where it is while the dialog scrolls through the measures beside it. */
+.calib-stage {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.calib-live-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* The one instruction, large enough to read from where the board is held. Its edge says how urgent it is: keep
+   going, stop because nothing counts, enough, or no guide at all. */
+.calib-lead {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.calib-lead--stop {
+  border-left-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-lead--ready {
+  border-left-color: var(--positive);
+  color: var(--positive);
+}
+
+.calib-lead--warning {
+  border-left-color: var(--warning);
+  font-size: 15px;
+}
+
+/* The live check's verdict: the one line under its figures, as weighty as a measure's name. */
+.calib-verdict {
+  margin: var(--space-3) 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The live picture carries the take's clock and what was covered, so neither is looked for elsewhere. */
+.calib-preview {
+  margin: 0;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.calib-preview figcaption {
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* As wide as its column, unless that would make it taller than the room there is: then narrower, in its own
+   shape, so that what is laid over the picture still covers it exactly. */
+.calib-picture {
+  position: relative;
+  width: min(100%, calc(var(--calib-room) * var(--calib-aspect, 1.7778)));
+  margin: 0 auto;
+}
+
+/* How often each area was sampled, over the picture itself. Twice or more is what the guide's percentage counts,
+   once is on its way, none is open. */
+.calib-density {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  pointer-events: none;
+}
+
+.calib-density-cell {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 2px 4px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 0 2px #000;
+}
+
+/* Light enough that the board stays readable through them. */
+.calib-density-cell--twice {
+  background: rgb(74 222 128 / 20%);
+}
+
+.calib-density-cell--once {
+  background: rgb(251 191 36 / 14%);
+}
+
+.calib-density-cell--none {
+  color: rgb(255 255 255 / 55%);
+}
+
+.calib-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.calib-guide .settings-note {
+  margin-top: 0;
+}
+
+.calib-clock {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-chip);
+  background: rgb(11 16 24 / 80%);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calib-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rec);
+}
+
+/* Each measure of the take: what it is, where it stands against what is asked, and a bar that fills towards it.
+   A bar may also go down: the head figures are taken over the tracking the position can be solved from. */
+.calib-measures h4,
+.calib-after h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+/* The group's own list only: a measure made of parts holds a list of its own. */
+.calib-measures > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-measure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.calib-measure-name {
+  font-weight: 600;
+}
+
+.calib-measure-figure {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Drawn by hand: a browser's own progress bar is a hairline at this size, and no two draw it alike. The fill's
+   colour is one variable, so each state below changes only that. */
+.calib-measure-bar {
+  --calib-bar: var(--accent);
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-value {
+  background: var(--calib-bar);
+}
+
+.calib-measure-bar::-moz-progress-bar {
+  background: var(--calib-bar);
+}
+
+/* Met is the guide's word where it gives one, so a bar can be green a little short of full. */
+.calib-measure--met .calib-measure-bar {
+  --calib-bar: var(--positive);
+}
+
+.calib-measure--met .calib-measure-figure {
+  color: var(--positive);
+}
+
+/* What a group's figures are taken over, under its heading. */
+.calib-measures-basis {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* The parts of one measure, two to a row so the four corners of the picture sit as they do in it. */
+.calib-measure-parts {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--space-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.calib-measure-part--met {
+  color: var(--positive);
+}
+
+/* While nothing counts, the bars are no progress being made. */
+.calib-guide--held .calib-measure-bar {
+  --calib-bar: var(--text-secondary);
+}
+
+.calib-health {
+  font-size: 13px;
+}
+
+/* Each device the take needs, as a chip: lit while it is there, flagged while it is not. */
+.calib-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.calib-device {
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.calib-device::before {
+  content: "✓ ";
+  color: var(--positive);
+}
+
+.calib-device--lost {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-device--lost::before {
+  content: "✕ ";
+  color: var(--critical);
+}
+
+/* Whether a take's turns are given a sound: a choice, set apart from the buttons that act on the take. */
+.calib-cues {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* The take that holds the recorder, in a tool: set apart from the tool's own take by a warning edge, as the
+   recording page marks a take that waits. */
+.calib-waiting-take {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+}
+
+.calib-waiting-take-name {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: 15px;
+}
+
+.calib-waiting-take .settings-note,
+.calib-waiting-take .pending-take-reason {
+  margin: 0;
+}
+
+/* The page lays the take's buttons beside its result, so their box has a width to grow to; under one another,
+   as here, that width would be read as a height. */
+.calib-waiting-take .pending-take-actions {
+  flex: none;
+  max-width: 520px;
+}
+
+/* The key that presses a button, shown close beside it: drawn as the Settings list of shortcuts draws a key. */
+.take-key {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Said at a start button while a first press of the start key waits for its second: plain, and not to be missed. */
+.take-key-again {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+/* Tucked against its button, inside a row whose gap would otherwise set it as far off as the next button. */
+.settings-actions .take-key {
+  margin-left: calc(-1 * var(--space-2));
+}
+
+/* The solve and its result. */
+.calib-progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
+/* One colour per grade, the same for the whole solve and for each part. */
+.calib-grade {
+  margin-left: var(--space-2);
+  padding: 1px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.calib-grade--excellent {
+  color: var(--positive);
+}
+
+.calib-grade--acceptable {
+  color: var(--warning);
+}
+
+.calib-grade--bad {
+  color: var(--critical);
+}
+
+.calib-grade--unknown {
+  color: var(--text-secondary);
+}
+
+.calib-fov {
+  margin: var(--space-2) 0;
+  font-size: 13px;
+}
+
+/* The picked frames in one scrolling row. Each keeps its size before its picture comes, so only the frames in
+view count as in view and are fetched. */
+.calib-picks {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+}
+
+.calib-pick {
+  flex: none;
+  width: 160px;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-pick img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.calib-pick-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log summary {
+  cursor: pointer;
+}
+
+.calib-log ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+
+/* The rectification tool: what it does, then a card per camera role, then the one Save for all of them. */
+.calib-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+/* What the running capture stack does not show: a saved choice it has yet to apply, and the backend's notes on
+   the station's rectification as a whole. */
+.calib-notice--pending {
+  border-left-color: var(--warning);
+  color: var(--warning);
+}
+
+.calib-rect-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.calib-rect-camera {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.calib-rect-unsaved {
+  flex: none;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+/* What a correction rests on and what this run applies, a sentence each. */
+.calib-rect-facts {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.calib-reasons {
+  margin-top: var(--space-2);
+  color: var(--warning);
+}
+
+.calib-rect-controls {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-rect-controls .settings-note,
+.calib-rect-controls .settings-actions,
+.calib-rect-controls .calib-figures {
+  margin-top: 0;
+}
+
+/* Narrow fields: a size or a scale is a few digits, and a field as wide as the card reads as free text. */
+.calib-rect-fields {
+  grid-template-columns: minmax(150px, max-content) minmax(0, 420px);
+}
+
+.calib-rect-fields .settings-input {
+  width: 140px;
+}
+
+/* The slider with its number beside it, and what each end means beneath its own end. */
+.calib-rect-balance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 2px var(--space-3);
+  align-items: center;
+}
+
+.calib-rect-balance input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.calib-rect-balance input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.calib-rect-balance output {
+  min-width: 4ch;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.calib-rect-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Where the words wrap, each stays under its own end of the slider. */
+.calib-rect-ends span:last-child {
+  text-align: right;
+}
+
+/* How the corrected view is given: fitted from the two controls above, or stated as a camera matrix. */
+.calib-rect-view {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: 13px;
+}
+
+.calib-rect-view legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* The four numbers of a stated matrix, set apart as one thing to enter or paste whole. */
+.calib-rect-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+}
+
+/* The planner's suggestion with the button that takes it, on one line where there is room. */
+.calib-rect-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calib-rect-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A figure and its label stay within a glance of each other, however wide the card is. */
+.calib-rect-preview .calib-figures {
+  max-width: 640px;
+}
+
+/* Pictures of other values than the controls hold step back, so they are not read as the current result. */
+.calib-rect-preview--stale .calib-tiles {
+  opacity: 0.45;
+}
+
+.calib-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.calib-tile {
+  margin: 0;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-tile img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-tile figcaption {
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Under the cards and outside what scrolls: one Save for every camera, in view whichever card is being changed. */
+.calib-rect-save {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+.calib-rect-save .settings-note {
+  margin: 0;
+}
+
+/* A narrow window stacks what a wide one sets side by side. */
+@media (max-width: 720px) {
+  .calib-live-columns,
+  .calib-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The rectification tool's kept takes: the list a take is chosen from, the screen that looks through one frame
+   by frame, and the corrected copy. An open take takes the place of the camera cards, which are hidden, not
+   removed, so they keep what they hold. */
+.settings-content-body[hidden] {
+  display: none;
+}
+
+.take-card .settings-lead {
+  margin-bottom: 0;
+}
+
+.take-chooser {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-chooser .settings-note,
+.take-chooser .settings-actions {
+  margin-top: 0;
+}
+
+.take-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* The folder being listed is marked in words to a screen reader and by weight to the eye. */
+.take-crumbs [aria-current="page"] {
+  font-weight: 600;
+  border-color: var(--accent);
+}
+
+.take-chooser-where:focus-visible,
+.take-screen:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.take-list,
+.take-copy-choice,
+.take-copy-cameras,
+.take-copy-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.take-list li,
+.take-copy-choice li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+
+.take-list .settings-note,
+.take-copy-choice .settings-note {
+  margin: 0;
+}
+
+.take-list-name {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.take-copy-status {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-copy-status .settings-note,
+.take-copy-status .settings-actions {
+  margin-top: 0;
+}
+
+.take-copy-bar {
+  flex: 1 1 240px;
+  max-width: 420px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.take-copy-cameras,
+.take-copy-notes {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-copy-notes {
+  margin-top: var(--space-1);
+  padding-left: var(--space-4);
+}
+
+/* A camera's name or an encoder's is longer than a size or a scale: the narrow field of the cards cuts it off. */
+.settings-input.take-wide-input,
+.calib-rect-fields .settings-input.take-wide-input {
+  width: 260px;
+  max-width: 100%;
+}
+
+/* The take's screen: where it is, one line on what is shown, the views, the slider, the figures, the framing. */
+.take-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.take-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.take-mode {
+  align-items: center;
+}
+
+/* Which camera, and which of the station's cameras it is, on one line where there is room. */
+.take-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-screen > .settings-note {
+  margin: 0;
+}
+
+/* The figures beside the framing that shapes them; one under the other in a narrow window. */
+.take-below {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.take-below-figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-below-figures .settings-note,
+.take-below-figures .calib-reasons {
+  margin-top: 0;
+}
+
+.take-below .calib-rect-fields {
+  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+}
+
+.take-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.take-views--alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* One view alone is held to the height of the window, so the slider under it stays in sight. */
+.take-views--alone .take-view img {
+  max-height: 56vh;
+  width: auto;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+/* Why a view cannot be shown stands where its picture would, at a picture's shape, so the views keep their places. */
+.take-view-none {
+  margin: 0;
+  padding: var(--space-3);
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* A view that only repeats the one beside it is no warning. */
+.take-view-none--plain {
+  color: var(--text-secondary);
+}
+
+.take-scrub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.take-scrub-slider {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.take-scrub-slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.take-scrub-where {
+  flex: 1 1 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.take-figures {
+  max-width: 720px;
+}
+
+.take-framing {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-framing legend {
+  padding: 0 var(--space-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.take-framing .settings-note {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .take-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .take-views {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Controller–glove offset tool ------------------------------------------ */
+
+/* Taller than Settings: the picture being labelled is the tool's whole point. One colour per hand, kept apart
+from the red, green and blue the axes take. */
+.glove-modal {
+  --glove-modal-height: min(1500px, 97vh);
+  --glove-left: var(--warning);
+  --glove-right: #e879f9;
+  width: min(1800px, 98vw);
+  height: var(--glove-modal-height);
+}
+
+.glove-refusal {
+  margin: 0;
+  font-size: 13px;
+}
+
+.glove-instructions {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-take {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The picture beside the fit and the install; beneath one another where the dialog is too narrow for both. */
+.glove-labeler {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+/* What to read before the first click, across both columns so it stays ahead of the picture at any width. */
+.glove-before {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glove-before .settings-note {
+  margin: 0;
+}
+
+/* A hand's offset takes a line of its own in its details: six numbers do not share one with the fit's figures. */
+.glove-offset {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-labeler-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@media (max-width: 960px) {
+  .glove-labeler {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.glove-instruction {
+  margin: 0 0 var(--space-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The tools beside the picture: which fingertip the next click places, and how the picture is shown. Beside it
+and not above it, so the picture has the dialog's height; above it where the dialog is too narrow for both. */
+.glove-work {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.glove-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .glove-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glove-tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+/* The fingertip picker: a column of lettered buttons a hand, in the hand's colour, each with the key that picks it. */
+.glove-picker {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.glove-pick-hand {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-pick-hand .settings-note {
+  max-width: 70px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.glove-pick-name {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--glove-hand);
+}
+
+.glove-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 62px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.glove-pick:hover {
+  border-color: var(--glove-hand);
+}
+
+.glove-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.glove-pick[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.glove-pick-letter {
+  font-weight: 700;
+  color: var(--glove-hand);
+}
+
+.glove-pick-key {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-pick-done {
+  min-width: 10px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--positive);
+}
+
+/* The picked fingertip is the one the next click places: it is filled, not only outlined. */
+.glove-pick--picked {
+  border-color: var(--glove-hand);
+  background: color-mix(in srgb, var(--glove-hand) 28%, transparent);
+  box-shadow: 0 0 0 1px var(--glove-hand);
+}
+
+/* How the picture is shown: the zoom, the skeleton and the axes, under the picker. */
+.glove-view {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+.glove-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.glove-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-bones {
+  width: auto;
+  padding: 2px 4px;
+}
+
+/* The room the picture is shown in: as wide as its card and as tall as the dialog has left beside its header,
+what is read before the first click, the rows above the picture and the controls beneath it, so those stay in
+view. The frame is fitted whole into it, or magnified and moved inside it; what overhangs is cut off. */
+.glove-picture {
+  position: relative;
+  width: 100%;
+  height: max(300px, calc(var(--glove-modal-height) - 400px));
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.glove-picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A magnified picture can be dragged; while a fingertip is being placed the crosshair says so instead. */
+.glove-picture--zoomed {
+  cursor: grab;
+}
+
+.glove-picture--moving,
+.glove-picture--moving .glove-overlay--placing {
+  cursor: grabbing;
+}
+
+/* The box the frame and its marks share. Its place and size come from the view; it is the room until that is known. */
+.glove-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.glove-frame,
+.glove-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.glove-frame {
+  display: block;
+  user-select: none;
+}
+
+.glove-overlay--placing {
+  cursor: crosshair;
+}
+
+.glove-picture-note {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.glove-hand--left {
+  --glove-hand: var(--glove-left);
+}
+
+.glove-hand--right {
+  --glove-hand: var(--glove-right);
+}
+
+/* Line widths are in screen pixels whatever the frame's size: the view box scales everything else. */
+.glove-bone,
+.glove-axis,
+.glove-click-link,
+.glove-click-arm,
+.glove-tip-leader,
+.glove-tip-ring {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+
+/* A dark edge under every mark, so it reads against a bright part of the picture as well as a dark one. */
+.glove-hand,
+.glove-click {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 85%));
+}
+
+/* Only the fingertip markers take the pointer; everything else lets a click through to the picture. */
+.glove-bone,
+.glove-axes,
+.glove-click {
+  pointer-events: none;
+}
+
+.glove-bone {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+/* Faint or gone, so the real fingers under the lines can be judged; the fingertips' marks stay. */
+.glove-overlay--bones-faint .glove-bone {
+  opacity: 0.25;
+}
+
+.glove-overlay--bones-hidden .glove-bone {
+  display: none;
+}
+
+.glove-axis--x {
+  --glove-axis: var(--critical);
+}
+
+.glove-axis--y {
+  --glove-axis: var(--positive);
+}
+
+.glove-axis--z {
+  --glove-axis: var(--accent);
+}
+
+.glove-axis {
+  stroke: var(--glove-axis);
+  stroke-width: 3px;
+  stroke-linecap: round;
+}
+
+/* The controller as tracked is context for the fitted wrist, so it is half as prominent. */
+.glove-axes--controller .glove-axis {
+  stroke-width: 1.5px;
+  opacity: 0.5;
+}
+
+.glove-tip {
+  cursor: pointer;
+  outline: none;
+}
+
+.glove-tip-hit {
+  fill: transparent;
+}
+
+.glove-tip-ring {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+}
+
+/* The ring marks the fingertip and lets the pointer through: rings drawn on one another would hide each other. */
+.glove-tip-ring,
+.glove-tip-leader {
+  pointer-events: none;
+}
+
+.glove-tip-leader {
+  stroke: var(--glove-hand);
+  stroke-width: 1px;
+  opacity: 0.9;
+}
+
+/* The lettered control: a dark disc edged in the hand's colour, so the letter reads over any picture. */
+.glove-tip-badge {
+  fill: rgb(0 0 0 / 62%);
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.glove-tip-letter {
+  fill: var(--glove-hand);
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+}
+
+.glove-tip--selected .glove-tip-badge {
+  fill: var(--glove-hand);
+  stroke: var(--text-main);
+  stroke-width: 2.5px;
+}
+
+.glove-tip--selected .glove-tip-letter {
+  fill: #0b0f14;
+}
+
+.glove-tip:focus-visible .glove-tip-badge {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+}
+
+.glove-tip--outside .glove-tip-ring {
+  stroke-dasharray: 3 3;
+}
+
+.glove-tip--selected .glove-tip-ring {
+  stroke: var(--text-main);
+  stroke-width: 3px;
+}
+
+.glove-tip:focus-visible .glove-tip-ring {
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
+
+/* While a fingertip is being placed the other markers step back, so the picture under them can be judged. */
+.glove-overlay--placing .glove-tip:not(.glove-tip--selected) {
+  opacity: 0.35;
+}
+
+.glove-click-link {
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.glove-click-arm {
+  stroke: var(--text-main);
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+
+/* Why the picture or its hands are missing, each on its own, with the way to ask again. */
+.glove-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.glove-nav {
+  justify-content: flex-start;
+}
+
+.glove-position {
+  min-width: 110px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.glove-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-1);
+  border-radius: 2px;
+  background: var(--glove-hand);
+}
+
+.glove-axis-name {
+  margin-right: var(--space-1);
+  font-weight: 700;
+  color: var(--glove-axis);
+}
+
+.glove-hands {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* One hand: its face (name, state, the one figure, one sentence), its turns while it has any, its details. */
+.glove-hand-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--glove-hand);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.glove-hand-face {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+/* The figure and the sentence each take a line of their own under the name and the state. */
+.glove-held,
+.glove-todo {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.glove-held {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The quarter turns of a hand that is not fitted yet: two small buttons in the hand's own block. */
+.glove-turn {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.glove-turn button {
+  height: 24px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+
+/* What the face leaves out, closed until asked for. */
+.glove-hand-details {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.glove-hand-details summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.glove-hand-details > span {
+  display: block;
+}
+
+/* The question that stands in for the Reset button until it is answered. */
+.glove-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+/* --- Glove calibration (the fit's word, and the guided calibration dialog) --- */
+
+/* A hand's state beside its name. The word says it; the colour only repeats the word. */
+.glove-grade {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.glove-grade--pass {
+  color: var(--positive);
+}
+
+.glove-grade--review {
+  color: var(--warning);
+}
+
+.glove-grade--unfitted,
+.glove-grade--installed,
+.glove-grade--ungraded {
+  color: var(--text-secondary);
+}
+
+/* The guided calibration: the step in hand as one loud line, then both gloves' steps and what to expect. */
+.glovecal-modal {
+  width: min(1080px, 96vw);
+  height: min(760px, 94vh);
+}
+
+/* The state line: the glove software's own instruction, read from across the room, with its one button. */
+.glovecal-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+
+.glovecal-line--saved {
+  border-left-color: var(--positive);
+}
+
+.glovecal-line--ended {
+  border-left-color: var(--warning);
+}
+
+.glovecal-line-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glovecal-instruction {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.glovecal-where {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+}
+
+/* What to do next once a calibration is saved: as plain as the line above it, in the text's own colour. */
+.glovecal-next {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* A new operator's steps, numbered, over the notes. */
+.glovecal-new-steps {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+/* The two files of a calibration made with the glove software, under the buttons of one made here: set apart by
+   a rule, with each glove's picker under its own label. */
+.glovecal-given {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.glovecal-given-file {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+/* The folder a copy of the two files goes into: its label says whose computer the path is on, so the box takes the
+   row's width and the button stays beside it. */
+.glovecal-out-copy {
+  align-items: flex-end;
+  margin-top: var(--space-2);
+}
+
+.glovecal-out-folder {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.glovecal-out-folder input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--canvas);
+  color: var(--text-main);
+  font: inherit;
+}
+
+/* The glove software's instruction under a step the station names itself: smaller than the name, still read from
+   where the operator stands. */
+.glovecal-software {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.glovecal-actions {
+  margin-top: 0;
+}
+
+/* Ready is pressed with a gloved hand, so it is the largest target of the dialog. */
+.settings-primary.glovecal-ready {
+  height: 48px;
+  min-width: 140px;
+  font-size: 18px;
+}
+
+.glovecal-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.glovecal-progress progress {
+  flex: 1 1 240px;
+  max-width: 420px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.glovecal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(240px, 320px);
+  align-items: start;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.glovecal-hand-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+  font-size: 15px;
+}
+
+.glovecal-hand-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.glovecal-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.glovecal-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.glovecal-step:first-child {
+  border-top: 0;
+}
+
+.glovecal-step-name {
+  overflow-wrap: anywhere;
+}
+
+.glovecal-step-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The step in hand is marked by weight, an outline and its word; the colour only repeats them. */
+.glovecal-step--now {
+  border-radius: var(--radius-chip);
+  outline: 1px solid var(--accent);
+  font-weight: 700;
+}
+
+.glovecal-step--now .glovecal-step-mark {
+  color: var(--accent);
+}
+
+.glovecal-step--done .glovecal-step-mark {
+  color: var(--positive);
+}
+
+.glovecal-notes {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 13px;
+}
+
+/* Under a card's title the first note needs the room a lead paragraph would have had. */
+.settings-card > .glovecal-notes {
+  margin-top: var(--space-3);
+}
+
+.glovecal-notes dt {
+  font-weight: 600;
+}
+
+.glovecal-notes dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.glovecal-files dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .glovecal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Upload: the header's line, the Upload tab of Settings, and End of day's card ---------------------------- */
+
+/* Each mark has its own outline; the colour only repeats what the outline and the words beside it say. */
+.upload-mark--off,
+.upload-mark--paused {
+  color: var(--text-secondary);
+}
+
+.upload-mark--waiting,
+.upload-mark--retry,
+.upload-mark--warning {
+  color: var(--warning);
+}
+
+.upload-mark--active {
+  color: var(--accent);
+}
+
+.upload-mark--attention,
+.upload-mark--failed {
+  color: var(--critical);
+}
+
+.upload-mark--ok {
+  color: var(--positive);
+}
+
+/* Upload's line in the header: a quiet button that opens the Upload tab. */
+.upload-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.upload-line:hover {
+  border-color: var(--border);
+}
+
+.upload-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upload-line--attention {
+  color: var(--text-main);
+}
+
+@media (max-width: 720px) {
+  /* The shape alone; the words stay for a screen reader. */
+  .upload-line-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* Each holds text or a file chooser that is on the page for a screen reader only. Those are placed out of the
+flow, and without a positioned box of their own to be placed in they would lie past the dialog's edge and make the
+dialog itself scroll. */
+.upload-state,
+.upload-setup-row,
+.upload-entry {
+  position: relative;
+}
+
+/* The state line: one sentence, the line under it, and the buttons it offers. */
+.upload-state {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--text-secondary);
+  border-radius: var(--radius-card);
+}
+
+.upload-state--active,
+.upload-state--entering {
+  border-left-color: var(--accent);
+}
+
+.upload-state--waiting,
+.upload-state--retry {
+  border-left-color: var(--warning);
+}
+
+.upload-state--attention {
+  border-left-color: var(--critical);
+}
+
+.upload-state--ok {
+  border-left-color: var(--positive);
+}
+
+.upload-state--compact {
+  padding: var(--space-3) var(--space-4);
+}
+
+.upload-state-mark {
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+}
+
+.upload-state--compact .upload-state-mark {
+  width: 20px;
+  height: 20px;
+}
+
+.upload-state-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.upload-state-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.upload-state-headline {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.upload-state--compact .upload-state-headline {
+  font-size: 15px;
+}
+
+.upload-state-headline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.upload-state-detail {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.upload-state-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.upload-steps {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+.upload-steps li + li {
+  margin-top: 2px;
+}
+
+/* A refusal, in the backend's sentence. */
+.upload-refusal {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--critical);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.upload-refusal > p {
+  margin: 0;
+}
+
+.upload-refusal > p + p {
+  margin-top: var(--space-1);
+}
+
+.upload-notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-notice strong {
+  color: var(--text-main);
+}
+
+.upload-notice--memory,
+.upload-notice--takes_held,
+.upload-notice--state_unreadable {
+  border-left-color: var(--warning);
+}
+
+/* The attention mark of a notice that asks for something to be done, in line with its first words. */
+.upload-notice > .upload-mark {
+  vertical-align: text-bottom;
+}
+
+/* The one switch: a track and a thumb, with its word beside it. */
+.upload-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.upload-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-chip);
+}
+
+.upload-switch[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.upload-switch-track {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+}
+
+.upload-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: left 120ms;
+}
+
+.upload-switch[aria-checked="true"] .upload-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.upload-switch[aria-checked="true"] .upload-switch-thumb {
+  left: 23px;
+  background: var(--canvas);
+}
+
+.upload-switch-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.upload-switch-word {
+  color: var(--text-secondary);
+}
+
+/* Batches, set-up rows and the test's checks: a mark, what it is, and its word at the end of the row. */
+.upload-batches,
+.upload-setup,
+.upload-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload-batch,
+.upload-setup-row,
+.upload-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.upload-batch > .outcome-icon,
+.upload-setup-row > .outcome-icon,
+.upload-check > .outcome-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.upload-batch-main,
+.upload-setup-main,
+.upload-check-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.upload-batch-main .settings-note,
+.upload-setup-main .settings-note,
+.upload-check-main .settings-note {
+  margin: 0;
+}
+
+.upload-batch-word,
+.upload-check-word {
+  flex: none;
+  max-width: 40%;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.upload-check--off .upload-check-word,
+.upload-batch--off .upload-batch-word {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.upload-progress progress,
+.upload-test-bar {
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.upload-progress progress {
+  flex: 0 1 240px;
+}
+
+.upload-test-bar {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.upload-setup-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.upload-setup-buttons:empty {
+  display: none;
+}
+
+.upload-test-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.upload-test-head h3 {
+  flex: 1 1 auto;
+}
+
+.upload-test-count {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-group-note {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.upload-report {
+  width: 100%;
+  height: auto;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.upload-rules > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload-rules .data-table th,
+.upload-rules .data-table td {
+  text-align: left;
+}
+
+.upload-rules > summary:focus-visible,
+.upload-more > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upload-setting-up {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-setting-up strong {
+  color: var(--text-main);
+}
+
+.upload-setting-up li + li {
+  margin-top: var(--space-2);
+}
+
+/* The entry form: where recordings go, and the access key. */
+.upload-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.upload-entry-part {
+  min-width: 0;
+  margin: 0;
+}
+
+.upload-entry-part > legend {
+  padding: 0 var(--space-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.upload-import {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.upload-import .settings-note {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.upload-fields {
+  display: grid;
+  grid-template-columns: minmax(150px, 34%) 1fr;
+  gap: var(--space-3);
+  align-items: start;
+  margin: var(--space-2) 0;
+}
+
+.upload-fields > label,
+.upload-fields > span {
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.upload-fields .settings-input:not(.upload-number):not(select) {
+  width: 100%;
+}
+
+.upload-fields .settings-note {
+  display: block;
+  margin: 2px 0 0;
+}
+
+.upload-fields .settings-check {
+  margin-top: var(--space-1);
+}
+
+.upload-number {
+  width: 96px;
+}
+
+/* A part of the access key: a text box whose characters are drawn as dots. It is not a password box, so a
+   browser has no reason to offer to remember it. The box sets the same on itself, in case this sheet is late. */
+.upload-key-box {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+
+/* Said beside a box in place of the value an imported settings file sets for it. */
+.upload-fields .upload-from-file {
+  font-weight: 600;
+}
+
+.upload-more {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.upload-more > summary {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload-more > summary .settings-note {
+  font-weight: 400;
+}
+
+.upload-callout {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--positive);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.upload-callout strong {
+  color: var(--text-main);
+}
+
+.upload-callout--warning,
+.upload-warning-note {
+  border-left-color: var(--warning);
+}
+
+.upload-warning-note {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-chip);
+}
+
+.upload-forget-dialog h3 {
+  margin: 0 0 var(--space-1);
+  font-size: 14px;
+}
+
+.upload-forget-dialog ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .upload-state {
+    flex-wrap: wrap;
+  }
+
+  .upload-state-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+  }
+
+  .upload-fields {
+    grid-template-columns: 1fr;
+  }
 }

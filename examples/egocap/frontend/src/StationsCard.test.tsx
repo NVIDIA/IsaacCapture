@@ -9,7 +9,7 @@ import { useState } from "react";
 import { SettingsHttpError } from "./settingsApi";
 import { STATIONS_FIXTURE, fakeStationRegistry } from "./settingsTestDoubles";
 import type { HeadsetLink } from "./setupApi";
-import { StationsCard, type StationsBackend } from "./StationsCard";
+import { REQUIRED_HELP, requirementWarnings, StationsCard, type StationsBackend } from "./StationsCard";
 import type { StationListing, StationRecord } from "./stationsApi";
 
 afterEach(cleanup);
@@ -513,6 +513,122 @@ describe("a station's inline editor", () => {
   });
 });
 
+describe("the tracking devices a station requires", () => {
+  const GLOVED: StationRecord = { ...BENCH, required_devices: ["headset", "glove_left"] };
+  const box = (station: string, device: string) => within(within(editor(station)).getByRole("group", { name: "Required tracking devices" })).getByLabelText(device) as HTMLInputElement;
+
+  it("says in the row what a station requires, and nothing for one that requires none", () => {
+    renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    expect(within(rows()[0]).getByText("Requires: Headset · Left glove")).toBeTruthy();
+    expect(within(rows()[1]).queryByText(/Requires/)).toBeNull();
+  });
+
+  it("offers every device the backend lists, ticked as saved, and says what a tick does", () => {
+    renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    const group = within(editor("Bench A")).getByRole("group", { name: "Required tracking devices" });
+    expect(within(group).getAllByRole("checkbox").map((input) => [input.parentElement?.textContent, (input as HTMLInputElement).checked])).toEqual([
+      ["Headset", true],
+      ["Left controller", false],
+      ["Right controller", false],
+      ["Left glove", true],
+      ["Right glove", false],
+    ]);
+    expect(REQUIRED_HELP).toBe(
+      "Recording is held while a ticked device is not delivering its data: switched off, not found, not started yet, switched off in the capture configuration, or connected with nothing to send. One that still delivers with a problem of its own, such as a rejected calibration file, only shows a warning, as a device that is not ticked does.",
+    );
+    expect(group.getAttribute("aria-describedby")).toBe(screen.getByText(REQUIRED_HELP).id);
+    expect(button("Save").disabled).toBe(true); // nothing changed yet
+  });
+
+  it("says in the row when a required device is one the capture session here does not report", () => {
+    const unreported: StationRecord = { ...GLOVED, unreported_devices: ["glove_left"] };
+    renderCard({ ...TWO_STATIONS, stations: [unreported, CART] });
+    const said = within(rows()[0]).getByText("Left glove is not reported by the capture session here: recording is held until it is, or until the requirement is unticked.");
+    expect(said.className).toBe("settings-note tone-warning");
+    expect(within(rows()[1]).queryByText(/not reported/)).toBeNull();
+    cleanup();
+    // Several are named together, and a station whose devices are all reported says nothing.
+    renderCard({ ...TWO_STATIONS, stations: [{ ...GLOVED, required_devices: ["headset", "glove_left", "glove_right"], unreported_devices: ["glove_left", "glove_right"] }, GLOVED] });
+    expect(within(rows()[0]).getByText("Left glove and Right glove are not reported by the capture session here: recording is held until they are, or until the requirement is unticked.")).toBeTruthy();
+    expect(within(rows()[1]).queryByText(/not reported/)).toBeNull();
+    expect(requirementWarnings({ ...GLOVED, required_devices: ["headset", "controller_left", "glove_left"], unreported_devices: ["headset", "controller_left", "glove_left"] }, TWO_STATIONS.tracking_devices ?? [])).toEqual([
+      "Headset, Left controller and Left glove are not reported by the capture session here: recording is held until they are, or until the requirement is unticked.",
+    ]);
+  });
+
+  it("shows a requirement the backend read from its file and does not know, says it holds recording, and lets it be unticked", async () => {
+    const newer: StationRecord = { ...GLOVED, required_devices: ["headset", "tracker_waist"], unreported_devices: ["tracker_waist"] };
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [newer, CART] });
+    expect(within(rows()[0]).getByText("Requires: Headset · tracker_waist")).toBeTruthy();
+    expect(within(rows()[0]).getByText("tracker_waist is not a tracking device this software knows: recording is held until the requirement is unticked.")).toBeTruthy();
+    edit(0);
+    const unknown = box("Bench A", "tracker_waist (not known to this software)");
+    expect(unknown.checked).toBe(true);
+    expect(button("Save").disabled).toBe(true);
+    // A save that still names it is refused whole, so the editor says what to do before anything else is ticked.
+    const first = "Untick tracker_waist first: while it is ticked, no other change to the required devices can be saved.";
+    expect(within(editor("Bench A")).getByText(first)).toBeTruthy();
+    fireEvent.click(unknown);
+    // Unticked, its box is gone: nothing this software knows could be ticked in its place.
+    expect(within(editor("Bench A")).queryByLabelText("tracker_waist (not known to this software)")).toBeNull();
+    expect(within(editor("Bench A")).queryByText(first)).toBeNull();
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: ["headset"] }));
+  });
+
+  it("saves the whole list alone when only it changed, and the row then says what is required", async () => {
+    const { backend } = renderCard(TWO_STATIONS);
+    edit(0);
+    fireEvent.click(box("Bench A", "Right glove"));
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Edit Bench A" })).toBeNull());
+    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: ["glove_right", "headset"] });
+    expect(within(rows()[0]).getByText("Requires: Headset · Right glove")).toBeTruthy();
+  });
+
+  it("clears a requirement with an empty list, and a tick put back is no change", async () => {
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(box("Bench A", "Headset"));
+    expect(button("Save").disabled).toBe(true); // the same devices, ticked in another order
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(box("Bench A", "Left glove"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: [] }));
+  });
+
+  it("does not send the list when another field is all that changed", async () => {
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    fireEvent.change(field("Bench A", "Name"), { target: { value: "Bench Z" } });
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { name: "Bench Z" }));
+  });
+
+  it("holds the boxes while the save is on its way", async () => {
+    let finish: (listing: StationListing) => void = () => undefined;
+    const updateStation = vi.fn(() => new Promise<StationListing>((resolve) => (finish = resolve)));
+    renderCard(TWO_STATIONS, { backend: { updateStation } });
+    edit(0);
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(box("Bench A", "Headset").disabled).toBe(true));
+    await act(async () => finish(TWO_STATIONS));
+  });
+
+  it("shows no such control for a backend that lists no device to require", () => {
+    const { tracking_devices: _none, ...older } = TWO_STATIONS;
+    renderCard({ ...older, stations: [GLOVED, CART] });
+    expect(within(rows()[0]).queryByText(/Requires/)).toBeNull();
+    edit(0);
+    expect(within(editor("Bench A")).queryByRole("group")).toBeNull();
+    expect(within(editor("Bench A")).queryAllByRole("checkbox")).toEqual([]);
+  });
+});
+
 describe("the headset address in the Stations card", () => {
   it("is the last line of the editor of the station in use, and of no other station", () => {
     renderCard(TWO_STATIONS, { headset: HEADSET });
@@ -555,5 +671,63 @@ describe("the headset address in the Stations card", () => {
     expect(screen.queryByText(MOVED_WARNING)).toBeNull();
     edit(0);
     expect(screen.queryByText(/Headset connects to/)).toBeNull();
+  });
+});
+
+describe("a backend that lists the run's cameras", () => {
+  const CAMERAS = ["cam_head", "cam_left", "cam_right"].map((name, index) => ({ name, bridged: true, offered: true, device: `Argus device ${index}`, launched_role: null }));
+  const LISTED: StationListing = { ...TWO_STATIONS, cameras: CAMERAS, assignment: { restart_needed: false, restart_note: null, lens_notes: [] } };
+
+  it("shows the camera list in the editor in place of the role dropdowns when a camera is bridged", () => {
+    renderCard(LISTED);
+    edit(0);
+    expect(within(editor("Bench A")).getByRole("list", { name: "Cameras" })).toBeTruthy();
+    expect(within(editor("Bench A")).queryByLabelText("Ego (head)")).toBeNull();
+    expect(field("Bench A", "Camera type").value).toBe("oak_d");
+    expect(field("Bench A", "Role of cam_head").value).toBe("ego");
+    expect(field("Bench A", "Role of cam_right").value).toBe("");
+    expect(Array.from(editor("Bench A").querySelectorAll(".camera-assign-name")).map((line) => line.textContent)).toEqual(["cam_head · Argus device 0", "cam_left · Argus device 1", "cam_right · Argus device 2"]);
+    // With no video to show here, each picture's place says so in words.
+    expect(within(editor("Bench A")).getAllByText("No live picture here")).toHaveLength(3);
+    expect(button("Identify cameras").disabled).toBe(false);
+  });
+
+  it("saves a role chosen in the list with the editor's Save, as one request", async () => {
+    const { backend } = renderCard(LISTED);
+    edit(0);
+    fireEvent.change(field("Bench A", "Role of cam_right"), { target: { value: "wrist_left" } });
+    expect(field("Bench A", "Role of cam_left").value).toBe("");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+    expect(backend.updateStation).toHaveBeenCalledTimes(1);
+    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { camera_roles: { ego: "cam_head", wrist_left: "cam_right", wrist_right: null } });
+  });
+
+  it("keeps the role dropdowns when none of the listed cameras is bridged", () => {
+    renderCard({ ...LISTED, cameras: CAMERAS.map((camera) => ({ ...camera, bridged: false, device: null })) });
+    edit(0);
+    expect(field("Bench A", "Ego (head)").value).toBe("cam_head");
+    expect(within(editor("Bench A")).queryByRole("list", { name: "Cameras" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Identify cameras" })).toBeNull();
+  });
+
+  it("keeps to the role dropdowns and the plain role line for a listing without cameras", () => {
+    renderCard(TWO_STATIONS);
+    expect(rows()[0].textContent).toContain("Ego (head): cam_head · Left wrist: cam_left · Right wrist: —");
+    edit(0);
+    expect(field("Bench A", "Ego (head)").value).toBe("cam_head");
+    expect(screen.queryByRole("list", { name: "Cameras" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Identify cameras" })).toBeNull();
+    expect(screen.queryByLabelText(/Port label/)).toBeNull();
+    expect(screen.queryByText("No live picture here")).toBeNull();
+    expect(Array.from(editor("Bench A").children).map((child) => child.className)).toEqual(["settings-fields", "station-required", "settings-actions"]);
+  });
+
+  it("shows the backend's sentence for roles changed under a running capture stack, in the row of the station in use", () => {
+    const note = "The camera roles were changed after the capture stack started; start it again to record with them.";
+    renderCard({ ...LISTED, assignment: { restart_needed: true, restart_note: note, lens_notes: [] } });
+    const shown = within(rows()[0]).getByText(note);
+    expect(shown.className).toContain("settings-note tone-warning");
+    expect(within(rows()[1]).queryByText(note)).toBeNull();
   });
 });

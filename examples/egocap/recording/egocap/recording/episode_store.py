@@ -6,7 +6,7 @@
 
 This is the concrete persistence backend used by the recording service. It writes
 the same layout the recorders produce (one Zarr group per source holding one array
-per field plus ``capture_time``/``receive_time``, and one ``<source>.mp4`` per
+per field plus ``capture_time``/``receive_time``/``source_sequence``, and one ``<source>.mp4`` per
 camera), but accepts each sample exactly once through :meth:`EpisodeStore.append_numeric`
 and :meth:`EpisodeStore.append_video` instead of polling a clocked source buffer, so
 nothing is resampled or dropped.
@@ -18,7 +18,9 @@ from this package's own local ``constants``).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,11 +29,19 @@ import numpy as np
 import zarr
 from zarr.codecs import ZstdCodec
 
-from .episode_layout import fsync_tree
+from .episode_layout import fsync_tree, naming_the_file
 from .video_writer_backends import create_video_writer, resolve_video_encoder_options
+
+logger = logging.getLogger(__name__)
 
 #: Per-source timestamp arrays every group carries (seconds, float64).
 TIMESTAMP_FIELDS = ("capture_time", "receive_time")
+#: Source-assigned sequence number of each row (int64), the producer's own count so a missing, repeated or
+#: reordered sample can be found offline. ``UNKNOWN_SEQUENCE`` marks a row whose producer gave none.
+SEQUENCE_FIELD = "source_sequence"
+UNKNOWN_SEQUENCE = -1
+#: Every per-row array a group carries besides its declared fields.
+ROW_FIELDS = (*TIMESTAMP_FIELDS, SEQUENCE_FIELD)
 #: Rows buffered in memory per array before they are appended to disk.
 FLUSH_ROWS = 256
 
@@ -86,8 +96,10 @@ def validate_source_specs(numeric: tuple[NumericSourceSpec, ...], video: tuple[V
         for field in spec.fields:
             if not field.name or "/" in field.name or "\\" in field.name or field.name.startswith("."):
                 raise ValueError(f"{spec.name}: field name {field.name!r} is not a safe array name")
-            if field.name in TIMESTAMP_FIELDS:
-                raise ValueError(f"{spec.name}: field name {field.name!r} collides with the timestamp arrays")
+            if field.name in ROW_FIELDS:
+                raise ValueError(
+                    f"{spec.name}: field name {field.name!r} collides with a per-row timestamp or sequence array"
+                )
             try:
                 kind = np.dtype(field.dtype).kind
             except TypeError as exc:
@@ -103,9 +115,10 @@ def validate_source_specs(numeric: tuple[NumericSourceSpec, ...], video: tuple[V
 class _SourceArrays:
     """Buffered, append-only Zarr arrays for one source group."""
 
-    def __init__(self, group: zarr.Group, fields: tuple[FieldSpec, ...]) -> None:
-        """Create one empty, row-appendable Zarr array per field inside ``group``."""
+    def __init__(self, group: zarr.Group, fields: tuple[FieldSpec, ...], directory: Path) -> None:
+        """Create one empty, row-appendable Zarr array per field inside ``group``, which is ``directory``."""
         self.rows = 0
+        self._directory = directory
         self._buffers: dict[str, list[np.ndarray]] = {}
         self._arrays: dict[str, zarr.Array] = {}
         for field in fields:
@@ -144,7 +157,9 @@ class _SourceArrays:
         """Append buffered rows to disk."""
         for name, buffered in self._buffers.items():
             if buffered:
-                self._arrays[name].append(np.stack(buffered), axis=0)
+                # The rows go into files of this source's own directory and nowhere else.
+                with naming_the_file(self._directory / name):
+                    self._arrays[name].append(np.stack(buffered), axis=0)
                 buffered.clear()
 
 
@@ -178,19 +193,26 @@ class EpisodeStore:
         #: Effective encoder options per camera (empty for encoders without options), for provenance.
         self.encoder_options: dict[str, dict[str, Any]] = {}
         self._release_failures: dict[str, str] | None = None
-        timestamps = tuple(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS)
+        #: Whether :meth:`abandon` found every encoder gone; None until it is called. Once it was called the
+        #: video is not complete whatever a release says, so the store can no longer be sealed.
+        self._abandoned: bool | None = None
+        timestamps = (*(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS), FieldSpec(SEQUENCE_FIELD, "int64"))
         for spec in numeric:
-            self._numeric[spec.name] = _SourceArrays(self._root.create_group(spec.name), timestamps + spec.fields)
+            self._numeric[spec.name] = _SourceArrays(
+                self._root.create_group(spec.name), timestamps + spec.fields, self.pending_dir / spec.name
+            )
         for vspec in video:
             extra = (FieldSpec("intrinsics", "float64", (3, 3)),) if vspec.intrinsics else ()
-            self._video[vspec.name] = _SourceArrays(self._root.create_group(vspec.name), timestamps + extra)
+            self._video[vspec.name] = _SourceArrays(
+                self._root.create_group(vspec.name), timestamps + extra, self.pending_dir / vspec.name
+            )
 
     def start_encoders(self) -> None:
         """Start one real encoder per camera, in order.
 
-        If a later camera fails, the encoders already started are released and any release failure is
-        recorded permanently (so :meth:`abort` reports unconfirmed release), then the primary failure is
-        raised with those diagnostics. The store stays valid for the caller to abort.
+        If a later camera fails, nothing of the take is to be kept: the encoders already started are stopped
+        with :meth:`abandon`, not finished, and the primary failure is raised, saying so when one of them could
+        not be stopped. The store stays valid for the caller to abandon again or to abort.
         """
         self._require_open()
         if self._encoders_started:
@@ -211,9 +233,7 @@ class EpisodeStore:
                     source_config=source_config,
                 )
         except BaseException as exc:
-            self._accepting = False
-            failures = self._release_writers()
-            detail = f"; release of already-open encoders failed: {failures}" if failures else ""
+            detail = "" if self.abandon() else "; an encoder that was already started could not be stopped"
             raise RuntimeError(f"video encoder startup failed: {exc}{detail}") from exc
 
     def _require_open(self) -> None:
@@ -222,12 +242,23 @@ class EpisodeStore:
             raise RuntimeError("episode store is closed to new samples")
 
     def append_numeric(
-        self, source: str, capture_time: float, receive_time: float, fields: Mapping[str, Any]
+        self,
+        source: str,
+        capture_time: float,
+        receive_time: float,
+        fields: Mapping[str, Any],
+        source_sequence: int | None = None,
     ) -> None:
-        """Store one numeric row (timestamps plus the declared fields)."""
+        """Store one numeric row: timestamps, the producer's sequence number if known, and the declared fields."""
         self._require_open()
         arrays = self._numeric[source]
-        arrays.commit(arrays.prepare({"capture_time": capture_time, "receive_time": receive_time, **fields}))
+        row = {
+            "capture_time": capture_time,
+            "receive_time": receive_time,
+            SEQUENCE_FIELD: np.int64(UNKNOWN_SEQUENCE if source_sequence is None else source_sequence),
+            **fields,
+        }
+        arrays.commit(arrays.prepare(row))
 
     def append_video(
         self,
@@ -236,6 +267,7 @@ class EpisodeStore:
         capture_time: float,
         receive_time: float,
         intrinsics: np.ndarray | None = None,
+        source_sequence: int | None = None,
     ) -> None:
         """Store one camera frame (uint8 BGR) and its timestamp row; one encoded frame per call.
 
@@ -244,7 +276,11 @@ class EpisodeStore:
         """
         self._require_open()
         spec = self._video_specs[source]
-        row: dict[str, Any] = {"capture_time": capture_time, "receive_time": receive_time}
+        row: dict[str, Any] = {
+            "capture_time": capture_time,
+            "receive_time": receive_time,
+            SEQUENCE_FIELD: np.int64(UNKNOWN_SEQUENCE if source_sequence is None else source_sequence),
+        }
         if spec.intrinsics:
             if intrinsics is None:
                 raise ValueError(f"{source}: intrinsics are declared but missing")
@@ -272,13 +308,24 @@ class EpisodeStore:
         call would wrongly look successful, so the failure stays recorded for seal and abort.
         """
         if self._release_failures is None:
-            failures = {}
-            for name, writer in self._writers.items():
+
+            def release(writer: Any) -> str | None:
+                """Finish one encoder; what it raised is returned, so one failure hides no other."""
                 try:
                     writer.release()
                 except Exception as exc:  # noqa: BLE001 - record every encoder failure, report them together
-                    failures[name] = str(exc)
-            self._release_failures = failures
+                    return str(exc)
+                return None
+
+            # A release waits for its encoder process to write out its file. The cameras' encoders are separate
+            # processes, so they are waited for together: the wait is the slowest one's, not their sum.
+            with ThreadPoolExecutor(
+                max_workers=len(self._writers) or 1, thread_name_prefix="encoder-release"
+            ) as pool:
+                outcomes = list(pool.map(release, self._writers.values()))
+            self._release_failures = {
+                name: failure for name, failure in zip(self._writers, outcomes, strict=True) if failure is not None
+            }
         return self._release_failures
 
     def seal(self) -> dict[str, int]:
@@ -289,21 +336,53 @@ class EpisodeStore:
         self._accepting = False
         if self._sealed:
             return self.counts()
+        if self._abandoned is not None:
+            raise RuntimeError("video encoding was abandoned: the encoders were stopped, not finished")
         for source in (*self._numeric.values(), *self._video.values()):
             source.flush()
         failures = self._release_writers()
         if failures:
             raise RuntimeError("video encoding failed: " + "; ".join(f"{n}: {e}" for n, e in failures.items()))
         # Payload durability must precede publishing a SEALED manifest.
-        fsync_tree(self.pending_dir)
+        with naming_the_file(self.pending_dir):
+            fsync_tree(self.pending_dir)
         self._sealed = True
         return self.counts()
 
     def abort(self) -> bool:
-        """Stop the encoders; True only if every one confirmed release.
+        """Finish the encoders of a take whose data is kept; True only if every one confirmed release.
 
-        The pending directory is left on disk for the caller to discard. When this returns False an
-        encoder's release is unconfirmed and the caller must neither delete data nor report release.
+        The pending directory is left on disk. When this returns False an encoder's release is unconfirmed:
+        the video may be incomplete, and the caller must not report release. Nothing is forced here, because
+        what the encoders wrote is still wanted. A caller that is removing the take's data, and only that
+        caller, stops them with :meth:`abandon`; after it, this answers what that found.
         """
         self._accepting = False
+        if self._abandoned is not None:
+            return self._abandoned
         return not self._release_writers()
+
+    def abandon(self) -> bool:
+        """Stop every encoder with no regard for what it wrote; True only when nothing of any is left.
+
+        For a take whose data is being removed, and for nothing else: a discard, and a take that failed to
+        start. There an encoder holds nothing worth protecting, so one that has already ended, however it
+        ended, is over, and one still running is asked to stop, terminated and killed in turn
+        (``VideoWriterBackend.abandon``). A release that failed earlier does not stand in the way: it said the
+        file may be incomplete, and the file is going. False when an encoder cannot be confirmed gone; the
+        caller then keeps the data, and may call again.
+
+        Never for a take that is kept or may be recovered. :meth:`seal` and :meth:`abort` finish those, a
+        failure of theirs stands, and after this was called :meth:`seal` refuses for good.
+        """
+        self._accepting = False
+        gone = True
+        for name, writer in self._writers.items():
+            try:
+                stopped = writer.abandon()
+            except Exception:  # noqa: BLE001 - one encoder that cannot be stopped must not hide the others
+                logger.exception("stopping the encoder of %s failed", name)
+                stopped = False
+            gone = gone and stopped
+        self._abandoned = gone
+        return gone

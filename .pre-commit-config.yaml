@@ -76,3 +76,12 @@ repos:
         # src/python/, so a package rename cannot leave copy-pasteable examples
         # that raise ModuleNotFoundError. .rst and .md both carry those.
         files: ^(docs/source/.*\.rst|(?!.*/(build|_build|\.venv|node_modules)/).*\.md)$
+      - id: egocap-upload-leak-scan
+        name: "Ego Capture: nothing shaped like a storage address, key or station settings file"
+        entry: python3 examples/egocap/tools/upload_leak_scan.py
+        language: system
+        # Shapes, and on a machine that has a station upload settings file that machine's own storage values,
+        # over the Ego Capture example's own files. A host or bucket of no telling shape is not seen. The script
+        # prints file, line and rule for a shape, never the text that matched.
+        files: ^examples/egocap/
+        stages: [pre-commit]

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Start-of-day flow bodies for tests: a station in use held by a camera that stopped, the same station ready,
- * and the same station ready on real cameras whose calibration files are missing but not required. */
+ * the same station ready on real cameras whose calibration files are missing but not required, and the same
+ * station held by a glove it requires. */
 import type { CheckItem, SetupStatus } from "./setupApi";
 
 const SYSTEM: CheckItem[] = [
@@ -46,7 +47,7 @@ const MISSING_CALIBRATION = "missing head_intrinsics.json, head_extrinsics.json"
  * holds nothing, with the Devices step done. */
 export const SETUP_ADVISED: SetupStatus = {
   ...SETUP_READY,
-  steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, detail: "Camera calibration: missing: head_camera_intrinsics.json; takes are not held" } : step)),
+  steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, detail: "Camera calibration: missing: head_camera_intrinsics.json; recording is not blocked" } : step)),
   checks: SETUP_READY.checks.map((check) => (check.id === "calibration" ? { ...check, status: "warn", detail: MISSING_CALIBRATION } : check)),
 };
 
@@ -56,4 +57,22 @@ export const SETUP_UNCALIBRATED: SetupStatus = {
   steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, status: "attention", detail: `Camera calibration: ${MISSING_CALIBRATION}` } : step)),
   checks: SETUP_READY.checks.map((check) => (check.id === "calibration" ? { ...check, status: "fail", detail: MISSING_CALIBRATION } : check)),
   blocked_reason: `Camera calibration: ${MISSING_CALIBRATION}`,
+};
+
+const UNREPORTED = "not reported by the capture session; this station requires it";
+
+/** The ready station once it requires both gloves: the left one is reported and not connected, the right one is
+ * not reported at all, and each holds recording. The controller it does not require still only warns. A required
+ * device's row carries the Station tab's name for it; every other row the capture session's own description. */
+export const SETUP_DEVICE_REQUIRED: SetupStatus = {
+  ...SETUP_READY,
+  steps: SETUP_READY.steps.map((step) => (step.id === "devices" ? { ...step, status: "attention", detail: "Left glove: disconnected; this station requires it" } : step)),
+  checks: [
+    { id: "device:0", group: "tracking", label: "Pico headset", status: "pass", detail: null },
+    { id: "device:1", group: "tracking", label: "Left controller", status: "warn", detail: "disconnected" },
+    { id: "device:2", group: "tracking", label: "Left glove", status: "fail", detail: "disconnected; this station requires it" },
+    { id: "device:required:glove_right", group: "tracking", label: "Right glove", status: "fail", detail: UNREPORTED },
+    ...SETUP_READY.checks.filter((check) => check.group !== "tracking"),
+  ],
+  blocked_reason: "Left glove: disconnected; this station requires it",
 };

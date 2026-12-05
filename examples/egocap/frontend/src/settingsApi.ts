@@ -16,6 +16,58 @@ export interface CameraSelectionSetting {
   type: string;
 }
 
+/** The thresholds takes are judged by after they stop, as far as the page shows them. The backend sends the
+ * whole documented defaults file's shape; a value it leaves out is shown as a dash. */
+export interface CaptureCheckThresholds {
+  /** The checks that reject a take or mark it bad. */
+  guardrails?: {
+    /** False: no capture check runs and every take is kept unjudged. */
+    enabled?: boolean;
+    /** True: a take marked bad is set aside in the quarantine folder; false: it stays with its session, flagged. */
+    quarantine?: boolean;
+    /** Whether a camera below its minimum rate rejects the take and removes its media. */
+    camera_min_fps_enabled?: boolean;
+    /** The minimum, as a fraction of each camera's expected rate. */
+    camera_min_fps_ratio?: number;
+    /** Whether a pose stream that stops changing marks the take bad. */
+    freeze_enabled?: boolean;
+    /** How long a pose stream may go unchanged, in seconds. */
+    freeze_seconds?: number;
+    /** Whether the glove streams are judged and required. */
+    gloves_expected?: boolean;
+    /** How long a tracking source may send no data, in seconds. */
+    tracking_gap_seconds?: number;
+    /** Whether such a gap marks the take bad, or only warns. */
+    tracking_gap_marks_bad?: boolean;
+  };
+  /** The limits on a take's length. */
+  duration?: {
+    /** The shortest and longest take, in seconds. */
+    default?: { min_duration_s?: number; max_duration_s?: number };
+    /** Whether a take outside them is marked bad, or only warned about. */
+    marks_bad?: boolean;
+  };
+}
+
+/** `quality_checks` of `GET /api/settings`: the capture checks' thresholds and where they came from. Read-only:
+ * they are deployment policy, set in a file, never from the page. */
+export interface CaptureCheckSettings {
+  /** Why the thresholds could not be read; recording is then held and the other fields are empty. */
+  error: string | null;
+  /** The defaults file's base name; never a path. */
+  defaults_file: string | null;
+  /** That file's SHA-256, so two stations can be told to run the same thresholds. */
+  defaults_sha256: string | null;
+  /** What the station file's `data_check` section changed, by dotted key. */
+  station_overrides: Record<string, unknown>;
+  /** One backend sentence for each way this station does not run the checks or the camera rate rule as built in
+   * (switched off, relaxed, judged against a rate the station set); empty when it does. Nothing else on the page
+   * says that a station stopped rejecting takes for a low camera rate. Absent from a backend that predates them. */
+  notices?: string[];
+  /** The thresholds in force. */
+  effective: CaptureCheckThresholds | null;
+}
+
 export interface EffectiveSettings {
   capture: {
     server_url: string;
@@ -36,6 +88,8 @@ export interface EffectiveSettings {
     data_dir: string | null;
   };
   recording: { output_root: string };
+  /** Absent from a backend that predates the capture checks' file; the page then shows no such card. */
+  quality_checks?: CaptureCheckSettings;
   visualization: {
     error: string | null;
     enabled: boolean;
@@ -53,13 +107,18 @@ export interface EffectiveSettings {
 
 /** The backend answered, but not with 200: `message` carries its `detail` or the HTTP status. */
 export class SettingsHttpError extends Error {
-  /** The HTTP status, kept only where a caller treats one refusal differently from the rest: the station routes' 409. */
+  /** The HTTP status, kept where a caller treats one refusal differently from the rest: the station routes' 409 and
+   * a dry run's 403. */
   readonly status?: number;
+  /** Whether the backend said (`half_done` in the body) that it began to move the calibration files and could not
+   * finish. A 503 without it changed nothing: the registry or the settings could not be saved, or it is starting. */
+  readonly halfDone: boolean;
 
-  /** Keep the public reason and, when given, the status it came with. */
-  constructor(message: string, status?: number) {
+  /** Keep the public reason and, when given, the status it came with and whether a move was left half-done. */
+  constructor(message: string, status?: number, halfDone = false) {
     super(message);
     this.status = status;
+    this.halfDone = halfDone;
   }
 }
 
@@ -111,6 +170,17 @@ export interface OperatorSettings {
   preselected_task: string | null;
   /** Whether a missing calibration file holds recording; when false it is only a warning on the checklist. */
   require_calibration: boolean;
+  /** Whether the backend time-aligns kept takes by itself. Absent from a backend that has no such switch, which
+   * always does. */
+  auto_align?: boolean;
+  /** Whether this station aligns takes at all: false when its station file names no index camera, and the switch
+   * then has nothing to switch. Absent from a backend that does not say. */
+  auto_align_available?: boolean;
+  /** The port label stated for a camera of the Camera setup, by camera name; absent from a backend that keeps none. */
+  camera_labels?: Record<string, string>;
+  /** In the reply to a save: what it did to the calibration files, one backend sentence each. Absent from a read
+   * and from a backend that moves none. */
+  moved?: string[];
 }
 
 /** Operator-facing names for the camera types the backend accepts; an unknown value shows its raw name. */
@@ -126,20 +196,27 @@ export interface ToolInfo {
   description: string;
   /** The camera type the tool is for, or null when it applies to every station. */
   applies_to: string | null;
+  /** The camera roles the tool calibrates: it runs only at a station that assigns a camera to one of them. Null
+   * or absent for a tool that is not about one camera. */
+  camera_roles?: string[] | null;
   available: boolean;
   unavailable_reason: string | null;
 }
 
-/** Extract an intentionally public API error, falling back to the HTTP status. */
-async function failureOf(response: Response): Promise<SettingsHttpError> {
+/** Extract an intentionally public API error, falling back to the HTTP status. `withStatus` keeps the status and
+ * the body's `half_done` on the error, for the one call whose caller words a move left half-done otherwise than
+ * a refusal. */
+async function failureOf(response: Response, withStatus = false): Promise<SettingsHttpError> {
   let detail = `HTTP ${response.status}`;
+  let halfDone = false;
   try {
-    const body = (await response.json()) as { detail?: unknown };
+    const body = (await response.json()) as { detail?: unknown; half_done?: unknown };
     if (typeof body.detail === "string") detail = body.detail;
+    halfDone = body.half_done === true;
   } catch {
     // A non-JSON error body keeps the status-code message.
   }
-  return new SettingsHttpError(detail);
+  return withStatus ? new SettingsHttpError(detail, response.status, halfDone) : new SettingsHttpError(detail);
 }
 
 /** Check the station setup fields required by the settings controls. */
@@ -154,6 +231,11 @@ function parseOperatorSettings(value: unknown): OperatorSettings {
     throw new SettingsParseError("operator settings camera_roles/roles are missing");
   }
   if (typeof record.require_calibration !== "boolean") throw new SettingsParseError("operator settings require_calibration must be a boolean");
+  if (record.auto_align !== undefined && typeof record.auto_align !== "boolean") throw new SettingsParseError("operator settings auto_align must be a boolean");
+  // Both are shown as sent, so their shape is checked where the backend sends them at all.
+  const labels = record.camera_labels;
+  if (labels !== undefined && (typeof labels !== "object" || labels === null || Array.isArray(labels))) throw new SettingsParseError("operator settings camera_labels must be an object");
+  if (record.moved !== undefined && !Array.isArray(record.moved)) throw new SettingsParseError("operator settings moved must be a list");
   return value as OperatorSettings;
 }
 
@@ -172,9 +254,15 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 /** The fields the page may `PUT`; the backend keeps the stored value of every field left out, and of every role
- * a `camera_roles` change does not name. The camera type and roles are accepted only while no station is in use:
- * a station in use holds its own, changed through the station routes. */
-export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration">>;
+ * a `camera_roles` change does not name. The camera type, roles and port labels are accepted only while no station
+ * is in use: a station in use holds its own, changed through the station routes. */
+export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration" | "auto_align">> & {
+  /** Port labels of the Camera setup by camera name; only the cameras named are changed, and null or an empty text removes a label. */
+  camera_labels?: Record<string, string | null>;
+  /** With a change of roles: the operator's answers about files that name no camera, by file name, as the dry run
+   * on screen was asked with them. Left out, every such file stays where it is. */
+  unnamed?: Record<string, "stay" | "follow">;
+};
 
 /** Persist a partial setup change using header authentication. */
 export async function saveOperatorSettings(controlToken: string, changes: OperatorSettingsChange): Promise<OperatorSettings> {
@@ -183,7 +271,9 @@ export async function saveOperatorSettings(controlToken: string, changes: Operat
     headers: { "content-type": "application/json", "X-Control-Token": controlToken },
     body: JSON.stringify(changes),
   });
-  if (!response.ok) throw await failureOf(response);
+  // A save of the camera setup moves calibration files: a 503 says the backend began and could not finish, which
+  // the Camera setup card must be able to tell from a refusal.
+  if (!response.ok) throw await failureOf(response, true);
   return parseOperatorSettings(await response.json());
 }
 

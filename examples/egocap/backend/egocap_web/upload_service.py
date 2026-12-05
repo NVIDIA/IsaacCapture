@@ -1,0 +1,1715 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The uploader: sends every finished batch to the station's remote storage, on a thread of its own.
+
+It lives for as long as the backend does, so uploading carries on after the page is closed. One worker thread
+does all the work off the event loop: it reads which batches have ended (upload_plan.py), runs the connection
+test when asked, and sends what waits, oldest batch first. It reads recordings and never writes into one; what
+it sent is noted in its own ledger (upload_ledger.py).
+
+Recording always comes first. The event loop tells the worker whether a take is being recorded
+(:meth:`UploadService.observe`), and the worker asks before every file and every part: while a take is being
+recorded it finishes what is in flight and starts nothing new. Its threads run at a lower priority, and what it
+sends is held to the station's speed limit.
+
+Nothing is sent until the connection test has passed with the settings and the key in force. A refusal that
+needs someone to act (a key the storage does not know, a folder that may not be written to) stops the uploader
+at once and holds it until that is done: a wrong key is tried once, never in a loop. A failure that trying
+again can cure is tried again a few times, and then uploading stops. A stop whose cause passes by itself (no
+network, a storage that is busy or down for now) is lifted by the worker on a slow timer while Upload
+automatically is on; every other stop stays until someone presses Retry now.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import logging
+import os
+import random
+import secrets
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from egocap.analytics.day_report import KEPT
+from egocap.recording.episode_layout import BEAT_WATCH_SECONDS, MANIFEST_DIR, ROUTE_ATTR
+
+from . import upload_client as client
+from . import upload_status as status
+from . import upload_text as text
+from .alignment_state import left_unaligned
+from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
+from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
+from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
+from .upload_ledger import ALIGNED, TAKES, UPLOADED, Ledger, part_way, sent_there
+from .upload_plan import (
+    ALIGNED_GROUP_NAMES,
+    MOCK,
+    ODD,
+    PRACTICE,
+    UNLISTED,
+    BatchPlan,
+    EndedBatches,
+    PlannedTake,
+    aligned_copy,
+    group_files,
+    has_control_character,
+    is_plain_name,
+    plan_batch,
+    recorder_group_names,
+    session_paths,
+    take_files,
+    why_held,
+)
+from .upload_settings import ALIGNED as ALIGNED_FOLDER
+from .upload_settings import SettingsRefused, SettingsStore, UploadSettings, parse_settings
+from .upload_state import StateStore
+from .upload_unavailable import KEY_NOT_ACCEPTED, KEYCHAIN_FAILED, NO_KEY, NO_SETTINGS, NOT_READY, UploadRefused
+
+try:
+    import resource
+except ImportError:  # Windows has no such module; an import that failed here would leave the station no upload
+    resource = None  # type: ignore[assignment]
+
+logger = logging.getLogger("isaaccapture.egocap.upload_service")
+
+#: Where each take's list of files goes inside its folder, apart from the takes themselves.
+RECORDS_AREA = ".upload-records"
+_MEGABYTE = 1024 * 1024
+#: How often the worker looks for batches that ended when nothing tells it to.
+_LOOK_SECONDS = 5.0
+#: How much of a large file is read at a time for its digest.
+_DIGEST_BLOCK = 8 * _MEGABYTE
+#: How often progress within one take is written to the ledger.
+_PROGRESS_SAVE_SECONDS = 2.0
+#: How much lower than the backend's own the worker's threads are scheduled.
+_NICENESS = 10
+#: How often a wait for the storage looks up to see whether the uploader must stop.
+_STEP_SECONDS = 0.1
+#: How long closing waits for the worker. It stops within a step of a request it is waiting for; this bounds
+#: what it does in between (a file it is reading, a test's request to a storage that stopped answering).
+_CLOSE_SECONDS = 2.0
+#: How often a keychain that could not be reached is asked again to remove the item an earlier key left in it:
+#: seldom enough that a locked keychain does not ask the person at the screen over and over.
+_LEFT_KEY_SECONDS = 60.0
+
+#: How long after a stop whose cause passes by itself uploading is first tried again without anyone asking,
+#: and the longest such wait: each stop in a row doubles the wait up to it.
+_COME_BACK_SECONDS = 5 * 60.0
+_COME_BACK_CAP_SECONDS = 30 * 60.0
+#: The least share of that wait a station really waits. Each picks its own between this and the whole, so
+#: that stations that lost the same network do not all come back in the same second.
+_COME_BACK_SPREAD = 0.75
+#: Past this many stops in a row the wait is the longest one whatever the count.
+_COME_BACK_DOUBLINGS = 16
+
+# Why an upload stopped for a reason of this computer's own, beside the storage's kinds.
+DISK, RECORD, KEYCHAIN = "disk", "record", "keychain"
+#: A key the storage will not take: not tried again, by a test either, until another key is entered.
+_KEY_KINDS = frozenset({client.KEY_UNKNOWN, client.KEY_EXPIRED})
+
+
+#: For :meth:`UploadService.observe`: leave what was last told about the capture's source as it was.
+_AS_IT_WAS: Any = object()
+
+
+def upload_word(state: str, at: str | None = None) -> str:
+    """The word the day's report shows for a take's upload state, with the time of day when it was uploaded."""
+    word = text.UPLOAD_WORDS[state]
+    return f"{word} {text.clock(at)}".strip() if state == "uploaded" else word
+
+
+class _Stopped(Exception):
+    """The run was told to stop: paused, a key or setting changed, or the backend is closing."""
+
+
+class _LocalFailure(Exception):
+    """Something on this computer failed: a recording could not be read (``DISK``), or the ledger could not be
+    written (``RECORD``)."""
+
+    def __init__(self, kind: str) -> None:
+        """Keep the kind; what the system said goes to the log where it happened."""
+        super().__init__(kind)
+        self.kind = kind
+
+
+def object_name(*parts: str) -> str:
+    """The name of one object at the storage, made here and nowhere else: its parts joined by ``/``.
+
+    Every piece of it is a plain relative name. One that is empty (which a leading ``/`` makes), ``.`` or
+    ``..``, or that holds a control character, is refused, so no object is ever named after an absolute path
+    of this computer, after a place outside the folder it belongs to, or with an escape or a line end in its
+    name, whatever a recording's own files say.
+    """
+    name = "/".join(parts)
+    if any(piece in ("", ".", "..") or has_control_character(piece) for piece in name.split("/")):
+        logger.error("an object whose name is not a plain relative one was not sent")
+        raise _LocalFailure(DISK)
+    return name
+
+
+@dataclass(frozen=True)
+class _Tree:
+    """One directory to send: a take, or a take's time-aligned copy."""
+
+    session_id: str
+    section: str
+    #: Which of the destination's folders it goes to, and its name under that folder.
+    folder: str
+    location: str
+    directory: Path
+    episode_id: str
+
+
+@dataclass
+class _Batch:
+    """A batch as the last look found it: its plan, whether it has ended, and what of it waits."""
+
+    plan: BatchPlan
+    ended: bool | None
+    trees: list[_Tree]
+    waiting: list[_Tree]
+    row: status.BatchRow
+
+
+def _backoff(attempt: int) -> float:
+    """How long to wait before try ``attempt + 1``: longer each time, and never the same twice, so that
+    stations do not all come back at the same moment."""
+    return min(60.0, 2.0**attempt) * random.uniform(0.5, 1.0)
+
+
+def _come_back_after(stops: int) -> float:
+    """How many seconds after stop number ``stops`` in a row uploading is tried again by itself: minutes,
+    longer after each stop up to the cap, and spread so that stations do not come back together."""
+    whole = min(_COME_BACK_CAP_SECONDS, _COME_BACK_SECONDS * 2.0 ** min(stops - 1, _COME_BACK_DOUBLINGS))
+    return whole * random.uniform(_COME_BACK_SPREAD, 1.0)
+
+
+def _lower_priority() -> None:
+    """Schedule the calling thread below the rest of the backend, where the system can do that for one thread.
+
+    Linux gives each thread a niceness of its own; elsewhere the call would lower the whole process, recorder
+    included, so it is not made.
+    """
+    if sys.platform.startswith("linux"):
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _NICENESS)
+        except OSError:
+            logger.debug("the upload thread's priority could not be lowered")
+
+
+def _no_core_dumps() -> None:
+    """Keep this process from writing a core file from now on: a core file would hold the key in memory.
+    Where the system has no such limit to set (Windows), nothing is done."""
+    if resource is None:
+        logger.debug("this system has no core file limit to switch off")
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+    except (OSError, ValueError):
+        logger.debug("core files could not be switched off")
+
+
+def _now() -> str:
+    """This moment as it is stored: local time with its offset, to the second."""
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _left_unaligned(take: PlannedTake) -> bool:
+    """Whether a kept take is sent without a time-aligned copy because the aligner failed on it or refused
+    it, by the aligner's own files beside the take's group. Read-only; a folder that cannot be read says
+    nothing."""
+    try:
+        return take.outcome == KEPT and left_unaligned(take.directory)
+    except OSError:
+        return False
+
+
+def _without_copy(take: PlannedTake) -> bool:
+    """Whether a kept take has no time-aligned copy and no failure or refusal recorded for it: one that was
+    simply never aligned. Read-only; a folder that cannot be read says nothing."""
+    try:
+        return take.outcome == KEPT and aligned_copy(take) is None and not left_unaligned(take.directory)
+    except OSError:
+        return False
+
+
+class UploadService:
+    """The station's uploader. Commands may be called from any thread and return at once; the worker thread
+    does everything that reads a recording or talks to the storage."""
+
+    def __init__(
+        self,
+        output_root: Path,
+        settings: SettingsStore,
+        keys: KeyStore | None = None,
+        *,
+        watch_seconds: float = BEAT_WATCH_SECONDS,
+        look_seconds: float = _LOOK_SECONDS,
+        backoff: Callable[[int], float] = _backoff,
+        megabyte: int = _MEGABYTE,
+        come_back: Callable[[int], float] = _come_back_after,
+        clock: Callable[[], float] = time.monotonic,
+        auto_align: Callable[[], bool] | None = None,
+    ) -> None:
+        """``output_root`` is the recording output. ``megabyte`` is what the settings' megabytes are counted
+        in, which a test makes small so that a small file is sent in parts. ``come_back`` is how long after a
+        stop uploading is tried again by itself, and ``clock`` the clock that wait is measured on.
+        ``auto_align`` reads whether the station time-aligns its takes by itself (None on a station that aligns
+        nothing); it is asked on the worker's thread and only so that the page can say why takes go without an
+        aligned copy."""
+        self._root = output_root
+        self._auto_align = auto_align
+        self._settings_store = settings
+        self._state = StateStore(settings)
+        self._keys = keys if keys is not None else KeyStore()
+        self._ledger = Ledger(output_root)
+        self._ended = EndedBatches(watch_seconds)
+        self._look_seconds = look_seconds
+        self._backoff = backoff
+        self._megabyte = megabyte
+        self._come_back_after = come_back
+        self._clock = clock
+        #: How many stops whose cause passes by itself came one after the other with nothing sent between.
+        self._stops_in_a_row = 0
+        # Guards everything below that both the worker and a command touch.
+        self._guard = threading.RLock()
+        # Held across every change to where the key is kept together with its record, so that a key entered
+        # on the page and the worker's own tidying of the keychain never cross.
+        self._key_lock = threading.RLock()
+        #: The requests that were started and have not come in yet, each by the event set when it has.
+        self._flying: set[threading.Event] = set()
+        self._left_key_seconds = _LEFT_KEY_SECONDS
+        self._left_key_asked = float("-inf")
+        #: Whether the keychain may hold a key under upload's name that the station has no record of: so at
+        #: every start, until a keychain was asked and holds none (a state file lost or put back does that).
+        self._unrecorded_possible = True
+        #: Whether the worker is waiting for the storage to answer a request of an earlier run.
+        self._settling = False
+        #: Takes and copies found to hold a file that is not sent as it is, by section and location.
+        self._odd: dict[tuple[str, str], bool] = {}
+        #: The held takes and copies this run has already named in the log.
+        self._held_logged: set[Path] = set()
+        self._wake = threading.Event()
+        self._closing = threading.Event()
+        #: Raised by every command that makes what the worker is doing out of date.
+        self._epoch = 0
+        self._recording = False
+        self._mock_capture: bool | None = None
+        self._open_session: str | None = None
+        self._settings: UploadSettings | None = None
+        self._settings_problem: str | None = None
+        self._batches: list[_Batch] = []
+        self._older_uploaded = 0
+        self._plans: dict[str, tuple[int, BatchPlan]] = {}
+        self._sizes: dict[tuple[str, str], int] = {}
+        self._look_again: float | None = None
+        #: The session the recorder had open when the batches were last looked at.
+        self._looked_open: str | None = None
+        self._requested = False
+        # How long an Upload now stays wanted while some batch's end is not known yet, so that a press made
+        # right after a batch ended is not lost to the watch time; and when the last press runs out.
+        self._settle_seconds = 4 * watch_seconds + 2 * look_seconds
+        self._requested_until = 0.0
+        self._test_wanted = False
+        self._testing: list[dict[str, Any]] | None = None
+        self._running: str | None = None
+        self._retry: dict[str, Any] | None = None
+        self._stopped: dict[str, Any] | None = None
+        self._thread: threading.Thread | None = None
+        self._parts_at_once = 1
+        #: Which folder the take being sent goes to, for a refusal that names none itself.
+        self._sending_folder: str | None = None
+        self._load_settings()
+
+    # --- what the event loop tells the worker ----------------------------------------------------------------
+
+    def observe(self, *, recording: bool, open_session: str | None, mock_capture: Any = _AS_IT_WAS) -> None:
+        """Note whether a take is being recorded and which session the recorder has open.
+
+        Called from the event loop a few times a second with the same fact the calibration tools go by. The
+        worker reads it before every file and every part. ``mock_capture`` is whether the capture side says it
+        serves its mock (None while that is not known), which the page is told; left out, it stays as it was.
+        """
+        with self._guard:
+            changed = open_session != self._open_session or (self._recording and not recording)
+            self._recording, self._open_session = recording, open_session
+            if mock_capture is not _AS_IT_WAS:
+                self._mock_capture = mock_capture
+        if changed:
+            # A batch that ended, or a take that ended: there may be something to do now.
+            self._wake.set()
+
+    # --- commands --------------------------------------------------------------------------------------------
+
+    def _invalidate(self) -> None:
+        """Make what the worker is doing out of date and have it look again. A test that is running is over
+        from this moment, for the page too: the answer to a command describes what the command made."""
+        with self._guard:
+            self._epoch += 1
+            self._testing = None
+        self._wake.set()
+
+    def _drop_wish(self) -> None:
+        """Forget an Upload now that was pressed. A press asks for what waits to go with the key, the settings
+        and the test of that moment; it never carries over to another key, other settings or a later test."""
+        with self._guard:
+            self._requested = False
+
+    def _load_settings(self) -> None:
+        """Read the station's settings again; a refusal is kept as its code and no settings."""
+        # Under the lock a save holds while it writes the file: a read that began before a save must not put
+        # the older settings back over the saved ones, or a key entered for the saved ones would be taken for
+        # a key of another server and forgotten.
+        with self._key_lock:
+            try:
+                loaded, problem = self._settings_store.load(), None
+            except SettingsRefused as refused:
+                loaded, problem = None, refused.code
+            with self._guard:
+                self._settings, self._settings_problem = loaded, problem
+
+    def save_settings(self, raw: Any, saved_by: str, *, merge: bool) -> None:
+        """Save where recordings go. ``merge`` keeps every saved value that ``raw`` does not name.
+
+        Raises ``SettingsInvalid`` for a value that is not acceptable and ``SettingsRefused`` when the settings
+        may not be kept where they are. A key is kept for the storage it was entered for: when the address, its
+        certificate authority or the proxy changes, the key is forgotten first, and the change is refused
+        (``KEYCHAIN_FAILED``) if the keychain cannot be reached or will not let go of it. With no settings
+        that can be read to compare with, nobody can say the storage is the same one, so the key goes too; the
+        settings are then saved even if the keychain cannot be reached, and the key is noted as one that may
+        be left there, to be removed as soon as it can be: a station is never left with no way to be set up.
+        """
+        self._settings_store.check_location()
+        with self._guard:
+            old = self._settings
+        # With the station's random value, so that its digests can be held against the recorded ones.
+        new = replace(parse_settings(raw, old if merge else None), salt=self._settings_store.salt())
+        with self._key_lock:
+            record = self._state.read()["key"]
+            dropped = record is not None and (old is None or record["server"] != new.server_digest())
+            left = self._let_go_of_key(record, must=old is not None) if dropped else {}
+            saved = self._settings_store.save(new, saved_by)
+
+            def apply(state: dict[str, Any]) -> None:
+                """A new revision: the last test no longer speaks for it, and nothing holds it yet."""
+                state["hold"] = None
+                if dropped:
+                    state.update(
+                        key=None, key_gone={"why": "address_changed", "at": _now(), "by": saved_by}, **left
+                    )
+
+            self._state.change(apply)
+        with self._guard:
+            self._settings, self._settings_problem = saved, None
+        self._lift_stop()
+        self._drop_wish()
+        self._invalidate()
+
+    def _let_go_of_key(self, record: dict[str, Any] | None, *, must: bool) -> dict[str, Any]:
+        """Remove the station's key from where it is kept; returns what the state is to say about an item
+        that may be left in a keychain that could not be asked (see :meth:`_left_after`). The caller holds the
+        key lock.
+
+        ``record`` is the key's record. With ``must``, a key the record says is in a keychain is either
+        removed there or the command is refused (``KEYCHAIN_FAILED``) with nothing changed: a key that may
+        still be in a keychain is never said to be gone. Without it the key is let go of all the same, and
+        what may be left is said.
+        """
+        in_keychain = record is not None and record["where"] == IN_KEYCHAIN
+        # Under the name the record itself gives: the directory's present name for its item may be another.
+        item = record["item"] if record is not None else self._settings_store.item_name()
+        gone = self._keys.remove_item(item)
+        if must and in_keychain and gone is not True:
+            raise UploadRefused(KEYCHAIN_FAILED)
+        self._keys.drop_from_memory()
+        return self._left_after(gone, item, in_keychain)
+
+    def _left_after(self, gone: bool | None, item: str, was_there: bool) -> dict[str, Any]:
+        """What the state is to say about a key that may be left in a keychain, after the item ``item`` was
+        asked to be removed: ``gone`` is the keychain's answer (removed or not there, not removed, nobody to
+        ask) and ``was_there`` whether a key was put under that name.
+
+        Noted with the item's name, so that it can be taken out later under that very name; an earlier note
+        about an item of another name stands until that item is gone.
+        """
+        state = self._state.read()
+        if gone is False or (gone is None and was_there):
+            return {"key_left": True, "left_item": item}
+        if gone and state["left_item"] in (None, item):
+            return {"key_left": False, "left_item": None}
+        return {"key_left": state["key_left"], "left_item": state["left_item"]}
+
+    def save_key(self, key: AccessKey, saved_by: str) -> str:
+        """Keep ``key`` as the station's access key and return where it is kept.
+
+        Refused (``NO_SETTINGS``) before where recordings go is set: a key is kept for one storage.
+        """
+        with self._guard:
+            settings = self._settings
+            if settings is None:
+                raise UploadRefused(NO_SETTINGS)
+        _no_core_dumps()
+        with self._key_lock:
+            before = self._state.read()
+            # The item says whose it is: this server's, under this record. A record put back from another day
+            # then finds a key that is not its own.
+            record_id, server = secrets.token_urlsafe(9), settings.server_digest()
+            # The item's name is this configuration directory's own: another directory of the same login has
+            # another, and neither finds, uses nor removes the other's key.
+            item = self._settings_store.item_name()
+            where = self._keys.save(key, (server, record_id), item)
+            if where == MEMORY:
+                # The keychain did not take the key. Whatever it holds under the key's name is not the
+                # station's key any more: removed now when it can be, else noted and removed later.
+                gone = self._keys.remove_item(item)
+                was_there = before["key"] is not None and before["key"]["where"] == IN_KEYCHAIN
+                left = self._left_after(gone, item, was_there)
+            else:
+                left = self._left_after(True, item, False)
+            record = {
+                "where": where,
+                "since": _now(),
+                "by": saved_by,
+                "id": record_id,
+                # The server this key was entered for: it is never handed out for settings that name another.
+                "server": server,
+                "item": item,
+            }
+            self._state.change(lambda state: state.update(key=record, key_gone=None, hold=None, **left))
+        self._lift_stop()
+        self._drop_wish()
+        self._invalidate()
+        return where
+
+    def forget_key(self, forgotten_by: str) -> None:
+        """Remove the station's key. Nothing more is uploaded until one is entered; the switch stays as it is."""
+        with self._key_lock:
+            left = self._let_go_of_key(self._state.read()["key"], must=True)
+            gone = {"why": "forgotten", "at": _now(), "by": forgotten_by}
+            self._state.change(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
+        self._drop_wish()
+        self._invalidate()
+
+    def _lift_stop(self) -> None:
+        """Lift a stop because someone acted (Retry now, a key, settings, a test that passed). The next stop
+        is then the first of its row, so uploading is tried again after the shortest wait."""
+        with self._guard:
+            self._stopped, self._stops_in_a_row = None, 0
+
+    def _ready(self) -> bool:
+        """Whether the station could upload if asked to: set up, with a key, tested, and held by nothing."""
+        return self._snapshot_state() in status._READY
+
+    def _snapshot_state(self) -> str:
+        """The state the page would be shown now."""
+        return status._state(self._snapshot())
+
+    def set_auto(self, on: bool) -> None:
+        """Switch Upload automatically. Switching it on is refused (``NOT_READY``) until the test has passed;
+        switching it off never is."""
+        if on and not self._ready():
+            raise UploadRefused(NOT_READY)
+        self._state.change(lambda saved: saved.update(auto=bool(on)))
+        self._invalidate()
+
+    def upload_now(self) -> None:
+        """Send what waits now, and again after it stopped: Upload now and Retry now."""
+        if not self._ready():
+            raise UploadRefused(NOT_READY)
+        self._state.change(lambda state: state.update(paused=False))
+        with self._guard:
+            self._requested = True
+            self._requested_until = time.monotonic() + self._settle_seconds
+            self._lift_stop()
+        self._invalidate()
+
+    def pause(self) -> None:
+        """Stop sending until :meth:`resume`; a file sent in parts is abandoned cleanly. A run that this stops
+        is taken up again by :meth:`resume`: the pause and its Carry on belong to one run."""
+        self._state.change(lambda state: state.update(paused=True))
+        with self._guard:
+            self._requested = self._requested or self._running is not None
+        self._invalidate()
+
+    def resume(self) -> None:
+        """Carry on after :meth:`pause`."""
+        self._state.change(lambda state: state.update(paused=False))
+        self._invalidate()
+
+    def start_test(self) -> None:
+        """Have the worker run the connection test next.
+
+        Refused without settings (unless they are refused, which the test then reports), without a key, and
+        with a key the storage already said it does not take: that one is not sent again.
+        """
+        state = self._state.read()
+        with self._guard:
+            if self._settings is None and self._settings_problem is None:
+                raise UploadRefused(NO_SETTINGS)
+            if self._settings is not None and state["key"] is None:
+                raise UploadRefused(NO_KEY)
+            if state["hold"] is not None and state["hold"]["kind"] in _KEY_KINDS:
+                raise UploadRefused(KEY_NOT_ACCEPTED)
+            self._test_wanted = True
+        self._invalidate()
+
+    def stop_test(self) -> None:
+        """Stop a test that is running; what it had found so far is dropped."""
+        with self._guard:
+            self._test_wanted = False
+        self._invalidate()
+
+    def takes_changed(self, group: Path, names: Iterable[str]) -> None:
+        """Note that takes of a group had their files rewritten (a corrected task), so they are sent again.
+
+        ``group`` is the session or routed group that holds them; ``names`` their directory names in it.
+        """
+        try:
+            root, resolved = self._root.resolve(), group.resolve()
+            if (resolved / MANIFEST_DIR).is_dir():
+                session_id = resolved.name
+            else:
+                stamped = json.loads((resolved / "zarr.json").read_text()).get("attributes", {})
+                session_id = str(stamped[ROUTE_ATTR]).split("|", 1)[0]
+                # The stamp is a file's word. It names a record of this output's own sessions or nothing: a
+                # name with a separator in it would be a path to a record somewhere else.
+                if not is_plain_name(session_id) or not (root / session_id / MANIFEST_DIR).is_dir():
+                    raise ValueError("not a session of this output")
+            prefix = resolved.relative_to(root).as_posix()
+        except (OSError, ValueError, KeyError, AttributeError):
+            # Not a group this uploader can name: nothing of it was recorded as uploaded under that name.
+            return
+        try:
+            self._ledger.send_again(session_id, {f"{prefix}/{name}" for name in names})
+        except OSError as error:
+            # Noted in memory all the same, so the takes are sent again by this run of the backend.
+            logger.error("the upload record could not be written (%s)", type(error).__name__)
+        self._wake.set()
+
+    def take_states(self, session_id: str) -> dict[str, dict[str, Any]]:
+        """Whether each take of a batch was uploaded, by take: ``uploaded`` with when, ``waiting``, ``never``,
+        ``mock`` for a take recorded with mock capture or ``practice`` for one of a practice batch, neither
+        of which is ever uploaded or waiting. Each with the word the report shows. For the day's report,
+        which says whether and never where. Reads the batch's records: call it off the event loop."""
+        states: dict[str, dict[str, Any]] = {}
+        if not is_plain_name(session_id):
+            # Not the name of a session directly under the output: nothing is read for it.
+            return states
+        # The worker's plan of the batch, read again only when one of its records was written: the report
+        # asks on every read and save, and a plan walks the batch's uploadable takes.
+        plan = self._plan(self._root.resolve() / session_id)
+        for take in plan.takes:
+            entry = self._ledger.entry(session_id, TAKES, take.location)
+            sent = entry is not None and entry.get("state") == UPLOADED
+            at = entry.get("uploaded_at") if sent else None
+            state = "uploaded" if sent else "waiting"
+            states[take.episode_id] = {"state": state, "at": at, "word": upload_word(state, at)}
+        for episode_id, reason in plan.skipped.items():
+            state = reason if reason in (MOCK, PRACTICE) else "never"
+            # A take held for a file that is not sent as it is has a word of its own: it is not simply "never".
+            word = upload_word(ODD) if reason == ODD else upload_word(state)
+            states[episode_id] = {"state": state, "at": None, "word": word}
+        return states
+
+    # --- what the page is told -------------------------------------------------------------------------------
+
+    def _snapshot(self) -> status.Snapshot:
+        """Everything the page's answer is built from, as it stands now."""
+        with self._guard:
+            # A batch the recorder let go of since the last look is no longer open, and not yet seen to have
+            # ended: said so at once, not at the next look.
+            let_go = self._looked_open if self._looked_open != self._open_session else None
+            rows = [
+                replace(batch.row, ended=None)
+                if batch.row.ended is False and batch.row.session_id == let_go
+                else batch.row
+                for batch in self._batches
+            ]
+            return status.Snapshot(
+                now=datetime.datetime.now().astimezone(),
+                settings=self._settings,
+                settings_problem=self._settings_problem,
+                state=self._state.read(),
+                rows=rows,
+                recording=self._recording,
+                testing=self._testing,
+                running=self._running,
+                retry=dict(self._retry, in_s=max(0.0, self._retry["at"] - time.monotonic()))
+                if self._retry
+                else None,
+                stopped=self._stopped_now(),
+                older_uploaded=self._older_uploaded,
+                mock_capture=self._mock_capture,
+                requested=self._requested,
+                settling=self._settling,
+                state_unreadable=self._state.unreadable,
+            )
+
+    def _stopped_now(self) -> dict[str, Any] | None:
+        """Why sending stopped, with how many seconds are left until it is tried again by itself (None for a
+        stop that is not). The caller holds the guard."""
+        if self._stopped is None:
+            return None
+        due = self._stopped["again_due"]
+        return dict(self._stopped, again_in_s=None if due is None else max(0.0, due - self._clock()))
+
+    def describe(self, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
+        """The page's answer: one state with its sentences, the set-up, the test and the batches. It holds no
+        address, bucket, folder or key. ``station_problem`` is why the request is not taken for the station
+        computer's, when it is not."""
+        return status.describe(self._snapshot(), at_station, station_problem)
+
+    # --- the worker ------------------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        """Start the worker thread."""
+        self._thread = threading.Thread(target=self._work, name="upload", daemon=True)
+        self._thread.start()
+
+    def close(self, timeout: float = _CLOSE_SECONDS) -> None:
+        """Stop the worker and return promptly, whatever the storage is doing.
+
+        The worker waits for the storage in short steps and gives up at once; a request that is in flight is
+        left on its own thread, which ends with the request or with the process. A file in parts is not
+        abandoned now (that would be one more request to wait for): it stays noted, and the next run abandons
+        it before it sends anything. What waits is sent after the next start.
+        """
+        self._closing.set()
+        self._invalidate()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def _work(self) -> None:
+        """Look, test and send until the backend closes. One failed round is logged by its kind and the next
+        still runs: the uploader must never take the backend down, and never put a value into the log."""
+        _lower_priority()
+        try:
+            self._drop_lost_key()
+        except Exception as error:  # noqa: BLE001 - see the docstring
+            logger.error("upload's saved state could not be looked at (%s)", type(error).__name__)
+        while not self._closing.is_set():
+            try:
+                self.round()
+            except Exception as error:  # noqa: BLE001 - see the docstring
+                logger.error("an upload round failed (%s)", type(error).__name__)
+            with self._guard:
+                pause = (
+                    self._look_seconds if self._look_again is None else min(self._look_seconds, self._look_again)
+                )
+            self._wake.wait(pause)
+            self._wake.clear()
+
+    def _drop_lost_key(self) -> None:
+        """Note, once at the start, that a key which was held in memory is gone with the process that held it."""
+        key = self._state.read()["key"]
+        if key is not None and key["where"] == MEMORY and not self._keys.in_memory:
+            gone = {"why": "restarted", "at": _now(), "by": key["by"]}
+            self._change_state(lambda state: state.update(key=None, key_gone=gone))
+
+    def _change_state(self, apply: Callable[[dict[str, Any]], None]) -> None:
+        """Change the saved state from the worker; a state that cannot be written is logged, not raised."""
+        try:
+            self._state.change(apply)
+        except (OSError, SettingsRefused) as error:
+            logger.error("upload's state could not be saved (%s)", type(error).__name__)
+
+    def round(self) -> None:
+        """One round of the worker: look at the batches, run a test that was asked for, send what may be sent."""
+        self._load_settings()
+        self._keep_key_for_its_server()
+        self._tidy_keychain()
+        self._look()
+        with self._guard:
+            # Taken together and last: a command that arrives while this round loads and looks must not make
+            # the test it asked for out of date before it began.
+            epoch = self._epoch
+            test_wanted, self._test_wanted = self._test_wanted, False
+        if test_wanted:
+            self._test(epoch)
+            self._look()
+        self._come_back()
+        while self._may_send(epoch) and self._send(epoch):
+            self._look()
+
+    def _come_back(self) -> None:
+        """Lift a stop whose cause passes by itself once its wait is over, so that this round sends again.
+
+        Only while Upload automatically is on: with the switch off nothing leaves the station unless someone
+        presses, and a press is for one run. Not while uploading is paused, not while a take is being
+        recorded (the round after the take does it), and not while the station is not ready (a failed test,
+        a hold). A stop for any other cause carries no wait and is never lifted here.
+        """
+        state, ready = self._state.read(), self._ready()
+        with self._guard:
+            due = self._stopped["again_due"] if self._stopped is not None else None
+            if due is None or self._clock() < due:
+                return
+            if not (state["auto"] and ready) or state["paused"] or self._recording:
+                return
+            self._stopped = None
+        logger.info("uploading is tried again by itself after a stop")
+
+    def _may_send(self, epoch: int) -> bool:
+        """Whether sending is allowed now: ready, not paused or stopped, and either switched on or asked for."""
+        state, ready = self._state.read(), self._ready()
+        with self._guard:
+            if not ready:
+                # A press does not wait for the station to become ready again: by then it may have another
+                # key, other settings or another storage, and what goes there needs a press of its own.
+                self._requested = False
+            wanted = state["auto"] or self._requested
+            current = epoch == self._epoch and not self._closing.is_set()
+            return current and wanted and not state["paused"] and self._stopped is None and ready
+
+    def _keep_key_for_its_server(self) -> None:
+        """Forget the key when the settings read from disk name another server than the one it was entered
+        for: another address, proxy or certificate authority.
+
+        The page's own save does this itself. This is for a settings file replaced on disk by something else
+        (copied over, handed out by a tool), whatever revision it carries: the key's record holds the digest
+        of its server, and a key is never sent to another. The key is removed from the keychain when that can
+        be done, and noted as one that may be left there when it cannot.
+        """
+        with self._guard:
+            settings = self._settings
+        if settings is None:
+            return
+        with self._key_lock:
+            record = self._state.read()["key"]
+            if record is None or record["server"] == settings.server_digest():
+                return
+            left = self._let_go_of_key(record, must=False)
+            # Said for what it was: the station's own value lost at this start, or settings that name another
+            # server.
+            why = "value_lost" if self._settings_store.salt_lost else "address_changed"
+            gone = {"why": why, "at": _now(), "by": ""}
+            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
+        self._drop_wish()
+        told = {
+            "value_lost": "the value for upload's digests was lost",
+            "address_changed": "the settings on disk name another server than the key's",
+        }
+        logger.warning("%s; the key is forgotten", told[why])
+
+    def _tidy_keychain(self) -> None:
+        """Take out of the keychain a key under upload's name that is not the station's key.
+
+        Three ways there can be one: an earlier key was replaced or dropped while the keychain could not be
+        reached (noted in the state as left, with its item's name); the station's record of a key was lost
+        (the state file is absent, or was read and names no key), which is looked for after every start of a
+        station that has upload settings; or an item of the name every directory once shared. None is ever
+        used. Only this configuration directory's own item names are asked for, so another directory of the
+        same login keeps its key.
+
+        A state file that could not be read is not a state without a key: the keychain is then left alone,
+        and the page says so. A keychain that is there and would not answer or let go is asked again seldom
+        (``_LEFT_KEY_SECONDS``): asking a locked keychain can put a question on the screen, which is also why
+        a station that never set upload up is not asked at all. The page is then told a key may be in it.
+        While no keychain is there at all, nothing can be known; every round looks for one.
+        """
+        if self._state.unreadable:
+            return
+        with self._guard:
+            set_up = self._settings is not None or self._settings_problem is not None
+        with self._key_lock:
+            state = self._state.read()
+            if not (state["key_left"] or (set_up and self._unrecorded_possible)):
+                return
+            if time.monotonic() - self._left_key_asked < self._left_key_seconds:
+                return
+            own = self._settings_store.item_name()
+            names = {OLD_ITEM, own, state["left_item"] or own}
+            if state["key"] is not None and state["key"]["where"] == IN_KEYCHAIN:
+                # The item of that name is the station's key (whether it is, is asked each time it is read).
+                names.discard(state["key"]["item"])
+            answers = [self._keys.remove_item(name) for name in sorted(names)]
+            # Known to be gone, known to be perhaps there, or not known at all (no keychain to ask).
+            gone = False if False in answers else None if None in answers else True
+            if gone:
+                self._unrecorded_possible = False
+            elif gone is False:
+                self._left_key_asked = time.monotonic()
+            left = state["key_left"] if gone is None else not gone
+            if left != state["key_left"]:
+                noted = (state["left_item"] or own) if left else None
+                self._change_state(lambda state: state.update(key_left=left, left_item=noted))
+
+    # --- looking at the batches ------------------------------------------------------------------------------
+
+    def _plan(self, session: Path) -> BatchPlan:
+        """A batch's plan, read again only when one of its records was written since the last look."""
+        try:
+            written = os.stat(session / MANIFEST_DIR).st_mtime_ns
+        except OSError:
+            written = -1
+        cached = self._plans.get(session.name)
+        if cached is None or cached[0] != written:
+            cached = (written, plan_batch(session.parent, session))
+            self._plans[session.name] = cached
+            for directory, rule in cached[1].held.values():
+                self._log_held(directory, rule)
+        return cached[1]
+
+    def _log_held(self, directory: Path, rule: str) -> None:
+        """Name a held take, or a held copy, in the log: its directory and the rule that held it, once in a
+        run. The page says how many are held; which they are is a path, and paths belong in the log. Never the
+        file's other name: that is somewhere this station has no business looking."""
+        if directory not in self._held_logged:
+            self._held_logged.add(directory)
+            # Written with its control characters spelled out, which is what one of the rules is about.
+            shown = str(directory).encode("unicode_escape").decode("ascii")
+            logger.warning("a take is held and not uploaded (%s): %s", rule, shown)
+
+    def _size(self, tree: _Tree) -> int:
+        """The bytes of a take or copy, counted once: a finished take's files do not change in size."""
+        key = (tree.section, tree.location)
+        if key not in self._sizes:
+            total = 0
+            for _name, path in take_files(tree.directory):
+                try:
+                    total += os.lstat(path).st_size
+                except OSError:
+                    continue
+            self._sizes[key] = total
+        return self._sizes[key]
+
+    def _trees(self, plan: BatchPlan, planned: list[PlannedTake], with_copies: bool) -> list[_Tree]:
+        """Everything of a batch there is to send: its takes, then the aligned copies the station has made."""
+        takes = [
+            _Tree(plan.session_id, TAKES, take.folder, take.location, take.directory, take.episode_id)
+            for take in planned
+        ]
+        copies = []
+        for take in planned if with_copies else ():
+            copy = aligned_copy(take)
+            if copy is not None and not self._copy_is_held(take, copy):
+                copies.append(
+                    _Tree(plan.session_id, ALIGNED, ALIGNED_FOLDER, take.location, copy, take.episode_id)
+                )
+        return takes + copies
+
+    def _alignment_off(self) -> bool:
+        """Whether the station has automatic time alignment switched off. A station that aligns nothing, and
+        a setting that cannot be read, say no: nothing is then said about a switch."""
+        if self._auto_align is None:
+            return False
+        try:
+            return not self._auto_align()
+        except Exception as exc:  # noqa: BLE001 -- whatever the settings' file does
+            logger.error("Whether time alignment is switched on could not be read: %s", type(exc).__name__)
+            return False
+
+    def _copy_is_held(self, take: PlannedTake, copy: Path) -> bool:
+        """Whether a time-aligned copy holds a file that is not sent as it is: looked at once, then kept, and
+        named in the log when it does."""
+        key = (ALIGNED, take.location)
+        if key not in self._odd:
+            rule = why_held(copy)
+            self._odd[key] = rule is not None
+            if rule is not None:
+                self._log_held(copy, rule)
+        return self._odd[key]
+
+    def _look(self) -> None:
+        """Read which batches there are, which have ended and what of each waits. Read-only."""
+        with self._guard:
+            settings, open_session = self._settings, self._open_session
+        root = self._root.resolve()
+        with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
+        alignment_off = with_copies and self._alignment_off()
+        today = datetime.date.today()
+        numbers: dict[datetime.date, int] = {}
+        batches: list[_Batch] = []
+        older, look_again = 0, None
+        for session in session_paths(root):
+            plan = self._plan(session)
+            started = plan.started_at
+            day = datetime.date.fromisoformat(started[:10]) if started else None
+            if day is not None:
+                numbers[day] = numbers.get(day, 0) + 1
+            ended, wait = self._ended.ended(session, open_session)
+            if ended is None:
+                look_again = wait if look_again is None else min(look_again, wait)
+            # A take found held at a send (a second name that appeared after the batch was planned) is held
+            # from then on, whatever a later plan makes of it, and is counted with the held ones.
+            planned = [take for take in plan.takes if not self._odd.get((TAKES, take.location))]
+            never = dict(plan.never)
+            if len(planned) < len(plan.takes):
+                never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
+            trees = self._trees(plan, planned, with_copies) if ended else []
+            waiting = [
+                tree
+                for tree in trees
+                if not self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
+            ]
+            row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
+            # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
+            row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
+            # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
+            row.unaligned_off = sum(_without_copy(take) for take in planned) if alignment_off else 0
+            # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
+            # that never had anything to send; but never one with takes that are held, which must stay said.
+            old = day is not None and day < today - datetime.timedelta(days=1)
+            if ended and not waiting and old and not never.get(ODD):
+                older += bool(trees)
+                continue
+            batches.append(_Batch(plan, ended, trees, waiting, row))
+        with self._guard:
+            self._batches, self._older_uploaded, self._look_again = batches, older, look_again
+            self._looked_open = open_session
+
+    def _row(
+        self,
+        plan: BatchPlan,
+        planned: list[PlannedTake],
+        never: dict[str, int],
+        day: datetime.date | None,
+        number: int | None,
+        ended: bool | None,
+        trees: list[_Tree],
+        waiting: list[_Tree],
+    ) -> status.BatchRow:
+        """A batch's numbers for the page."""
+        counts: dict[str, int] = {}
+        for take in planned:
+            counts[take.outcome] = counts.get(take.outcome, 0) + 1
+        sent = [tree for tree in trees if tree not in waiting]
+        stamps = [
+            (self._ledger.entry(plan.session_id, tree.section, tree.location) or {}).get("uploaded_at")
+            for tree in sent
+        ]
+        changed = datetime.datetime.fromtimestamp(plan.changed_at).astimezone() if plan.changed_at else None
+        return status.BatchRow(
+            session_id=plan.session_id,
+            day=day,
+            number=number,
+            started_at=plan.started_at,
+            ended_at=changed.isoformat(timespec="seconds") if changed else None,
+            ended=ended,
+            counts=counts,
+            never=never,
+            takes=len(planned),
+            takes_uploaded=sum(tree.section == TAKES for tree in sent),
+            # Asked of the ledger and not of ``waiting``, which is empty for a batch that has not ended.
+            unmarked=sum(
+                take.unmarked and not self._ledger.is_uploaded(plan.session_id, TAKES, take.location)
+                for take in planned
+            ),
+            copies=sum(tree.section == ALIGNED for tree in trees),
+            copies_uploaded=sum(tree.section == ALIGNED for tree in sent),
+            bytes=sum(self._size(tree) for tree in trees),
+            bytes_uploaded=sum(self._size(tree) for tree in sent),
+            uploaded_at=max((stamp for stamp in stamps if stamp), default=None),
+        )
+
+    # --- waiting for the recorder, and stopping --------------------------------------------------------------
+
+    def _check(self, epoch: int) -> None:
+        """Raise when the run must stop: the backend is closing, or a command made it out of date."""
+        if self._closing.is_set() or epoch != self._epoch:
+            raise _Stopped
+
+    def _gate(self, epoch: int) -> None:
+        """Wait while a take is being recorded, then return; raises when the run must stop.
+
+        Asked before every file and every part, so that nothing new is started during a take.
+        """
+        self._check(epoch)
+        while self._recording:
+            self._closing.wait(0.1)
+            self._check(epoch)
+
+    def _sleep(self, seconds: float, epoch: int) -> None:
+        """Wait ``seconds`` before a request is tried again, in steps short enough to stop promptly."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            self._closing.wait(min(0.1, left))
+            self._check(epoch)
+
+    def _spawn(self, call: Callable[[], Any]) -> tuple[Future, threading.Event]:
+        """Run ``call`` on a daemon thread of its own; returns its outcome and the event set when it is in.
+
+        A daemon, so that a request to a storage that stopped answering can be left behind: it ends with the
+        request's own time-out or with the process, and holds neither the worker nor a shutdown. Every call
+        is counted as on its way until it is in, so that the next send can wait for the ones a stopped run
+        left behind (:meth:`_land_left_behind`).
+        """
+        outcome: Future = Future()
+        finished = threading.Event()
+
+        def run() -> None:
+            """Make the call and hand over what it returned or raised."""
+            _lower_priority()
+            try:
+                outcome.set_result(call())
+            except BaseException as error:  # noqa: BLE001 - handed to whoever waits, whatever it is
+                outcome.set_exception(error)
+            finally:
+                with self._guard:
+                    self._flying.discard(finished)
+                finished.set()
+
+        with self._guard:
+            self._flying.add(finished)
+        try:
+            threading.Thread(target=run, name="upload-request", daemon=True).start()
+        except BaseException:
+            # It never set off, so there is nothing of it to wait for.
+            with self._guard:
+                self._flying.discard(finished)
+            raise
+        return outcome, finished
+
+    def _land_left_behind(self, epoch: int) -> None:
+        """Wait until every request a stopped run left on its way has come in; raises when this run must stop.
+
+        A run that a command made out of date gives up waiting for its requests at once, and a request it
+        left behind may still reach the storage. Nothing new is sent before it has: a file sent by this run
+        could otherwise be overwritten by the older request for the same name, after the take was recorded as
+        uploaded. Each such request ends with its own time-outs, so the wait is bounded by them.
+        """
+        try:
+            while True:
+                with self._guard:
+                    flying = next(iter(self._flying), None)
+                if flying is None:
+                    return
+                if not flying.wait(_STEP_SECONDS):
+                    # More than a moment: said on the page, so that nobody takes it for an upload that stands.
+                    self._settling = True
+                self._check(epoch)
+        finally:
+            self._settling = False
+
+    def _await(self, spawned: tuple[Future, threading.Event], epoch: int, settling: bool = False) -> Any:
+        """What a spawned call returned, or raise what it raised; raises when the run must stop meanwhile.
+        ``settling`` is for a request that only clears up after an earlier run: while it takes more than a
+        moment the page is told that the storage is being waited for."""
+        outcome, finished = spawned
+        try:
+            while not finished.wait(_STEP_SECONDS):
+                self._settling = settling
+                self._check(epoch)
+        finally:
+            self._settling = False
+        return outcome.result()
+
+    def _off_thread(self, call: Callable[[], Any], epoch: int) -> Any:
+        """Make one request on a thread of its own and wait for it in steps (see :meth:`_spawn`)."""
+        return self._await(self._spawn(call), epoch)
+
+    def _retrying(self, call: Callable[[], Any], epoch: int, *, own_thread: bool = True) -> Any:
+        """Make one request, trying again when the failure is one that trying again can cure.
+
+        A storage that lost track of a file in parts is not tried again here: the file is started over by its
+        own caller. Every other failure, and the last of the tries, is raised. ``own_thread`` False is for a
+        caller that already runs on a spawned thread, which its own caller waits for in steps.
+        """
+        attempts, attempt = self._settings.attempts, 1
+        while True:
+            self._check(epoch)
+            try:
+                result = self._off_thread(call, epoch) if own_thread else call()
+            except client.StorageError as failure:
+                if not failure.retryable or failure.kind == client.BROKEN_PARTS or attempt >= attempts:
+                    raise
+                delay = self._backoff(attempt)
+                attempt += 1
+                with self._guard:
+                    self._retry = {"kind": failure.kind, "try": attempt, "of": attempts}
+                    self._retry["at"] = time.monotonic() + delay
+                self._sleep(delay, epoch)
+                continue
+            with self._guard:
+                self._retry = None
+            return result
+
+    # --- the connection test ---------------------------------------------------------------------------------
+
+    def _hold(self, hold: dict[str, Any]) -> None:
+        """Hold uploading until someone acts. A press of Upload now made before does not outlive the hold."""
+        self._change_state(lambda state: state.update(hold=hold))
+        self._drop_wish()
+
+    def _key(self, settings: UploadSettings) -> AccessKey | None:
+        """The station's key from where it is kept, to be used with ``settings``, or None.
+
+        This is the one place the key is read, and it is handed out only for the server it was entered for:
+        when ``settings`` name another address, proxy or certificate authority than the key's record does,
+        there is no key for them. A station with no key recorded has none, and nothing is noted about it. A
+        keychain that fails is a hold of its own.
+        """
+        with self._key_lock:
+            record = self._state.read()["key"]
+            if record is None or record["server"] != settings.server_digest():
+                return None
+            in_keychain = record["where"] == IN_KEYCHAIN
+            try:
+                key = self._keys.load(in_keychain, (record["server"], record["id"]), record["item"])
+            except KeychainFailed:
+                self._hold({"kind": KEYCHAIN, "at": _now()})
+                return None
+            except KeyOfAnother:
+                # A key is there, and it is not this record's: entered for another server, or under another
+                # record (the configuration folder put back from another day). It is never used; it is taken
+                # out, or noted as left when it cannot be, and the page asks for the key again.
+                left = self._let_go_of_key(record, must=False)
+                replaced = {"why": "replaced", "at": _now(), "by": ""}
+                self._change_state(lambda state: state.update(key=None, key_gone=replaced, **left))
+                self._drop_wish()
+                return None
+            if key is None:
+                # Recorded and not there: removed from the keychain by something other than this page, or
+                # held in a memory that is no longer this process's. There is no key any more.
+                gone = {"why": "missing" if in_keychain else "restarted", "at": _now(), "by": ""}
+                # A keychain that answered and holds none has nothing left under that name.
+                left = self._left_after(True, record["item"], False) if in_keychain else {}
+                self._change_state(lambda state: state.update(key=None, key_gone=gone, **left))
+                self._drop_wish()
+                return None
+        _no_core_dumps()
+        return key
+
+    def _test(self, epoch: int) -> None:
+        """Run the connection test and keep what it found."""
+        with self._guard:
+            settings, problem = self._settings, self._settings_problem
+        if settings is None:
+            # Refused settings are the test's first finding; with none at all there is nothing to test.
+            if problem is not None:
+                self._keep_test(refused_settings(problem), None, "")
+            return
+        key = self._key(settings)
+        key_record = self._state.read()["key"]
+        if key is None or key_record is None:
+            return
+        try:
+            authority = self._settings_store.ca_file(settings)
+        except OSError as error:
+            # The certificate authority's file cannot be put where the client reads it: nothing to test with.
+            logger.error("the certificate authority file could not be written (%s)", type(error).__name__)
+            self._keep_test(refused_settings(UNUSABLE), settings, key_record["id"])
+            return
+        test = ConnectionTest(
+            settings,
+            key,
+            authority,
+            gate=lambda: self._gate(epoch),
+            changed=lambda rows: self._show_test(rows, epoch),
+            part_bytes=PART_BYTES // _MEGABYTE * self._megabyte,
+        )
+        self._show_test(test.rows(), epoch)
+        try:
+            # On a thread of its own, like every request: a test whose storage stopped answering holds
+            # neither a command nor a shutdown. Left behind, it ends at its next check.
+            outcome = self._off_thread(test.run, epoch)
+        except _Stopped:
+            return
+        finally:
+            self._show_test(None, epoch)
+        self._keep_test(outcome, settings, key_record["id"])
+
+    def _show_test(self, rows: list[dict[str, Any]] | None, epoch: int) -> None:
+        """Show the running test's checks to the page, or that no test is running. A test that a command made
+        out of date shows nothing more: it is over for the page, while its last request still ends."""
+        with self._guard:
+            if epoch == self._epoch:
+                self._testing = rows
+
+    def _keep_test(self, outcome: TestOutcome, settings: UploadSettings | None, key_id: str) -> None:
+        """Save a finished test; one that passed lifts a hold, and a key the storage will not take sets one.
+
+        ``settings`` are the ones the test was made with (None when there were none to test). The result
+        speaks for them by their saved revision and by the digest of everything in them that decides where
+        data goes: a settings file replaced on disk under the same revision is not what was tested.
+        """
+        kept = {
+            "revision": settings.revision if settings is not None else "",
+            "destination": settings.destination_digest() if settings is not None else "",
+            "key": key_id,
+            "at": _now(),
+            "passed": outcome.passed,
+            "kind": outcome.kind,
+            "folder": outcome.folder,
+            "clock_ahead_s": outcome.clock_ahead_s,
+            "writable": outcome.writable,
+            "tags": outcome.tags,
+            "arrival": outcome.arrival,
+            "may_list": outcome.may_list,
+            "may_delete": outcome.may_delete,
+            "bytes_per_second": outcome.bytes_per_second,
+            "checks": outcome.checks,
+        }
+
+        def apply(state: dict[str, Any]) -> None:
+            """Keep the test, and what follows from it for the hold."""
+            state["test"] = kept
+            # The test speaks for the station now: it lifts what an upload was held by, and holds only for a
+            # key the storage will not take, which must not be sent again.
+            state["hold"] = {"kind": outcome.kind, "at": kept["at"]} if outcome.kind in _KEY_KINDS else None
+
+        self._change_state(apply)
+        if outcome.passed:
+            self._lift_stop()
+        else:
+            # Whatever is sent once a later test passes is sent because someone asks then.
+            self._drop_wish()
+        if outcome.kind == client.KEY_EXPIRED:
+            self._drop_expired_key()
+
+    def _drop_expired_key(self) -> None:
+        """Remove a key that has run out: it is of no use, and a key at rest is one more place it can be found.
+
+        When the keychain cannot be reached or will not let go of it, the key is not said to be removed: its
+        record stays, and it is held as a key the storage does not take, so it is not sent again.
+        """
+        with self._key_lock:
+            try:
+                left = self._let_go_of_key(self._state.read()["key"], must=True)
+            except UploadRefused:
+                self._hold({"kind": client.KEY_EXPIRED, "at": _now()})
+                return
+            gone = {"why": "run_out", "at": _now(), "by": ""}
+            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
+        self._drop_wish()
+
+    # --- sending ---------------------------------------------------------------------------------------------
+
+    def _send(self, epoch: int) -> bool:
+        """Send every batch that waits, oldest first; returns whether anything was sent, so the caller looks
+        again for what appeared meanwhile."""
+        with self._guard:
+            work = [batch for batch in self._batches if batch.waiting]
+            settings, open_session = self._settings, self._open_session
+        if not work:
+            with self._guard:
+                # An Upload now stays wanted while a batch's end is not known yet: the next look may find it
+                # ended. Once every batch is judged, or the press is old, there is nothing left to wait for.
+                if self._look_again is None or time.monotonic() >= self._requested_until:
+                    self._requested = False
+            return False
+        state = self._state.read()
+        test, record = state["test"], state["key"]
+        # Asked again here, with the very settings that are about to be used: nothing is signed for settings
+        # the test in hand was not made with, however this run came to hold them.
+        if settings is None or test is None or record is None or not status.speaks_for(test, settings, record):
+            return False
+        key = self._key(settings)
+        if key is None:
+            return False
+        try:
+            storage = client.Storage(
+                settings, key, self._settings_store.ca_file(settings), check_tags=bool(test["tags"])
+            )
+        except Exception as error:  # noqa: BLE001 - whatever the client library refuses; its text names the address
+            logger.error("the storage client could not be built (%s)", type(error).__name__)
+            self._hold({"kind": UNUSABLE, "at": _now()})
+            return False
+        self._parts_at_once = settings.parts_at_once
+        current: _Batch | None = None
+        try:
+            # First of all: a request an earlier run left on its way must not land after one of this run's.
+            self._land_left_behind(epoch)
+            self._abandon_left_over(storage, epoch)
+            for current in work:
+                # Asked again now, not taken from the look: a batch the recorder reopened since is not sent.
+                if self._ended.ended(current.plan.session_path, open_session)[0] is True:
+                    self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)
+            # A run that came through says nothing of the storage by itself: every batch may have been left
+            # alone. The row of stops ends where something was sent (``_sent``).
+            return True
+        except _Stopped:
+            return False
+        except client.StorageError as failure:
+            self._failed(failure.kind, current, failure)
+            return False
+        except _LocalFailure as failure:
+            self._failed(failure.kind, current, None)
+            return False
+        finally:
+            with self._guard:
+                self._running, self._retry = None, None
+
+    def _failed(self, kind: str, batch: _Batch | None, failure: client.StorageError | None) -> None:
+        """Note why sending ended: stopped for what trying again may cure, held for the rest.
+
+        A stop is tried again by itself, after a wait, only when the storage's client said that its cause
+        passes by itself. A recording that cannot be read, a ledger that cannot be written, files that keep
+        arriving damaged and every failure the client could not vouch for stay stopped until Retry now.
+        """
+        logger.warning("uploading ended: %s", kind)
+        session_id = batch.plan.session_id if batch is not None else None
+        if kind in client.RETRYABLE or kind in (DISK, RECORD):
+            passes = failure is not None and failure.passes_by_itself
+            with self._guard:
+                stopped = {"kind": kind, "batch": session_id, "tries": self._settings.attempts, "at": _now()}
+                stopped.update(again_due=None, again_at=None)
+                if passes:
+                    self._stops_in_a_row += 1
+                    wait = self._come_back_after(self._stops_in_a_row)
+                    # On the worker's clock for the wait itself, and as a time of day for the page.
+                    told = datetime.datetime.now().astimezone() + datetime.timedelta(seconds=wait)
+                    stopped.update(again_due=self._clock() + wait, again_at=told.isoformat(timespec="seconds"))
+                self._stopped, self._requested = stopped, False
+            return
+        # What the sentence for this kind needs: how far the clock is off, and which folder was refused.
+        hold = {
+            "kind": kind,
+            "at": _now(),
+            "batch": session_id,
+            "clock_ahead_s": failure.clock_ahead_s if failure is not None else None,
+            "folder": self._sending_folder if kind == client.FORBIDDEN else None,
+        }
+        self._hold(hold)
+        if kind == client.KEY_EXPIRED:
+            self._drop_expired_key()
+
+    def _abandon_left_over(self, storage: client.Storage, epoch: int) -> None:
+        """Abandon the files in parts that an earlier run could not abandon, so nothing of them stays behind."""
+        for left in self._state.read()["in_flight"]:
+            try:
+                clearing = self._spawn(lambda left=left: storage.abandon_parts(left["name"], left["attempt"]))
+                self._await(clearing, epoch, settling=True)
+            except client.StorageError as failure:
+                # The storage no longer knows it: that is what was wanted. A key that may not abandon parts
+                # will not be let to at the next run either, so the note is dropped and not kept for good.
+                # Anything else is tried at the next run.
+                if failure.kind not in (client.BROKEN_PARTS, client.FORBIDDEN):
+                    continue
+            self._landed(left)
+
+    def _in_flight(self, name: str, attempt: str) -> dict[str, str]:
+        """Note a file whose parts are being sent, so that a run that ends badly can still be cleaned up after."""
+        noted = {"name": name, "attempt": attempt}
+        self._change_state(lambda state: state["in_flight"].append(noted))
+        return noted
+
+    def _landed(self, noted: dict[str, str]) -> None:
+        """Drop the note of a file in parts that was joined or abandoned."""
+        self._change_state(
+            lambda state: state.update(in_flight=[left for left in state["in_flight"] if left != noted])
+        )
+
+    def _send_batch(
+        self, batch: _Batch, storage: client.Storage, settings: UploadSettings, may_list: bool, epoch: int
+    ) -> None:
+        """Send what waits of one batch, then the files that describe its groups."""
+        with self._guard:
+            self._running = batch.plan.session_id
+        try:
+            for tree in batch.waiting:
+                self._gate(epoch)
+                self._sending_folder = tree.folder
+                # A take whose files changed while it was sent stays waiting, and is sent again.
+                if self._send_tree(tree, storage, settings, may_list, epoch):
+                    self._sent(batch, tree)
+            self._send_group_files(batch, storage, settings, epoch)
+        finally:
+            # Progress noted since the last write is written now, so a stop loses none of it.
+            try:
+                self._ledger.save(batch.plan.session_id)
+            except OSError as error:
+                logger.error("the upload record could not be written (%s)", type(error).__name__)
+
+    def _sent(self, batch: _Batch, tree: _Tree) -> None:
+        """Count one take or copy as sent, for the page."""
+        with self._guard:
+            row = batch.row
+            if tree.section == TAKES:
+                row.takes_uploaded += 1
+            else:
+                row.copies_uploaded += 1
+            row.bytes_uploaded += self._size(tree)
+            row.uploaded_at = _now()
+            # Something got through: the storage answers, so the next stop is the first of its row again.
+            self._stops_in_a_row = 0
+
+    def _note(self, tree: _Tree, entry: dict[str, Any], save: bool = True) -> None:
+        """Write a take's or copy's record; a ledger that cannot be written stops the upload."""
+        try:
+            self._ledger.record(tree.session_id, tree.section, tree.location, entry, save=save)
+        except OSError as error:
+            logger.error("the upload record could not be written (%s)", type(error).__name__)
+            raise _LocalFailure(RECORD) from None
+
+    def _send_tree(
+        self, tree: _Tree, storage: client.Storage, settings: UploadSettings, may_list: bool, epoch: int
+    ) -> bool:
+        """Send one take or copy: every file not already sent, then the list of its files, which says it is
+        complete. Files sent by an earlier run that have not changed since are not sent again, when it sent
+        them to the destination these settings name: a file that lies at another bucket, folder or storage is
+        not there, and the list would say that it is.
+
+        Returns whether it is now recorded as uploaded. It is not when what was sent is no longer what is on
+        disk: a file changed since it was read, or the take was reported as rewritten meanwhile (a corrected
+        task). It then stays part-way and is sent again.
+        """
+        rule = why_held(tree.directory)
+        if rule is not None or self._odd.get((TAKES, tree.location)):
+            # A file with a second name, or a name with a control character, appeared since the batch was
+            # looked at: the take is held whole, and its copy with it, from now on.
+            return self._hold_tree(tree, rule)
+        prefix = object_name(settings.folder(tree.folder), tree.location)
+        # Read before the first file is looked at: a report that arrives from here on is seen at the end.
+        changes = self._ledger.changes(tree.session_id, tree.location)
+        # Where the files go, as the digest the records keep: progress is noted for it and read back for it only.
+        here = settings.destination_digest()
+        done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here)
+        listed: list[dict[str, Any]] = []
+        saved_at = time.monotonic()
+        for name, path in take_files(tree.directory):
+            self._gate(epoch)
+            try:
+                found = os.stat(path)
+            except OSError as error:
+                logger.error("a recording's file could not be read (%s)", type(error).__name__)
+                raise _LocalFailure(DISK) from None
+            known = done.get(name)
+            if known is not None and known[:2] == [found.st_size, found.st_mtime_ns]:
+                digest = known[2]
+            else:
+                digest = self._send_file(storage, object_name(prefix, name), path, found.st_size, settings, epoch)
+                done[name] = [found.st_size, found.st_mtime_ns, digest]
+                due = time.monotonic() - saved_at >= _PROGRESS_SAVE_SECONDS
+                self._note(tree, part_way(tree.episode_id, done, here), save=due)
+                saved_at = time.monotonic() if due else saved_at
+            listed.append({"name": name, "bytes": found.st_size, "sha256": digest})
+        if not listed:
+            # Nothing of it could be listed to be sent: a take is never called uploaded with no file in it.
+            return self._hold_tree(tree, UNLISTED)
+        if may_list:
+            self._compare_listing(storage, prefix, listed, tree, here, epoch)
+        total = sum(file["bytes"] for file in listed)
+        manifest = json.dumps(
+            {"take": tree.location, "files": listed, "bytes": total}, indent=1, sort_keys=True
+        ).encode()
+        record_name = object_name(settings.folder(tree.folder), RECORDS_AREA, f"{tree.location}.json")
+        self._retrying(lambda: storage.put(record_name, manifest), epoch)
+        still, same = self._still_as_sent(tree, done)
+        if not same:
+            # A file was rewritten, added or removed while the take was sent: what did not change is kept.
+            self._note(tree, part_way(tree.episode_id, still, here))
+            return False
+        uploaded = {
+            "state": UPLOADED,
+            "episode_id": tree.episode_id,
+            "files": len(listed),
+            "bytes": total,
+            "sha256": hashlib.sha256(manifest).hexdigest(),
+            "uploaded_at": _now(),
+            "destination": settings.revision,
+        }
+        try:
+            recorded = self._ledger.record_uploaded(
+                tree.session_id, tree.section, tree.location, uploaded, changes
+            )
+        except OSError as error:
+            logger.error("the upload record could not be written (%s)", type(error).__name__)
+            raise _LocalFailure(RECORD) from None
+        if not recorded:
+            # Reported as rewritten while it was sent: nothing of it is taken as sent, and it goes again whole.
+            self._note(tree, part_way(tree.episode_id, {}, here))
+        return recorded
+
+    def _hold_tree(self, tree: _Tree, rule: str | None) -> bool:
+        """Hold a take or a copy that turned out, at its send, not to be sendable as it is; returns False, as
+        the send of something that was not recorded as uploaded does. ``rule`` is why, or None for a copy that
+        is held only because its take is. The batch is planned again, so that the page says it."""
+        if rule is not None:
+            self._log_held(tree.directory, rule)
+        self._odd[(tree.section, tree.location)] = True
+        self._plans.pop(tree.session_id, None)
+        return False
+
+    def _still_as_sent(self, tree: _Tree, done: dict[str, list[Any]]) -> tuple[dict[str, list[Any]], bool]:
+        """What of a take is on disk now exactly as it was when it was sent, by size and time: the records of
+        the files that are, and whether that is every file sent and every file there is."""
+        now: dict[str, list[int]] = {}
+        for name, path in take_files(tree.directory):
+            try:
+                found = os.stat(path)
+            except OSError:
+                # Gone since the listing: it is not as it was sent.
+                continue
+            now[name] = [found.st_size, found.st_mtime_ns]
+        still = {name: done[name] for name, seen in now.items() if name in done and done[name][:2] == seen}
+        return still, len(still) == len(now) == len(done)
+
+    def _compare_listing(
+        self,
+        storage: client.Storage,
+        prefix: str,
+        listed: list[dict[str, Any]],
+        tree: _Tree,
+        destination: str,
+        epoch: int,
+    ) -> None:
+        """With a key that may list, compare the names and sizes at the storage with what was sent; a
+        difference forgets the take's progress, so that it is sent again whole. ``destination`` is the digest
+        of where it was sent, which its record keeps."""
+        found = self._retrying(lambda: storage.sizes(f"{prefix}/"), epoch)
+        if any(found.get(f"{prefix}/{file['name']}") != file["bytes"] for file in listed):
+            self._note(tree, part_way(tree.episode_id, {}, destination))
+            raise client.StorageError(client.DAMAGED, "ListingDiffers")
+
+    def _read(self, path: Path, offset: int, length: int) -> bytes:
+        """``length`` bytes of a recording's file from ``offset``; the file is opened for reading only."""
+        try:
+            with open(path, "rb") as handle:
+                data = os.pread(handle.fileno(), length, offset)
+        except OSError as error:
+            logger.error("a recording's file could not be read (%s)", type(error).__name__)
+            raise _LocalFailure(DISK) from None
+        if len(data) != length:
+            # Shorter than it was a moment ago: not a file to vouch for.
+            logger.error("a recording's file changed while it was read")
+            raise _LocalFailure(DISK)
+        return data
+
+    def _send_file(
+        self, storage: client.Storage, name: str, path: Path, size: int, settings: UploadSettings, epoch: int
+    ) -> str:
+        """Send one file and return the SHA-256 of what was sent: whole when it fits one part, else in parts."""
+        part = max(settings.part_size_mb * self._megabyte, -(-size // client.MAX_PARTS))
+        if size <= part:
+            data = self._read(path, 0, size)
+            self._retrying(lambda: storage.put(name, data), epoch)
+            return hashlib.sha256(data).hexdigest()
+        attempt = 1
+        while True:
+            try:
+                return self._send_in_parts(storage, name, path, size, part, epoch)
+            except client.StorageError as failure:
+                # The storage lost track of the parts: the file is started over, a few times at most.
+                if failure.kind != client.BROKEN_PARTS or attempt >= settings.attempts:
+                    raise
+                attempt += 1
+
+    def _send_in_parts(
+        self, storage: client.Storage, name: str, path: Path, size: int, part: int, epoch: int
+    ) -> str:
+        """Send a large file part by part, several at once, and join them. Whatever ends it early abandons the
+        parts, so nothing is left at the storage; if that cannot be done now, the next run does it."""
+        digest = hashlib.sha256()
+        for offset in range(0, size, _DIGEST_BLOCK):
+            self._gate(epoch)
+            digest.update(self._read(path, offset, min(_DIGEST_BLOCK, size - offset)))
+        attempt = self._retrying(lambda: storage.start_parts(name), epoch)
+        noted = self._in_flight(name, attempt)
+        in_flight: deque[tuple[Future, threading.Event]] = deque()
+        results: list[tuple[str, bytes]] = []
+        try:
+            for number, offset in enumerate(range(0, size, part), start=1):
+                # Before each part: during a take the parts in flight finish and no new one starts.
+                self._gate(epoch)
+                while len(in_flight) >= self._parts_at_once:
+                    results.append(self._await(in_flight.popleft(), epoch))
+                length = min(part, size - offset)
+                in_flight.append(
+                    self._spawn(
+                        lambda number=number, offset=offset, length=length: self._send_part(
+                            storage, name, attempt, number, path, offset, length, epoch
+                        )
+                    )
+                )
+            while in_flight:
+                results.append(self._await(in_flight.popleft(), epoch))
+            tags, checksums = [tag for tag, _sum in results], [checksum for _tag, checksum in results]
+            self._retrying(lambda: storage.finish_parts(name, attempt, tags, checksums), epoch)
+        except BaseException:
+            # Parts still in flight are left to end by themselves: to wait for them would be to wait for a
+            # storage that may have stopped answering. The storage refuses them once the file is abandoned.
+            self._abandon(storage, noted)
+            raise
+        self._landed(noted)
+        return digest.hexdigest()
+
+    def _abandon(self, storage: client.Storage, noted: dict[str, str]) -> None:
+        """Have the storage drop a file in parts, unless the backend is closing.
+
+        When it is closing, or the storage does not answer before it closes, or the request fails, the file
+        stays noted in the state, and the next run abandons it before it sends anything.
+        """
+        if self._closing.is_set():
+            return
+        outcome, finished = self._spawn(lambda: storage.abandon_parts(noted["name"], noted["attempt"]))
+        try:
+            while not finished.wait(_STEP_SECONDS):
+                if self._closing.is_set():
+                    return
+                # More than a moment: the page is told that the storage is being waited for.
+                self._settling = True
+        finally:
+            self._settling = False
+        if outcome.exception() is None:
+            self._landed(noted)
+
+    def _send_part(
+        self,
+        storage: client.Storage,
+        name: str,
+        attempt: str,
+        number: int,
+        path: Path,
+        offset: int,
+        length: int,
+        epoch: int,
+    ) -> tuple[str, bytes]:
+        """Send one part from its own thread and return its tag and checksum."""
+        data = self._read(path, offset, length)
+        tag = self._retrying(lambda: storage.put_part(name, attempt, number, data), epoch, own_thread=False)
+        return tag, client.md5_of(data)
+
+    def _send_group_files(
+        self, batch: _Batch, storage: client.Storage, settings: UploadSettings, epoch: int
+    ) -> None:
+        """Send the files beside a batch's takes that describe them all, to each folder its takes went to.
+
+        They are sent after the takes and again whenever they changed: a batch that has ended has its final
+        totals, and a corrected task rewrites them. What was sent is remembered for the destination it was sent
+        to, so after a change of bucket, folder or storage they go to the new place with the takes that do.
+        """
+        groups = {
+            (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
+            for tree in batch.trees
+        }
+        # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
+        # aligner carries over. A note or any other file someone put there is not sent.
+        written = recorder_group_names(batch.plan.session_path)
+        here = settings.destination_digest()
+        for folder, location, directory, aligned in sorted(groups, key=lambda group: group[:2]):
+            name = f"{folder}:{location}"
+            sent = self._ledger.group(batch.plan.session_id, name, here)
+            now: dict[str, str] = {}
+            for file, path in group_files(directory, ALIGNED_GROUP_NAMES if aligned else written):
+                self._gate(epoch)
+                data = self._read_whole(path)
+                now[file] = hashlib.sha256(data).hexdigest()
+                if sent.get(file) != now[file]:
+                    target = object_name(settings.folder(folder), location, file)
+                    self._retrying(lambda data=data, target=target: storage.put(target, data), epoch)
+            if now != sent:
+                try:
+                    self._ledger.record_group(batch.plan.session_id, name, here, now)
+                except OSError as error:
+                    logger.error("the upload record could not be written (%s)", type(error).__name__)
+                    raise _LocalFailure(RECORD) from None
+
+    def _read_whole(self, path: Path) -> bytes:
+        """A small file's content; a recording's file is opened for reading only."""
+        try:
+            return path.read_bytes()
+        except OSError as error:
+            logger.error("a recording's file could not be read (%s)", type(error).__name__)
+            raise _LocalFailure(DISK) from None

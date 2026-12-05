@@ -65,12 +65,11 @@ async def _bounded_close(websocket: WebSocket, *, code: int = 1000, reason: str 
 
 def _current_generation(monitor: CaptureStatusMonitor) -> int | None:
     """Binary generation to advertise, or None before acceptance/after terminal."""
-    # One attempt per process: once accepted, this connection's generation
-    # is always 1 until the attempt reaches terminal. There is no runtime
-    # descriptor replacement within a single backend lifetime.
+    # One generation per accepted attempt: the monitor starts another attempt when the backend restarts
+    # capture, and that one's descriptor replaces this one's.
     if monitor.native.started is None or monitor.native.stopped is not None:
         return None
-    return 1
+    return monitor.generation
 
 
 class _ViewerTermination:
@@ -102,6 +101,7 @@ async def _drain_receiver(
     reply_queue: asyncio.Queue[dict[str, Any]],
     termination: _ViewerTermination,
     recording_context: RecordingContext,
+    wake: asyncio.Event,
 ) -> None:
     """Detects closure and accepts exactly one legitimate inbound message
     shape: a small, bounded recording-command JSON text message, replied to
@@ -143,6 +143,8 @@ async def _drain_receiver(
             reply = await handle_recording_command(command, recording_context)
             try:
                 reply_queue.put_nowait(reply)
+                # Sent by the sender now, not at the end of its poll.
+                wake.set()
             except asyncio.QueueFull:
                 # An overloaded/slow viewer whose replies aren't being
                 # drained fast enough -- close it rather than grow the
@@ -154,6 +156,7 @@ async def _drain_receiver(
         pass  # normal viewer disconnect
     finally:
         disconnected.set()
+        wake.set()
 
 
 def _build_snapshot_now(
@@ -299,8 +302,12 @@ async def _serve_session(
     disconnected = asyncio.Event()
     reply_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=PENDING_REPLY_QUEUE_SIZE)
     termination = _ViewerTermination()
+    # What ends the sender's wait between two polls early: a recording fact that changed (a take that began or
+    # stopped taking data), a reply to send, or the viewer leaving. The poll itself stays: capture and tracking
+    # have no such signal.
+    wake = recording_context.watch()
     receiver_task = asyncio.create_task(
-        _drain_receiver(websocket, disconnected, reply_queue, termination, recording_context)
+        _drain_receiver(websocket, disconnected, reply_queue, termination, recording_context, wake)
     )
 
     # The revision this viewer has actually been sent a matching snapshot
@@ -324,6 +331,8 @@ async def _serve_session(
 
     try:
         while not disconnected.is_set():
+            # Cleared before anything is read: what changes from here on ends the wait at the bottom at once.
+            wake.clear()
             now = time.monotonic()
             revision = monitor.revision
             must_send_snapshot = (
@@ -415,10 +424,11 @@ async def _serve_session(
                         last_tracking_sent_monotonic = time.monotonic()
 
             try:
-                await asyncio.wait_for(disconnected.wait(), timeout=SENDER_INTERVAL_S)
+                await asyncio.wait_for(wake.wait(), timeout=SENDER_INTERVAL_S)
             except TimeoutError:
                 pass  # normal poll interval elapsed; loop re-checks disconnected
     finally:
+        recording_context.unwatch(wake)
         receiver_task.cancel()
         try:
             _ = await receiver_task  # intentionally discarded: best-effort cleanup, only completion matters

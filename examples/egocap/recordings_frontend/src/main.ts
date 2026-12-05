@@ -11,6 +11,7 @@
  */
 
 import { fetchRecordingListing, recordingFileUrl, RecordingsApiError, SIGN_IN_REQUIRED, signIn, type RecordingEntry } from "./api";
+import { recordedMarks } from "./marks.ts";
 
 const POLL_INTERVAL_MS = 4000;
 
@@ -87,6 +88,22 @@ function clearGrid(): void {
   requireElement<HTMLElement>("empty").hidden = true; // don't show "No recordings here yet." under an error banner
 }
 
+/** The row of marks under an entry that says how each camera's video was recorded; null for an entry with none. */
+function renderMarks(entry: RecordingEntry): HTMLElement | null {
+  const marks = recordedMarks(entry);
+  if (marks.length === 0) return null;
+  const row = document.createElement("div");
+  row.className = "marks";
+  for (const mark of marks) {
+    const chip = document.createElement("span");
+    chip.className = `mark mark--${mark.kind}`;
+    chip.title = mark.title;
+    chip.textContent = mark.camera === null ? mark.text : `${mark.camera}: ${mark.text}`;
+    row.appendChild(chip);
+  }
+  return row;
+}
+
 function renderEntries(path: string, entries: RecordingEntry[]): void {
   const grid = requireElement<HTMLUListElement>("grid");
   const empty = requireElement<HTMLElement>("empty");
@@ -124,6 +141,8 @@ function renderEntries(path: string, entries: RecordingEntry[]): void {
     meta.textContent = `${entry.is_dir ? "folder" : formatBytes(entry.size)} · ${formatTimestamp(entry.mtime)}`;
 
     li.append(link, meta);
+    const marks = renderMarks(entry);
+    if (marks !== null) li.appendChild(marks);
     grid.appendChild(li);
   }
 }

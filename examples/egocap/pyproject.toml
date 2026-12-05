@@ -39,6 +39,11 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "viser==0.2.23",             # the 3D tracking view, on by default and embedded by iframe
                                  # (backend/egocap_web/viser_scene.py); EGOCAP_VISER_ENABLED=0 turns it off.
+    "botocore>=1.36",            # the S3-compatible client behind upload (backend/egocap_web/upload_client.py),
+                                 # called operation by operation; 1.36 is the first with the checksum settings
+                                 # the client pins.
+    "keyring>=25",               # hands the upload access key to the operating system's keychain
+                                 # (backend/egocap_web/upload_keychain.py); the key is in no file of ours.
 ]
 
 [project.optional-dependencies]
@@ -49,6 +54,7 @@ dev = [
     "pytest-cov",
     "ruff",
     "httpx",
+    "trustme",                   # a certificate authority made at test time, for the upload tests' TLS stand-in
 ]
 livekit = [
     # Receives the offered LiveKit camera video for recording (backend/egocap_web/livekit_receiver.py) and
@@ -62,6 +68,7 @@ oak = [
 
 [project.scripts]
 capture-server = "capture_server.__main__:main"
+episode-batch = "batch_processing.__main__:main"
 
 [tool.ruff]
 # This repo's shared lint job never reaches this tree, so this is egocap's
@@ -74,7 +81,7 @@ target-version = "py312"
 # this file's own level), and sorts them as third-party -- splitting one
 # package's imports across two blocks. Each subpackage directory matches its
 # own [tool.setuptools.packages.find].where entry below.
-src = ["recording", "capture_server", "backend"]
+src = ["recording", "capture_server", "backend", "data_quality_toolkit"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
@@ -103,13 +110,13 @@ show_missing = true
 [tool.setuptools.packages.find]
 # Each subpackage keeps its own real importable package one level down
 # (recording/egocap/, recording/recording_service/, capture_server/capture_server/,
-# backend/egocap_web/) -- multiple `where` roots tells setuptools to look for
+# backend/egocap_web/, data_quality_toolkit/batch_processing/) -- multiple `where` roots tells setuptools to look for
 # top-level packages in each of these directories independently, matching
 # recording/'s own prior "package content lives one level down from
 # pyproject.toml" convention. A future subpackage adds its own directory to
 # this list, not a new pyproject.toml.
-where = ["recording", "capture_server", "backend"]
-# Explicit include, not just an exclude pattern: only these four real
+where = ["recording", "capture_server", "backend", "data_quality_toolkit"]
+# Explicit include, not just an exclude pattern: only these five real
 # importable packages (and their subpackages) are ever part of the shipped
 # wheel. Without this, `where`'s broad auto-discovery would also package
 # any future stray top-level directory under recording/, capture_server/
@@ -121,6 +128,7 @@ include = [
   "recording_service", "recording_service.*",
   "capture_server", "capture_server.*",
   "egocap_web", "egocap_web.*",
+  "batch_processing", "batch_processing.*",
 ]
 # No "tests*" exclude needed: tests/ now lives at egocap/ root, outside
 # every `where` root entirely, so setuptools' package discovery (scoped to
@@ -128,15 +136,16 @@ include = [
 # the explicit `include` allowlist above is what actually keeps the wheel
 # limited to these real packages.
 
-# No [tool.setuptools.package-data] section: recording/egocap/*.json and
-# *.yaml (egocap_stations.example.json, stations/ego_stations.example.yaml,
-# config/data_recording/*.yaml, config/data_check/data_check_config.yaml)
-# are checkout-local example/reference station configs, not resources any
-# installed-package code loads via a relative/importlib.resources path --
-# confirmed by grepping recording/egocap for their filenames outside tests.
-# They are deliberately NOT part of the shipped wheel; verified by
-# `uv build && unzip -l` showing none of them present. A real deployed
-# station supplies its own config, it does not ship with this package.
+[tool.setuptools.package-data]
+# The one data file installed-package code loads: the documented capture-QC
+# defaults, read beside the module by egocap/recording/capture_qc_policy.py.
+# The other recording/egocap/*.json and *.yaml files
+# (egocap_stations.example.json, stations/ego_stations.example.yaml,
+# config/data_recording/*.yaml) are checkout-local example station configs
+# that no installed code loads, and stay out of the wheel: a deployed
+# station supplies its own. `uv build --wheel && unzip -l` shows which
+# files ship.
+egocap = ["config/data_check/data_check_config.yaml"]
 
 [tool.uv.workspace]
 # Marks this pyproject.toml as its own workspace root, so `uv sync`/`uv lock` run from inside this

@@ -35,6 +35,7 @@ Device plugins
 The :doc:`/device/trackers/index` interfaces provide typed access to device data.
 Plugins connect hardware such as gloves, body trackers, and cameras through a
 common transport. XR headsets provide poses and input through OpenXR.
+A plugin with a ``--remote`` option can push hand-tracking or schema data from another machine through the :doc:`/references/remote_device_bridge`.
 See :doc:`/device/add_device` for plugin development and :doc:`ecosystem` for
 individual device capabilities.
 
@@ -56,10 +57,10 @@ Shared :code-dir:`FlatBuffers schemas <src/core/schema/fbs>` define device data.
 Visualization and streaming
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:doc:`Televiz </development/televiz>` (``isaaccapture.viz``) composites camera and
+The :doc:`visualization module </development/visualization>` (``isaaccapture.viz``) composites camera and
 sensor feeds and 3D content for XR headsets or desktop windows. It supports
 per-eye stereo views and GPU frame submission, and can share an OpenXR session
-with device tracking. See :doc:`/references/camera_streaming` for streaming
+with device tracking. See :doc:`/references/televiz` for streaming
 camera data and :doc:`/references/cloudxr` for the CloudXR service.
 
 Integration and distribution

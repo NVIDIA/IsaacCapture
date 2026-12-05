@@ -47,11 +47,28 @@ class FakeSource:
         self.events.append("start")
         self.ingress, self.on_failure = ingress, on_failure
 
+    def joined(self) -> bool:
+        return True
+
+    def stop_feeding(self) -> None:
+        self.events.append("stop_feeding")
+
     async def stop(self) -> None:
         self.events.append("stop")
 
     def timing_evidence(self):
         return None
+
+    def loss(self):
+        return {
+            "cam": {
+                "received": 3,
+                "queue_overflow": 0,
+                "publication_changes": 0,
+                "missing_frames": 1,
+                "frame_id_resets": 0,
+            }
+        }
 
 
 def make_coordinator(tmp_path: Path, source) -> RecordingSessionCoordinator:
@@ -136,23 +153,103 @@ async def test_the_source_is_started_with_the_ingress_and_its_failure_settles_th
     await coordinator.close()
 
 
-async def test_retiring_the_take_stops_the_source_before_the_ingress(tmp_path):
+async def test_retiring_the_take_ends_the_feed_before_the_ingress_closes_and_leaves_the_room_meanwhile(tmp_path):
     events: list[str] = []
     coordinator = make_coordinator(tmp_path, FakeSource(events))
     await coordinator.open()
     coordinator.set_task("t")
     episode = await coordinator.start_episode()
     ingress = coordinator._current_ingress
-    original_stop = ingress.stop
+    original_close, original_stop = ingress.close, ingress.stop
+
+    def recording_close():
+        events.append("ingress.close")
+        original_close()
 
     async def recording_stop():
         events.append("ingress.stop")
         return await original_stop()
 
-    ingress.stop = recording_stop
+    ingress.close, ingress.stop = recording_close, recording_stop
     await coordinator.stop_episode(episode.episode_id)
-    assert events[-2:] == ["stop", "ingress.stop"]
+    # The feed ends first, so it never offers a frame to an ingress that refuses it; the room is left while the
+    # ingress drains, not before.
+    assert events[2:5] == ["stop_feeding", "ingress.close", "ingress.stop"]
+    assert events.count("stop") == 1 and events.index("stop") > events.index("ingress.stop")
     await coordinator.close()
+
+
+class SlowToLeave(FakeSource):
+    """A source whose room takes as long to leave as the test says."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__(events)
+        self.leaving = asyncio.Event()
+        self.may_leave = asyncio.Event()
+
+    async def stop(self) -> None:
+        self.leaving.set()
+        await self.may_leave.wait()
+        await super().stop()
+
+
+async def test_the_take_ends_at_the_stop_and_is_finished_while_the_room_is_still_being_left(tmp_path):
+    source = SlowToLeave([])
+    coordinator = make_coordinator(tmp_path, source)
+    await coordinator.open()
+    coordinator.set_task("t")
+    episode = await coordinator.start_episode()
+    ingress = coordinator._current_ingress
+    results = []
+    coordinator.on_episode_result = results.append
+    stopping = asyncio.ensure_future(coordinator.stop_episode(episode.episode_id))
+    await source.leaving.wait()
+    # The room has not been left, and the take takes nothing more: what capture delivers now is after the press.
+    assert ingress.offer(object()) is False and ingress.offered == 0
+    for _ in range(500):
+        if results:
+            break
+        await asyncio.sleep(0.01)
+    # Sealed, checked and published while the leave is still under way.
+    assert [result.disposition for result in results] == [Disposition.KEPT]
+    assert not source.may_leave.is_set() and not stopping.done()
+    # The operation itself ends with the leave: the next take, or a live check, finds the room left.
+    assert coordinator.snapshot().active_operation is not None
+    source.may_leave.set()
+    assert (await stopping).disposition is Disposition.KEPT
+    assert coordinator.snapshot().active_operation is None and source.events[-1] == "stop"
+    await coordinator.close()
+
+
+async def test_a_leave_that_fails_costs_neither_the_take_nor_the_shutdown(tmp_path, caplog):
+    class LeaveFails(FakeSource):
+        async def stop(self) -> None:
+            raise OSError("the room would not be left")
+
+    coordinator = make_coordinator(tmp_path, LeaveFails([]))
+    await coordinator.open()
+    coordinator.set_task("t")
+    episode = await coordinator.start_episode()
+    result = await coordinator.stop_episode(episode.episode_id)
+    assert result.disposition is Disposition.KEPT
+    assert "leaving the video room failed" in caplog.text
+    # And a take that shutdown finds being recorded is retired the same way.
+    await coordinator.start_episode()
+    assert (await coordinator.close()).released
+
+
+async def test_shutdown_waits_for_the_room_to_be_left(tmp_path):
+    source = SlowToLeave([])
+    coordinator = make_coordinator(tmp_path, source)
+    await coordinator.open()
+    coordinator.set_task("t")
+    await coordinator.start_episode()
+    closing = asyncio.ensure_future(coordinator.close())
+    await source.leaving.wait()
+    await asyncio.sleep(0.05)
+    assert not closing.done()
+    source.may_leave.set()
+    assert (await closing).released and source.events[-1] == "stop"
 
 
 class EvidenceSource(FakeSource):
@@ -177,9 +274,9 @@ def spy_on_service(monkeypatch, events: list[str]) -> list[tuple[str, dict]]:
         calls.append((episode_id, timing))
         return set_timing(self, episode_id, timing)
 
-    async def recording_stop(self, episode_id):
+    async def recording_stop(self, episode_id, **how):
         events.append("stop_episode")
-        return await stop(self, episode_id)
+        return await stop(self, episode_id, **how)
 
     monkeypatch.setattr(RecordingService, "set_episode_timing", recording_set_timing)
     monkeypatch.setattr(RecordingService, "stop_episode", recording_stop)
@@ -256,7 +353,11 @@ async def test_an_interrupted_takes_evidence_does_not_describe_the_next_take(tmp
     two = await coordinator.start_episode()
     await coordinator.stop_episode(two.episode_id)
 
-    assert calls == [(two.episode_id, {"event_time": tracking})]
+    # The interrupted take keeps its own evidence; the next take gets only its own, never the earlier mapping.
+    assert calls == [
+        (one.episode_id, {**interrupted, "event_time": tracking}),
+        (two.episode_id, {"event_time": tracking}),
+    ]
     await coordinator.close()
 
 
@@ -273,10 +374,13 @@ class _UnstampedReceiver:
         self.clock_sync = self._Clock()
         self.counters = {16: StreamCounters()}
         self._sent = False
+        self.may_send = asyncio.Event()
+        self.may_send.set()
 
     async def next_frame_or_lost(self, stream_id, timeout=None):
         if self._sent:
             await asyncio.Event().wait()
+        await self.may_send.wait()
         self._sent = True
         return ReceivedFrame(
             stream_id=stream_id,
@@ -292,6 +396,12 @@ class _UnstampedReceiver:
 class _RealFeedSource(FakeSource):
     """A source whose ``start`` runs the real feed, so its own failure reason reaches the coordinator."""
 
+    def __init__(self, events: list[str], after_start: bool = False) -> None:
+        super().__init__(events)
+        self.receiver = _UnstampedReceiver()
+        if after_start:
+            self.receiver.may_send.clear()
+
     def start(self, ingress, on_failure) -> None:
         super().start(ingress, on_failure)
         stream = p.LiveKitCameraStream(
@@ -303,22 +413,40 @@ class _RealFeedSource(FakeSource):
             track="t",
             timestamp_basis=p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US,
         )
-        self.feed = LiveKitRecordingFeed(
-            _UnstampedReceiver(), [stream], ingress, {16: "head"}, on_failure=on_failure
-        )
+        self.feed = LiveKitRecordingFeed(self.receiver, [stream], ingress, {16: "head"}, on_failure=on_failure)
         self.feed.start()
+
+    def stop_feeding(self) -> None:
+        super().stop_feeding()
+        self.feed.end()
 
     async def stop(self) -> None:
         await super().stop()
         await self.feed.stop()
 
 
-async def test_a_frame_without_a_publisher_timestamp_ends_the_take_and_leaves_it_recoverable(tmp_path):
+async def test_a_frame_without_a_publisher_timestamp_while_the_take_is_only_held_refuses_the_start(tmp_path):
+    # The feed runs from the press, while the take's files are still being opened: its failure then has no
+    # take to settle, so the start is refused with the feed's reason and nothing is left recording.
     source = _RealFeedSource([])
     coordinator = make_coordinator(tmp_path, source)
     await coordinator.open()
     coordinator.set_task("t")
+    with pytest.raises(CoordinatorBusyError, match="LiveKit video is not ready: head: a frame arrived without"):
+        await coordinator.start_episode()
+    snap = coordinator.snapshot()
+    assert snap.service.phase is RecordingPhase.IDLE and coordinator._current_ingress is None
+    assert coordinator.pending_episodes() == () and source.events[-1] == "stop"
+    await coordinator.close()
+
+
+async def test_a_frame_without_a_publisher_timestamp_ends_the_take_and_leaves_it_recoverable(tmp_path):
+    source = _RealFeedSource([], after_start=True)
+    coordinator = make_coordinator(tmp_path, source)
+    await coordinator.open()
+    coordinator.set_task("t")
     await coordinator.start_episode()
+    source.receiver.may_send.set()
     for _ in range(300):
         snap = coordinator.snapshot()
         if snap.service.phase is RecordingPhase.RECOVERY_REQUIRED and snap.active_operation is None:

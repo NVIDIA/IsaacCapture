@@ -40,13 +40,17 @@ public:
     Endpoint& operator=(const Endpoint&) = delete;
 
     /**
-     * @brief Name what a reader maps for a group: one descriptor per stream, in stream order,
-     * for the stream's pool, and after them the one of its inertial sensor's ring, if it has
-     * one. The endpoint does not own them; they stay open while it serves.
-     * A group without them cannot be subscribed to.
-     * @throws std::logic_error after start().
+     * @brief Name what a reader maps for a group: the descriptors of each stream's memory, in
+     * stream order (StreamDescription::descriptor_count() of them: the pool's, or one per
+     * slot), and after them the one of its inertial sensor's ring, if it has one. The
+     * endpoint does not own them; they stay open while it serves.
+     * A group without them cannot be read yet: it is not listed, and a reader that asks for it
+     * is answered as for a group the publisher does not have. The call may come while the
+     * endpoint serves, for a camera that is added then.
+     * @throws std::logic_error for a group whose memory was named before.
      * @throws std::out_of_range for a group the publisher does not have.
-     * @throws std::invalid_argument if the count does not match the group's streams.
+     * @throws std::invalid_argument if the count does not match the group's streams, or is
+     * more than a message carries.
      */
     void set_group_memory(GroupId group, std::vector<int> descriptors);
 

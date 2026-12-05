@@ -12,8 +12,10 @@ schema, and the binary header's bytes are not the upstream GTC1 header.
 from __future__ import annotations
 
 import os
+import re
 import struct
 from dataclasses import dataclass
+from typing import Any
 
 from capture_server import protocol as p
 from capture_server.client import CaptureStarted, CaptureStatus, CaptureStopped
@@ -96,6 +98,14 @@ CAMERA_SAMPLE_HZ = _sample_hz("EGOCAP_CAMERA_SAMPLE_HZ", 10.0)
 MAX_RECORDING_COMMAND_BYTES = 8 * 1024
 PENDING_REPLY_QUEUE_SIZE = 8
 
+#: The members of a plugin's configuration that name the glove calibration file loaded for a hand.
+_CALIBRATION_KEYS = ("left_calibration", "right_calibration")
+#: A glove calibration file's name wherever it stands in a text: the characters CaptureServer's rule for such a
+#: name admits, up to its extension.
+_CALIBRATION_FILE = re.compile(r"[A-Za-z0-9_.-]+\.mcal")
+#: What stands in a text where it named a glove calibration file.
+A_CALIBRATION_FILE = "(a glove calibration file)"
+
 
 def pack_tracking_header(
     *, generation: int, stream_id: int, sequence: int, capture_time_ns: int, receive_time_ns: int
@@ -106,13 +116,41 @@ def pack_tracking_header(
     )
 
 
+def without_file_names(value: Any) -> Any:
+    """A text, or a JSON value and every text in it, with the name of each glove calibration file replaced.
+
+    A glove calibration file is named after its operator, and the capture status and the viewers' socket are
+    read without the control token. CaptureServer's own words for a failure (a refused start, a session's end,
+    a device's error) are passed on there, and can name the file they are about.
+    """
+    if isinstance(value, str):
+        return _CALIBRATION_FILE.sub(A_CALIBRATION_FILE, value)
+    if isinstance(value, dict):
+        return {key: without_file_names(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [without_file_names(item) for item in value]
+    return value
+
+
+def _effective_config_to_json(config: p.CaptureConfiguration) -> dict:
+    """The configuration a session runs with, as a viewer is told it: whether each glove has a calibration
+    file loaded, and never the file's name, which is its operator's. A hand without a file has no key, as in
+    CaptureServer's own form."""
+    data = config.to_json()
+    for plugin in data["plugins"]:
+        for key in _CALIBRATION_KEYS:
+            if key in plugin:
+                plugin[key] = True
+    return data
+
+
 def _capture_started_to_json(started: CaptureStarted) -> dict:
     """Boundary adapter for the snapshot's capture.started member."""
     return {
         "session_id": started.session_id,
         "running": started.running,
         "mode": int(started.mode),
-        "effective_config": started.effective_config.to_json(),
+        "effective_config": _effective_config_to_json(started.effective_config),
         "clock": started.clock.to_json(),
         "streams": [s.to_json() for s in started.streams],
     }
@@ -141,6 +179,32 @@ def _capture_stopped_to_json(stopped: CaptureStopped) -> dict:
         "status": None if stopped.status is None else _status_snapshot_to_json(stopped.status),
         "streams": (None if stopped.streams is None else [s.to_json() for s in stopped.streams]),
     }
+
+
+#: Facts the capture protocol does not carry, so a reader never mistakes their absence for a clean value.
+CAPTURE_FACTS_UNAVAILABLE = ("per_stream_counters_at_episode_boundaries", "sync_lock_telemetry", "exposure_gain")
+
+
+def capture_session_facts(native: NativeFacts) -> dict | None:
+    """The capture session behind a take: effective configuration, clock, streams and the latest device status.
+
+    None before any capture session has started. Stream counters are included only once the session has
+    ended; the protocol reports no counters at episode boundaries.
+    """
+    if native.started is None:
+        return None
+    facts = _capture_started_to_json(native.started)
+    # A take's own record states the configuration as CaptureServer does, the glove calibration files by name:
+    # the form above is the viewers', who read without the control token and are told only that a file is
+    # loaded. The take names its operator already, and a reader of it must find the same members with the
+    # same kinds of value whichever station recorded it.
+    facts["effective_config"] = native.started.effective_config.to_json()
+    if native.latest_status is not None:
+        facts["latest_status"] = _status_snapshot_to_json(native.latest_status)
+    if native.stopped is not None:
+        facts["stopped"] = _capture_stopped_to_json(native.stopped)
+    facts["unavailable"] = list(CAPTURE_FACTS_UNAVAILABLE)
+    return facts
 
 
 def _status_snapshot_to_json(status: p.StatusSnapshot) -> dict:
@@ -205,7 +269,8 @@ def build_snapshot(
     advertised (tracking/camera descriptors, the session ID in each camera
     URL) is derived from ``native.started`` here, not passed in separately
     by the caller. ``now_monotonic`` must come from the same monotonic
-    clock used to record slot receipt times."""
+    clock used to record slot receipt times. The message is for viewers,
+    who need no token: it names no glove calibration file."""
     tracking_descriptor = _tracking_descriptor(native)
     camera_descriptors = _camera_descriptors(native)
     session_id_for_url = native.started.session_id if native.started is not None else ""
@@ -224,6 +289,17 @@ def build_snapshot(
         )
         samples_cameras.append(entry)
 
+    # What CaptureServer said of the session in its own words goes out without the name of a calibration file.
+    capture = without_file_names(
+        {
+            "connecting": connecting,
+            "started": None if native.started is None else _capture_started_to_json(native.started),
+            "status": None if native.status is None else _capture_status_to_json(native.status),
+            "stopped": None if native.stopped is None else _capture_stopped_to_json(native.stopped),
+            "error_message": error_message,
+            "binary_generation": binary_generation,
+        }
+    )
     return {
         "version": PREVIEW_VERSION,
         "type": SNAPSHOT_TYPE,
@@ -231,14 +307,7 @@ def build_snapshot(
         "revision": revision,
         "station_label": station_label,
         "profile_label": profile_label,
-        "capture": {
-            "connecting": connecting,
-            "started": None if native.started is None else _capture_started_to_json(native.started),
-            "status": None if native.status is None else _capture_status_to_json(native.status),
-            "stopped": None if native.stopped is None else _capture_stopped_to_json(native.stopped),
-            "error_message": error_message,
-            "binary_generation": binary_generation,
-        },
+        "capture": capture,
         "samples": {
             "tracking": samples_tracking,
             "cameras": samples_cameras,

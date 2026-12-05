@@ -691,6 +691,7 @@ TEST_CASE("an endpoint has its path from the start and is reached only while it 
     TemporaryDirectory directory;
     const std::string path = directory.socket_path();
     Publisher publisher;
+    HostPool pool(SLOTS, WIDTH * HEIGHT, "test");
     Endpoint endpoint(publisher, path);
 
     // Not started, as while a plugin opens its cameras. The path is taken: a second endpoint
@@ -711,8 +712,10 @@ TEST_CASE("an endpoint has its path from the start and is reached only while it 
     REQUIRE(connect_error(path) == std::errc::connection_refused);
     REQUIRE(endpoint.reader_count() == 0);
 
-    // Its camera open, the plugin adds what the camera publishes. Started, it answers.
-    publisher.add_group(gray_group("head", 2));
+    // Its camera open, the plugin adds what the camera publishes and names its memory. Started,
+    // it answers.
+    const GroupId head = publisher.add_group(gray_group("head", 2));
+    endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
     endpoint.start();
     {
         Reader reader(path);
@@ -766,7 +769,80 @@ TEST_CASE("the ring of an inertial sensor goes to readers that know of it", "[un
     }
 }
 
-TEST_CASE("a group needs its memory named before readers can ask for it", "[unit][camera]")
+TEST_CASE("a group in dmabuf memory goes with a descriptor per slot, to readers that know of it", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    Publisher publisher;
+    GroupDescription described = gray_group("head", 2);
+    described.streams[0].memory = MemoryKind::DMABUF;
+    described.imu = ImuDescription{ 200.0, 64, {} };
+    const GroupId head = publisher.add_group(described);
+    // The endpoint passes descriptors on and does not look at what they are: the stream in
+    // dmabuf memory has one per slot, the other its pool's, and the ring comes last.
+    HostPool pool(SLOTS, WIDTH * HEIGHT, "test");
+    ImuRing ring(64, "test_imu");
+    std::vector<int> descriptors(SLOTS, pool.descriptor());
+    descriptors.push_back(pool.descriptor());
+    Endpoint endpoint(publisher, directory.socket_path());
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, descriptors), std::invalid_argument);
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor(), ring.descriptor() }),
+                      std::invalid_argument);
+    descriptors.push_back(ring.descriptor());
+    endpoint.set_group_memory(head, descriptors);
+    endpoint.start();
+
+    {
+        Reader reader(directory.socket_path());
+        const auto [response, received] = reader.handshake("head");
+        REQUIRE(response.error.empty());
+        REQUIRE(response.protocol_version == PROTOCOL_VERSION);
+        REQUIRE(response.groups.at(0).group.streams.at(0).memory == MemoryKind::DMABUF);
+        REQUIRE(received.size() == SLOTS + 2);
+    }
+    for (const std::uint32_t version : { 1u, 2u })
+    {
+        // A reader from before dmabuf memory expects a pool per stream: it is told why it
+        // cannot read the group, and can still ask what is published.
+        Reader reader(directory.socket_path());
+        reader.send(HandshakeRequest{ .protocol_version = version, .reader_name = "older reader", .group = "head" });
+        Reader::Received received = reader.receive();
+        REQUIRE(received.status == ReceiveStatus::MESSAGE);
+        const HandshakeResponse& response = std::get<HandshakeResponse>(received.message);
+        REQUIRE(response.protocol_version == version);
+        REQUIRE_THAT(response.error, ContainsSubstring("is in dmabuf memory"));
+        REQUIRE(received.descriptors.empty());
+        REQUIRE(reader.receive().status == ReceiveStatus::CLOSED);
+
+        Reader lister(directory.socket_path());
+        lister.send(HandshakeRequest{ .protocol_version = version, .reader_name = "older reader" });
+        REQUIRE(lister.expect<HandshakeResponse>().groups.size() == 1);
+    }
+    REQUIRE(publisher.stats(head).events_sent == 0);
+}
+
+TEST_CASE("a group with more descriptors than a message carries is refused when it is described", "[unit][camera]")
+{
+    Publisher publisher;
+    GroupDescription described = gray_group("head", 3);
+    for (StreamDescription& stream : described.streams)
+    {
+        stream.memory = MemoryKind::DMABUF;
+        stream.slot_count = 24;
+    }
+    REQUIRE(3 * 24 > MAX_DESCRIPTORS_PER_MESSAGE);
+    REQUIRE_THROWS_WITH(publisher.add_group(described), ContainsSubstring("give its streams fewer slots"));
+    // With the descriptor of an inertial sensor's ring counted in.
+    described.streams.resize(1);
+    described.streams[0].slot_count = MAX_DESCRIPTORS_PER_MESSAGE;
+    described.imu = ImuDescription{};
+    described.imu->rate = 200.0;
+    described.imu->capacity = 256;
+    REQUIRE_THROWS_WITH(publisher.add_group(described), ContainsSubstring("give its streams fewer slots"));
+    described.imu.reset();
+    publisher.add_group(described);
+}
+
+TEST_CASE("a group can be read once its memory is named", "[unit][camera]")
 {
     TemporaryDirectory directory;
     Publisher publisher;
@@ -777,16 +853,33 @@ TEST_CASE("a group needs its memory named before readers can ask for it", "[unit
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor() }), std::invalid_argument);
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head + 1, {}), std::out_of_range);
     endpoint.start();
-    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
-    MessageSocket socket = MessageSocket::connect(directory.socket_path());
-    MessageEncoder encoder;
-    std::vector<std::byte> buffer(MAX_MESSAGE_BYTES);
-    REQUIRE(socket.send(encoder.encode(HandshakeRequest{ .group = "head" })) == SendStatus::SENT);
-    const ReceivedMessage received = socket.receive(buffer, 2s);
-    REQUIRE(received.status == ReceiveStatus::MESSAGE);
-    const ProtocolMessage answer = decode_message({ buffer.data(), received.bytes });
-    REQUIRE_THAT(std::get<HandshakeResponse>(answer).error, ContainsSubstring("no memory a reader can map"));
+    // Until then it is not listed, and a reader that asks for it is told what it is told of a
+    // camera the plugin does not have: a camera that is being added is one of those for a moment.
+    {
+        Reader reader(directory.socket_path());
+        const HandshakeResponse listing = reader.handshake().first;
+        REQUIRE(listing.error.empty());
+        REQUIRE(listing.groups.empty());
+    }
+    {
+        Reader reader(directory.socket_path());
+        REQUIRE_THAT(reader.handshake("head").first.error, ContainsSubstring("publishes no group 'head'"));
+    }
+
+    // It may be named while the endpoint serves, as for a camera that comes then, and once.
+    endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
+    {
+        Reader reader(directory.socket_path());
+        const HandshakeResponse listing = reader.handshake().first;
+        REQUIRE(listing.groups.size() == 1);
+        REQUIRE(listing.groups[0].group.id == "head");
+    }
+    {
+        Reader reader(directory.socket_path());
+        REQUIRE(reader.handshake("head").first.error.empty());
+    }
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
     // Another endpoint cannot take the same path while this one lives.
     REQUIRE_THROWS_AS(Endpoint(publisher, directory.socket_path()), std::system_error);

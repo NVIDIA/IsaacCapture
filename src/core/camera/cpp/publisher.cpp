@@ -8,6 +8,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace core::camera
@@ -133,9 +134,23 @@ void Publisher::abandon_slot(GroupId group, std::size_t stream, std::uint32_t sl
 
 void Publisher::set_slot_free_callback(GroupId group, SlotFreeCallback callback)
 {
+    std::vector<FreedSlot> free_now;
     Group& target = group_at(group);
-    const std::lock_guard<std::mutex> lock(target.mutex);
-    target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(target.mutex);
+        target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
+        for (std::size_t stream = 0; target.on_free && stream < target.slots.size(); ++stream)
+        {
+            for (std::uint32_t slot = 0; slot < target.slots[stream].size(); ++slot)
+            {
+                if (target.slots[stream][slot].holds == 0 && !target.slots[stream][slot].writing)
+                {
+                    free_now.push_back({ target.on_free, stream, slot });
+                }
+            }
+        }
+    }
+    notify(free_now);
 }
 
 std::uint64_t Publisher::publish(GroupId group,
@@ -529,6 +544,29 @@ void Publisher::deliver(Group& group, SubscriptionId id, Subscription& subscript
         subscription.cursor = target->sequence;
         subscription.started = true;
         subscription.wanted = false;
+    }
+}
+
+void Publisher::detach_backend(GroupId group)
+{
+    std::shared_ptr<const SlotFreeCallback> callback;
+    Group& target = group_at(group);
+    {
+        const std::lock_guard<std::mutex> lock(target.mutex);
+        for (std::vector<Slot>& slots : target.slots)
+        {
+            for (Slot& slot : slots)
+            {
+                slot.writing = false;
+            }
+        }
+        callback = std::move(target.on_free);
+        target.on_free = nullptr;
+    }
+    // A release on another thread took its copy under the lock and may be calling it still.
+    while (callback && callback.use_count() > 1)
+    {
+        std::this_thread::yield();
     }
 }
 

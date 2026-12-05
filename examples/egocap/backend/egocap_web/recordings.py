@@ -23,6 +23,10 @@ same-site, HTTP-only cookie, since a download link cannot carry a header.
 A request a browser marks as coming from another site is refused whatever
 it carries. The page's own static files stay public: they hold no
 recording, and they are what shows the sign-in.
+
+The page's listing also says, of each camera of a finished take, whether its
+video holds the corrected picture, as the take's own records say it
+(``egocap.calibration.rectification_files``).
 """
 
 from __future__ import annotations
@@ -30,13 +34,17 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import stat as stat_module
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+
+from egocap.calibration.rectification_files import TakeRecordError, knows_how_recorded, recorded_rectification
 
 from .preview_routes import configured_allowed_origins, trusted_hostnames
 from .recording_command import control_token_valid
@@ -48,6 +56,13 @@ SESSION_COOKIE = "egocap_recordings"
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[2] / "recordings_frontend" / "dist"
 
+#: How a take's video of one camera was recorded, in the words the Rectification tool's take inspection uses.
+RECORDED_CORRECTED, AS_RECEIVED, UNKNOWN = "corrected", "as_received", "unknown"
+#: The name of a finished take's folder; one still being written is hidden from every listing.
+_TAKE_DIR = re.compile(r"episode_\d+")
+#: What a camera's video is named in a take, after the camera.
+_VIDEO_SUFFIX = ".mp4"
+
 
 def _hidden(name: str) -> bool:
     """True for a name that must never be listed or downloaded directly: a
@@ -57,14 +72,32 @@ def _hidden(name: str) -> bool:
     FileResponse sets Content-Length from one stat then reads to EOF, so
     downloading a growing file either aborts mid-transfer or serves
     something unplayable; a dot-prefixed name is also just not meant for
-    browsing. Finalized episodes still appear live, which is the point."""
-    return name.startswith(".") or name.endswith(".pending")
+    browsing. Finalized episodes still appear live, which is the point.
+    Compared without regard to case: on a disk that ignores it, another
+    spelling of ``episode_N.pending`` names the same growing take."""
+    return name.startswith(".") or name.casefold().endswith(".pending")
 
 
 def enabled() -> bool:
     """Whether the whole feature is turned on -- see the module docstring's
     off-by-default rationale."""
     return os.environ.get("EGOCAP_RECORDINGS_ENABLED", "").lower() in ("1", "true", "yes")
+
+
+#: Why nothing lists or shows recordings over the web on a station that left this feature off: said by every
+#: route that would, a tool of the main page included. The control token is no way round the switch.
+BROWSING_OFF = (
+    "recordings cannot be browsed on this station; whoever looks after it turns that on by setting "
+    "EGOCAP_RECORDINGS_ENABLED=1 where the backend is started"
+)
+
+
+def browsing_refusal() -> str | None:
+    """Why recordings may not be listed or shown over the web on this station, as a sentence for the operator;
+    None when they may. For a route outside this module that would list the recording output or show a
+    recorded picture: it is held to the switch this module's own routes are held to. Asked at each request;
+    the backend's environment does not change while it runs."""
+    return None if enabled() else BROWSING_OFF
 
 
 def _recording_output_root(request: Request) -> Path:
@@ -156,6 +189,115 @@ def _refusal(request: Request, *, cookie_accepted: bool = True) -> JSONResponse 
     return JSONResponse({"detail": "enter the control token to browse recordings"}, 401, headers=_NO_STORE_HEADERS)
 
 
+def header_refusal(request: Request) -> JSONResponse | None:
+    """Why a request that carries the control token in ``X-Control-Token`` may not read recordings, as the reply
+    to send; None when it may. For a route of the main page that lists or shows recordings: the same origin
+    rule and credential as this module's own routes, without the cookie, which is this module's page's."""
+    return _refusal(request, cookie_accepted=False)
+
+
+def how_recorded(episode: Path, camera: str) -> str:
+    """Whether a take's video of ``camera`` holds the corrected picture, by the take's own records: corrected,
+    as received, or unknown. A take in the session it was recorded in that carries no record was recorded as
+    received. Unknown is never taken for either: a take that has left its session, or whose record cannot be
+    read, says nothing. Reads files."""
+    try:
+        # A take outside its session has left the record of a corrected run behind.
+        if not knows_how_recorded(episode):
+            return UNKNOWN
+        return AS_RECEIVED if recorded_rectification(episode, camera) is None else RECORDED_CORRECTED
+    except (TakeRecordError, OSError, RuntimeError):
+        # A record that cannot be read, or a folder that went away or cannot be resolved while it was asked.
+        return UNKNOWN
+
+
+def take_cameras(episode: Path) -> list[dict[str, str]]:
+    """Each camera whose video a finished take holds, by name, with ``how_recorded`` of it as ``recorded``.
+    Empty for a take that holds no video or cannot be listed. Reads files."""
+    try:
+        videos = sorted(entry.name for entry in episode.iterdir() if entry.name.endswith(_VIDEO_SUFFIX))
+    except OSError:
+        # Renamed away or out of reach since it was listed: it has no camera to speak of.
+        return []
+    cameras = []
+    for video in videos:
+        camera = video[: -len(_VIDEO_SUFFIX)]
+        try:
+            camera.encode("utf-8")
+        except UnicodeEncodeError:
+            # Such a name cannot be sent in a reply; the listing of the take leaves the file out as well.
+            continue
+        cameras.append({"name": camera, "recorded": how_recorded(episode, camera)})
+    return cameras
+
+
+def _is_take(directory: Path) -> bool:
+    """Whether a folder is named as a finished take is. A link is not looked through: it may lead out of the
+    recording output, and a take's records would then be read from there."""
+    return _TAKE_DIR.fullmatch(directory.name) is not None and not directory.is_symlink()
+
+
+def directory_listing(base: Path, path: str, *, recorded: bool = False) -> dict[str, Any] | None:
+    """What ``path`` holds under the resolved recording root ``base``, as ``{"path": ..., "entries": [...]}``
+    with name/is_dir/size/mtime per entry, directories first; None when there is nothing there to list.
+
+    With ``recorded``, a folder that is a finished take also carries ``cameras`` (``take_cameras``), and a
+    camera's video listed inside a take carries ``recorded`` (``how_recorded``). It costs a read of the take's
+    session record for each camera, so only the page that shows it asks.
+
+    Scanned fresh on every call -- new subfolders/files from a session still being written need to appear
+    without caching. Hidden entries are left out, a path that leaves the root or passes through a hidden
+    entry is not found, and a root that does not exist yet is an empty listing: nothing has been recorded on
+    this deployment, which is a normal first-time state. Synchronous filesystem work, for a worker thread.
+    Every listing of recordings a page is sent is made here, whichever route sends it."""
+    target = _resolve(base, path)
+    if target is None or _hidden_path(base, target):
+        return None
+    if not target.is_dir():
+        # A missing SUBPATH (a stale URL, or one renamed away mid-scan by finalization) is a real not-found.
+        return {"path": path, "entries": []} if path == "" else None
+    try:
+        raw_entries = list(target.iterdir())
+    except OSError:
+        # The directory itself vanished/renamed between is_dir() and
+        # iterdir() (finalization), or a real permission error -- an
+        # ordinary not-found either way, not a 500.
+        return None
+    # ``target`` is resolved, so a take reached through a link is read where it really lies, inside the output.
+    in_take = _TAKE_DIR.fullmatch(target.name) is not None
+    entries = []
+    for entry in raw_entries:
+        if _hidden(entry.name):
+            continue
+        try:
+            entry.name.encode("utf-8")
+        except UnicodeEncodeError:
+            # A non-UTF-8 name would otherwise 500 the whole listing
+            # at JSON encoding time (JSONResponse uses
+            # ensure_ascii=False); skip just that one entry.
+            continue
+        try:
+            info = entry.stat()
+        except OSError:
+            # Vanished/renamed mid-scan, or unreadable -- skip rather
+            # than fail the whole listing over one entry.
+            continue
+        is_dir = stat_module.S_ISDIR(info.st_mode)
+        listed = {
+            "name": entry.name,
+            "is_dir": is_dir,
+            "size": None if is_dir else info.st_size,
+            "mtime": info.st_mtime,
+        }
+        if recorded and is_dir and _is_take(entry):
+            listed["cameras"] = take_cameras(entry)
+        elif recorded and in_take and not is_dir and entry.name.endswith(_VIDEO_SUFFIX):
+            listed["recorded"] = how_recorded(target, entry.name[: -len(_VIDEO_SUFFIX)])
+        entries.append(listed)
+    entries.sort(key=lambda e: (not e["is_dir"], e["name"]))
+    return {"path": path, "entries": entries}
+
+
 if enabled():
 
     @router.post("/recordings/api/session", response_model=None)
@@ -179,64 +321,18 @@ if enabled():
     @router.get("/recordings/api/list", response_model=None)
     @router.get("/recordings/api/list/{path:path}", response_model=None)
     def list_recordings(request: Request, path: str = "") -> JSONResponse:
-        """Scans ``path`` (relative to the recording root) fresh on every
-        call -- new subfolders/files from a session still being written
-        need to appear without caching -- and returns name/is_dir/size/
-        mtime per entry. A plain (not async) def: FastAPI runs it in its
-        threadpool, since the filesystem work below is synchronous and
-        would otherwise block the event loop every other route shares."""
+        """Lists ``path`` (relative to the recording root) as
+        ``directory_listing`` finds it. A plain (not async) def: FastAPI
+        runs it in its threadpool, since the filesystem work is
+        synchronous and would otherwise block the event loop every other
+        route shares."""
         refused = _refusal(request)
         if refused is not None:
             return refused
-        base = _recording_output_root(request).resolve()
-        target = _resolve(base, path)
-        if target is None or _hidden_path(base, target):
+        listing = directory_listing(_recording_output_root(request).resolve(), path, recorded=True)
+        if listing is None:
             return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE_HEADERS)
-        if not target.is_dir():
-            # The root not existing yet just means nothing has been
-            # recorded on this deployment -- a normal, expected
-            # first-time state, not an error -- so it's an empty
-            # listing, not a 404. A missing SUBPATH (a stale URL, or one
-            # renamed away mid-scan by finalization) is still a real
-            # not-found.
-            if path == "":
-                return JSONResponse({"path": path, "entries": []}, headers=_NO_STORE_HEADERS)
-            return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE_HEADERS)
-        entries = []
-        try:
-            raw_entries = list(target.iterdir())
-        except OSError:
-            # The directory itself vanished/renamed between is_dir() and
-            # iterdir() (finalization), or a real permission error -- an
-            # ordinary not-found either way, not a 500.
-            return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE_HEADERS)
-        for entry in raw_entries:
-            if _hidden(entry.name):
-                continue
-            try:
-                entry.name.encode("utf-8")
-            except UnicodeEncodeError:
-                # A non-UTF-8 name would otherwise 500 the whole listing
-                # at JSON encoding time (JSONResponse uses
-                # ensure_ascii=False); skip just that one entry.
-                continue
-            try:
-                info = entry.stat()
-            except OSError:
-                # Vanished/renamed mid-scan, or unreadable -- skip rather
-                # than fail the whole listing over one entry.
-                continue
-            is_dir = stat_module.S_ISDIR(info.st_mode)
-            entries.append(
-                {
-                    "name": entry.name,
-                    "is_dir": is_dir,
-                    "size": None if is_dir else info.st_size,
-                    "mtime": info.st_mtime,
-                }
-            )
-        entries.sort(key=lambda e: (not e["is_dir"], e["name"]))
-        return JSONResponse({"path": path, "entries": entries}, headers=_NO_STORE_HEADERS)
+        return JSONResponse(listing, headers=_NO_STORE_HEADERS)
 
     @router.get("/recordings/files/{path:path}", response_model=None)
     def get_recording_file(request: Request, path: str) -> FileResponse | JSONResponse:

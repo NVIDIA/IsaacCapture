@@ -49,7 +49,8 @@ temporary wiring. The processing path keeps input and output on the GPU. The bri
 completion; the receiver's input slot is read without a lease (see the slot-overwrite limitation described in this README), so reading
 it safely depends on an ownership contract on the receiver side. When processing moves behind the camera reader
 interface it must keep GPU-resident buffers and completion-based lifetime. The sine-warp step demonstrates kernel
-integration; it is not a calibrated rectification implementation.
+integration; it is not a calibrated rectification implementation. The rectify step remaps each picture through a table
+that a separate planning tool writes from the camera calibration; the bridge reads no calibration itself.
 
 The `chrony_clock/` adapter connects the reusable timing library to the current video publication path and is intended
 to converge on the receiver backend's clock-mapping contract. With `capture_monotonic_us`, a mapping that cannot be
@@ -59,20 +60,35 @@ precision target keeps its timestamp. `monotonic_us` is a separate, declared bas
 ## GPU steps (per-frame image operations)
 
 Between the receiver's IPC buffer and the encoder the picture can pass through a series of GPU steps, with no host
-copy. None run by default. `--gpu-step NAME[=ARGS]` adds one, repeatable; steps run in the order given, at the source
-size, and a stream's own `:DIV` downscale shrinks the result afterwards.
+copy. None run by default. `--gpu-step [STREAM:]NAME[=ARGS]` adds one, repeatable; steps run in the order given, each
+on the picture the one before it produces, and a stream's own `:DIV` downscale shrinks the result afterwards. With
+`STREAM:` (the `NAME` of a `--stream`) the step is added to that stream only; without it, to every stream. A step for
+a stream that no `--stream` names is an error at start, as are a value no step can be made from and, with more than
+one `--stream`, a `rectify` that names no stream.
 
 | Step | Arguments | Purpose |
 | --- | --- | --- |
 | `sine-warp` | `AMPLITUDE_PX,WAVELENGTH_PX,PHASE_RAD` (all optional) | An EXAMPLE horizontal ripple. It is not calibrated rectification; it exists to show the shape of a step. |
+| `rectify` | `PATH` (required) | Lens rectification as a table-driven remap. `PATH` is a remap table file for that camera and picture size, and may contain colons, commas and equals signs. The step produces the table's output size, which a stream's `:DIV` then divides. |
 
-The system and how to add a step (with a walk-through of writing lens rectification) are described in
+A remap table is written by a separate planning tool, which folds undistortion, crop and resize into it. The bridge
+does not interpret calibration files or lens models. Cameras differ, so give each stream its own table:
+
+```bash
+camera_livekit_bridge ... --stream head=sensing-head --stream wrist1=sensing-wrist1 \
+  --gpu-step head:rectify=tables/head.icrmap --gpu-step wrist1:rectify=tables/wrist1.icrmap
+```
+
+A table that is missing, damaged or made for another picture size stops the bridge at start with the stream and the
+reason. Where a table names no source pixel the step writes black for the picture's range (the catalog's `full_range`).
+
+The system, the rectify step with its table file format, and how to add a step are described in
 [`GPU_PROCESSING.md`](GPU_PROCESSING.md). A step is a class deriving from `GpuStep` (`gpu_ops/inc/gpu_ops/gpu_step.hpp`) with `prepare()` (once per picture size:
 allocate and upload) and `enqueue()` (per frame: launch kernels on the given stream). To add one, write the class and
 add a line to `make_gpu_step()` in `gpu_ops/gpu_pipeline.cpp`. `SineWarpStep` (`gpu_ops/inc/gpu_ops/sine_warp.hpp`) is
-the template, and its comment explains how lens rectification would be written the same way: a remap table computed
-once from the camera calibration and uploaded in `prepare()`, and a per-frame kernel that samples the source through it
-(luma and chroma), with the fill for positions outside the image.
+the template for a step that computes its mapping per pixel. `RectifyStep` (`gpu_ops/inc/gpu_ops/rectify.hpp`) is the
+one to copy for a step that uploads a table in `prepare()` and changes the picture size; its per-pixel sampling lives
+in `remap_table/`, which needs no CUDA and is tested on the host.
 
 ## Build
 
@@ -99,10 +115,53 @@ build/bridge/camera_livekit_bridge \
   --fps 30 --bitrate-mbps 8
 ```
 
+### A 60 fps recording profile
+
+The settings that must agree for a 60 fps recording; each is configured, none is measured here:
+
+- Sender: `fps: 60` for every stream in `camera_streamer/argus_sender/configs/cameras.yaml`.
+- Receiver: `full_range` and `color_matrix` per stream in `camera_receiver/configs/receiver.yaml` (ordinary NV12 is
+  limited-range BT.601; SIPL is full-range BT.709). The bridge signals what the catalog carries.
+- Bridge: `--fps 60`, no `:DIV` on the head stream so the full image is published, and `--timestamp-basis
+  capture_monotonic_us` with the chrony options below.
+- Egocap: the same `fps` and the published size in the streams file, `record_fps: 60` in the station file, and a
+  station `video_encoder` (for example `ffmpeg_h264_nvenc` with `crf: 12`).
+
+One recording invocation with the egocap launcher. It needs a station file of your own, copied from
+`egocap/recording/egocap/stations/ego_stations.example.yaml`, with `record_fps: 60`, a `video_encoder` (for example
+`ffmpeg_h264_nvenc` with `crf: 12` under `video_encoder_options`) and the cameras you record. Every camera under
+`video_sources` is opened by CaptureServer, so each one needs a matching `--capture-camera NAME=DEVICE_ID`; the
+launcher refuses to start otherwise. `--orin` takes `user@IPv4` (a hostname is rejected) and the paths are as in
+`egocap/README.md`:
+
+```bash
+uv run python tools/start_system.py --orin user@192.0.2.10 --deploy-script PATH --livekit-server PATH --bridge PATH \
+  --station-config PATH/my_station.yaml --capture-camera NAME=DEVICE_ID \
+  --fps 60 --bridge-scale-div 1 --bridge-bitrate-mbps 50
+```
+
+Repeat `--capture-camera` for each camera in the station file.
+
+`--bridge-scale-div 1` publishes the full source size (the streams file's dimensions follow it); the launcher's
+default stays 2. `--bridge-bitrate-mbps` is the bridge's per-track H.264 ceiling, separate from the sender's
+`--bitrate-mbps`; 50 is a candidate for the head track on a provisioned link, not a validated value. The bridge
+keeps following LiveKit's congestion feedback, so a ceiling above the link's
+capacity is not reached. Check the achieved rate, frame age and missing frames in the `[stats]` lines at the
+intended number of cameras before relying on it; the recording does not switch to another path when bandwidth is
+short.
+
+On its own the bridge encodes with NVENC preset 1; `--nvenc-preset 4` selects the slower, higher-quality preset. The
+egocap launcher passes preset 4 by default (`--bridge-nvenc-preset 1` selects the faster one). Preset 4's encode time
+and sustained rate at full size have to be measured on the installed hardware before relying on it.
+
+The delivered rate, image quality (the bridge's H.264 encode precedes egocap's final encode) and the alignment
+with tracking have to be measured on the installed hardware; this profile does not establish them.
+
 `--stream NAME=TRACK[:DIV]` publishes the receiver's stream `NAME` as the
 LiveKit track `TRACK`, shrunk by the integer `DIV` on the GPU (the size must
 divide to even dimensions). Track names, the join token's identity and the
-published sizes must match the streams file egocap is given. The token needs
+published sizes must match the streams file egocap is given; with a `rectify`
+step the published size is the table's output size, divided by `DIV`. The token needs
 publish permission. Every 5 s it prints each track's frame rate, keyframes,
 skipped, rejected and slot-overrun frames and mean encode time.
 
@@ -155,23 +214,24 @@ the video or recorded with it. The only timing fault a recording sees is a frame
 mapping, stale or unsynchronised evidence, or a wall-clock step). A deployment that must reject frames above the
 target needs the bound from the bridge's diagnostics or a stricter publication policy; this bridge does not apply one.
 
-`--source-full-range` says the receiver's pictures use the full 0-255 range, as SIPL sources do; the encoded stream
-then signals full range, so players and recordings keep the black and white levels. Without it the stream signals
-limited range (16-235). The receiver's IPC catalog does not carry the range, so it is set here and must match the
-source: a full-range picture published as limited range has crushed blacks and clipped whites, and the reverse
-looks washed out. The encoder copies levels as they are and does no range conversion. The stream signals no colour
-primaries, transfer or matrix, so a player assumes its default (BT.709 for HD).
+The encoded stream signals the picture's quantisation range and matrix coefficients (BT.601 or BT.709), taken from
+the `full_range` and `color_matrix` the receiver's IPC catalog publishes for each stream; set them in the receiver's
+`receiver.yaml` to match the source. They are configured, not detected: a full-range picture published as limited
+range has crushed blacks and clipped whites, and the reverse looks washed out. A catalog without them stops the
+bridge. The encoder copies levels as they are and does no range conversion. Colour primaries and transfer are
+signalled as unspecified because the source does not establish them. GPU steps are told the same range: the `rectify`
+step fills what its table leaves without a source pixel with luma 0 for full range and 16 otherwise.
 
 `--bitrate-mbps` is the maximum. The encoder starts at 2 Mbps and follows the target bitrate that LiveKit's
 congestion control reports for each track (90% of the target, never above the maximum or below 0.5 Mbps), so a
 fresh connection does not fill the sender's pacing queue. The `[stats]` line shows the current rate, the transport's
 target and how many times the rate changed.
 
-Measured with the mock sender on an RTX PRO 5000 against egocap's receiver and recording-feed checks (30 fps, head
+Measured with the earlier P1 preset and the mock sender on an RTX PRO 5000 against egocap's receiver and recording-feed checks (30 fps, head
 and one wrist, local LiveKit server): frames are 60-150 ms old from the first frame and settle near 80 ms while the
 rate climbs to the maximum within roughly 20 s. The head at 2560x1984 and 8 Mbps and at 1280x992 both ran with no
 missing frames and a median capture-to-receive time of 65-85 ms. A 20 Mbps maximum on the head built a standing
-backlog of about 1.2 s, so keep the maximum near 8 Mbps.
+backlog of about 1.2 s, in that setup.
 
 ## Probe
 

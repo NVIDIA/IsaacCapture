@@ -31,10 +31,21 @@ from starlette.datastructures import URL
 from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from capture_server import protocol as p
+from capture_server.client import (
+    CaptureStarted,
+    CaptureStatus,
+    CaptureStatusType,
+    CaptureStopped,
+    ManusPluginConfig,
+    _to_client_started,
+)
+from capture_server.server import ServerConfig
+from egocap_web import preview_routes
 from egocap_web.app import app
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import CaptureStatusConfig
-from egocap_web.preview_protocol import BINARY_HEADER_SIZE, BINARY_KIND_TRACKING
+from egocap_web.preview_protocol import BINARY_HEADER_SIZE, BINARY_KIND_TRACKING, NativeFacts, build_snapshot
 from egocap_web.preview_routes import _BoundedMjpegResponse, capture_session, trusted_hostnames
 from egocap_web.recording_command import RecordingContext
 from egocap_web.recording_session import RecordingSessionCoordinator
@@ -63,13 +74,14 @@ class _ServerThread:
     down and recreates the loop the server's own internals are bound to.)
     """
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, *, config: ServerConfig | None = None) -> None:
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._thread.start()
         try:
             self.server: RunningServer = asyncio.run_coroutine_threadsafe(
-                asyncio.wait_for(start_capture_server(port), timeout=_REAL_SERVER_CALL_BOUND_S), self._loop
+                asyncio.wait_for(start_capture_server(port, config=config), timeout=_REAL_SERVER_CALL_BOUND_S),
+                self._loop,
             ).result(timeout=_OUTER_SAFETY_BOUND_S)
         except BaseException:
             # Startup itself failed -- this thread/loop never got a
@@ -298,6 +310,149 @@ def test_ws_tracking_binary_message_has_correct_header(unused_tcp_port, monkeypa
         server.stop()
 
 
+# --- what a viewer, who needs no token, is told of the glove calibration files ---------------------------------
+
+
+def _started_with(*plugins: p.PluginRequest) -> CaptureStarted:
+    """An accepted session whose Begin asked for these plugins, as the capture client hands it on."""
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)), plugins=plugins)
+    return _to_client_started(
+        p.session_init_event(session_id="s1", mode=p.CaptureMode.MOCK, begin=begin, streams=[])
+    )
+
+
+def _told(native: NativeFacts, error_message: str | None = None) -> dict:
+    """The message a viewer is sent for these facts."""
+    return build_snapshot(
+        backend_instance_id="b1",
+        revision=1,
+        station_label="",
+        profile_label="",
+        connecting=False,
+        native=native,
+        error_message=error_message,
+        binary_generation=None,
+        tracking_slot=None,
+        tracking_diagnostic=None,
+        camera_slots_by_name={},
+        camera_diagnostics={},
+        now_monotonic=0.0,
+    )
+
+
+def _glove_plugin(told: dict) -> dict:
+    return told["capture"]["started"]["effective_config"]["plugins"][0]
+
+
+def test_a_viewer_is_told_whether_each_glove_has_a_calibration_loaded_and_never_the_name_of_a_file():
+    both = p.PluginRequest(
+        p.PluginType.MANUS, left_calibration="Alex_left.mcal", right_calibration="Alex_right.mcal"
+    )
+    told = _told(NativeFacts(started=_started_with(both)))
+    assert (_glove_plugin(told)["left_calibration"], _glove_plugin(told)["right_calibration"]) == (True, True)
+    assert "Alex" not in json.dumps(told) and ".mcal" not in json.dumps(told)
+    # A name written by its numbers names its operator as well as a plain one does.
+    encoded = p.PluginRequest(
+        p.PluginType.MANUS, left_calibration="Jos.e9-_left.mcal", right_calibration="Jos.e9-_right.mcal"
+    )
+    assert "Jos" not in json.dumps(_told(NativeFacts(started=_started_with(encoded))))
+    # A hand without a file is told as the capture server tells it: the key is not there.
+    left_only = p.PluginRequest(p.PluginType.MANUS, left_calibration="Alex_left.mcal")
+    one = _glove_plugin(_told(NativeFacts(started=_started_with(left_only))))
+    assert one["left_calibration"] is True and "right_calibration" not in one
+    none = _glove_plugin(_told(NativeFacts(started=_started_with(p.PluginRequest(p.PluginType.MANUS)))))
+    assert "left_calibration" not in none and "right_calibration" not in none
+    # The rest of what the session runs with is told as the capture server gives it.
+    assert (none["plugin"], none["enabled"]) == (int(p.PluginType.MANUS), True)
+
+
+def test_words_of_the_capture_server_that_name_a_calibration_file_reach_a_viewer_without_the_name():
+    refusal = "calibration file 'Alex_left.mcal' is not an available file in the calibration directory"
+    device = p.DeviceStatus(
+        id="device-hand-left",
+        path="/hand/left",
+        type="hand",
+        description="",
+        provider_id="provider-manus",
+        status=p.DeviceState.DEGRADED,
+        reason=p.StatusReason.CALIBRATION_FAILED,
+        error="could not apply /srv/gloves/Alex_left.mcal",
+    )
+    status = p.StatusSnapshot(updated_at_ns=1, devices=(device,))
+    native = NativeFacts(
+        started=_started_with(p.PluginRequest(p.PluginType.MANUS)),
+        status=CaptureStatus("s1", CaptureStatusType.STATUS_CHANGE, True, None, "loading Alex_right.mcal", status),
+        stopped=CaptureStopped(
+            "s1", False, p.StopReason.IC_ERROR, "the glove refused Alex_left.mcal", status, None
+        ),
+        latest_status=status,
+    )
+    told = _told(native, error_message=f"capture is restarting; {refusal}; trying again")
+    assert "Alex" not in json.dumps(told) and ".mcal" not in json.dumps(told)
+    # What was said about the file is still said, and words that name no file are passed on as they are.
+    assert told["capture"]["error_message"] == (
+        "capture is restarting; calibration file '(a glove calibration file)' is not an available file in the "
+        "calibration directory; trying again"
+    )
+    assert told["capture"]["stopped"]["error_message"] == "the glove refused (a glove calibration file)"
+    assert told["capture"]["status"]["message"] == "loading (a glove calibration file)"
+    assert told["capture"]["status"]["status"]["devices"][0]["error"] == (
+        "could not apply /srv/gloves/(a glove calibration file)"
+    )
+    plain = _told(NativeFacts(), error_message="the capture server cannot be reached")
+    assert plain["capture"]["error_message"] == "the capture server cannot be reached"
+
+
+def test_with_a_glove_calibration_loaded_neither_the_viewers_socket_nor_the_capture_status_names_it(
+    unused_tcp_port, monkeypatch, tmp_path
+):
+    folder = tmp_path / "gloves"
+    folder.mkdir()
+    for side in ("left", "right"):
+        (folder / f"Blake_{side}.mcal").write_bytes(b"synthetic calibration")
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(manus_calibration_dir=folder))
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    try:
+        with TestClient(app) as client:
+            monitor = client.app.state.monitor
+            _poll_until_sync(lambda: monitor.snapshot().running)
+            # Capture is restarted with an operator's two files, as it is when that operator records.
+            monitor.set_plugins(
+                [ManusPluginConfig(left_calibration="Blake_left.mcal", right_calibration="Blake_right.mcal")]
+            )
+            client.portal.call(monitor.restart, "capture is restarting")
+            _poll_until_sync(lambda: monitor.snapshot().running)
+            loaded = monitor.native.started.effective_config.plugins[0]
+            assert (loaded.left_calibration, loaded.right_calibration) == (
+                "Blake_left.mcal",
+                "Blake_right.mcal",
+            )
+
+            status = client.get("/api/capture-status")
+            assert status.status_code == 200 and status.json()["running"] is True
+            assert "Blake" not in status.text and ".mcal" not in status.text
+
+            texts: list[str] = []
+            plugin = None
+            with client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws:
+                # Everything a viewer is sent in text over a few heartbeats: snapshots and the recording state.
+                for _ in range(200):
+                    text = ws.receive().get("text")
+                    if text is None:
+                        continue
+                    texts.append(text)
+                    capture = json.loads(text).get("capture")
+                    if capture is not None and capture["started"] is not None:
+                        plugin = capture["started"]["effective_config"]["plugins"][0]
+                    if plugin is not None and len(texts) >= 6:
+                        break
+            assert all("Blake" not in text and ".mcal" not in text for text in texts)
+            # That a calibration is loaded, for each glove, is still told.
+            assert (plugin["left_calibration"], plugin["right_calibration"]) == (True, True)
+    finally:
+        server.stop()
+
+
 def _recv_recording_reply(ws, request_id: str) -> dict:
     """Reads text messages until the correlated recording_reply for
     ``request_id`` arrives, skipping ordinary preview snapshots/heartbeats
@@ -400,6 +555,45 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
                 while pushed["snapshot"]["episode_phase"] != "RECORDING":
                     pushed = _recv_recording_snapshot(ws2)
                 assert pushed["snapshot"]["current_episode_id"] == episode_id
+    finally:
+        server.stop()
+
+
+def test_a_reply_and_a_recording_fact_that_changed_are_sent_at_once_not_at_the_senders_next_poll(
+    unused_tcp_port, monkeypatch
+):
+    server = _ServerThread(unused_tcp_port)
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    # A poll so long that nothing sent within this test can have waited for it.
+    monkeypatch.setattr(preview_routes, "SENDER_INTERVAL_S", 60.0)
+    try:
+        with TestClient(app) as client:
+            context = client.app.state.recording_context
+            with (
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws1,
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws2,
+            ):
+                _recv_recording_snapshot(ws1)  # each viewer's first pass sends its bootstrap
+                _recv_recording_snapshot(ws2)
+                asked = time.monotonic()
+                ws1.send_text(
+                    json.dumps(
+                        {
+                            "type": "recording_command",
+                            "operator_token": "<tester>",
+                            "control_token": context.control_token,
+                            "request_id": "r1",
+                            "action": "set_task",
+                            "payload": {"batch_id": context.batch_id, "task": "Stack the cups."},
+                        }
+                    )
+                )
+                # The viewer that asked is woken for its reply, and the other for the fact that changed.
+                assert _recv_recording_reply(ws1, "r1")["outcome"] == "ok"
+                assert _recv_recording_snapshot(ws2)["snapshot"]["task_text"] == "Stack the cups."
+                assert time.monotonic() - asked < 20.0
+            # A viewer that left is woken too: its sender ends without waiting out the poll.
+            assert time.monotonic() - asked < 40.0
     finally:
         server.stop()
 
@@ -508,7 +702,10 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws2, "r3")
                 assert reply["outcome"] == "ok"
                 assert reply["snapshot"]["task_text"] == "Pour water into the cup."
-                assert reply["snapshot"]["saved_count"] == 1
+                # Answered with the take safe on disk; it is counted once its checks have ended.
+                context = client.app.state.recording_context
+                client.portal.call(context.coordinator.verdicts_published)
+                assert context.snapshot()["saved_count"] == 1
     finally:
         server.stop()
 

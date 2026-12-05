@@ -50,6 +50,17 @@ std::optional<std::string_view> flag_value(std::string_view arg, std::string_vie
     return std::nullopt;
 }
 
+// The value of a flag that names something. Given without one, the flag is a mistake, not a
+// flag that was left out.
+std::string named_by(std::string_view flag, std::string_view value)
+{
+    if (value.empty())
+    {
+        throw std::invalid_argument(std::string(flag) + " is given without a value");
+    }
+    return std::string(value);
+}
+
 std::uint32_t number_of(std::string_view flag, std::string_view text)
 {
     std::uint32_t value = 0;
@@ -88,15 +99,15 @@ Arguments parse(int argc, char** argv)
         }
         else if (const auto endpoint = flag_value(arg, "--endpoint"))
         {
-            arguments.plugin.endpoint = *endpoint;
+            arguments.plugin.endpoint = named_by("--endpoint", *endpoint);
         }
         else if (const auto instance = flag_value(arg, "--instance"))
         {
-            arguments.plugin.instance = *instance;
+            arguments.plugin.instance = named_by("--instance", *instance);
         }
         else if (const auto group = flag_value(arg, "--group"))
         {
-            arguments.group = *group;
+            arguments.group = named_by("--group", *group);
         }
         else if (const auto frames = flag_value(arg, "--frames"))
         {
@@ -330,11 +341,16 @@ int run(const Arguments& arguments)
             return 1;
         }
         const FrameTimeline& timeline = frames->timeline();
-        stages[0].add(timeline.capture_ns, timeline.sdk_ready_ns);
-        stages[1].add(timeline.sdk_ready_ns, timeline.published_ns);
-        stages[2].add(timeline.published_ns, timeline.sent_ns);
-        stages[3].add(timeline.sent_ns, received);
-        stages[4].add(timeline.capture_ns, received);
+        // Not the first one: it was published before this reader asked, so its times after
+        // that are its age and not a delay.
+        if (i > 0)
+        {
+            stages[0].add(timeline.capture_ns, timeline.sdk_ready_ns);
+            stages[1].add(timeline.sdk_ready_ns, timeline.published_ns);
+            stages[2].add(timeline.published_ns, timeline.sent_ns);
+            stages[3].add(timeline.sent_ns, received);
+            stages[4].add(timeline.capture_ns, received);
+        }
         skipped += frames->skipped();
         const std::size_t came = frames->imu().size();
         samples += came;

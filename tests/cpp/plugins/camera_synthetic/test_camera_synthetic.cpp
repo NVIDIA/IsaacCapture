@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "test_executable.hpp"
-
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
 #include <camera/cuda_pool.hpp>
 #include <camera/options.hpp>
+#include <camera_plugin_test_support/test_executable.hpp>
 #include <camera_synthetic/synthetic_backend.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -155,7 +154,7 @@ std::unique_ptr<CameraSource> open_synthetic(const std::string& argument)
 {
     const Backend backend = synthetic_backend();
     const CameraConfig config = parse_camera_argument(argument, backend.name);
-    return std::move(backend.open({ &config, 1 }).front());
+    return std::move(backend.open({ &config, 1 }).front().source);
 }
 
 // An output of one slot that is not free for the captures a test names, which is what a camera
@@ -190,6 +189,11 @@ public:
     CudaAddress slot_cuda_memory(std::size_t, std::uint32_t) override
     {
         return 0; // host memory
+    }
+
+    int slot_dmabuf(std::size_t, std::uint32_t) override
+    {
+        return -1; // host memory
     }
 
     void claim(std::size_t, std::uint32_t) override
@@ -253,6 +257,9 @@ void require_synthetic(const ImageView& image, std::size_t stream)
     }
     const std::uint64_t frame = synthetic_frame_number(pixels);
     REQUIRE(image.info.device_frame_id == frame);
+    // The sensor's own clock counts the frame periods since its first capture.
+    const std::int64_t period_ns = 1'000'000'000 / static_cast<std::int64_t>(image.stream->frame_rate);
+    REQUIRE(image.info.device_time_ns == static_cast<std::int64_t>(frame) * period_ns);
     const std::byte fill = synthetic_fill(frame, stream);
     const auto rest = pixels.subspan(sizeof(frame));
     REQUIRE(std::all_of(rest.begin(), rest.end(), [fill](std::byte value) { return value == fill; }));
@@ -264,7 +271,7 @@ class PluginProcess
 public:
     explicit PluginProcess(const std::vector<std::string>& arguments)
     {
-        std::vector<std::string> owned = { test_executable(CAMERA_SYNTHETIC_EXECUTABLE) };
+        std::vector<std::string> owned = { camera_plugin_test_support::test_executable(CAMERA_SYNTHETIC_EXECUTABLE) };
         owned.insert(owned.end(), arguments.begin(), arguments.end());
         std::vector<char*> argv;
         for (std::string& argument : owned)
@@ -393,7 +400,6 @@ TEST_CASE("synthetic cameras reach readers whole and in step", "[unit][camera_sy
     REQUIRE_THROWS_AS(host.add_camera(open_synthetic("head")), std::invalid_argument); // id taken
     REQUIRE(host.camera_count() == 2);
     host.start();
-    REQUIRE_THROWS_AS(host.add_camera(open_synthetic("late")), std::logic_error);
 
     const auto groups = CameraReader::list({ .endpoint = directory.socket_path() });
     REQUIRE(groups.size() == 2);

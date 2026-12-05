@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# An OAK-D on USB 3 and a headset. The tracker runs on the mono stereo pair
+# and the picture is the colour camera's, so the view is mono.
+#
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/oakd.yaml
+#
+# Needs a model whose colour camera is frame-synced with the stereo pair:
+# the OAK-D models ending in 97. Calibration and IMU come from the device.
+
+display:
+  mode: xr
+
+source:
+  # The camera, as the camera package describes one: see its
+  # configs/oakd.yaml for the keys.
+  camera:
+    name: oakd
+    type: oakd
+    mode: stereo_rgb        # the mono pair, and the colour camera's picture
+    # The pair, which only the tracker reads, is requested small so the
+    # full-size colour picture fits on the USB link at this rate.
+    width: 640
+    height: 400
+    rgb_width: 1280
+    rgb_height: 800
+    fps: 45
+    exposure_limit_ms: 8    # bounds motion blur; 0 leaves it to the camera
+    # device_id: ""         # as depthai lists it; the first found otherwise
+  rectify_alpha: 0.0        # valid pixels only; these lenses are very wide
+
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 2.0   # hold the camera still for this long at start
+
+# Where the picture sits, in the keys of the camera package's `display.placements`.
+placement:
+  lock_mode: gimbal      # it follows your position and turns with the camera
+  distance: 2.0          # metres from you
+  # size: [3.2, 1.8]     # metres; left out, it covers the camera's field of view
+
+render:
+  stereo: false          # one colour camera
+
+viewpoint:
+  anchor_eye: midpoint   # a mono picture sits between the eyes
+
+# What the controllers do: the layout of the camera package. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
+bindings:
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B (a stereo picture only)
+  reset: left_secondary            # Y: back to this file's values
+  stabilization: left_primary      # X: the picture turns with the camera, or not
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads (a stereo picture only)
+
+pipeline:
+  stats_interval_s: 5.0
