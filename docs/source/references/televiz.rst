@@ -447,6 +447,8 @@ certificate, and click **Connect** (:ref:`connect-xr-headset`). On a Jetson Orin
    [video] streaming
    televiz_cameras  xr · local · 1 camera
 
+To play a file of your own, see :ref:`televiz-own-recording`.
+
 .. _camera-streaming-first-session:
 
 First-session checklist
@@ -472,32 +474,6 @@ With the recording (the untracked view):
 With either, stay connected for two minutes: the picture keeps updating with no freezing,
 flicker or wrong colors. Then press ``Ctrl+C`` and rerun. If a check fails, see
 :ref:`televiz-troubleshooting`.
-
-Replaying your own recording
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Point ``path`` at any file OpenCV's FFmpeg backend reads (mp4, mkv or webm with H.264, HEVC,
-AV1 and so on). A missing or unreadable file fails at once:
-
-.. code-block:: yaml
-
-   source: local
-
-   cameras:
-     - name: replay
-       type: video
-       path: ../test_data/recording.mp4   # required; relative to this YAML's directory
-       loop: true                         # false = hold the last frame at end of file
-       fps: 0                             # 0 = the file's native rate
-       stereo: false                      # true = split a side-by-side recording into eyes
-
-   display:
-     mode: xr                             # or: window
-     placements:
-       replay: { lock_mode: lazy, distance: 1.5 }
-
-With ``source: rtp``, ``width``, ``height`` and ``fps`` are required and ``stereo`` is
-rejected; see :ref:`split-mode`. To track a stereo recording, see :ref:`televiz-cameras`.
 
 .. _camera-streaming-sources:
 
@@ -584,15 +560,32 @@ tracks the gray pair and shows the colour camera's picture (``mode: stereo_rgb``
 the OV9782 colour sensor of the OAK-D models whose name ends in 97. ``mode: stereo`` shows the
 gray pair and runs on any OAK-D.
 
-A recording
-^^^^^^^^^^^
+.. _televiz-own-recording:
 
-The recording is one video with the left and the right eye side by side, unrectified. In
-``replay.yaml`` set ``source.camera.path`` to it and ``source.calibration`` to its calibration
-file, in the format of :code-file:`configs/calibrations/calibration_params.yaml
-<examples/televiz/configs/calibrations/calibration_params.yaml>`: ``K1``, ``D1``, ``K2``,
+Your own recording
+^^^^^^^^^^^^^^^^^^
+
+**Untracked**, any video file: in :code-file:`cameras/configs/replay.yaml
+<examples/televiz/cameras/configs/replay.yaml>` point ``path`` at a file OpenCV's FFmpeg
+backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:
+
+.. code-block:: yaml
+
+   cameras:
+     - name: replay
+       type: video
+       path: ../test_data/recording.mp4   # relative to this YAML's directory
+       loop: true                         # false = hold the last frame at end of file
+       fps: 0                             # 0 = the file's native rate
+       stereo: false                      # true = split a side-by-side recording into eyes
+
+**Tracked**, a stereo recording: one video with the left and the right eye side by side,
+unrectified. In :code-file:`configs/replay.yaml <examples/televiz/configs/replay.yaml>` set
+``source.camera.path`` to it and ``source.calibration`` to its calibration file, in the format
+of :code-file:`configs/calibrations/calibration_params.yaml
+<examples/televiz/configs/calibrations/calibration_params.yaml>` (``K1``, ``D1``, ``K2``,
 ``D2``, ``R`` and ``T`` in OpenCV's conventions, and one eye's ``image_width`` and
-``image_height``. Two recordings, one per eye, become one with:
+``image_height``). Two recordings, one per eye, become one with:
 
 .. code-block:: bash
 
@@ -743,22 +736,17 @@ Controller bindings
 ^^^^^^^^^^^^^^^^^^^
 
 In the headset the controllers retune the view live. Both views use one layout: the right hand
-changes how the picture reads, the left its size and shape. Only ``X`` differs.
+changes how the picture reads, the left its size and shape. Only ``X`` differs, and the
+tracked view's picture is always a flat plane.
 
-.. figure:: ../_static/televiz-controls.png
-   :alt: Televiz XR controller bindings: the left controller sets the picture's size and
-         height, switches the stabilization and resets the view; the right controller sets
-         depth, lock mode, mono or stereo, and recenters.
+.. figure:: ../_static/televiz-controller-guide.png
+   :alt: Televiz XR controller bindings: the left controller sets the picture's size, height
+         and shape and resets the view; the right controller sets depth, lock mode, mono or
+         stereo, and recenters. X switches the stabilization in the tracked view and cycles
+         the shape in the untracked view.
    :width: 100%
 
-   The tracked view's bindings at a glance.
-
-.. figure:: ../_static/camera-viz-controls.png
-   :alt: televiz XR controller bindings: left controller adjusts surface and shape;
-         right controller adjusts depth and placement.
-   :width: 100%
-
-   The untracked view's bindings at a glance.
+   The bindings at a glance. The green tags mark where the two views differ.
 
 .. list-table::
    :header-rows: 1
@@ -1298,7 +1286,7 @@ Next steps
 ----------
 
 - :ref:`Connect a camera <televiz-cameras>`, or replay
-  :ref:`your own recording <recorded-camera-streaming>`.
+  :ref:`your own recording <televiz-own-recording>`.
 - :ref:`Change what the controllers do <televiz-controls>`, or bind nothing beside a teleop
   stack.
 - :ref:`Show several cameras at once <televiz-untracked-view>`, or
