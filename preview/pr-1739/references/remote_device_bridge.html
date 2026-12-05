@@ -449,60 +449,96 @@
                 <article class="bd-article">
                   
   <section id="remote-device-bridge">
-<h1>Remote Device Bridge<a class="headerlink" href="#remote-device-bridge" title="Link to this heading">#</a></h1>
+<h1><a class="toc-backref" href="#id2" role="doc-backlink">Remote Device Bridge</a><a class="headerlink" href="#remote-device-bridge" title="Link to this heading">#</a></h1>
 <p>The <strong>remote device bridge</strong> lets a device plugin run on a different machine
-than the CloudXR runtime. <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> pushes the plugin’s samples
-into the runtime on its behalf, so applications read the data as if the plugin
+than the Isaac Capture session. <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> pushes the plugin’s
+data into the session on its behalf, so the session reads it as if the plugin
 were local.</p>
-<p>On this page the <em>workstation</em> runs the CloudXR runtime and the applications,
-and the <em>device machine</em> is the machine the device is attached to. <em>Schema
-samples</em> are the FlatBuffer samples a plugin pushes through its session’s
-schema channel; device data other than hand joints travels this way.</p>
+<p>On this page the <em>Isaac Capture session</em> is the application that reads device
+data, for example one built on <a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a>, together with
+the runtime it uses. The <em>workstation</em> runs the Isaac Capture session, and the
+<em>device machine</em> is the machine the device is attached to. <em>Schema samples</em>
+are the FlatBuffer samples a plugin pushes through its session’s schema
+channel; device data other than hand joints travels this way.</p>
 <figure class="align-default" id="id1">
-<a class="reference external image-reference" href="../_static/remote-device-bridge-overview.svg"><img alt="Two device plugins started with --remote, each on its own device machine, each opening one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified." src="../_images/remote-device-bridge-overview.svg" style="width: 100%;" />
+<a class="reference external image-reference" href="../_static/remote-device-bridge-overview.svg"><img alt="Two device plugins started with --remote, each on its own device machine, each opening one connection to remote_device_bridge on the workstation, which runs one child process per plugin. Each child process pushes its plugin's data into the Isaac Capture session, as a plugin in local mode would." src="../_images/remote-device-bridge-overview.svg" style="width: 100%;" />
 </a>
 <figcaption>
 <p><span class="caption-text">Each device plugin runs with <code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;</span></code> on its device machine and
-opens one plain TCP connection to <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code>, which you start
-on the workstation (<code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span></code>). The bridge runs one child
-process per plugin (up to 8 by default); the child holds the OpenXR session
-the plugin would open itself in local mode (dashed box). Each connection
-carries hand joints and schema samples to the bridge and, for a plugin that
-asks for them, wrist poses back. The CloudXR runtime and the application are
-not modified.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
+opens one connection to <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code>, which you start on the
+workstation (<code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span></code>). The bridge runs one child process per plugin; the
+child pushes that plugin’s data into the Isaac Capture session, as the
+plugin would itself in local mode (dashed box). Each connection carries hand
+joints and schema samples to the bridge and, for a plugin that asks for
+them, wrist poses back.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
 </figcaption>
 </figure>
-<p>Only plugins with a <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, such as
-<a class="reference internal" href="../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a>, can use the bridge.</p>
-<div class="admonition important">
-<p class="admonition-title">Important</p>
-<p>The link is plain TCP, with no authentication and no encryption. Anything
-that reaches the bridge’s port can push hand data into the runtime, and
-anything on the path can read the samples. Use the bridge on a trusted
-network only. The bridge and <code class="docutils literal notranslate"><span class="pre">--remote</span></code> are built on Linux only.</p>
+<section id="architecture">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Architecture</a><a class="headerlink" href="#architecture" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 22.0%" />
+<col style="width: 38.0%" />
+<col style="width: 40.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Role</p></th>
+<th class="head"><p>Software</p></th>
+<th class="head"><p>What it does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><strong>Device plugin</strong> (device machine)</p></td>
+<td><p>A plugin started with <code class="docutils literal notranslate"><span class="pre">--remote</span></code>, such as <code class="docutils literal notranslate"><span class="pre">manus_hand_plugin</span></code></p></td>
+<td><p>Reads the device, sends its samples to the bridge, and receives wrist
+poses back.</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Bridge</strong> (workstation)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code></p></td>
+<td><p>Listens for plugins and starts one bridge child process per plugin.</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Isaac Capture session</strong> (workstation)</p></td>
+<td><p>An OpenXR application, for example one built on
+<a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a>, and the runtime it uses</p></td>
+<td><p>Receives the pushed samples, provides the wrist poses, and reads the
+data as if the plugin were local.</p></td>
+</tr>
+</tbody>
+</table>
 </div>
-<nav class="contents local" id="on-this-page">
+<p>The bridge is a standalone executable, not a device plugin: start it by hand,
+or from your own service, before the plugins.</p>
+<p>A plugin offers the bridge through its <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option; see
+<a class="reference internal" href="#supported-devices">Supported devices</a> for the plugins that have it and
+<a class="reference internal" href="#remote-device-bridge-add-remote"><span class="std std-ref">Add --remote to a plugin</span></a> to add it to yours.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The transport is plain TCP, meant for a local network and for testing; it
+has no authentication or encryption, so use it on a network you trust. The
+transport sits behind an interface in the code, so it can be replaced, on
+both the bridge and the plugin side, with one that meets a deployment’s
+performance and security needs.</p>
+</div>
+<nav class="contents" id="on-this-page">
 <p class="topic-title">On this page</p>
 <ul class="simple">
-<li><p><a class="reference internal" href="#build-and-install" id="id2">Build and install</a></p></li>
-<li><p><a class="reference internal" href="#quick-start" id="id3">Quick start</a></p></li>
-<li><p><a class="reference internal" href="#architecture" id="id4">Architecture</a></p></li>
-<li><p><a class="reference internal" href="#options" id="id5">Options</a></p></li>
-<li><p><a class="reference internal" href="#behavior-and-limits" id="id6">Behavior and limits</a></p>
+<li><p><a class="reference internal" href="#remote-device-bridge" id="id2">Remote Device Bridge</a></p>
 <ul>
-<li><p><a class="reference internal" href="#wrist-poses" id="id7">Wrist poses</a></p></li>
+<li><p><a class="reference internal" href="#architecture" id="id3">Architecture</a></p></li>
+<li><p><a class="reference internal" href="#build-and-install" id="id4">Build and install</a></p></li>
+<li><p><a class="reference internal" href="#quick-start" id="id5">Quick start</a></p></li>
+<li><p><a class="reference internal" href="#supported-devices" id="id6">Supported devices</a></p></li>
+<li><p><a class="reference internal" href="#add-remote-to-a-plugin" id="id7">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a></p></li>
+<li><p><a class="reference internal" href="#troubleshooting" id="id8">Troubleshooting</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#status-output" id="id8">Status output</a></p></li>
-<li><p><a class="reference internal" href="#add-remote-to-a-plugin" id="id9">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a></p></li>
-<li><p><a class="reference internal" href="#wire-protocol" id="id10">Wire protocol</a></p></li>
-<li><p><a class="reference internal" href="#troubleshooting" id="id11">Troubleshooting</a></p></li>
 </ul>
 </nav>
+</section>
 <section id="build-and-install">
-<h2><a class="toc-backref" href="#id2" role="doc-backlink">Build and install</a><a class="headerlink" href="#build-and-install" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id4" role="doc-backlink">Build and install</a><a class="headerlink" href="#build-and-install" title="Link to this heading">#</a></h2>
 <p>Build both machines from the same source, as both ends need the same protocol
-version (see <a class="reference internal" href="#wire-protocol">Wire protocol</a>). The CMake option
+version. The bridge and <code class="docutils literal notranslate"><span class="pre">--remote</span></code> are built on Linux only. The CMake option
 <code class="docutils literal notranslate"><span class="pre">BUILD_</span><wbr><span class="pre">PLUGIN_</span><wbr><span class="pre">REMOTE_</span><wbr><span class="pre">DEVICE_</span><wbr><span class="pre">BRIDGE</span></code> (default <code class="docutils literal notranslate"><span class="pre">ON</span></code>) builds the bridge, the
 library behind a plugin’s <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option, and
 <code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code>. See <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>
@@ -513,8 +549,7 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 cmake<span class="w"> </span>--install<span class="w"> </span>build<span class="w"> </span>--component<span class="w"> </span>remote_device_bridge
 </pre></div>
 </div>
-<p>The first configure downloads the CloudXR SDK and other dependencies, which
-can take several minutes. The bridge lands in
+<p>The bridge lands in
 <code class="docutils literal notranslate"><span class="pre">install/plugins/remote_device_bridge/</span></code>; <code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code>
 stays in <code class="docutils literal notranslate"><span class="pre">build/bin/</span></code>.</p>
 <p>On the device machine, build and install the plugin as its device page
@@ -523,17 +558,20 @@ describes. For MANUS, <code class="docutils literal notranslate"><span class="pr
 <code class="docutils literal notranslate"><span class="pre">--remote</span></code>.</p>
 </section>
 <section id="quick-start">
-<h2><a class="toc-backref" href="#id3" role="doc-backlink">Quick start</a><a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Quick start</a><a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
 <p><strong>Step 1 — Start the bridge on the workstation</strong></p>
-<p>Start the CloudXR runtime as described in <a class="reference internal" href="cloudxr.html#dedicated-cloudxr-runtime"><span class="std std-ref">CloudXR Service</span></a>,
-and source its <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> in the bridge’s shell as described in
-<a class="reference internal" href="cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>. The bridge reads no environment
-variables of its own, but the OpenXR session it opens for each plugin needs
-the ones <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> sets. From the repository root:</p>
+<p>Start the runtime as described on the <a class="reference internal" href="cloudxr.html#dedicated-cloudxr-runtime"><span class="std std-ref">CloudXR Service</span></a> page, and source its <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> in the
+bridge’s shell as described in <a class="reference internal" href="cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>. The
+bridge reads no environment variables of its own, but the OpenXR session it
+opens for each plugin needs the ones <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> sets. From the repository
+root:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/remote_device_bridge/remote_device_bridge
 </pre></div>
 </div>
-<p>The bridge listens on TCP port 47500 on all IPv4 interfaces.</p>
+<p>The bridge listens on port 47500 on all IPv4 interfaces. Run
+<code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span> <span class="pre">--help</span></code> for its options;
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> also gives their limits
+and the address format.</p>
 <p><strong>Step 2 (optional) — Check the bridge without hardware</strong></p>
 <p><code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code> stands in for a hand plugin and connects to
 <code class="docutils literal notranslate"><span class="pre">127.0.0.1:47500</span></code> by default. Run it in a second terminal on the
@@ -559,204 +597,43 @@ ID:</p>
 </div>
 <p>Trouble shows as a <code class="docutils literal notranslate"><span class="pre">stale</span></code> count above 0 on line after line, or as
 <code class="docutils literal notranslate"><span class="pre">clock=one-way</span></code> while the bridge runs with the default <code class="docutils literal notranslate"><span class="pre">--clock-source</span></code>.
-<a class="reference internal" href="#status-output">Status output</a> explains every field.</p>
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> explains every field.</p>
 </section>
-<section id="architecture">
-<h2><a class="toc-backref" href="#id4" role="doc-backlink">Architecture</a><a class="headerlink" href="#architecture" title="Link to this heading">#</a></h2>
+<section id="supported-devices">
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Supported devices</a><a class="headerlink" href="#supported-devices" title="Link to this heading">#</a></h2>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
-<col style="width: 22.0%" />
-<col style="width: 38.0%" />
-<col style="width: 40.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Role</p></th>
-<th class="head"><p>Software</p></th>
-<th class="head"><p>What it does</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><strong>Device plugin</strong> (device machine)</p></td>
-<td><p>A plugin started with <code class="docutils literal notranslate"><span class="pre">--remote</span></code>, such as <code class="docutils literal notranslate"><span class="pre">manus_hand_plugin</span></code></p></td>
-<td><p>Reads the device, sends its samples to the bridge, and receives wrist
-poses back.</p></td>
-</tr>
-<tr class="row-odd"><td><p><strong>Bridge</strong> (workstation)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code></p></td>
-<td><p>Listens for plugins and starts one bridge child process per plugin.</p></td>
-</tr>
-<tr class="row-even"><td><p><strong>CloudXR runtime</strong> (workstation)</p></td>
-<td><p><a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR service</span></a></p></td>
-<td><p>Receives the pushed samples and provides the wrist poses.</p></td>
-</tr>
-<tr class="row-odd"><td><p><strong>Application</strong> (workstation)</p></td>
-<td><p>Any OpenXR application, for example one built on
-<a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a></p></td>
-<td><p>Reads the data as if the plugin were local.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>The bridge is a standalone executable, not a device plugin: start it by hand,
-or from your own service, before the plugins.</p>
-</section>
-<section id="options">
-<h2><a class="toc-backref" href="#id5" role="doc-backlink">Options</a><a class="headerlink" href="#options" title="Link to this heading">#</a></h2>
-<p>An unknown flag or a bad value stops <code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> with exit status
-1.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 30.0%" />
+<col style="width: 18.0%" />
 <col style="width: 20.0%" />
-<col style="width: 50.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Flag</p></th>
-<th class="head"><p>Default</p></th>
-<th class="head"><p>Meaning</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--listen=&lt;host&gt;[:&lt;port&gt;]</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">0.0.0.0:47500</span></code></p></td>
-<td><p>Address to listen on. Give an interface address to accept plugins on
-that interface only.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max-clients=&lt;n&gt;</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">8</span></code></p></td>
-<td><p>Plugins served at once, at least 1. A further plugin is refused.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--max-sample-age-ms=&lt;n&gt;</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">250</span></code></p></td>
-<td><p>Drop a sample older than this instead of pushing it. <code class="docutils literal notranslate"><span class="pre">0</span></code> turns the
-check off.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max-schema-bytes=&lt;n&gt;</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">32768</span></code></p></td>
-<td><p>Largest schema sample size a plugin may open a channel for, at least 1.
-The default is the largest size known to work. Whatever this is set
-to, a plugin sends no schema sample larger than 8388564 bytes.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--clock-source=two-way|one-way</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">two-way</span></code></p></td>
-<td><p>How plugin timestamps are mapped to the workstation clock. <code class="docutils literal notranslate"><span class="pre">two-way</span></code>
-measures round trips and falls back to <code class="docutils literal notranslate"><span class="pre">one-way</span></code> when the plugin
-does not answer; <code class="docutils literal notranslate"><span class="pre">one-way</span></code> includes the smallest network delay.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--stats-csv=&lt;path&gt;</span></code></p></td>
-<td><p>off</p></td>
-<td><p>Write one row per pushed sample to <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span></code>, emptied at start.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--help</span></code>, <code class="docutils literal notranslate"><span class="pre">-h</span></code></p></td>
-<td></td>
-<td><p>Print usage and exit.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>A plugin’s <code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;[:&lt;port&gt;]</span></code> uses port 47500 when it names none.
-An IPv6 address needs brackets when it has a port, as in
-<code class="docutils literal notranslate"><span class="pre">--remote=[2001:db8::10]:47500</span></code>. The default <code class="docutils literal notranslate"><span class="pre">--listen</span></code> address is IPv4
-only; for plugins that connect over IPv6, start the bridge with
-<code class="docutils literal notranslate"><span class="pre">--listen=[::]</span></code>.</p>
-<p><code class="docutils literal notranslate"><span class="pre">remote_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">sender_</span><wbr><span class="pre">synthetic</span></code> takes <code class="docutils literal notranslate"><span class="pre">--remote</span></code> the same way;
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/tools/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/tools/README.md</a> lists its other
-flags with their defaults and ranges.</p>
-</section>
-<section id="behavior-and-limits">
-<h2><a class="toc-backref" href="#id6" role="doc-backlink">Behavior and limits</a><a class="headerlink" href="#behavior-and-limits" title="Link to this heading">#</a></h2>
-<ul class="simple">
-<li><p>The bridge serves up to <code class="docutils literal notranslate"><span class="pre">--max-clients</span></code> plugins at once and refuses
-further ones. A plugin that exits ends only its own bridge child, and a
-plugin that connects again after that child has exited is admitted at once.</p></li>
-<li><p>A left or right hand is accepted from one plugin at a time, through the
-bridge or locally on the workstation: a second plugin that sends the same
-hand keeps its other data streaming, but that hand is refused.</p></li>
-<li><p>A schema channel whose sample size is above <code class="docutils literal notranslate"><span class="pre">--max-schema-bytes</span></code> is
-refused; the plugin’s other channels keep streaming.</p></li>
-<li><p>The bridge maps each sample’s timestamp to the workstation clock, pushes
-only the newest waiting sample of each channel, and drops samples older than
-<code class="docutils literal notranslate"><span class="pre">--max-sample-age-ms</span></code>.</p></li>
-<li><p>The plugin connects once, at startup, and does not reconnect. It waits up to
-30 s for the bridge to accept it, because the bridge answers only once the
-plugin’s OpenXR session exists. If it cannot start (no bridge answers, or
-the bridge refuses it), the MANUS plugin logs a warning and keeps running
-without pushing; started with <code class="docutils literal notranslate"><span class="pre">--plugin-root-id</span></code> (device monitoring), it
-stops instead. If the bridge goes away later, every push fails and the MANUS
-plugin exits with status 1 at its next hand or sensor push.</p></li>
-<li><p>Stopping the bridge with Ctrl+C or <code class="docutils literal notranslate"><span class="pre">SIGTERM</span></code> stops every bridge child.</p></li>
-<li><p>Remote mode carries no haptic feedback: with <code class="docutils literal notranslate"><span class="pre">--remote</span></code> the MANUS plugin
-serves only the <code class="docutils literal notranslate"><span class="pre">human</span></code> and <code class="docutils literal notranslate"><span class="pre">sensors</span></code> data sets and rejects <code class="docutils literal notranslate"><span class="pre">haptic</span></code>.</p></li>
-</ul>
-<section id="wrist-poses">
-<h3><a class="toc-backref" href="#id7" role="doc-backlink">Wrist poses</a><a class="headerlink" href="#wrist-poses" title="Link to this heading">#</a></h3>
-<p>The bridge sends the workstation’s wrist poses, from headset hand tracking or
-controllers, to the plugin at 90 Hz, and the MANUS plugin places the hand
-joints with them. Without a headset or controllers the poses are not valid:
-the MANUS plugin then keeps the last valid pose and marks the joints as not
-tracked. A pose that no newer one replaces within 250 ms is reported as not
-tracked.</p>
-</section>
-</section>
-<section id="status-output">
-<h2><a class="toc-backref" href="#id8" role="doc-backlink">Status output</a><a class="headerlink" href="#status-output" title="Link to this heading">#</a></h2>
-<p>At startup the bridge logs its settings in a <code class="docutils literal notranslate"><span class="pre">listening</span> <span class="pre">on</span></code> line. Then,
-every 5 s, it logs one status line per plugin; counts cover the last 5 s.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
 <col style="width: 30.0%" />
-<col style="width: 70.0%" />
+<col style="width: 32.0%" />
 </colgroup>
 <thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Meaning</p></th>
+<tr class="row-odd"><th class="head"><p>Device</p></th>
+<th class="head"><p>Plugin</p></th>
+<th class="head"><p>What is carried</p></th>
+<th class="head"><p>Notes</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">[bridge</span> <span class="pre">c&lt;N&gt;]</span></code></p></td>
-<td><p>Connection number, counted from 1 since the bridge started; refused
-connections count too.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">rx</span> <span class="pre">hand</span></code>, <code class="docutils literal notranslate"><span class="pre">schema</span></code></p></td>
-<td><p>Samples received, including samples on a refused channel, which are
-never pushed.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">applied</span></code></p></td>
-<td><p>Samples pushed into the runtime.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">coalesced</span></code></p></td>
-<td><p>Samples skipped because a newer sample of the same channel arrived
-before they were pushed.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stale</span></code></p></td>
-<td><p>Samples dropped because they were older than <code class="docutils literal notranslate"><span class="pre">--max-sample-age-ms</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">queue_max</span></code></p></td>
-<td><p>Most received messages waiting at once to be applied.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tx</span> <span class="pre">wrist</span></code></p></td>
-<td><p>Wrist poses sent.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">age_ms</span> <span class="pre">p50</span> <span class="pre">p99</span> <span class="pre">max</span></code></p></td>
-<td><p>Milliseconds from a sample’s mapped time to its age check; <code class="docutils literal notranslate"><span class="pre">-</span></code> when no
-sample was checked.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">rtt_ms</span> <span class="pre">min</span> <span class="pre">last</span></code></p></td>
-<td><p>Smallest and latest clock round trip, in milliseconds; <code class="docutils literal notranslate"><span class="pre">-</span></code> with
-<code class="docutils literal notranslate"><span class="pre">clock=one-way</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">offset_ms</span></code></p></td>
-<td><p>Workstation clock minus plugin clock, in milliseconds.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clock</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">two-way</span></code> or <code class="docutils literal notranslate"><span class="pre">one-way</span></code>: the clock mapping in use.</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">manus_hand_plugin</span></code></p></td>
+<td><p>Hand joints and sensor (schema) samples</p></td>
+<td><p>Wrist poses come from the headset or controllers on the workstation.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>Known limitations:</p>
+<ul class="simple">
+<li><p>Remote mode carries no haptic feedback.</p></li>
+<li><p>A left or right hand is accepted from one plugin at a time.</p></li>
+<li><p>The plugin does not reconnect after the bridge stops; restart it.</p></li>
+<li><p>The bridge and <code class="docutils literal notranslate"><span class="pre">--remote</span></code> run on Linux only.</p></li>
+</ul>
 </section>
 <section id="add-remote-to-a-plugin">
-<span id="remote-device-bridge-add-remote"></span><h2><a class="toc-backref" href="#id9" role="doc-backlink">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a><a class="headerlink" href="#add-remote-to-a-plugin" title="Link to this heading">#</a></h2>
+<span id="remote-device-bridge-add-remote"></span><h2><a class="toc-backref" href="#id7" role="doc-backlink">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a><a class="headerlink" href="#add-remote-to-a-plugin" title="Link to this heading">#</a></h2>
 <p>This section is for plugin authors who want to give their own plugin a
 <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option. These steps follow the MANUS plugin;
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> lists the build
@@ -780,17 +657,8 @@ error when <code class="docutils literal notranslate"><span class="pre">--remote
 poses. Its pull channel exposes no trackers, so a plugin that reads trackers of
 the workstation cannot use them over the bridge.</p>
 </section>
-<section id="wire-protocol">
-<h2><a class="toc-backref" href="#id10" role="doc-backlink">Wire protocol</a><a class="headerlink" href="#wire-protocol" title="Link to this heading">#</a></h2>
-<p>A frame is a 24-byte header followed by a payload; every integer and float is
-little-endian. The protocol version is 1, and both ends must be built from the
-same source. On a mismatch the plugin logs
-<code class="docutils literal notranslate"><span class="pre">protocol:</span> <span class="pre">peer</span> <span class="pre">speaks</span> <span class="pre">protocol</span> <span class="pre">version</span> <span class="pre">&lt;v&gt;,</span> <span class="pre">this</span> <span class="pre">build</span> <span class="pre">speaks</span> <span class="pre">version</span> <span class="pre">&lt;n&gt;;</span> <span class="pre">rebuild</span> <span class="pre">the</span> <span class="pre">sender</span> <span class="pre">and</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">from</span> <span class="pre">the</span> <span class="pre">same</span> <span class="pre">source</span></code>.
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a> describes the frame layout,
-the frame types and the handshake.</p>
-</section>
 <section id="troubleshooting">
-<h2><a class="toc-backref" href="#id11" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id8" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <p>Quoted messages are the identifying part of each log line.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -812,8 +680,9 @@ local mode. Use <code class="docutils literal notranslate"><span class="pre">--r
 <tr class="row-odd"><td><p>The application shows no hand movement, while the bridge’s status
 line shows <code class="docutils literal notranslate"><span class="pre">applied</span></code> above 0.</p></td>
 <td><p>The runtime has no wrist pose, so the MANUS plugin marks the joints as
-not tracked (see <a class="reference internal" href="#wrist-poses">Wrist poses</a>). Connect a headset or controllers to
-the runtime.</p></td>
+not tracked (see Wrist poses in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/remote_device_bridge/README.md" rel="noopener noreferrer" target="_blank">src/plugins/remote_device_bridge/README.md</a>). Connect a
+headset or controllers to the runtime.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stale</span></code> stays above 0 on every bridge status line.</p></td>
 <td><p>Samples reach the bridge, or wait for a push, longer than
@@ -830,8 +699,8 @@ start the bridge, then restart the plugin.</p></td>
 the bridge, then restart the plugin.</p></td>
 </tr>
 <tr class="row-odd"><td><p>The plugin logs <code class="docutils literal notranslate"><span class="pre">bridge</span> <span class="pre">rejected</span> <span class="pre">the</span> <span class="pre">session:</span> <span class="pre">plugin</span> <span class="pre">session</span> <span class="pre">creation</span> <span class="pre">failed:</span> <span class="pre">Failed</span> <span class="pre">to</span> <span class="pre">create</span> <span class="pre">OpenXR</span> <span class="pre">instance:</span> <span class="pre">-51</span></code>.</p></td>
-<td><p>The CloudXR runtime that <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> points to is not running.
-Start the runtime, then restart the plugin.</p></td>
+<td><p>The runtime that <code class="docutils literal notranslate"><span class="pre">cloudxr.env</span></code> points to is not running. Start it
+as in Quick start, then restart the plugin.</p></td>
 </tr>
 <tr class="row-even"><td><p>The plugin logs <code class="docutils literal notranslate"><span class="pre">bridge</span> <span class="pre">rejected</span> <span class="pre">the</span> <span class="pre">session:</span> <span class="pre">bridge</span> <span class="pre">full</span></code>.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">--max-clients</span></code> plugins are already connected. Stop one, or restart
@@ -840,8 +709,8 @@ plugin.</p></td>
 </tr>
 <tr class="row-odd"><td><p>The plugin logs <code class="docutils literal notranslate"><span class="pre">TcpSocket::connect(192.0.2.10:47500)</span> <span class="pre">failed:</span> <span class="pre">connect</span> <span class="pre">timed</span> <span class="pre">out</span></code>.</p></td>
 <td><p>A firewall on the workstation drops the bridge port, or the address
-reaches no machine. Allow TCP 47500, or the <code class="docutils literal notranslate"><span class="pre">--listen</span></code> port (see
-<a class="reference internal" href="../teleop/quick_start.html#whitelist-firewall-ports"><span class="std std-ref">4. Whitelist ports for Firewall</span></a>), then restart the plugin.</p></td>
+reaches no machine. Allow <code class="docutils literal notranslate"><span class="pre">47500/tcp</span></code>, or the <code class="docutils literal notranslate"><span class="pre">--listen</span></code> port, as in
+<a class="reference internal" href="../teleop/quick_start.html#whitelist-firewall-ports"><span class="std std-ref">4. Whitelist ports for Firewall</span></a>, then restart the plugin.</p></td>
 </tr>
 <tr class="row-even"><td><p>The plugin logs <code class="docutils literal notranslate"><span class="pre">TcpSocket::connect(192.0.2.10:47500)</span> <span class="pre">failed:</span> <span class="pre">connect:</span> <span class="pre">Connection</span> <span class="pre">refused</span></code>.</p></td>
 <td><p>No bridge listens on that address and port. Start the bridge, then
@@ -918,17 +787,11 @@ port with <code class="docutils literal notranslate"><span class="pre">--listen<
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#architecture">Architecture</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-and-install">Build and install</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#architecture">Architecture</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#options">Options</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#behavior-and-limits">Behavior and limits</a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#wrist-poses">Wrist poses</a></li>
-</ul>
-</li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#status-output">Status output</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#supported-devices">Supported devices</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#add-remote-to-a-plugin">Add <code class="docutils literal notranslate"><span class="pre">--remote</span></code> to a plugin</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#wire-protocol">Wire protocol</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
 </ul>
   </nav></div>

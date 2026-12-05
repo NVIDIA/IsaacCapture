@@ -5,48 +5,76 @@ Remote Device Bridge
 ====================
 
 The **remote device bridge** lets a device plugin run on a different machine
-than the CloudXR runtime. ``remote_device_bridge`` pushes the plugin's samples
-into the runtime on its behalf, so applications read the data as if the plugin
+than the Isaac Capture session. ``remote_device_bridge`` pushes the plugin's
+data into the session on its behalf, so the session reads it as if the plugin
 were local.
 
-On this page the *workstation* runs the CloudXR runtime and the applications,
-and the *device machine* is the machine the device is attached to. *Schema
-samples* are the FlatBuffer samples a plugin pushes through its session's
-schema channel; device data other than hand joints travels this way.
+On this page the *Isaac Capture session* is the application that reads device
+data, for example one built on :doc:`/teleop/teleop_session`, together with
+the runtime it uses. The *workstation* runs the Isaac Capture session, and the
+*device machine* is the machine the device is attached to. *Schema samples*
+are the FlatBuffer samples a plugin pushes through its session's schema
+channel; device data other than hand joints travels this way.
 
 .. figure:: /_static/remote-device-bridge-overview.svg
-   :alt: Two device plugins started with --remote, each on its own device machine, each opening one plain TCP connection to remote_device_bridge on the workstation, which listens on TCP 47500 and runs one child process per plugin. Each child process holds its own OpenXR session to the CloudXR runtime, as a plugin in local mode would; the CloudXR runtime and the application are not modified.
+   :alt: Two device plugins started with --remote, each on its own device machine, each opening one connection to remote_device_bridge on the workstation, which runs one child process per plugin. Each child process pushes its plugin's data into the Isaac Capture session, as a plugin in local mode would.
    :width: 100%
    :target: ../_static/remote-device-bridge-overview.svg
 
    Each device plugin runs with ``--remote=<host>`` on its device machine and
-   opens one plain TCP connection to ``remote_device_bridge``, which you start
-   on the workstation (``<host>``). The bridge runs one child
-   process per plugin (up to 8 by default); the child holds the OpenXR session
-   the plugin would open itself in local mode (dashed box). Each connection
-   carries hand joints and schema samples to the bridge and, for a plugin that
-   asks for them, wrist poses back. The CloudXR runtime and the application are
-   not modified.
+   opens one connection to ``remote_device_bridge``, which you start on the
+   workstation (``<host>``). The bridge runs one child process per plugin; the
+   child pushes that plugin's data into the Isaac Capture session, as the
+   plugin would itself in local mode (dashed box). Each connection carries hand
+   joints and schema samples to the bridge and, for a plugin that asks for
+   them, wrist poses back.
 
-Only plugins with a ``--remote`` option, such as
-:doc:`/device/hand_tracking/manus`, can use the bridge.
+Architecture
+------------
 
-.. important::
+.. list-table::
+   :header-rows: 1
+   :widths: 22 38 40
 
-   The link is plain TCP, with no authentication and no encryption. Anything
-   that reaches the bridge's port can push hand data into the runtime, and
-   anything on the path can read the samples. Use the bridge on a trusted
-   network only. The bridge and ``--remote`` are built on Linux only.
+   * - Role
+     - Software
+     - What it does
+   * - **Device plugin** (device machine)
+     - A plugin started with ``--remote``, such as ``manus_hand_plugin``
+     - Reads the device, sends its samples to the bridge, and receives wrist
+       poses back.
+   * - **Bridge** (workstation)
+     - ``remote_device_bridge``
+     - Listens for plugins and starts one bridge child process per plugin.
+   * - **Isaac Capture session** (workstation)
+     - An OpenXR application, for example one built on
+       :doc:`/teleop/teleop_session`, and the runtime it uses
+     - Receives the pushed samples, provides the wrist poses, and reads the
+       data as if the plugin were local.
+
+The bridge is a standalone executable, not a device plugin: start it by hand,
+or from your own service, before the plugins.
+
+A plugin offers the bridge through its ``--remote`` option; see
+`Supported devices`_ for the plugins that have it and
+:ref:`remote-device-bridge-add-remote` to add it to yours.
+
+.. note::
+
+   The transport is plain TCP, meant for a local network and for testing; it
+   has no authentication or encryption, so use it on a network you trust. The
+   transport sits behind an interface in the code, so it can be replaced, on
+   both the bridge and the plugin side, with one that meets a deployment's
+   performance and security needs.
 
 .. contents:: On this page
-   :local:
    :depth: 2
 
 Build and install
 -----------------
 
 Build both machines from the same source, as both ends need the same protocol
-version (see `Wire protocol`_). The CMake option
+version. The bridge and ``--remote`` are built on Linux only. The CMake option
 ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` (default ``ON``) builds the bridge, the
 library behind a plugin's ``--remote`` option, and
 ``remote_hand_sender_synthetic``. See :doc:`/development/build_from_source/index`
@@ -60,8 +88,7 @@ On the workstation, from the repository root:
    cmake --build build --target remote_device_bridge remote_hand_sender_synthetic -j
    cmake --install build --component remote_device_bridge
 
-The first configure downloads the CloudXR SDK and other dependencies, which
-can take several minutes. The bridge lands in
+The bridge lands in
 ``install/plugins/remote_device_bridge/``; ``remote_hand_sender_synthetic``
 stays in ``build/bin/``.
 
@@ -75,17 +102,21 @@ Quick start
 
 **Step 1 — Start the bridge on the workstation**
 
-Start the CloudXR runtime as described in :ref:`dedicated-cloudxr-runtime`,
-and source its ``cloudxr.env`` in the bridge's shell as described in
-:ref:`load-cloudxr-environment-variables`. The bridge reads no environment
-variables of its own, but the OpenXR session it opens for each plugin needs
-the ones ``cloudxr.env`` sets. From the repository root:
+Start the runtime as described on the :ref:`CloudXR Service
+<dedicated-cloudxr-runtime>` page, and source its ``cloudxr.env`` in the
+bridge's shell as described in :ref:`load-cloudxr-environment-variables`. The
+bridge reads no environment variables of its own, but the OpenXR session it
+opens for each plugin needs the ones ``cloudxr.env`` sets. From the repository
+root:
 
 .. code-block:: bash
 
    ./install/plugins/remote_device_bridge/remote_device_bridge
 
-The bridge listens on TCP port 47500 on all IPv4 interfaces.
+The bridge listens on port 47500 on all IPv4 interfaces. Run
+``remote_device_bridge --help`` for its options;
+:code-file:`src/plugins/remote_device_bridge/README.md` also gives their limits
+and the address format.
 
 **Step 2 (optional) — Check the bridge without hardware**
 
@@ -123,161 +154,30 @@ ID:
 
 Trouble shows as a ``stale`` count above 0 on line after line, or as
 ``clock=one-way`` while the bridge runs with the default ``--clock-source``.
-`Status output`_ explains every field.
+:code-file:`src/plugins/remote_device_bridge/README.md` explains every field.
 
-Architecture
-------------
+Supported devices
+-----------------
 
 .. list-table::
    :header-rows: 1
-   :widths: 22 38 40
+   :widths: 18 20 30 32
 
-   * - Role
-     - Software
-     - What it does
-   * - **Device plugin** (device machine)
-     - A plugin started with ``--remote``, such as ``manus_hand_plugin``
-     - Reads the device, sends its samples to the bridge, and receives wrist
-       poses back.
-   * - **Bridge** (workstation)
-     - ``remote_device_bridge``
-     - Listens for plugins and starts one bridge child process per plugin.
-   * - **CloudXR runtime** (workstation)
-     - :doc:`CloudXR service <cloudxr>`
-     - Receives the pushed samples and provides the wrist poses.
-   * - **Application** (workstation)
-     - Any OpenXR application, for example one built on
-       :doc:`/teleop/teleop_session`
-     - Reads the data as if the plugin were local.
+   * - Device
+     - Plugin
+     - What is carried
+     - Notes
+   * - :doc:`/device/hand_tracking/manus`
+     - ``manus_hand_plugin``
+     - Hand joints and sensor (schema) samples
+     - Wrist poses come from the headset or controllers on the workstation.
 
-The bridge is a standalone executable, not a device plugin: start it by hand,
-or from your own service, before the plugins.
+Known limitations:
 
-Options
--------
-
-An unknown flag or a bad value stops ``remote_device_bridge`` with exit status
-1.
-
-.. list-table::
-   :widths: 30 20 50
-   :header-rows: 1
-
-   * - Flag
-     - Default
-     - Meaning
-   * - ``--listen=<host>[:<port>]``
-     - ``0.0.0.0:47500``
-     - Address to listen on. Give an interface address to accept plugins on
-       that interface only.
-   * - ``--max-clients=<n>``
-     - ``8``
-     - Plugins served at once, at least 1. A further plugin is refused.
-   * - ``--max-sample-age-ms=<n>``
-     - ``250``
-     - Drop a sample older than this instead of pushing it. ``0`` turns the
-       check off.
-   * - ``--max-schema-bytes=<n>``
-     - ``32768``
-     - Largest schema sample size a plugin may open a channel for, at least 1.
-       The default is the largest size known to work. Whatever this is set
-       to, a plugin sends no schema sample larger than 8388564 bytes.
-   * - ``--clock-source=two-way|one-way``
-     - ``two-way``
-     - How plugin timestamps are mapped to the workstation clock. ``two-way``
-       measures round trips and falls back to ``one-way`` when the plugin
-       does not answer; ``one-way`` includes the smallest network delay.
-   * - ``--stats-csv=<path>``
-     - off
-     - Write one row per pushed sample to ``<path>``, emptied at start.
-   * - ``--help``, ``-h``
-     -
-     - Print usage and exit.
-
-A plugin's ``--remote=<host>[:<port>]`` uses port 47500 when it names none.
-An IPv6 address needs brackets when it has a port, as in
-``--remote=[2001:db8::10]:47500``. The default ``--listen`` address is IPv4
-only; for plugins that connect over IPv6, start the bridge with
-``--listen=[::]``.
-
-``remote_hand_sender_synthetic`` takes ``--remote`` the same way;
-:code-file:`src/plugins/remote_device_bridge/tools/README.md` lists its other
-flags with their defaults and ranges.
-
-Behavior and limits
--------------------
-
-- The bridge serves up to ``--max-clients`` plugins at once and refuses
-  further ones. A plugin that exits ends only its own bridge child, and a
-  plugin that connects again after that child has exited is admitted at once.
-- A left or right hand is accepted from one plugin at a time, through the
-  bridge or locally on the workstation: a second plugin that sends the same
-  hand keeps its other data streaming, but that hand is refused.
-- A schema channel whose sample size is above ``--max-schema-bytes`` is
-  refused; the plugin's other channels keep streaming.
-- The bridge maps each sample's timestamp to the workstation clock, pushes
-  only the newest waiting sample of each channel, and drops samples older than
-  ``--max-sample-age-ms``.
-- The plugin connects once, at startup, and does not reconnect. It waits up to
-  30 s for the bridge to accept it, because the bridge answers only once the
-  plugin's OpenXR session exists. If it cannot start (no bridge answers, or
-  the bridge refuses it), the MANUS plugin logs a warning and keeps running
-  without pushing; started with ``--plugin-root-id`` (device monitoring), it
-  stops instead. If the bridge goes away later, every push fails and the MANUS
-  plugin exits with status 1 at its next hand or sensor push.
-- Stopping the bridge with Ctrl+C or ``SIGTERM`` stops every bridge child.
-- Remote mode carries no haptic feedback: with ``--remote`` the MANUS plugin
-  serves only the ``human`` and ``sensors`` data sets and rejects ``haptic``.
-
-Wrist poses
-^^^^^^^^^^^
-
-The bridge sends the workstation's wrist poses, from headset hand tracking or
-controllers, to the plugin at 90 Hz, and the MANUS plugin places the hand
-joints with them. Without a headset or controllers the poses are not valid:
-the MANUS plugin then keeps the last valid pose and marks the joints as not
-tracked. A pose that no newer one replaces within 250 ms is reported as not
-tracked.
-
-Status output
--------------
-
-At startup the bridge logs its settings in a ``listening on`` line. Then,
-every 5 s, it logs one status line per plugin; counts cover the last 5 s.
-
-.. list-table::
-   :widths: 30 70
-   :header-rows: 1
-
-   * - Field
-     - Meaning
-   * - ``[bridge c<N>]``
-     - Connection number, counted from 1 since the bridge started; refused
-       connections count too.
-   * - ``rx hand``, ``schema``
-     - Samples received, including samples on a refused channel, which are
-       never pushed.
-   * - ``applied``
-     - Samples pushed into the runtime.
-   * - ``coalesced``
-     - Samples skipped because a newer sample of the same channel arrived
-       before they were pushed.
-   * - ``stale``
-     - Samples dropped because they were older than ``--max-sample-age-ms``.
-   * - ``queue_max``
-     - Most received messages waiting at once to be applied.
-   * - ``tx wrist``
-     - Wrist poses sent.
-   * - ``age_ms p50 p99 max``
-     - Milliseconds from a sample's mapped time to its age check; ``-`` when no
-       sample was checked.
-   * - ``rtt_ms min last``
-     - Smallest and latest clock round trip, in milliseconds; ``-`` with
-       ``clock=one-way``.
-   * - ``offset_ms``
-     - Workstation clock minus plugin clock, in milliseconds.
-   * - ``clock``
-     - ``two-way`` or ``one-way``: the clock mapping in use.
+- Remote mode carries no haptic feedback.
+- A left or right hand is accepted from one plugin at a time.
+- The plugin does not reconnect after the bridge stops; restart it.
+- The bridge and ``--remote`` run on Linux only.
 
 .. _remote-device-bridge-add-remote:
 
@@ -307,16 +207,6 @@ The remote session carries hand-tracking pushes, schema pushes and wrist
 poses. Its pull channel exposes no trackers, so a plugin that reads trackers of
 the workstation cannot use them over the bridge.
 
-Wire protocol
--------------
-
-A frame is a 24-byte header followed by a payload; every integer and float is
-little-endian. The protocol version is 1, and both ends must be built from the
-same source. On a mismatch the plugin logs
-``protocol: peer speaks protocol version <v>, this build speaks version <n>; rebuild the sender and the bridge from the same source``.
-:code-file:`src/plugins/remote_device_bridge/README.md` describes the frame layout,
-the frame types and the handshake.
-
 Troubleshooting
 ---------------
 
@@ -336,8 +226,9 @@ Quoted messages are the identifying part of each log line.
    * - The application shows no hand movement, while the bridge's status
        line shows ``applied`` above 0.
      - The runtime has no wrist pose, so the MANUS plugin marks the joints as
-       not tracked (see `Wrist poses`_). Connect a headset or controllers to
-       the runtime.
+       not tracked (see Wrist poses in
+       :code-file:`src/plugins/remote_device_bridge/README.md`). Connect a
+       headset or controllers to the runtime.
    * - ``stale`` stays above 0 on every bridge status line.
      - Samples reach the bridge, or wait for a push, longer than
        ``--max-sample-age-ms``; ``age_ms`` shows how long. Use a faster or
@@ -350,16 +241,16 @@ Quoted messages are the identifying part of each log line.
      - The bridge's shell did not source ``cloudxr.env``. Source it, restart
        the bridge, then restart the plugin.
    * - The plugin logs ``bridge rejected the session: plugin session creation failed: Failed to create OpenXR instance: -51``.
-     - The CloudXR runtime that ``cloudxr.env`` points to is not running.
-       Start the runtime, then restart the plugin.
+     - The runtime that ``cloudxr.env`` points to is not running. Start it
+       as in Quick start, then restart the plugin.
    * - The plugin logs ``bridge rejected the session: bridge full``.
      - ``--max-clients`` plugins are already connected. Stop one, or restart
        the bridge with a larger ``--max-clients``; then restart the refused
        plugin.
    * - The plugin logs ``TcpSocket::connect(192.0.2.10:47500) failed: connect timed out``.
      - A firewall on the workstation drops the bridge port, or the address
-       reaches no machine. Allow TCP 47500, or the ``--listen`` port (see
-       :ref:`whitelist-firewall-ports`), then restart the plugin.
+       reaches no machine. Allow ``47500/tcp``, or the ``--listen`` port, as in
+       :ref:`whitelist-firewall-ports`, then restart the plugin.
    * - The plugin logs ``TcpSocket::connect(192.0.2.10:47500) failed: connect: Connection refused``.
      - No bridge listens on that address and port. Start the bridge, then
        restart the plugin with the port in the bridge's ``listening on``
