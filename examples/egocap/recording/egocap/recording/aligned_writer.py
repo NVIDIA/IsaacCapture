@@ -56,6 +56,7 @@ from egocap.calibration.files import (
     pose_source_problem,
     read_json_object,
 )
+from egocap.calibration.session_camera_roles import recorded_roles
 from egocap.calibration.take import CalibrationTake
 
 from .alignment import AlignedEpisode, align_episode, check_continuity, qualified_sources, source_rules
@@ -231,12 +232,15 @@ def _session_head_camera(raw_session: Path) -> Any:
         return None
 
 
-def _session_camera_offsets(raw_session: Path, cameras: Sequence[str]) -> dict[str, float]:
+def _session_camera_offsets(raw_session: Path, episode_dir: Path, cameras: Sequence[str]) -> dict[str, float]:
     """How much later than the head camera each measured camera of the take stamps its frames, from the
     camera latency file the session carries; empty when the session states none that can be used.
 
-    Raises ``NewerLayoutError`` for a file of a newer layout than this build reads, as for the extrinsics
-    file: aligned without it, the cameras would be paired off by what it states with nothing to show it.
+    The figures are held against the session's own record of its camera roles: the file is the station's as
+    it stood when the session opened, and names the head camera of the day it was measured, which a change of
+    roles since has made another camera's role. Raises ``NewerLayoutError`` for a file of a newer layout than
+    this build reads, as for the extrinsics file: aligned without it, the cameras would be paired off by what
+    it states with nothing to show it.
     """
     record = camera_latency.session_record(raw_session)
     if record is None:
@@ -248,7 +252,9 @@ def _session_camera_offsets(raw_session: Path, cameras: Sequence[str]) -> dict[s
             f"layout {provenance.SCHEMA_VERSION}: the take is not aligned, since the cameras' latencies are "
             "stated in that file; update the software to align it"
         )
-    return camera_latency.camera_offsets(record, cameras, _session_head_camera(raw_session))
+    return camera_latency.camera_offsets(
+        record, cameras, recorded_roles(episode_dir), _session_head_camera(raw_session)
+    )
 
 
 def _latency_with_camera_lag(recorded: Any, lag: CameraLag | None, offsets: Mapping[str, float]) -> dict[str, Any]:
@@ -395,7 +401,7 @@ def write_aligned_episode(
     # taken to hold for the station's other cameras, whose pictures are stamped the same way.
     lag = _session_camera_lag(raw_session, raw_session / key)
     # Beyond it, only what a measurement of the cameras against each other states for each of them.
-    offsets = _session_camera_offsets(raw_session, recorded_cameras)
+    offsets = _session_camera_offsets(raw_session, raw_session / key, recorded_cameras)
     shifted = lag is not None or bool(offsets)
     # Made before anything is written, so a take it refuses leaves no aligned files.
     latency = _latency_with_camera_lag(raw_episode.attrs.get(LATENCY_ATTR), lag, offsets) if shifted else None

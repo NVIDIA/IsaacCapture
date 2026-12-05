@@ -24,7 +24,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import timecode
 
-__all__ = ["CLOCK_PATH", "MAX_ROUND_TRIP_MS", "MAX_TIMER_STEP_MS", "page", "serve"]
+__all__ = [
+    "CLOCK_ASK_MS",
+    "CLOCK_DEADLINE_MS",
+    "CLOCK_PATH",
+    "MAX_CLOCK_AGE_MS",
+    "MAX_ROUND_TRIP_MS",
+    "MAX_TIMER_STEP_MS",
+    "page",
+    "serve",
+]
 
 logger = logging.getLogger("isaaccapture.egocap.timecode_display")
 
@@ -38,6 +47,13 @@ MAX_ROUND_TRIP_MS = 4.0
 #: millisecond at a time reads a round trip up to a step shorter than it took, so the limit above would pass
 #: trips it should refuse; half a millisecond keeps that error under the one the limit already allows.
 MAX_TIMER_STEP_MS = 0.5
+#: How often the page asks for the clock, how long it waits for one answer, and how old an answer it still
+#: builds on, in milliseconds. An answer slower than the round-trip limit is of no use, so a second is ample
+#: before a stalled request is given up and asking goes on. Five seconds is ten askings: a page that got no
+#: answer in that long no longer knows the clock, and shows no code.
+CLOCK_ASK_MS = 500
+CLOCK_DEADLINE_MS = 1000
+MAX_CLOCK_AGE_MS = 5000
 
 #: The marks round the part of the page's script that turns a time into cells, which is checked against
 #: ``timecode.cells`` on its own.
@@ -46,6 +62,9 @@ ENCODING_END = "// encoding:end"
 #: The marks round the part that tells how fine the browser's timer is, checked on its own as well.
 TIMER_BEGIN = "// timer:begin"
 TIMER_END = "// timer:end"
+#: The marks round the part that asks for the clock and picks the answer to build on, checked on its own too.
+CLOCK_BEGIN = "// clock:begin"
+CLOCK_END = "// clock:end"
 #: What the page is sent with so that a browser gives it its finer timer: a page isolated from other origins.
 #: The page loads nothing from elsewhere, so the isolation costs it nothing.
 _ISOLATION_HEADERS = (
@@ -73,6 +92,9 @@ _PAGE = """<!doctype html>
 const LAYOUT = __LAYOUT__;
 const MAX_ROUND_TRIP_MS = __MAX_ROUND_TRIP_MS__;
 const MAX_TIMER_STEP_MS = __MAX_TIMER_STEP_MS__;
+const CLOCK_ASK_MS = __CLOCK_ASK_MS__;
+const CLOCK_DEADLINE_MS = __CLOCK_DEADLINE_MS__;
+const MAX_CLOCK_AGE_MS = __MAX_CLOCK_AGE_MS__;
 // encoding:begin
 function checksum(bytes) {
   let crc = LAYOUT.crc_start;
@@ -123,36 +145,45 @@ const timerFine = TIMER_STEP_MS <= MAX_TIMER_STEP_MS;
 const canvas = document.getElementById("code");
 const note = document.getElementById("note");
 const context = canvas.getContext("2d");
-// The round trips to the station's clock, newest last: each the trip's length and the clock less this
-// page's timer at its middle.
-let exchanges = [];
 // The lengths of the last animation frames, whose median is the display's refresh period.
 let frameLengths = [];
 let lastFrame = null;
 
+// clock:begin
+// The round trips to the station's clock, newest last: each the trip's length and the clock less this
+// page's timer at its middle.
+let exchanges = [];
+
 async function askClock() {
+  // A request that never answers is given up, so that the next one is sent.
+  const deadline = new AbortController();
+  const givenUp = setTimeout(() => deadline.abort(), CLOCK_DEADLINE_MS);
   try {
     const sent = performance.now();
-    const reply = await fetch("clock", { cache: "no-store" });
+    const reply = await fetch("clock", { cache: "no-store", signal: deadline.signal });
     const body = await reply.json();
     const back = performance.now();
     exchanges.push({ trip: back - sent, offset: body.monotonic_ns / 1e6 - (sent + back) / 2, at: back });
   } catch (error) {
-    // A server that is gone leaves the exchanges to age out, and the code then goes off the screen.
+    // A server that is gone or stalled leaves the exchanges to age, and the code then goes off the screen.
+  } finally {
+    clearTimeout(givenUp);
   }
-  // An old exchange says nothing of the clocks now.
-  const now = performance.now();
-  exchanges = exchanges.filter((exchange) => now - exchange.at < 5000).slice(-8);
-  setTimeout(askClock, 500);
+  exchanges = exchanges.slice(-8);
+  setTimeout(askClock, CLOCK_ASK_MS);
 }
 
-function clock() {
+// The fastest round trip that is still young enough to build on at `now`, when it was fast enough. Age is
+// asked here, at every picture drawn, and not when an answer arrives: while a request hangs none does.
+function clock(now) {
   let best = null;
   for (const exchange of exchanges) {
+    if (now - exchange.at >= MAX_CLOCK_AGE_MS) continue;
     if (best === null || exchange.trip < best.trip) best = exchange;
   }
   return best !== null && best.trip <= MAX_ROUND_TRIP_MS ? best : null;
 }
+// clock:end
 
 function refreshMs() {
   if (frameLengths.length < 30) return null;
@@ -176,7 +207,7 @@ function draw(started) {
   }
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  const known = clock();
+  const known = clock(performance.now());
   const period = refreshMs();
   const refresh = period === null ? 0 : Math.round(period / LAYOUT.refresh_unit_ms);
   const statable = refresh > 0 && refresh < (1 << LAYOUT.refresh_bits);
@@ -230,6 +261,11 @@ def page() -> str:
     """The page's HTML, with the code's layout and the clock's limit written into its script."""
     written = {"__LAYOUT__": timecode.layout(), "__MAX_ROUND_TRIP_MS__": MAX_ROUND_TRIP_MS}
     written["__MAX_TIMER_STEP_MS__"] = MAX_TIMER_STEP_MS
+    written.update(
+        __CLOCK_ASK_MS__=CLOCK_ASK_MS,
+        __CLOCK_DEADLINE_MS__=CLOCK_DEADLINE_MS,
+        __MAX_CLOCK_AGE_MS__=MAX_CLOCK_AGE_MS,
+    )
     html = _PAGE
     for mark, value in written.items():
         html = html.replace(mark, json.dumps(value))

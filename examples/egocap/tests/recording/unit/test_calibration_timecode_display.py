@@ -92,6 +92,77 @@ console.log(JSON.stringify({{ steps, still: timerStepMs(still) === Infinity }}))
     assert [step <= limit for step in told["steps"]] == [False, True, True, True]
 
 
+def _clock_script(deadline_ms: int, ask_ms: int) -> str:
+    html = timecode_display.page()
+    asking = html[html.index(timecode_display.CLOCK_BEGIN) : html.index(timecode_display.CLOCK_END)]
+    limits = (
+        f"const MAX_ROUND_TRIP_MS = {timecode_display.MAX_ROUND_TRIP_MS};\n"
+        f"const MAX_CLOCK_AGE_MS = {timecode_display.MAX_CLOCK_AGE_MS};\n"
+        f"const CLOCK_DEADLINE_MS = {deadline_ms};\nconst CLOCK_ASK_MS = {ask_ms};\n"
+    )
+    return limits + asking
+
+
+def test_the_page_is_given_how_often_it_asks_how_long_it_waits_and_how_old_an_answer_may_be():
+    html = timecode_display.page()
+    assert f"const CLOCK_ASK_MS = {timecode_display.CLOCK_ASK_MS};" in html
+    assert f"const CLOCK_DEADLINE_MS = {timecode_display.CLOCK_DEADLINE_MS};" in html
+    assert f"const MAX_CLOCK_AGE_MS = {timecode_display.MAX_CLOCK_AGE_MS};" in html
+    assert "const known = clock(performance.now());" in html
+    # A request given up and the next one sent together fit well inside the age an answer may have.
+    assert timecode_display.CLOCK_DEADLINE_MS + timecode_display.CLOCK_ASK_MS < timecode_display.MAX_CLOCK_AGE_MS
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node to run the page's script")
+def test_an_answer_too_old_is_not_built_on_whether_or_not_another_arrived_since():
+    age = timecode_display.MAX_CLOCK_AGE_MS
+    script = (
+        _clock_script(1000, 500)
+        + f"""
+exchanges = [{{ trip: 3, offset: 11, at: 100 }}, {{ trip: 1, offset: 22, at: 2000 }}];
+exchanges.push({{ trip: 2, offset: 33, at: 4000 }});
+const picked = [2100, 100 + {age} - 1, 2000 + {age} - 1, 2000 + {age}, 4000 + {age} - 1, 4000 + {age}]
+  .map((now) => {{ const best = clock(now); return best === null ? null : best.offset; }});
+exchanges = [{{ trip: 4.5, offset: 44, at: 100 }}];
+console.log(JSON.stringify({{ picked, slow: clock(200) }}));
+"""
+    )
+    told = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
+    # The fastest of the answers young enough; none once the last has aged, with no new answer needed to say so.
+    assert told == {"picked": [22, 22, 22, 33, 33, None], "slow": None}
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node to run the page's script")
+def test_a_request_for_the_clock_that_never_answers_is_given_up_and_asking_goes_on():
+    script = (
+        _clock_script(30, 5)
+        + """
+let asked = 0, givenUp = 0;
+globalThis.fetch = (url, options) => {
+  asked++;
+  // The second request hangs until it is given up; the others answer at once.
+  if (asked !== 2) return Promise.resolve({ json: async () => ({ monotonic_ns: asked * 1e9 }) });
+  return new Promise((resolve, reject) => {
+    options.signal.addEventListener("abort", () => { givenUp++; reject(new Error("given up")); });
+  });
+};
+askClock();
+setTimeout(() => {
+  const now = performance.now();
+  console.log(JSON.stringify({
+    askedAgain: asked >= 4, givenUp, fresh: clock(now) !== null, aged: clock(now + MAX_CLOCK_AGE_MS),
+    kept: exchanges.length <= 8,
+  }));
+  process.exit(0);
+}, 400);
+"""
+    )
+    told = json.loads(
+        subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30).stdout
+    )
+    assert told == {"askedAgain": True, "givenUp": 1, "fresh": True, "aged": None, "kept": True}
+
+
 def test_the_server_hands_out_the_page_and_never_lets_it_be_kept(served):
     with urllib.request.urlopen(f"{served}/") as reply:
         assert reply.status == 200 and reply.headers["Content-Type"] == "text/html; charset=utf-8"

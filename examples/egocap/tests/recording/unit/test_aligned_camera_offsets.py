@@ -14,7 +14,7 @@ import pytest
 import test_aligned_camera_lag as late
 import zarr
 
-from egocap.calibration.files import CAMERA_LATENCY, HEAD_EXTRINSICS
+from egocap.calibration.files import CAMERA_LATENCY, HEAD_EXTRINSICS, SESSION_CAMERA_ROLES
 from egocap.recording.aligned_writer import LATENCY_ATTR, AlignedWriteError, NewerLayoutError
 from egocap.recording.alignment import AlignmentError, align_episode
 
@@ -51,8 +51,15 @@ def late_wrist_take():
     return times, fields
 
 
-def write_session(root, *, latency=None, **kwargs):
+#: The camera in each role when the session was opened, as the session's own record states it.
+ROLES = {"ego": HEAD, "wrist_left": WRIST, "wrist_right": None}
+
+
+def write_session(root, *, latency=None, roles=ROLES, **kwargs):
     raw = late.write_session(root, **kwargs)
+    if roles is not None:
+        record = {"version": 1, "camera_roles": roles}
+        (raw / SESSION_CAMERA_ROLES).write_text(json.dumps(record), encoding="utf-8")
     wrist = zarr.open_group(str(raw / "episode_0"), mode="r+")[WRIST]["capture_time"]
     wrist[:] = wrist[:] + EXTRA_S
     if isinstance(latency, bytes):
@@ -172,6 +179,30 @@ def test_a_measurement_that_places_no_camera_against_this_takes_head_camera_chan
     late.align(write_session(tmp_path / "raw", latency=latency), tmp_path / "aligned")
     assert latencies(tmp_path / "aligned") is None
     assert late.tree(tmp_path / "aligned", without=(CAMERA_LATENCY,)) == late.tree(tmp_path / "plain_aligned")
+
+
+def test_a_measurement_from_before_the_roles_were_swapped_takes_nothing_off_the_head_camera_of_today(
+    tmp_path, caplog
+):
+    # Measured while ``wrist`` was the head camera and ``head`` the left wrist: the file still says so, and
+    # no stamped file made anybody measure again. Its difference must not come off this session's head camera.
+    stale = measurement(head=WRIST, wrist=HEAD)
+    raw = write_session(tmp_path / "raw", latency=stale)
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap"):
+        assert late.align(raw, tmp_path / "aligned").camera_offsets_s == {}
+    assert "this session recorded 'head' in that role" in caplog.text
+    assert latencies(tmp_path / "aligned") is None
+    late.align(write_session(tmp_path / "plain"), tmp_path / "plain_aligned")
+    assert late.tree(tmp_path / "aligned", without=(CAMERA_LATENCY,)) == late.tree(tmp_path / "plain_aligned")
+
+
+@pytest.mark.parametrize("roles", [None, {"ego": None, "wrist_left": WRIST}, {"ego": HEAD, "wrist_left": None}])
+def test_a_session_whose_own_record_does_not_show_the_roles_as_measured_is_aligned_without_offsets(
+    tmp_path, roles
+):
+    raw = write_session(tmp_path / "raw", latency=measurement(), roles=roles)
+    assert late.align(raw, tmp_path / "aligned").camera_offsets_s == {}
+    assert wrist_pictures(tmp_path / "aligned") == ONE_EARLY
 
 
 def test_a_measurement_made_with_another_head_camera_than_the_headset_calibration_is_not_used(tmp_path):

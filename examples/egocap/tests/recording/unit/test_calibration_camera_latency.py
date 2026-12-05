@@ -141,6 +141,20 @@ def test_a_code_that_shows_another_clock_is_refused(off_by_s):
         measure(times + off_by_s - LATENCY_S - DISPLAY_LAG_S, readings)
 
 
+def test_a_figure_that_leaves_a_cameras_latency_once_the_stray_readings_are_out_is_refused():
+    # Nine readings far early pull the middle of all of them under a second; the middle of the ninety-one that
+    # agree is over it, and that is the figure. What is installed must be what a reader of the file accepts.
+    lags = np.concatenate([np.full(9, 0.9), 0.99525 + 0.010 * np.arange(91) / 90])
+    assert np.median(lags) < camera_latency.MAX_CAMERA_LAG_S < np.median(lags[9:])
+    ticks = 5_000_000 + 17 * np.arange(len(lags))
+    times = ticks * timecode.TICK_S + timecode.TICK_S / 2 + REFRESH_S / 2 + lags
+    readings = [Reading(None, int(tick), REFRESH_S, 0.5, 8.0) for tick in ticks]
+    with pytest.raises(LatencyRefusal, match="the code must show the clock this station records with"):
+        measure(times, readings)
+    # A hair earlier the same readings give a figure, the largest there is.
+    assert measure(times - 0.0003, readings).measured_s == pytest.approx(0.99995, abs=1e-6)
+
+
 def test_readings_that_do_not_agree_are_refused():
     times, readings = filmed()
     times[::4] += 0.05
@@ -392,20 +406,24 @@ RECORD = {
     }
 }
 CAMERAS = ["head", "left", "right"]
+#: The camera in each role when the take's session was opened, by the session's own record.
+THEN = {"ego": "head", "wrist_left": "left", "wrist_right": "right"}
 
 
 def test_each_measured_camera_is_offset_by_its_difference_from_the_head_camera_which_has_none():
-    offsets = camera_offsets(RECORD, CAMERAS)
+    offsets = camera_offsets(RECORD, CAMERAS, THEN)
     assert offsets == pytest.approx({"left": 0.012, "right": -0.005})
-    assert camera_offsets(RECORD, CAMERAS, solved_for="head") == offsets
+    assert camera_offsets(RECORD, CAMERAS, THEN, solved_for="head") == offsets
     # A headset calibration that names no camera has nothing to hold the record against.
     assert (
-        camera_offsets(RECORD, CAMERAS, solved_for="") == camera_offsets(RECORD, CAMERAS, solved_for=7) == offsets
+        camera_offsets(RECORD, CAMERAS, THEN, solved_for="")
+        == camera_offsets(RECORD, CAMERAS, THEN, solved_for=7)
+        == offsets
     )
 
 
 def test_only_cameras_of_the_take_are_offset():
-    assert camera_offsets(RECORD, ["head", "left", "other"]) == pytest.approx({"left": 0.012})
+    assert camera_offsets(RECORD, ["head", "left", "other"], THEN) == pytest.approx({"left": 0.012})
 
 
 @pytest.mark.parametrize(
@@ -430,27 +448,78 @@ def test_only_cameras_of_the_take_are_offset():
     ],
 )
 def test_without_a_usable_figure_for_the_takes_head_camera_no_camera_is_offset(record):
-    assert camera_offsets(record, CAMERAS) == {}
+    assert camera_offsets(record, CAMERAS, THEN) == {}
 
 
 def test_a_record_measured_with_another_head_camera_than_the_headset_calibration_offsets_nothing(caplog):
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
-        assert camera_offsets(RECORD, CAMERAS, solved_for="left") == {}
+        assert camera_offsets(RECORD, CAMERAS, THEN, solved_for="left") == {}
     assert "was measured with 'head' as the head camera" in caplog.text
 
 
 def test_a_camera_measured_in_another_run_than_the_head_camera_is_not_offset(caplog):
     record = {"roles": {**RECORD["roles"], "wrist_left": entry("left", 0.062, run="r2")}}
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
-        assert camera_offsets(record, CAMERAS) == pytest.approx({"right": -0.005})
+        assert camera_offsets(record, CAMERAS, THEN) == pytest.approx({"right": -0.005})
     assert "the left wrist camera was not measured in the same run" in caplog.text
 
 
-@pytest.mark.parametrize("wrist", [None, entry("head", 0.07), entry("elsewhere", 0.07)])
+def test_figures_measured_with_another_head_camera_than_the_sessions_come_off_no_camera(caplog):
+    # The roles were swapped after the measurement: the file still names the earlier head camera, 30 ms
+    # quicker than the one that is the head camera now, and that difference must not come off the head camera.
+    record = {"roles": {"ego": entry("head", 0.05), "wrist_left": entry("left", 0.08)}}
+    swapped = {"ego": "left", "wrist_left": "head"}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(record, CAMERAS, swapped) == {}
+    assert (
+        "was measured with 'head' as the head camera and this session recorded 'left' in that role" in caplog.text
+    )
+    # The same figures in a session recorded while the roles were as measured.
+    assert camera_offsets(record, CAMERAS, {"ego": "head", "wrist_left": "left"}) == pytest.approx({"left": 0.03})
+
+
+@pytest.mark.parametrize("then", [{}, {"wrist_left": "left", "wrist_right": "right"}])
+def test_a_session_that_does_not_say_which_camera_was_its_head_camera_offsets_none(then, caplog):
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(RECORD, CAMERAS, then) == {}
+    assert "this session recorded no camera in that role" in caplog.text
+
+
+def test_only_a_camera_the_session_had_in_a_wrist_role_is_offset(caplog):
+    then = {"ego": "head", "wrist_right": "right"}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(RECORD, CAMERAS, then) == pytest.approx({"right": -0.005})
+    assert "the left wrist camera's entry is for camera 'left', which this session recorded in no wrist role" in (
+        caplog.text
+    )
+    # The role a camera had in the session need not be the role its figure is filed under: it is the camera's.
+    crossed = {"ego": "head", "wrist_left": "right", "wrist_right": "left"}
+    assert camera_offsets(RECORD, CAMERAS, crossed) == pytest.approx({"left": 0.012, "right": -0.005})
+
+
+@pytest.mark.parametrize(
+    ("roles", "twice"),
+    [
+        ({"wrist_left": entry("left", 0.062), "wrist_right": entry("left", 0.045)}, "left"),
+        ({"wrist_left": entry("head", 0.07)}, "head"),
+    ],
+)
+def test_a_camera_the_file_names_under_two_roles_is_not_offset_by_either_figure(roles, twice, caplog):
+    record = {"roles": {"ego": entry("head", 0.05), **roles}}
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
+        assert camera_offsets(record, CAMERAS, THEN) == {}
+    assert f"names camera {twice!r} under more than one role" in caplog.text
+    # A camera named once beside it is still placed.
+    record["roles"].setdefault("wrist_right", entry("right", 0.045))
+    if twice == "head":
+        assert camera_offsets(record, CAMERAS, THEN) == pytest.approx({"right": -0.005})
+
+
+@pytest.mark.parametrize("wrist", [None, entry("elsewhere", 0.07)])
 def test_a_wrist_entry_for_no_camera_of_its_own_in_the_take_is_passed_over(wrist, caplog):
     record = {"roles": {"ego": entry("head", 0.05), "wrist_left": wrist}}
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
-        assert camera_offsets(record, CAMERAS) == {}
+        assert camera_offsets(record, CAMERAS, THEN) == {}
     assert caplog.text == ""
 
 
@@ -471,7 +540,7 @@ def test_a_wrist_entry_edited_out_of_the_limits_a_figure_is_installed_under_offs
 ):
     record = {"roles": {**RECORD["roles"], "wrist_left": wrist}}
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
-        assert camera_offsets(record, CAMERAS) == pytest.approx({"right": -0.005})
+        assert camera_offsets(record, CAMERAS, THEN) == pytest.approx({"right": -0.005})
     assert "the left wrist camera's entry states no figure within the limits" in caplog.text
 
 
@@ -479,29 +548,34 @@ def test_a_difference_no_two_cameras_have_is_not_applied(caplog):
     # Each figure is one a measurement allows; together they are more than a second apart.
     record = {"roles": {"ego": entry("head", -0.06), "wrist_left": entry("left", 1.0)}}
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.camera_latency"):
-        assert camera_offsets(record, CAMERAS) == {}
+        assert camera_offsets(record, CAMERAS, THEN) == {}
     assert "the left wrist camera is stated 1.060 s from the head camera" in caplog.text
     # The widest difference that is applied.
     record["roles"]["ego"] = entry("head", 0.0)
-    assert camera_offsets(record, CAMERAS) == {"left": 1.0}
+    assert camera_offsets(record, CAMERAS, THEN) == {"left": 1.0}
 
 
 def test_the_wrist_entries_the_aligner_does_not_use_are_named():
-    assert unused_roles(RECORD) == [] and unused_roles({}) == [] and unused_roles({"roles": [1]}) == []
+    assert unused_roles(RECORD) == {} and unused_roles({}) == {} and unused_roles({"roles": [1]}) == {}
     other_run = {"roles": {**RECORD["roles"], "wrist_left": entry("left", 0.062, run="r2")}}
-    assert unused_roles(other_run) == ["wrist_left"]
+    assert unused_roles(other_run) == {"wrist_left": camera_latency.NOT_OF_ONE_RUN}
     edited = {"roles": {**RECORD["roles"], "wrist_right": entry("right", 0.045, uncertainty_s=0.5)}}
-    assert unused_roles(edited) == ["wrist_right"]
+    assert unused_roles(edited) == {"wrist_right": camera_latency.OUT_OF_LIMITS}
     # With no usable figure for the head camera every wrist entry is unused; the head's own never is named.
     no_head = {"roles": {"wrist_left": entry("left", 0.06), "wrist_right": None}}
-    assert unused_roles(no_head) == ["wrist_left"]
-    assert unused_roles({"roles": {"ego": entry("head", 0.05)}}) == []
+    assert unused_roles(no_head) == {"wrist_left": camera_latency.NO_HEAD_FIGURE}
+    head_edited = {"roles": {**RECORD["roles"], "ego": entry("head", 0.05, uncertainty_s=0.5)}}
+    assert set(unused_roles(head_edited).values()) == {camera_latency.NO_HEAD_FIGURE}
+    # An entry's own fault is the one said, also where the head camera has no figure.
+    both = {"roles": {"wrist_left": entry("left", 5.0)}}
+    assert unused_roles(both) == {"wrist_left": camera_latency.OUT_OF_LIMITS}
+    assert unused_roles({"roles": {"ego": entry("head", 0.05)}}) == {}
 
 
 def test_what_an_install_wrote_is_what_the_aligner_reads(tmp_path):
     measured = {"ego": ("head", figure(0.05)), "wrist_left": ("left", figure(0.058))}
     install(tmp_path, measured, operator="Alex", now=NOON)
-    assert camera_offsets(session_record(tmp_path), CAMERAS) == pytest.approx({"left": 0.008})
+    assert camera_offsets(session_record(tmp_path), CAMERAS, THEN) == pytest.approx({"left": 0.008})
 
 
 def test_a_session_without_the_file_or_with_one_that_cannot_be_read_states_no_record(tmp_path, caplog):

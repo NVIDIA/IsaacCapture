@@ -120,6 +120,31 @@ def test_an_install_that_leaves_a_wrist_figure_of_another_run_says_the_aligner_n
     assert roles["ego"]["run"] != roles["wrist_left"]["run"]
 
 
+def test_an_install_of_a_wrist_camera_with_no_head_figure_in_the_file_says_what_is_missing(
+    episode, tmp_path, capsys
+):
+    status, out, _ = run(
+        capsys, "measure", episode, "--camera", "wrist_left=wrist", "--calibration-dir", tmp_path, "--install",
+        "--operator", "Alex",
+    )  # fmt: skip
+    assert status == 0
+    assert f"Not used: the left wrist camera's figure in {CAMERA_LATENCY} has no figure for the head camera" in out
+    assert "are not of one run" not in out
+
+
+def test_an_entry_edited_out_of_the_limits_is_said_to_be_so_after_an_install(episode, tmp_path, capsys):
+    install = ("--calibration-dir", tmp_path, "--install", "--operator", "Alex")
+    assert (
+        run(capsys, "measure", episode, "--camera", "ego=head", "--camera", "wrist_left=wrist", *install)[0] == 0
+    )
+    record = json.loads((tmp_path / CAMERA_LATENCY).read_text())
+    record["roles"]["wrist_left"]["uncertainty_s"] = 0.5
+    (tmp_path / CAMERA_LATENCY).write_text(json.dumps(record))
+    status, out, _ = run(capsys, "measure", episode, "--camera", "ego=head", *install)
+    assert status == 0
+    assert f"Not used: the left wrist camera's figure in {CAMERA_LATENCY} is outside the limits" in out
+
+
 def _linked_into_a_session(episode: Path, session: Path, roles: dict) -> Path:
     # The same take, linked into a session of its own that states the camera roles it was recorded with.
     session.mkdir()

@@ -2967,9 +2967,11 @@ display's refresh rate and how closely the page knows the station's clock.
 
 The code states the time of the clock the recorder stamps every frame with: the station computer's monotonic
 clock, which every program on that computer reads alike. The page asks the tool for that clock twice a second and
-keeps the answer of the fastest round trip. While the fastest round trip of the last few seconds took more than
+keeps the answer of the fastest round trip. While the fastest round trip of the last five seconds took more than
 4 ms, the page shows no code and says so: the clock is placed to half a round trip, and a code that may be
-2 ms off is the most that is shown. A browser on the station computer takes about a millisecond. A browser on
+2 ms off is the most that is shown. An answer older than five seconds is not built on, whether or not another
+arrived since, and a request that gets no answer within a second is given up and the next one sent: a tool that
+was stopped, or a connection that hangs, takes the code off the screen within five seconds. A browser on the station computer takes about a millisecond. A browser on
 another computer is refused that way unless the network is as fast, and `--host` exists for that case only.
 
 The page times those round trips with the browser's own timer, and shows no code either while that timer moves
@@ -2984,9 +2986,12 @@ whoever reaches the port reads this computer's monotonic clock, which says how l
 the default unless a second computer must show the code, and stop the tool when the take is recorded.
 
 Set the display's refresh rate before recording. The camera must not run in step with the display (see "What the
-numbers mean"): a rate that is no multiple of the camera's frame rate, such as 144 Hz for cameras at 30 and at 60
-frames a second. A fast refresh alone does not help: a camera in step with a 120 Hz display is refused as one in
-step with a 60 Hz display is. Two rates that are only nearly in step drift apart in a longer take.
+numbers mean"): a rate that is no multiple of half the camera's frame rate, such as 144 Hz for cameras at 30 and
+at 60 frames a second. Half, because a display at one and a half or two and a half times the camera's rate (75 Hz
+under 30 frames a second, 90 or 150 Hz under 60) is caught at only two moments of its refresh, half a period
+apart, which reads as covered and places the figure no better than a quarter period. A fast refresh alone does
+not help: a camera in step with a 120 Hz display is refused as one in step with a 60 Hz display is. Two rates
+that are only nearly in step drift apart in a longer take.
 
 ### Recording the take
 
@@ -3032,7 +3037,9 @@ An install of some cameras can leave the file with figures of two runs: the head
 camera's from last month, or the other way round. The aligner uses a wrist camera's figure only with a head
 camera's figure of the same run, so such a wrist camera is no longer placed against the head camera, and gets
 what the head camera gets. The tool says so after the install, one line for each such entry, beginning *Not
-used:*. Film both cameras in one take and install again.
+used:*, with the reason: the two figures are not of one run, the file has no usable figure for the head camera,
+or the entry itself is outside the limits a figure is installed under. Film both cameras in one take and install
+again.
 
 **A figure belongs to the camera it was measured for.** Each entry names its camera, and the aligner uses an
 entry only for the camera it names: one camera's figure is never applied to another. An install is refused, with
@@ -3042,8 +3049,10 @@ as the station's left wrist camera, and the latency was measured for 'B' in that
 That is what a change of the camera roles between the take and the install looks like. Where no file of the role
 is stamped for a camera, the take's own record of its roles is what catches roles swapped on the command line;
 a take whose session carries no such record, on a station with no stamped file, is taken at the operator's word.
-A camera installed under a new role loses the entry of the role it had. The file does not move when the roles change, since its entries
-name their cameras; measure again afterwards so that the head camera's entry is the head camera's.
+A camera installed under a new role loses the entry of the role it had. The file does not move when the roles
+change, since its entries name their cameras. **Measure again after a change of the camera roles.** Until then
+the file names the earlier head camera, and the aligner uses none of it for a session recorded with another
+head camera (see "Which figure wins in an aligned take").
 
 ### What the numbers mean
 
@@ -3102,11 +3111,13 @@ and neither does a difference from the head camera of more than 1 s. The aligner
 | *The display changed during the exposure in N of the M pictures that show the time code* | The exposure is too long for the display's refresh. Turn the screen's brightness up so the exposure shortens, or record a longer take. |
 | *The readings do not agree* | The page missed refreshes or frames were stamped late: close other programs on the display's computer, keep the page in front, record again. |
 | *The frames' times and the time code they show are N s apart* | The code does not show this station's clock: show it from the tool running on the station computer. |
-| *The pictures caught only N% of the display's refresh period ... the camera takes its pictures in step with the display* | Set the display to a refresh rate that is no multiple of the camera's frame rate; record longer when the two are nearly in step. |
+| *The pictures caught only N% of the display's refresh period ... the camera takes its pictures in step with the display* | Set the display to a refresh rate that is no multiple of half the camera's frame rate; record longer when the two are nearly in step. |
 | *... so the clean ones all caught the same narrow part of its refresh* | Shorten the exposure. |
-| *The latency is uncertain by about N ms, and 5 ms is the most that is installed* | The display refreshes too slowly for what the pictures covered: set a higher refresh rate that is no multiple of the camera's frame rate. |
+| *The latency is uncertain by about N ms, and 5 ms is the most that is installed* | The display refreshes too slowly for what the pictures covered: set a higher refresh rate that is no multiple of half the camera's frame rate. |
 | *the take's session recorded 'A' as its left wrist camera, and --camera names 'B' in that role* | Name each camera with the role it filled in the take. |
 | *Not used: the left wrist camera's figure ... and the head camera's are not of one run* | Film the code with both cameras in one take and install again. |
+| *Not used: ... has no figure for the head camera to stand against* | The file holds no usable figure for the head camera: film the code with the head camera and that one in one take and install again. |
+| *Not used: ... is outside the limits a figure is installed under* | The entry was changed by hand: measure that camera and the head camera again in one take. |
 | *The head camera was not measured in this run* | The wrist figures are stored and the aligner does not use them: film the code with the head camera in the same take. |
 
 ### What the method cannot see
@@ -3128,6 +3139,16 @@ and neither does a difference from the head camera of more than 1 s. The aligner
   the figure. For cameras on one sender it is the same and cancels in their difference; for cameras on different
   senders it does not, and a later run maps each sender afresh, so a difference between senders holds only as
   well as those mappings repeat.
+- **How the panel puts a picture up.** A panel changes its rows from top to bottom over a good part of a
+  refresh period. A frame exposed while that change crosses the code shows one code above and the next below,
+  and is refused as torn, so the moments of a refresh in which the code is clean are fewer than the whole
+  period, the more so the taller the code stands on the screen. The readings then cover less of the refresh,
+  and a take can be refused for coverage with nothing wrong with the camera: make the browser window less
+  tall, so that the change crosses the code in less time, and move the camera closer to keep the cells large.
+  How much of a refresh a real panel leaves clean has not been measured here.
+- **A display at one and a half times the camera's rate.** Two moments of the refresh half a period apart read
+  as covered (see "Showing the time code"). The tool does not tell this from real coverage; the refresh rate is
+  the operator's to set.
 - **A camera in step with the display whose stamps jitter.** Stamps that scatter by a quarter of a refresh period
   or more look like readings that cover it. The figure is then off by up to half a period, 3.5 ms at 144 Hz, with
   a small stated uncertainty.
@@ -3149,14 +3170,19 @@ carries.
    never taken off anything: it holds the display's lag, and the searched lag was found against the tracking
    itself, which is what a take is aligned to.
 2. **A wrist camera is placed against the head camera** when the session's `camera_latency.json` holds a figure
-   for it and one for the head camera from the same run, each within the limits a figure is installed under: the
+   for it and one for the head camera from the same run, each within the limits a figure is installed under, and
+   the session's own record of its camera roles (`camera_roles.json`) has that camera in a wrist role: the
    difference of the two comes off that camera's times as well. A wrist camera with no figure, one from another
-   run than the head camera's, one outside those limits or one more than 1 s from the head camera's gets what
-   the head camera gets, as before.
+   run than the head camera's, one outside those limits, one more than 1 s from the head camera's, one the
+   session had in no wrist role or one the file names under two roles gets what the head camera gets, as before.
 3. **Nothing is used** when the file has no figure for the take's head camera, when the camera it names as the
-   head camera is not the camera the extrinsics file is stamped for, or when the file cannot be read; the
-   aligner's log says which. A file of a newer layout than this software reads refuses the take, as a newer
-   extrinsics file does.
+   head camera is not the one the session's own record of its camera roles names as its head camera, when it is
+   not the camera the extrinsics file is stamped for, or when the file cannot be read; the aligner's log says
+   which. The session's record is what catches a change of roles: after the head camera and a wrist camera
+   swap, the installed file still names the earlier head camera, and its difference would come off the wrong
+   camera with the wrong sign. A session that carries no record of its roles, or one that names no head camera,
+   cannot show that the figures are about its cameras, and none is used. A file of a newer layout than this
+   software reads refuses the take, as a newer extrinsics file does.
 
 So a session with no `camera_latency.json` is aligned exactly as it was before this tool existed, and installing
 figures changes only how wrist cameras are paired, in takes recorded after the install. An aligned episode in

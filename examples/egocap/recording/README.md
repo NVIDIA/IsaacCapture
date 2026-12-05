@@ -111,8 +111,9 @@ the file it was read from and the values it was made from (`camera_latency_s`,
 at INFO. Its `valid_timestamps` are then the index frames' recorded times less `camera_lag`, the
 moments the pictures show on the tracking's time base, while each camera's own `capture_time`
 stays as recorded. When the session also carries `camera_latency.json` with a figure for the
-head camera and, from the same run, one for another camera of the take, the difference of the two
-comes off that camera's times besides, and the episode's `latency` gains `camera_lag/<camera>`,
+head camera and, from the same run, one for another camera of the take, and the session's own
+`camera_roles.json` names the first as its head camera and the other in a wrist role, the
+difference of the two comes off that camera's times besides, and the episode's `latency` gains `camera_lag/<camera>`,
 all that came off that camera; `camera_lag` is then stated even when it is zero. The head
 camera's own measured figure is never taken off: its lag against the tracking is the extrinsics
 file's alone. A session without `camera_latency.json` is aligned as it always was. An episode whose `latency` has no `camera_lag` was aligned on its recorded

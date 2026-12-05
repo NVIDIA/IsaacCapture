@@ -224,15 +224,31 @@ def _role_problem(episode: Path, named: list[tuple[str, str]]) -> str | None:
     return None
 
 
+#: Why the time aligner does not use an installed wrist entry, and what to do, by the library's reason.
+_UNUSED = {
+    camera_latency.NOT_OF_ONE_RUN: (
+        "and the head camera's are not of one run. Film the code with both cameras in one take and install again."
+    ),
+    camera_latency.NO_HEAD_FIGURE: (
+        "has no figure for the head camera to stand against: the file holds none, or one outside the limits a "
+        "figure is installed under. Film the code with the head camera and this one in one take and install "
+        "again."
+    ),
+    camera_latency.OUT_OF_LIMITS: (
+        "is outside the limits a figure is installed under, as an entry edited by hand is. Film the code with "
+        "that camera and the head camera in one take and install again."
+    ),
+}
+
+
 def _print_unused(directory: Path) -> None:
-    """Which entries of the installed file the time aligner does not use as the file now stands: a partial
-    install leaves a wrist camera's figure beside a head camera's of another run."""
+    """Which entries of the installed file the time aligner does not use as the file now stands, and why: a
+    partial install leaves a wrist camera's figure beside a head camera's of another run, or beside none."""
     record = camera_latency.session_record(directory) or {}
-    for role in camera_latency.unused_roles(record):
+    for role, reason in camera_latency.unused_roles(record).items():
         print(
-            f"Not used: the {ROLE_WORDS[role]}'s figure in {CAMERA_LATENCY} and the head camera's are not of one "
-            "run, so the time aligner does not offset that camera: it gets what the head camera gets, as if it "
-            "had no figure. Film the code with both cameras in one take and install again."
+            f"Not used: the {ROLE_WORDS[role]}'s figure in {CAMERA_LATENCY} {_UNUSED[reason]} Until then the time "
+            "aligner does not offset that camera: it gets what the head camera gets, as if it had no figure."
         )
 
 

@@ -41,6 +41,9 @@ __all__ = [
     "INSTALL_RULE",
     "MAX_UNCERTAINTY_S",
     "MIN_READINGS",
+    "NOT_OF_ONE_RUN",
+    "NO_HEAD_FIGURE",
+    "OUT_OF_LIMITS",
     "ROLE_WORDS",
     "LatencyRefusal",
     "Measurement",
@@ -95,6 +98,12 @@ _MAX_REFRESH_S = ((1 << timecode.REFRESH_BITS) - 1) * timecode.REFRESH_UNIT_S
 _MIDDLE_ROWS = (1.0 / 3.0, 2.0 / 3.0)
 #: The keys of the installed record this module reads back.
 _ROLES_KEY = "roles"
+#: Why the time aligner does not use a wrist camera's installed entry (``unused_roles``): the record has no
+#: usable figure for the head camera, the entry itself is outside the limits a figure is installed under, or
+#: the two were not measured in one run.
+NO_HEAD_FIGURE = "no_head_figure"
+OUT_OF_LIMITS = "out_of_limits"
+NOT_OF_ONE_RUN = "not_of_one_run"
 
 
 class LatencyRefusal(CalibrationError):
@@ -188,8 +197,9 @@ def _too_narrow(covered: float, refresh_s: float, clean: int, seen: int) -> str:
     return (
         f"{known}: the camera takes its pictures in step with the display, so each caught the same moment of "
         f"its {1.0 / refresh_s:.0f} Hz refresh, and where in the refresh that moment lies cannot be told. Set "
-        "the display to a refresh rate that is no multiple of the camera's frame rate (144 Hz suits cameras at "
-        "30 and at 60 frames a second) and record again; a longer take helps when the two are nearly in step."
+        "the display to a refresh rate that is no multiple of half the camera's frame rate (144 Hz suits "
+        "cameras at 30 and at 60 frames a second) and record again; a longer take helps when the two are nearly "
+        "in step."
     )
 
 
@@ -200,8 +210,8 @@ def _too_uncertain(uncertainty_s: float, refresh_s: float) -> str:
         f"The latency is uncertain by about {uncertainty_s * 1000:.1f} ms, and "
         f"{MAX_UNCERTAINTY_S * 1000:.0f} ms is the most that is installed: at the display's "
         f"{1.0 / refresh_s:.0f} Hz the part of a refresh the pictures did not cover is that long. Set the "
-        "display to a higher refresh rate that is no multiple of the camera's frame rate (144 Hz suits cameras "
-        "at 30 and at 60 frames a second) and record again."
+        "display to a higher refresh rate that is no multiple of half the camera's frame rate (144 Hz suits "
+        "cameras at 30 and at 60 frames a second) and record again."
     )
 
 
@@ -213,6 +223,19 @@ def _lags(times: np.ndarray, ticks: np.ndarray, refresh_s: float) -> np.ndarray:
     # A time floored to a step is half a step early on average, and a code stays up for one refresh period,
     # so the exposures that show it lie about the middle of that period.
     return times - stated - timecode.TICK_S / 2.0 - refresh_s / 2.0
+
+
+def _another_clock(lag_s: float, refresh_s: float) -> str | None:
+    """Why a lag is no camera's latency at all: the code shows another clock than the one the frames are
+    stamped with. A frame cannot show a code from more than a refresh ahead of it either. None for a lag a
+    camera can have."""
+    if math.isfinite(lag_s) and -refresh_s <= lag_s <= MAX_CAMERA_LAG_S:
+        return None
+    return (
+        f"The frames' times and the time code they show are {abs(lag_s):.1f} s apart, which is no camera's "
+        "latency: the code must show the clock this station records with. Show it from the measurement tool "
+        "running on the station computer, and record again."
+    )
 
 
 def measure(
@@ -230,14 +253,10 @@ def measure(
     stamps = np.asarray([times[index] for index in clean], dtype=np.float64)
     lags = _lags(stamps, np.asarray([readings[index].tick for index in clean], dtype=np.float64), refresh_s)
     middle = float(np.median(lags))
-    # Not a latency at all: the code shows another clock than the one the frames are stamped with. A frame
-    # cannot show a code from more than a refresh ahead of it either.
-    if not math.isfinite(middle) or middle > MAX_CAMERA_LAG_S or middle < -refresh_s:
-        raise LatencyRefusal(
-            f"The frames' times and the time code they show are {abs(middle):.1f} s apart, which is no camera's "
-            "latency: the code must show the clock this station records with. Show it from the measurement tool "
-            "running on the station computer, and record again."
-        )
+    # Asked before the readings are sorted into agreeing and stray, which a wrong clock makes meaningless.
+    elsewhere = _another_clock(middle, refresh_s)
+    if elsewhere is not None:
+        raise LatencyRefusal(elsewhere)
     # One exposure of one code lies within half a refresh period of the middle; what lies further out saw a
     # code that stayed up too long or carries a stamp that jumped.
     limit = refresh_s / 2.0 + _JITTER_S
@@ -261,8 +280,14 @@ def measure(
     uncertainty = (refresh_s - spread) / 2.0 + spread / (2.0 * math.sqrt(len(agreeing)))
     if uncertainty > MAX_UNCERTAINTY_S:
         raise LatencyRefusal(_too_uncertain(uncertainty, refresh_s))
+    measured = float(np.median(agreeing))
+    # The figure itself, asked again: with the stray readings out it is not the middle that was asked above,
+    # and one outside a camera's latency would be installed and then refused by whatever reads the file.
+    elsewhere = _another_clock(measured, refresh_s)
+    if elsewhere is not None:
+        raise LatencyRefusal(elsewhere)
     return Measurement(
-        measured_s=float(np.median(agreeing)),
+        measured_s=measured,
         uncertainty_s=uncertainty,
         display_lag_s=display_lag_s,
         readings=len(agreeing),
@@ -410,39 +435,70 @@ def _usable(entry: Any) -> tuple[str, float, str] | None:
     return (camera, measured, run) if named and measured is not None and uncertainty is not None else None
 
 
-def unused_roles(record: Mapping[str, Any]) -> list[str]:
-    """The wrist roles an installed record holds an entry for that the time aligner does not use: the entry or
-    the head camera's states no usable figure, or the two are of different runs."""
+def _stated_roles(record: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The entries of an installed record by role; none for a record that holds no such object."""
     roles = record.get(_ROLES_KEY)
-    roles = roles if isinstance(roles, Mapping) else {}
+    return roles if isinstance(roles, Mapping) else {}
+
+
+def unused_roles(record: Mapping[str, Any]) -> dict[str, str]:
+    """The wrist roles an installed record holds an entry for that the time aligner does not use, each with
+    why: ``NO_HEAD_FIGURE``, ``OUT_OF_LIMITS`` or ``NOT_OF_ONE_RUN``."""
+    roles = _stated_roles(record)
     head = _usable(roles.get(HEAD_ROLE))
-    unused = []
+    unused: dict[str, str] = {}
     for role in ROLE_WORDS:
         if role == HEAD_ROLE or roles.get(role) is None:
             continue
         other = _usable(roles[role])
-        if head is None or other is None or other[2] != head[2]:
-            unused.append(role)
+        # The entry's own fault is said before the head camera's: mending the head's would not make it used.
+        if other is None:
+            unused[role] = OUT_OF_LIMITS
+        elif head is None:
+            unused[role] = NO_HEAD_FIGURE
+        elif other[2] != head[2]:
+            unused[role] = NOT_OF_ONE_RUN
     return unused
 
 
-def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for: Any = None) -> dict[str, float]:
+def _twice_named(roles: Mapping[str, Any]) -> set[Any]:
+    """The cameras an installed record names under more than one role. An install leaves a camera one entry,
+    so such a file was edited, and which of the entries is the camera's cannot be told."""
+    named = [entry.get("camera") for entry in roles.values() if isinstance(entry, Mapping)]
+    return {camera for camera in named if isinstance(camera, str) and named.count(camera) > 1}
+
+
+def camera_offsets(
+    record: Mapping[str, Any], cameras: Iterable[str], session_roles: Mapping[str, str], solved_for: Any = None
+) -> dict[str, float]:
     """How much later each of a take's ``cameras`` stamps its frames than the head camera does, in seconds,
     from an installed latency record. Only cameras with a figure are named; the head camera never is.
 
     A figure is a camera's latency plus the lag of the display it was measured on, so only the difference of
     two figures made in one run is used, and only against the head camera: its own lag against the tracking
-    is the headset calibration's to state. ``solved_for`` is the camera that calibration's file is stamped
-    for, when it names one; a record whose head camera is another one gives nothing, since the two figures
-    would then be about different cameras.
+    is the headset calibration's to state. ``session_roles`` is the camera that filled each role when the
+    take's session was opened, by the session's own record. The record's head camera must be the session's:
+    after a change of roles the installed file still names the earlier head camera, and its differences would
+    come off the wrong cameras. Only a camera the session had in a wrist role is offset. ``solved_for`` is the
+    camera the headset calibration's file is stamped for, when it names one, held against the record likewise.
     """
     recorded = set(cameras)
-    roles = record.get(_ROLES_KEY)
-    roles = roles if isinstance(roles, Mapping) else {}
+    roles = _stated_roles(record)
     head = _usable(roles.get(HEAD_ROLE))
     # Without the head camera's own figure, from this take's head camera, there is nothing to compare with.
     if head is None or head[0] not in recorded:
         logger.info("%s states no figure for this take's head camera; no camera is offset from it", CAMERA_LATENCY)
+        return {}
+    head_then = session_roles.get(HEAD_ROLE)
+    # A session that does not say which camera was its head camera cannot show the figures are about it.
+    if head_then != head[0]:
+        logger.warning(
+            "%s was measured with %r as the %s and this session recorded %s in that role; no camera is offset",
+            CAMERA_LATENCY,
+            head[0],
+            ROLE_WORDS[HEAD_ROLE],
+            "no camera" if head_then is None else repr(head_then),
+        )
         return {}
     if isinstance(solved_for, str) and solved_for and solved_for != head[0]:
         logger.warning(
@@ -453,6 +509,8 @@ def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for
             solved_for,
         )
         return {}
+    wrists_then = {camera for role, camera in session_roles.items() if role != HEAD_ROLE}
+    twice = _twice_named(roles)
     offsets: dict[str, float] = {}
     for role in ROLE_WORDS:
         if role == HEAD_ROLE or roles.get(role) is None:
@@ -467,7 +525,25 @@ def camera_offsets(record: Mapping[str, Any], cameras: Iterable[str], solved_for
                 ROLE_WORDS[role],
             )
             continue
-        if other[0] not in recorded or other[0] == head[0]:
+        if other[0] not in recorded:
+            continue
+        if other[0] in twice:
+            logger.warning(
+                "%s names camera %r under more than one role, so which figure is its own cannot be told; it is "
+                "not offset",
+                CAMERA_LATENCY,
+                other[0],
+            )
+            continue
+        # After a change of roles an entry can be for a camera that left its wrist role, or left the station.
+        if other[0] not in wrists_then:
+            logger.warning(
+                "%s: the %s's entry is for camera %r, which this session recorded in no wrist role; it is not "
+                "offset",
+                CAMERA_LATENCY,
+                ROLE_WORDS[role],
+                other[0],
+            )
             continue
         # Figures of two runs may be of two displays, whose lags do not cancel.
         if other[2] != head[2]:
