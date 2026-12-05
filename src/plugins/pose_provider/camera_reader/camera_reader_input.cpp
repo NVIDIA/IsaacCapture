@@ -146,22 +146,6 @@ std::string* option_field(CameraSource& source, std::string_view key)
     return nullptr;
 }
 
-// The exact form of a camera pixel format here, or nullopt.
-std::optional<PixelFormat> exact_format(camera::PixelFormat format)
-{
-    switch (format)
-    {
-    case camera::PixelFormat::GRAY8:
-        return PixelFormat::Gray8;
-    case camera::PixelFormat::RGBA8:
-        return PixelFormat::RGBA8;
-    case camera::PixelFormat::BGRA8:
-    case camera::PixelFormat::NV12:
-        break;
-    }
-    return std::nullopt;
-}
-
 const char* format_name(camera::PixelFormat format)
 {
     switch (format)
@@ -195,6 +179,20 @@ std::chrono::milliseconds stall_limit(double frame_rate)
     const double ms = std::clamp(kStallPeriods * 1'000.0 / frame_rate, static_cast<double>(kMinStall.count()),
                                  static_cast<double>(kMaxStall.count()));
     return std::chrono::milliseconds(std::llround(ms));
+}
+
+// The stall failure's account of why the frame sets skipped since the last usable one were not usable.
+std::string skipped_cause(bool without_capture_time, bool flagged)
+{
+    if (without_capture_time && flagged)
+    {
+        return ": its frame sets have no capture time, or the camera SDK flags them as suspect";
+    }
+    if (flagged)
+    {
+        return ": the camera SDK flags its frame sets as suspect";
+    }
+    return without_capture_time ? ": its frame sets have no capture time" : "";
 }
 
 // Fills @p out's description and stream places for the configured pair of @p group, or returns why it cannot be read
@@ -382,6 +380,7 @@ private:
     bool ended_ = false; // The last event was taken.
     std::optional<uint64_t> last_capture_; // Of the last frame.
     bool skipping_ = false; // Frame sets without a capture time were skipped since the last frame.
+    bool skipping_flagged_ = false; // Frame sets that the camera SDK flags were skipped since the last frame.
     std::optional<uint32_t> generation_; // Of the first frame set.
     std::jthread connector_; // Last, so that it is stopped and joined first.
 };
@@ -520,8 +519,10 @@ std::optional<CameraEvent> CameraReaderInput::take()
     }
     if (drain(timer_.get()) > 0)
     {
-        const char* const sent = skipping_ ? " sent no usable frame set for " : " sent no frame set for ";
-        return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" };
+        const char* const sent =
+            skipping_ || skipping_flagged_ ? " sent no usable frame set for " : " sent no frame set for ";
+        return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" +
+                            skipped_cause(skipping_, skipping_flagged_) };
     }
     return std::nullopt;
 }
@@ -567,8 +568,8 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
     // The left image's capture number, not the frame set's sequence: its gaps also count captures dropped before
     // publication.
     const uint64_t capture = left_view.info.device_frame_id;
-    // Given back on return, and counted in the next frame's loss report. The stall timer is left as it is, so a camera
-    // whose frame sets keep lacking a capture time still fails the input.
+    // A skipped frame set is given back on return and counted in the next frame's loss report. The stall timer is left
+    // as it is, so a camera whose frame sets keep lacking a capture time, or keep being flagged, still fails the input.
     if (capture_ns == camera::TIME_UNKNOWN)
     {
         if (!skipping_)
@@ -579,9 +580,22 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
         }
         return std::nullopt;
     }
+    const camera::ImageView right_view = frames.image(streams_[1]);
+    if (((left_view.info.flags | right_view.info.flags) & camera::IMAGE_FLAG_SDK_WARNING) != 0)
+    {
+        if (!skipping_flagged_)
+        {
+            isaaccapture::Logger::get(kLoggerName)
+                ->warn("{}: skipping frame sets that the camera SDK flags as suspect, from capture number {}", name(),
+                       capture);
+            skipping_flagged_ = true;
+        }
+        return std::nullopt;
+    }
     skipping_ = false;
+    skipping_flagged_ = false;
     const StreamImage left = stream_image(left_view, capture_ns);
-    const StreamImage right = stream_image(frames.image(streams_[1]), capture_ns);
+    const StreamImage right = stream_image(right_view, capture_ns);
     StereoFrame frame(capture, left, right, std::make_shared<Lease>(std::move(frames), window_));
     watch_reader(false);
     start_stall_timer(std::chrono::milliseconds(0));

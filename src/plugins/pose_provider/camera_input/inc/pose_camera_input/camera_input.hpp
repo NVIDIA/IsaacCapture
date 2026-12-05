@@ -43,6 +43,23 @@ struct StreamImage
     std::optional<int64_t> raw_device_clock_ns; //!< The same sample time on the device clock; absent if not given.
 };
 
+/** @brief The frame format of a stream described in @p format: its exact form here, or nullopt if it has none. */
+inline std::optional<PixelFormat> exact_format(core::camera::PixelFormat format)
+{
+    switch (format)
+    {
+    case core::camera::PixelFormat::GRAY8:
+        return PixelFormat::Gray8;
+    case core::camera::PixelFormat::RGBA8:
+        return PixelFormat::RGBA8;
+    case core::camera::PixelFormat::BGRA8:
+        return PixelFormat::BGRA8;
+    case core::camera::PixelFormat::NV12:
+        break;
+    }
+    return std::nullopt;
+}
+
 /**
  * @brief One paired measurement and the source's lease on its images. Move-only; a frame may outlive its input.
  *

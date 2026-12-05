@@ -48,9 +48,10 @@ namespace camera = core::camera;
 
 constexpr uint32_t kWidth = 8;
 constexpr uint32_t kHeight = 4;
-constexpr uint32_t kOffset = 16; // Bytes before the plane in each slot.
+constexpr uint32_t kOffset = 16; // Bytes before the first plane in each slot.
 constexpr uint32_t kStride = 32; // Padded rows, wide enough for BGRA8.
-constexpr uint64_t kSlotBytes = kOffset + kStride * kHeight;
+// With room for NV12's chroma rows after its luma.
+constexpr uint64_t kSlotBytes = kOffset + kStride * (kHeight + kHeight / 2);
 constexpr uint32_t kSlots = 4;
 constexpr auto kWait = 5s;
 
@@ -122,7 +123,8 @@ private:
     std::optional<std::string> previous_;
 };
 
-// Streams GROUP/cam0 and GROUP/cam1 at 60 Hz, each plane kOffset bytes into its slot with padded rows.
+// Streams GROUP/cam0 and GROUP/cam1 at 60 Hz, the first plane kOffset bytes into its slot and NV12's chroma after its
+// luma, rows padded.
 camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat format = camera::PixelFormat::GRAY8)
 {
     camera::GroupDescription group;
@@ -135,8 +137,9 @@ camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat
         stream.pixel_format = format;
         stream.width = kWidth;
         stream.height = kHeight;
-        stream.plane_count = 1;
+        stream.plane_count = camera::plane_count_of(format);
         stream.planes[0] = { kOffset, kStride };
+        stream.planes[1] = { kOffset + kStride * kHeight, kStride };
         stream.slot_bytes = kSlotBytes;
         stream.slot_count = kSlots;
         stream.frame_rate = 60.0;
@@ -157,8 +160,11 @@ struct Plugin
 
     // One frame set: 0xee before each plane, then 0x10 in the first stream's pixels and 0x60 in the second's. The
     // second stream's capture number is `capture`, which moves on by one, and the first's 1000 more. Returns the
-    // second's; skipping `capture` ahead drops captures before publication.
-    uint64_t publish(int64_t capture_ns = 0, std::array<int64_t, 2> device_ns = { 0, 0 })
+    // second's; skipping `capture` ahead drops captures before publication. Device times and image flags are in
+    // stream order.
+    uint64_t publish(int64_t capture_ns = 0,
+                     std::array<int64_t, 2> device_ns = { 0, 0 },
+                     std::array<uint32_t, 2> flags = { 0, 0 })
     {
         std::array<camera::ImageInfo, 2> images{};
         const std::array<camera::HostPool*, 2> pools{ &first, &second };
@@ -172,6 +178,7 @@ struct Plugin
             images[i].slot = *slot;
             images[i].device_frame_id = capture + (i == 0 ? 1000 : 0);
             images[i].device_time_ns = device_ns[i];
+            images[i].flags = flags[i];
         }
         publisher.publish(group, images, camera::FrameTimeline{ capture_ns });
         return capture++;
@@ -484,9 +491,9 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
     }
     SECTION("a stream's format has no exact form")
     {
-        plugin.emplace(path, stereo_group("head", camera::PixelFormat::BGRA8));
+        plugin.emplace(path, stereo_group("head", camera::PixelFormat::NV12));
         input = make_camera_reader_input(named_source(path));
-        reason = "camera group 'head' has stream 'head/cam1' in BGRA8, which has no exact form here";
+        reason = "camera group 'head' has stream 'head/cam1' in NV12, which has no exact form here";
     }
 
     CHECK(failure(*input) == reason);
@@ -496,8 +503,13 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
 TEST_CASE("A frame has its left image's capture number and its times, and a frame set without a capture time is lost",
           "[unit][pose_provider]")
 {
+    // With the bytes of a row's pixels.
+    const auto [format, frame_format, row_bytes] = GENERATE(table<camera::PixelFormat, PixelFormat, uint32_t>(
+        { { camera::PixelFormat::GRAY8, PixelFormat::Gray8, kWidth },
+          { camera::PixelFormat::RGBA8, PixelFormat::RGBA8, 4 * kWidth },
+          { camera::PixelFormat::BGRA8, PixelFormat::BGRA8, 4 * kWidth } }));
     TemporaryDirectory directory;
-    Plugin plugin(directory.socket_path());
+    Plugin plugin(directory.socket_path(), stereo_group("head", format));
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
 
     // Device times in stream order; the left eye is the second stream.
@@ -510,9 +522,9 @@ TEST_CASE("A frame has its left image's capture number and its times, and a fram
         {
             CHECK(image->layout.width == kWidth);
             CHECK(image->layout.height == kHeight);
-            CHECK(image->layout.format == PixelFormat::Gray8);
+            CHECK(image->layout.format == frame_format);
             CHECK(image->layout.stride_bytes == kStride);
-            CHECK(image->size_bytes == kStride * (kHeight - 1) + kWidth);
+            CHECK(image->size_bytes == kStride * (kHeight - 1) + row_bytes);
             CHECK(image->data[-1] == std::byte{ 0xee });
             CHECK(image->local_common_clock_ns == 0);
         }
@@ -536,6 +548,33 @@ TEST_CASE("A frame has its left image's capture number and its times, and a fram
     CHECK(frame.right().local_common_clock_ns == 9);
     CHECK(frame.left().raw_device_clock_ns == 6);
     CHECK(frame.right().raw_device_clock_ns == 5);
+}
+
+TEST_CASE("A frame set with an image that its camera SDK flags as suspect is lost, whichever eye's image it is",
+          "[unit][pose_provider]")
+{
+    // In stream order: the right eye's image, then the left eye's.
+    const std::size_t flagged = GENERATE(std::size_t{ 0 }, std::size_t{ 1 });
+    CAPTURE(flagged);
+    std::array<uint32_t, 2> flags{};
+    flags[flagged] = camera::IMAGE_FLAG_SDK_WARNING;
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+
+    const uint64_t first = plugin.publish(1);
+    expect<SourceDescription>(*input);
+    CHECK(expect<StereoFrame>(*input).sequence() == first);
+    idle(*input);
+
+    // Skipped, and counted as lost before the next frame.
+    plugin.publish(2, { 0, 0 }, flags);
+    idle_after_wake(*input);
+    const uint64_t last = plugin.publish(3);
+    const FrameLoss loss = expect<FrameLoss>(*input);
+    CHECK(loss.first_sequence == first + 1);
+    CHECK(loss.count == 1);
+    CHECK(expect<StereoFrame>(*input).sequence() == last);
 }
 
 TEST_CASE("While a frame is held no more arrive, and a gap in capture numbers is a FrameLoss before the next frame",
@@ -738,7 +777,7 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
         quiet_from = std::chrono::steady_clock::now();
         plugin.publish(camera::TIME_UNKNOWN);
         expect<SourceDescription>(*input);
-        reason = "camera group 'head' sent no usable frame set for 1000 ms";
+        reason = "camera group 'head' sent no usable frame set for 1000 ms: its frame sets have no capture time";
     }
 
     CHECK(failure(*input) == reason);
@@ -746,8 +785,17 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
     idle(*input);
 }
 
-TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[unit][pose_provider]")
+TEST_CASE("Frame sets that the input skips do not hold off its stall limit, and its failure says why",
+          "[unit][pose_provider]")
 {
+    // Without a capture time, with both images flagged as suspect by the camera SDK, or the two in turn.
+    const auto [first_ns, first_flag, second_ns, second_flag, cause] =
+        GENERATE(table<int64_t, uint32_t, int64_t, uint32_t, std::string>(
+            { { camera::TIME_UNKNOWN, 0, camera::TIME_UNKNOWN, 0, ": its frame sets have no capture time" },
+              { 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING), 0,
+                static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING), ": the camera SDK flags its frame sets as suspect" },
+              { camera::TIME_UNKNOWN, 0, 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING),
+                ": its frame sets have no capture time, or the camera SDK flags them as suspect" } }));
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
@@ -758,14 +806,15 @@ TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[u
 
     // One every 100 ms until the input has an event, which would not come if each restarted the stall limit.
     std::optional<CameraEvent> event;
-    while (!event && std::chrono::steady_clock::now() - quiet_from < kWait)
+    for (bool first = true; !event && std::chrono::steady_clock::now() - quiet_from < kWait; first = !first)
     {
-        plugin.publish(camera::TIME_UNKNOWN);
+        const uint32_t flag = first ? first_flag : second_flag;
+        plugin.publish(first ? first_ns : second_ns, { 0, 0 }, { flag, flag });
         event = event_within(*input, 100ms);
     }
     REQUIRE(event.has_value());
     REQUIRE(std::holds_alternative<InputFailed>(*event));
-    CHECK(std::get<InputFailed>(*event).reason == "camera group 'head' sent no usable frame set for 1000 ms");
+    CHECK(std::get<InputFailed>(*event).reason == "camera group 'head' sent no usable frame set for 1000 ms" + cause);
     CHECK(std::chrono::steady_clock::now() - quiet_from >= 1s);
 }
 
