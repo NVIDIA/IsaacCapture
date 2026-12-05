@@ -11,21 +11,21 @@ the frames come from a stereo camera on a workstation, the sensors of a Jetson, 
 pattern with no camera attached.
 
 The interface has two sides. A **camera plugin** is a small program that owns the cameras of
-one vendor or SDK and publishes their images. Your application is a **reader**: with
-``CameraReader``, in C++ or Python, it names the camera it wants and receives the images of
-each capture together, as a **frame set**. The application never touches a camera SDK,
-several applications can read one camera at the same time, and changing the camera means
-changing a configuration file.
+one vendor's SDK or of one camera framework, such as Argus or SIPL on a Jetson, and
+publishes their images. Your application is a **reader**: with ``CameraReader``, in C++ or
+Python, it names the camera it wants and receives the images of each capture together, as a
+**frame set**. The application never touches a camera SDK or framework, several applications
+can read one camera at the same time, and changing the camera means changing a
+configuration file.
 
-Reading through a plugin adds almost no latency. The camera's SDK writes each image into
+Reading through a plugin adds almost no latency. The SDK or framework writes each image into
 memory that the plugin shares, and a reader is handed that same memory to look at in place:
 in host memory, on a GPU, or on a Jetson in a hardware buffer that also goes straight to the
 encoder. What passes between the plugin and a reader is a short message, never the pixels.
 
 .. figure:: /_static/cameras/camera-interface.svg
-   :alt: A camera and its SDK feed a camera plugin, one per vendor or SDK, in which a backend
-         writes into shared buffers. Readers, any number of them, are sent frame sets and
-         read those buffers in place.
+   :alt: A camera feeds a camera plugin, one per vendor or SDK, in which a backend writes
+         into shared buffers. Readers, any number of them, read from those buffers.
    :width: 100%
    :align: center
 
@@ -37,6 +37,14 @@ Supported cameras
 
 .. grid:: 1 1 3 3
    :gutter: 3
+
+   .. grid-item-card:: Jetson cameras
+      :link: jetson
+      :link-type: doc
+
+      CSI and GMSL cameras. ``nv12`` in the board's hardware buffers.
+      +++
+      ``camera_argus`` · ``camera_sipl``
 
    .. grid-item-card:: ZED cameras
       :link: zed
@@ -53,14 +61,6 @@ Supported cameras
       Luxonis OAK devices. The stereo pair or the colour sensor, as pixels.
       +++
       ``camera_oak``
-
-   .. grid-item-card:: Jetson cameras
-      :link: jetson
-      :link-type: doc
-
-      CSI and GMSL sensors. ``nv12`` in the board's hardware buffers.
-      +++
-      ``camera_argus`` · ``camera_sipl``
 
 Without a camera, ``camera_synthetic`` publishes a test pattern whose every byte follows
 from the frame number. It needs no SDK and ships in the Python package, and the
@@ -311,7 +311,7 @@ Every frame set carries a ``timeline`` on the host's monotonic clock.
      - The sensor captured the frame. The stream's ``capture_moment`` says which moment of
        the exposure that is.
    * - ``sdk_ready_ns``
-     - The SDK handed the image to the plugin.
+     - The SDK or framework handed the image to the plugin.
    * - ``published_ns``
      - The plugin published the frame set.
    * - ``sent_ns``
@@ -474,8 +474,8 @@ Arguments
 
 .. dropdown:: How many slots a camera needs
 
-   A stream's pool holds the newest frame set, what the camera's SDK needs in hand to go on
-   capturing, and the windows of all its readers. A reader that does not fit is refused
+   A stream's pool holds the newest frame set, what the camera's SDK or framework needs in
+   hand to go on capturing, and the windows of all its readers. A reader that does not fit is refused
    when it opens the camera, with the numbers. When readers want every frame in order, the
    frame sets waiting for them are kept in place of the newest one: as many as the largest
    of their windows. Raise ``--slots`` for readers that hold more.
@@ -502,7 +502,7 @@ files. To add camera input to an application, paste this into a coding agent:
    :titlesonly:
    :hidden:
 
+   jetson
    zed
    oak
-   jetson
    add_camera

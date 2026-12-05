@@ -59,8 +59,8 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Add a New Camera" href="add_camera.html" />
-    <link rel="prev" title="OAK cameras" href="oak.html" />
+    <link rel="next" title="ZED cameras" href="zed.html" />
+    <link rel="prev" title="Cameras" href="index.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -374,9 +374,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
-<li class="toctree-l2 current active"><a class="current reference internal" href="#">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +398,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
@@ -458,13 +459,19 @@
                   
   <section id="jetson-cameras">
 <h1>Jetson cameras<a class="headerlink" href="#jetson-cameras" title="Link to this heading">#</a></h1>
-<p>Two plugins serve the CSI and GMSL cameras of a Jetson, one for each of the board’s camera
-SDKs: <code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> drives Argus and <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code> drives SIPL. They differ in the SDK,
-not in the connector. Which one a camera needs is decided by the driver its vendor ships for
-the board, and a GMSL camera may come with either.</p>
-<p>A reader sees no difference between the two. Either SDK writes each image into one of the
-board’s hardware buffers, and that buffer is what the reader gets: an <code class="docutils literal notranslate"><span class="pre">nv12</span></code> image with a
-CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.</p>
+<p>Two plugins serve the cameras of a Jetson, one for each of the board’s camera frameworks:
+<code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> drives Argus and <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code> drives SIPL. NVIDIA documents both in the
+<a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment.html" rel="noopener noreferrer" target="_blank">Camera Development</a> section of the Jetson Linux Developer Guide. There, SIPL is the
+primary camera software starting with Jetson Thor, and Argus stays supported without new
+features.</p>
+<p>The two differ in the framework, not in the connector. Argus serves MIPI CSI cameras, and
+GMSL cameras that have a V4L2 sensor driver. SIPL serves GMSL cameras that have a SIPL
+driver, and Camera-over-Ethernet cameras, which <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code> has not been run with. Which
+plugin a camera needs is therefore decided by the driver its vendor ships for the board, and
+a GMSL camera may come with either.</p>
+<p>A reader sees no difference between the two. Either framework writes each image into one of
+the board’s hardware buffers, and that buffer is what the reader gets: an <code class="docutils literal notranslate"><span class="pre">nv12</span></code> image
+with a CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it is.</p>
 <section id="pick-your-plugin">
 <h2>Pick your plugin<a class="headerlink" href="#pick-your-plugin" title="Link to this heading">#</a></h2>
 <div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
@@ -475,9 +482,8 @@ CUDA address for each plane, and a DMA-BUF that the hardware encoder takes as it
 <div class="sd-card-title sd-font-weight-bold docutils">
 camera_argus</div>
 <ul class="simple">
-<li><p class="sd-card-text"><strong>For:</strong> cameras that Argus lists: sensors on the CSI ports, and GMSL cameras whose
-driver presents them to Argus</p></li>
-<li><p class="sd-card-text"><strong>SDK:</strong> Argus, from the Jetson Multimedia API</p></li>
+<li><p class="sd-card-text"><strong>For:</strong> MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver</p></li>
+<li><p class="sd-card-text"><strong>Framework:</strong> Argus (libargus), from the Jetson Multimedia API</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> opened one by one; a camera that is missing leaves the others running</p></li>
 <li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Orin, JetPack 6.2</p></li>
 </ul>
@@ -493,9 +499,9 @@ driver presents them to Argus</p></li>
 <div class="sd-card-title sd-font-weight-bold docutils">
 camera_sipl</div>
 <ul class="simple">
-<li><p class="sd-card-text"><strong>For:</strong> GMSL cameras whose vendor ships a SIPL driver, a platform file and tuning
-files</p></li>
-<li><p class="sd-card-text"><strong>SDK:</strong> SIPL, from the Jetson SIPL API</p></li>
+<li><p class="sd-card-text"><strong>For:</strong> GMSL cameras that have a SIPL (UDDF) driver, a SIPL query JSON file and
+NITO tuning files</p></li>
+<li><p class="sd-card-text"><strong>Framework:</strong> SIPL, from the Jetson SIPL API package</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> brought up together; all of the plugin’s cameras wait for a missing one</p></li>
 <li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Thor, JetPack 7.2</p></li>
 </ul>
@@ -525,14 +531,14 @@ files</p></li>
 <li><p><strong>Streams.</strong> One sensor is <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/0</span></code>. A pair is <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/left</span></code> and
 <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/right</span></code>, two sensors that are triggered together and published as one frame
 set. The images are <code class="docutils literal notranslate"><span class="pre">nv12</span></code>.</p></li>
-<li><p><strong>A pair is put together by time.</strong> The SDK stamps each image with its sensor’s start of
-frame, and two images less than half a frame apart are of one moment. An image whose
-partner does not come is dropped and counted.</p></li>
+<li><p><strong>A pair is put together by time.</strong> The framework stamps each image with its sensor’s
+start of frame, and two images less than half a frame apart are of one moment. An image
+whose partner does not come is dropped and counted.</p></li>
 <li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is the sensor’s start of frame, read on the board’s counter and
 placed on the host’s monotonic clock. A gap in a sensor’s <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is a frame
 that was lost before publication.</p></li>
-<li><p><strong>No lens and no pose.</strong> Neither SDK gives them, and neither plugin publishes an inertial
-sensor.</p></li>
+<li><p><strong>No lens and no pose.</strong> Neither framework gives them, and neither plugin publishes an
+inertial sensor.</p></li>
 </ul>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -559,6 +565,7 @@ it converts nothing.</p></td>
 </tbody>
 </table>
 </div>
+<p>In the board’s terms, <code class="docutils literal notranslate"><span class="pre">rows</span></code> is a pitch-linear buffer and <code class="docutils literal notranslate"><span class="pre">blocks</span></code> a block-linear one.</p>
 </section>
 <section id="camera-argus">
 <span id="jetson-camera-argus"></span><h2>camera_argus<a class="headerlink" href="#camera-argus" title="Link to this heading">#</a></h2>
@@ -641,8 +648,9 @@ camera out.</p></td>
 </tbody>
 </table>
 </div>
-<p><strong>Run.</strong> Argus runs in the plugin’s process, which then owns the board’s cameras. Stop
-<code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> first, and run no other camera program beside the plugin.</p>
+<p><strong>Run.</strong> By default the plugin hosts Argus in its own process, and then owns the board’s
+cameras. Stop <code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> first, the camera server that Argus applications otherwise
+go through, and run no other camera program beside the plugin.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>systemctl<span class="w"> </span>stop<span class="w"> </span>nvargus-daemon
 ./build/src/plugins/camera_argus/app/camera_argus_plugin
 </pre></div>
@@ -686,9 +694,9 @@ the frame in dim light.</p></li>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_sipl_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-sipl.sock</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>Needs</p></td>
-<td><p>Jetson SIPL API (<code class="docutils literal notranslate"><span class="pre">/usr/src/jetson_sipl_api</span></code>, or where <code class="docutils literal notranslate"><span class="pre">CAMERA_SIPL_ROOT</span></code> says),
-CUDA Toolkit, and from the camera’s vendor: the drivers, the platform file and a
-tuning file for each camera module</p></td>
+<td><p>Jetson SIPL API package (<code class="docutils literal notranslate"><span class="pre">/usr/src/jetson_sipl_api</span></code>, or where <code class="docutils literal notranslate"><span class="pre">CAMERA_SIPL_ROOT</span></code>
+says), CUDA Toolkit, and from the camera’s vendor: its SIPL (UDDF) drivers, a SIPL
+query JSON file, and a NITO tuning file for each camera module</p></td>
 </tr>
 <tr class="row-even"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_sipl" rel="noopener noreferrer" target="_blank">src/plugins/camera_sipl</a></p></td>
@@ -702,7 +710,8 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 </pre></div>
 </div>
 <p><strong>Configure.</strong> The plugin does not look for cameras. Which sensors a board has is what its
-platform file says, so a camera is always named.</p>
+SIPL query JSON file says, so a camera is always named. NVIDIA’s <a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/SIPLFramework/SIPL-for-L4T/SIPL-JSON-Query-Guide.html" rel="noopener noreferrer" target="_blank">SIPL Query JSON Guide</a>
+describes that file.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
 <span class="nt">cameras</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">head</span><span class="p">:</span>
@@ -728,15 +737,16 @@ platform file says, so a camera is always named.</p>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">platform_config_json</span></code></p></td>
 <td><p>none, and needed</p></td>
-<td><p>The board’s platform file: the deserializers, the camera modules and their sensors</p></td>
+<td><p>The SIPL query JSON file of the board and its cameras: the transports, the camera
+modules and their sensors</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">platform_config_name</span></code></p></td>
 <td><p>none, and needed</p></td>
-<td><p>The configuration in that file whose sensors the cameras are</p></td>
+<td><p>The camera configuration in that file whose sensors the cameras are</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">device</span></code></p></td>
 <td><p>0</p></td>
-<td><p>One sensor, by its pipeline index</p></td>
+<td><p>One sensor, by its sensor id</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code></p></td>
 <td><p>none</p></td>
@@ -756,10 +766,13 @@ platform file says, so a camera is always named.</p>
 </div>
 <div class="admonition important">
 <p class="admonition-title">Important</p>
-<p><strong>A sensor’s pipeline index is its place in the configuration</strong>, counted from 0 over the
-configuration’s camera modules in the order the platform file lists them. It is not the
-number of the link, nor the <code class="docutils literal notranslate"><span class="pre">id</span></code> a sensor has in the file. A camera that names an
-index the configuration does not have is refused with the list of the ones it has.</p>
+<p><strong>A sensor is named by its sensor id in the configuration</strong>, the index SIPL gives each
+sensor: unique and sequential within a configuration, starting at 0. In the
+configurations the plugin has run with, which set no ids of their own, the sensors are
+numbered in the order the configuration lists its camera modules. The id is not the
+number of the GMSL link, and not the <code class="docutils literal notranslate"><span class="pre">id</span></code> in a camera module’s own <code class="docutils literal notranslate"><span class="pre">sensorInfo</span></code>. A
+camera that names an id the configuration does not have is refused with the list of the
+ones it has.</p>
 </div>
 <p><strong>Run.</strong> The plugin needs no root: its user is in the groups that own the devices SIPL
 opens, which on JetPack 7.2 are <code class="docutils literal notranslate"><span class="pre">video</span></code>, <code class="docutils literal notranslate"><span class="pre">i2c</span></code> and <code class="docutils literal notranslate"><span class="pre">gpio</span></code>.</p>
@@ -770,7 +783,7 @@ opens, which on JetPack 7.2 are <code class="docutils literal notranslate"><span
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">Good to know</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <ul class="simple">
-<li><p class="sd-card-text"><strong>One configuration, one process.</strong> The cameras of one plugin name the same platform
+<li><p class="sd-card-text"><strong>One configuration, one process.</strong> The cameras of one plugin name the same JSON
 file, configuration, tuning directory and layout. No other program that uses SIPL runs
 beside the plugin. <code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> does not have to be stopped while no program
 captures through it.</p></li>
@@ -781,6 +794,9 @@ readers that hold more.</p></li>
 answers readers after that.</p></li>
 <li><p class="sd-card-text"><strong>Colour.</strong> BT.709 over the whole of 0 to 255, and the streams say so.</p></li>
 <li><p class="sd-card-text"><strong>Frame numbers.</strong> <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is the sensor’s own frame number.</p></li>
+<li><p class="sd-card-text"><strong>Not run with:</strong> Camera-over-Ethernet cameras, which SIPL also serves, and SIPL’s
+stereo modules, where one module has two sensors in a <code class="docutils literal notranslate"><span class="pre">sensorGroup</span></code>. The plugin
+pairs two sensors itself, by their start of frame.</p></li>
 <li><p class="sd-card-text"><strong>Why SIPL failed</strong> is in its own messages, which the plugin logs at debug level
 (<code class="docutils literal notranslate"><span class="pre">ISAACCAPTURE_LOG_LEVEL=debug</span></code>).</p></li>
 </ul>
@@ -815,8 +831,8 @@ plugin’s cameras are opened again.</p></td>
 </tr>
 <tr class="row-even"><td><p>The configuration is wrong</p></td>
 <td><p>The plugin stops and says why: an unknown option, a sensor named twice.</p></td>
-<td><p>The plugin stops and says why: a platform file that cannot be read, a sensor or a
-tuning file that is not there.</p></td>
+<td><p>The plugin stops and says why: a JSON file that cannot be read, a sensor or a tuning
+file that is not there.</p></td>
 </tr>
 </tbody>
 </table>
@@ -825,7 +841,11 @@ tuning file that is not there.</p></td>
 </section>
 <section id="reference">
 <h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
-<p>Every detail and the tests are in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_argus/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_argus/README.md</a> and
+<p>NVIDIA’s documentation of the two frameworks is the <a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment.html" rel="noopener noreferrer" target="_blank">Camera Development</a> section of the
+Jetson Linux Developer Guide: the <a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/CameraDevelopmentSupportMatrix.html" rel="noopener noreferrer" target="_blank">Camera Support Matrix</a>, the <a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/ArgusFramework/ArgusFramework.html" rel="noopener noreferrer" target="_blank">Argus Framework</a> and the
+<a class="reference external" href="https://docs.nvidia.com/jetson/archives/r39.2/DeveloperGuide/SD/CameraDevelopment/SIPLFramework/SIPLFramework.html" rel="noopener noreferrer" target="_blank">SIPL Framework</a>.</p>
+<p>Every detail of the plugins and their tests are in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_argus/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_argus/README.md</a> and
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_sipl/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_sipl/README.md</a>. Each plugin’s rules are in the <code class="docutils literal notranslate"><span class="pre">AGENTS.md</span></code>
 beside it.</p>
 </section>
@@ -842,20 +862,20 @@ beside it.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="oak.html"
+       href="index.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">OAK cameras</p>
+        <p class="prev-next-title">Cameras</p>
       </div>
     </a>
     <a class="right-next"
-       href="add_camera.html"
+       href="zed.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Add a New Camera</p>
+        <p class="prev-next-title">ZED cameras</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

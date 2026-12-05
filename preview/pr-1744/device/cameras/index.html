@@ -59,7 +59,7 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="ZED cameras" href="zed.html" />
+    <link rel="next" title="Jetson cameras" href="jetson.html" />
     <link rel="prev" title="SOMA Pose Transport" href="../body_tracking/soma.html" />
 
 
@@ -374,9 +374,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
-<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +398,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
@@ -461,17 +462,18 @@ Isaac Capture’s camera interface gives an application one way to read all of t
 the frames come from a stereo camera on a workstation, the sensors of a Jetson, or a test
 pattern with no camera attached.</p>
 <p>The interface has two sides. A <strong>camera plugin</strong> is a small program that owns the cameras of
-one vendor or SDK and publishes their images. Your application is a <strong>reader</strong>: with
-<code class="docutils literal notranslate"><span class="pre">CameraReader</span></code>, in C++ or Python, it names the camera it wants and receives the images of
-each capture together, as a <strong>frame set</strong>. The application never touches a camera SDK,
-several applications can read one camera at the same time, and changing the camera means
-changing a configuration file.</p>
-<p>Reading through a plugin adds almost no latency. The camera’s SDK writes each image into
+one vendor’s SDK or of one camera framework, such as Argus or SIPL on a Jetson, and
+publishes their images. Your application is a <strong>reader</strong>: with <code class="docutils literal notranslate"><span class="pre">CameraReader</span></code>, in C++ or
+Python, it names the camera it wants and receives the images of each capture together, as a
+<strong>frame set</strong>. The application never touches a camera SDK or framework, several applications
+can read one camera at the same time, and changing the camera means changing a
+configuration file.</p>
+<p>Reading through a plugin adds almost no latency. The SDK or framework writes each image into
 memory that the plugin shares, and a reader is handed that same memory to look at in place:
 in host memory, on a GPU, or on a Jetson in a hardware buffer that also goes straight to the
 encoder. What passes between the plugin and a reader is a short message, never the pixels.</p>
 <figure class="align-center">
-<a class="reference internal image-reference" href="../../_images/camera-interface.svg"><img alt="A camera and its SDK feed a camera plugin, one per vendor or SDK, in which a backend writes into shared buffers. Readers, any number of them, are sent frame sets and read those buffers in place." src="../../_images/camera-interface.svg" style="width: 100%;" />
+<a class="reference internal image-reference" href="../../_images/camera-interface.svg"><img alt="A camera feeds a camera plugin, one per vendor or SDK, in which a backend writes into shared buffers. Readers, any number of them, read from those buffers." src="../../_images/camera-interface.svg" style="width: 100%;" />
 </a>
 </figure>
 <p>This page lists the supported cameras, gets you a first frame, and then covers how an
@@ -480,6 +482,18 @@ application reads frames and how a camera plugin is run.</p>
 <h2>Supported cameras<a class="headerlink" href="#supported-cameras" title="Link to this heading">#</a></h2>
 <div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
 <div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Jetson cameras</div>
+<p class="sd-card-text">CSI and GMSL cameras. <code class="docutils literal notranslate"><span class="pre">nv12</span></code> in the board’s hardware buffers.</p>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> · <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code></p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="jetson.html"><span class="doc">Jetson cameras</span></a></div>
+</div>
 <div class="sd-col sd-d-flex-row docutils">
 <div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
 <div class="sd-card-body docutils">
@@ -503,18 +517,6 @@ OAK cameras</div>
 <p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_oak</span></code></p>
 </div>
 <a class="sd-stretched-link sd-hide-link-text reference internal" href="oak.html"><span class="doc">OAK cameras</span></a></div>
-</div>
-<div class="sd-col sd-d-flex-row docutils">
-<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
-<div class="sd-card-body docutils">
-<div class="sd-card-title sd-font-weight-bold docutils">
-Jetson cameras</div>
-<p class="sd-card-text">CSI and GMSL sensors. <code class="docutils literal notranslate"><span class="pre">nv12</span></code> in the board’s hardware buffers.</p>
-</div>
-<div class="sd-card-footer docutils">
-<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> · <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code></p>
-</div>
-<a class="sd-stretched-link sd-hide-link-text reference internal" href="jetson.html"><span class="doc">Jetson cameras</span></a></div>
 </div>
 </div>
 </div>
@@ -813,7 +815,7 @@ or an encoder that was handed the buffer, may still be at work after the call re
 the exposure that is.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code></p></td>
-<td><p>The SDK handed the image to the plugin.</p></td>
+<td><p>The SDK or framework handed the image to the plugin.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">published_ns</span></code></p></td>
 <td><p>The plugin published the frame set.</p></td>
@@ -998,8 +1000,8 @@ configuration stops it: an option it does not know, or a file without a camera f
 <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">How many slots a camera needs</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">A stream’s pool holds the newest frame set, what the camera’s SDK needs in hand to go on
-capturing, and the windows of all its readers. A reader that does not fit is refused
+<p class="sd-card-text">A stream’s pool holds the newest frame set, what the camera’s SDK or framework needs in
+hand to go on capturing, and the windows of all its readers. A reader that does not fit is refused
 when it opens the camera, with the numbers. When readers want every frame in order, the
 frame sets waiting for them are kept in place of the newest one: as many as the largest
 of their windows. Raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers that hold more.</p>
@@ -1045,11 +1047,11 @@ My camera's id, its plugin, and what reads the frames: &lt;fill in&gt;
       </div>
     </a>
     <a class="right-next"
-       href="zed.html"
+       href="jetson.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">ZED cameras</p>
+        <p class="prev-next-title">Jetson cameras</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

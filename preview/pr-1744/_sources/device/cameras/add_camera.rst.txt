@@ -6,8 +6,11 @@
 Add a New Camera
 ================
 
-For a camera whose vendor or SDK has no plugin yet, create a camera plugin (C++ level). A
-camera plugin is the SDK's capture code, its **backend**, and the camera library, which is
+For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
+a vendor's, such as the ZED SDK, or a camera framework of the platform, such as Argus or
+SIPL on a Jetson; this page says SDK for both.
+
+A camera plugin is the SDK's capture code, its **backend**, and the camera library, which is
 everything else: the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
 nothing changes in an application. Existing plugins include ``camera_zed``, ``camera_oak``,

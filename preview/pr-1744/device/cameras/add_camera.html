@@ -60,7 +60,7 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Generic Joint-Space Device" href="../joint_space/index.html" />
-    <link rel="prev" title="Jetson cameras" href="jetson.html" />
+    <link rel="prev" title="OAK cameras" href="oak.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -374,9 +374,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
-<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +398,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
@@ -458,8 +459,10 @@
                   
   <section id="add-a-new-camera">
 <span id="camera-interface-add-camera"></span><h1>Add a New Camera<a class="headerlink" href="#add-a-new-camera" title="Link to this heading">#</a></h1>
-<p>For a camera whose vendor or SDK has no plugin yet, create a camera plugin (C++ level). A
-camera plugin is the SDK’s capture code, its <strong>backend</strong>, and the camera library, which is
+<p>For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
+a vendor’s, such as the ZED SDK, or a camera framework of the platform, such as Argus or
+SIPL on a Jetson; this page says SDK for both.</p>
+<p>A camera plugin is the SDK’s capture code, its <strong>backend</strong>, and the camera library, which is
 everything else: the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
 nothing changes in an application. Existing plugins include <code class="docutils literal notranslate"><span class="pre">camera_zed</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code>,
@@ -735,12 +738,12 @@ The SDK, the camera model, and where the SDK is installed: &lt;fill in&gt;
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="jetson.html"
+       href="oak.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Jetson cameras</p>
+        <p class="prev-next-title">OAK cameras</p>
       </div>
     </a>
     <a class="right-next"
