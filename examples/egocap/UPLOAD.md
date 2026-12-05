@@ -207,7 +207,8 @@ Upload sends every finished batch. To keep one back, for example a batch someone
 
 - **Hold back** is a button on each batch's row in the Upload tab; on a batch that is held it reads **Release**.
   Any batch that has, or may come to have, takes to upload can be held, the open one too. A practice batch and
-  a batch of mock capture have no button: nothing of them is uploaded anyway. The buttons work from any device.
+  a batch of mock capture have no button, also while they are open and before their first take: nothing of them
+  is uploaded anyway, and the station refuses to hold one. The buttons work from any device.
 - **A batch that is held back is uploaded by nothing**: not by "Upload automatically", Upload now or Retry now,
   not after the station's services were restarted, and not when a label of it is corrected. Its row reads
   "Held back", and End of day's Upload column reads "Held back: not uploaded until its batch is released" for
@@ -227,7 +228,9 @@ Upload sends every finished batch. To keep one back, for example a batch someone
 - **The hold is written to the recordings disk**, so it lasts through a restart. If the station cannot write
   it, it refuses to hold the batch and says so ("The batch could not be held back: ..."): the batch is then
   still uploaded like every other. If it cannot remove it, it refuses to release the batch and says so: the
-  batch then stays held back. A hold the station cannot look at counts as one that is there.
+  batch then stays held back. Either answer is given by what the disk holds after the attempt, so the page
+  never says one thing while the disk says another. A hold the station cannot look at counts as one that is
+  there.
 
 ### Practice batches
 
@@ -804,9 +807,11 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   of `stays_on_station` or of the plan. It has one reading, `upload_hold.BatchHolds.is_held`, asked of the disk
   in two places: where the worker lists what waits of each batch (`UploadService._look`, the list every send
   starts from) and before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
-  the batch after the take in flight. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk
-  first and the row second; one that cannot be written is refused (`hold_not_noted`, `hold_not_cleared`) with
-  the row unchanged. The status counts held batches apart from what waits (`held_back`: batches and their
+  the batch after the take in flight. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
+  reads back what it holds and puts that on the row; when the disk does not say what was asked for, the command
+  is refused (`hold_not_noted`, `hold_not_cleared`). The status itself reads no disk: it is put together on the
+  event loop, from the rows the worker and these two commands keep. Whether the open batch is a practice batch
+  or one of mock capture is what the application tells the uploader (`observe`), and such a batch is not held. The status counts held batches apart from what waits (`held_back`: batches and their
   takes not yet uploaded): beside another state the header's line ends with "; n batches held back" and the
   notice `held_back` says it; when nothing else is left the state is `held_back` (never `up_to_date`), with
   `ready` still true. Takes held for a file are said first when both apply.

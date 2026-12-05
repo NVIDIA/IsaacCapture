@@ -100,7 +100,8 @@ export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: Up
             .filter((notice) => notice.id === "takes_held" || notice.id === "held_back")
             .map((notice) => (
               <p key={notice.id} className="settings-note" role="note">
-                <UploadMark shape={notice.id === "takes_held" ? "attention" : "paused"} /> <strong>{notice.headline}</strong> {notice.detail}
+                <UploadMark shape={notice.id === "takes_held" ? "attention" : "paused"} />{" "}
+                <strong>{notice.headline}</strong> {notice.detail}
               </p>
             ))}
           {/* What saving the report will do, while it would do something and has not been done. */}

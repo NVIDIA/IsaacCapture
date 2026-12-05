@@ -4,9 +4,9 @@
 
 """A batch an operator holds back: sent by no path until it is released, and never left unsaid.
 
-The hold is a small file under the recording output, so a restart finds it; a hold or a release that cannot be
-written is refused with nothing changed. The header and the state line never read "up to date" while a batch
-is held back.
+The hold is a small file under the recording output, so a restart finds it; a hold or a release is answered by
+what the disk holds afterwards, and refused when that is not what was asked for. The header and the state line
+never read "up to date" while a batch is held back.
 """
 
 from __future__ import annotations
@@ -268,7 +268,16 @@ def test_an_open_batch_held_back_is_not_uploaded_when_it_ends(station: Station):
 # --- what cannot be written is refused, and a restart agrees with the page ---------------------------------------
 
 
-@pytest.mark.parametrize("fault", ["folder_is_a_file", "folder_not_writable"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "folder_is_a_file",
+        pytest.param(
+            "folder_not_writable",
+            marks=pytest.mark.skipif(os.geteuid() == 0, reason="the administrator writes into any directory"),
+        ),
+    ],
+)
 def test_a_hold_that_cannot_be_written_is_refused_and_the_batch_is_uploaded(station: Station, fault: str, caplog):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -298,6 +307,7 @@ def test_a_hold_that_cannot_be_written_is_refused_and_the_batch_is_uploaded(stat
         folder.chmod(0o700)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator writes into any directory")
 def test_a_hold_that_cannot_be_removed_or_read_keeps_the_batch_held_back(station: Station, caplog):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -325,6 +335,115 @@ def test_a_hold_that_cannot_be_removed_or_read_keeps_the_batch_held_back(station
     station.service.release_batch(session.name)
     station.service.round()
     assert station.state() == "up_to_date"
+
+
+def _failing_sync() -> None:
+    """The last step of a hold or a release, failing after the mark was written or removed."""
+    raise OSError("the folder could not be synced")
+
+
+def test_a_hold_whose_last_step_fails_is_answered_by_what_the_disk_holds(station: Station, caplog, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.set_auto(True)
+    monkeypatch.setattr(station.service._holds, "_sync", _failing_sync)
+    with caplog.at_level(logging.ERROR):
+        # The mark is on the disk, so the batch is held back, and nobody is told that nothing changed.
+        station.service.hold_batch(session.name)
+    assert "a batch's hold could not be written (OSError)" in caplog.text
+    assert _mark(station, session).is_file() and _batch(station, session)["held"] is True
+    assert station.new_service()._holds.is_held(session.name) is True
+    station.service.round()
+    assert station.sent() == [] and station.state() == "held_back"
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        # The mark is gone, so the batch is released, and nobody is told it is still held back.
+        station.service.release_batch(session.name)
+    assert "a batch's hold could not be removed (OSError)" in caplog.text
+    assert not _mark(station, session).exists() and _batch(station, session)["held"] is False
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts(session.name, "head.mp4") == 1
+
+
+def test_a_folder_in_the_place_of_a_mark_is_a_hold_that_can_be_released(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.set_auto(True)
+    mark = _mark(station, session)
+    mark.mkdir(parents=True)
+    station.service.round()
+    assert station.sent() == [] and _batch(station, session)["held"] is True
+    # Holding it writes nothing over the folder, and is not refused: the batch is held back, as was asked.
+    station.service.hold_batch(session.name)
+    assert _batch(station, session)["held"] is True and os.listdir(mark.parent) == [session.name]
+    # A folder that holds something is left alone, and the batch stays held back, which is what is said.
+    (mark / "kept").write_text("not the station's")
+    assert _refused(station.service.release_batch, session.name) == HOLD_NOT_CLEARED
+    assert _batch(station, session)["held"] is True and (mark / "kept").exists()
+    # An empty one is taken away like a mark.
+    (mark / "kept").unlink()
+    station.service.release_batch(session.name)
+    assert not mark.exists() and _batch(station, session)["held"] is False
+    station.service.round()
+    assert station.state() == "up_to_date"
+
+
+@pytest.mark.parametrize("recorded", ["practice", "mock"])
+def test_the_open_batch_of_practice_or_mock_capture_is_not_held_back(station: Station, recorded: str):
+    session = make_session(station.out)
+    station.set_up()
+    said = {"practice": recorded == "practice", "mock_capture": recorded == "mock"}
+    station.service.observe(recording=False, open_session=session.name, **said)
+    station.service.round()
+    # Before its first take the batch says nothing of itself: what is being recorded does.
+    row = _batch(station, session)
+    assert row["open"] is True and row["can_hold"] is False
+    assert _refused(station.service.hold_batch, session.name) == NO_SUCH_BATCH
+    assert not _mark(station, session).exists()
+    # Once neither is being recorded, the same open batch can be held back.
+    station.service.observe(recording=False, open_session=session.name, practice=False, mock_capture=False)
+    assert _batch(station, session)["can_hold"] is True
+    station.service.hold_batch(session.name)
+    assert _batch(station, session)["held"] is True
+
+
+def test_a_hold_that_lands_while_the_station_looks_is_not_put_back(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    looked = station.service._holds.is_held
+    landed = []
+
+    def held_while_looking(session_id: str) -> bool:
+        """What the look reads of the disk, with a hold landing right after its first read."""
+        answer = looked(session_id)
+        if not landed:
+            landed.append(session_id)
+            station.service.hold_batch(session_id)
+        return answer
+
+    monkeypatch.setattr(station.service._holds, "is_held", held_while_looking)
+    station.service.round()
+    # The look read "not held" before the hold landed; its rows are not the ones that are shown.
+    assert landed == [session.name] and _batch(station, session)["held"] is True
+    station.service.upload_now()
+    station.service.round()
+    assert station.sent() == [] and station.state() == "held_back"
+
+
+def test_the_status_is_put_together_without_reading_the_disk(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.hold_batch(session.name)
+
+    def no_reading(session_id: str) -> bool:
+        raise AssertionError("the status read the recordings disk")
+
+    monkeypatch.setattr(station.service._holds, "is_held", no_reading)
+    assert _batch(station, session)["held"] is True
 
 
 def test_only_a_listed_batch_that_can_be_uploaded_is_held_back(station: Station):
@@ -383,11 +502,24 @@ def test_batches_held_back_are_said_at_the_end_of_whatever_the_header_is_about()
     assert _told(_snap(held, state=_state(key=None)))["held_back"]["batches"] == 2
 
 
-def test_an_open_batch_of_mock_capture_keeps_its_own_word_while_held_back():
+def test_a_hold_left_on_a_batch_that_never_leaves_the_station_is_not_counted():
+    # A mark found on the open batch of mock capture: the batch keeps its own word, and holds nothing back.
     open_row = _row(ended=False, counts={}, takes=0, bytes=0, held=True)
-    row = _told(_snap([open_row], mock_capture=True))["batches"][0]
+    told = _told(_snap([open_row], mock_capture=True))
+    row = told["batches"][0]
     assert (row["word"], row["state"]) == ("Mock capture", "mock") and text.MOCK_BATCH_OPEN in row["sentence"]
-    assert st.can_hold(open_row) is True
+    assert (row["held"], row["can_hold"]) == (True, False)
+    assert told["held_back"] == {"batches": 0, "takes": 0} and told["state"] != "held_back"
+    assert "held back" not in told["line"]["text"]
+    # The same of the open batch while practice is recorded, and of a batch whose takes are all practice.
+    practising = _told(_snap([_row(ended=False, held=True)], practice=True))
+    assert practising["batches"][0]["can_hold"] is False and practising["held_back"]["batches"] == 0
+    ended = _told(_snap([_row(held=True, counts={}, takes=0, bytes=0, never={"practice": 3})]))
+    assert ended["batches"][0]["can_hold"] is False and ended["held_back"]["batches"] == 0
+    # What is being recorded says nothing of a batch that has ended, nor of an open one with takes to upload.
+    assert st.can_hold(_row(), mock_capture=True, practice=True) is True
+    assert st.can_hold(_row(ended=False), mock_capture=True) is True
+    assert st.can_hold(open_row) is True and st.can_hold(open_row, mock_capture=None) is True
 
 
 def test_marks_are_read_from_the_disk_alone(tmp_path: Path):

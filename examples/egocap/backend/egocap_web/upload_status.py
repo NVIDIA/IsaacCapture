@@ -160,6 +160,8 @@ class Snapshot:
     settling: bool = False
     #: Whether upload's own record could not be read when this run first looked at it.
     state_unreadable: bool = False
+    #: Whether the batch being recorded is a practice batch, as the recorder says.
+    practice: bool = False
 
 
 def _comes_back(snap: Snapshot) -> bool:
@@ -219,10 +221,18 @@ def _mixed(row: BatchRow, snap: Snapshot) -> bool:
     return row.takes > 0 and (bool(snap.mock_capture) or row.never.get("mock", 0) > 0)
 
 
-def can_hold(row: BatchRow) -> bool:
+def can_hold(row: BatchRow, *, mock_capture: bool | None = False, practice: bool = False) -> bool:
     """Whether a batch can be held back: one that is, or may come to hold, takes that are uploaded. A practice
-    batch and one of mock capture never leave the station, so there is nothing of them to hold."""
-    return not (_only(row, "practice") or _only_mock(row))
+    batch and one of mock capture never leave the station, so there is nothing of them to hold. An open batch
+    is one of those by what is being recorded now (``practice``, ``mock_capture``), also before its first take."""
+    if _only(row, "practice") or _only_mock(row):
+        return False
+    return not (row.ended is False and (practice or (bool(mock_capture) and row.takes == 0)))
+
+
+def _holdable(row: BatchRow, snap: Snapshot) -> bool:
+    """:func:`can_hold` by what a snapshot says is being recorded."""
+    return can_hold(row, mock_capture=snap.mock_capture, practice=snap.practice)
 
 
 def _progress(row: BatchRow) -> str:
@@ -340,7 +350,7 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         "never": dict(row.never),
         "uploaded_at": row.uploaded_at,
         "held": row.held,
-        "can_hold": can_hold(row),
+        "can_hold": _holdable(row, snap),
     }
 
 
@@ -501,7 +511,7 @@ def _state(snap: Snapshot) -> str:
     if _held_totals(snap.rows)["takes"]:
         return TAKES_HELD
     # Nor while a batch is held back: a hold that was forgotten must stay said.
-    return HELD_BACK if _held_back_totals(snap.rows)["batches"] else UP_TO_DATE
+    return HELD_BACK if _held_back_totals(snap)["batches"] else UP_TO_DATE
 
 
 def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
@@ -511,10 +521,11 @@ def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
     return {"batches": sum(1 for number in held if number), "takes": sum(held)}
 
 
-def _held_back_totals(rows: list[BatchRow]) -> dict[str, int]:
+def _held_back_totals(snap: Snapshot) -> dict[str, int]:
     """The batches an operator holds back, and the takes of them that are not uploaded: counted apart from
-    what waits, since nothing sends them until someone releases the batch."""
-    held = [row for row in rows if row.held]
+    what waits, since nothing sends them until someone releases the batch. A hold on a batch that turned out
+    to be one that never leaves the station keeps nothing back, and is not counted."""
+    held = [row for row in snap.rows if row.held and _holdable(row, snap)]
     return {"batches": len(held), "takes": sum(row.takes - row.takes_uploaded for row in held)}
 
 
@@ -653,7 +664,7 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
         headline = text.takes_held(_held_totals(snap.rows)["takes"])
         detail, steps, actions = text.TAKES_HELD_DETAIL, list(text.TAKES_HELD_STEPS), []
     elif state == HELD_BACK:
-        headline = text.batches_held_back(_held_back_totals(snap.rows)["batches"])
+        headline = text.batches_held_back(_held_back_totals(snap)["batches"])
         detail, actions = f"{text.HELD_BACK_NOTHING_ELSE} {text.HELD_BACK_DETAIL}", []
     elif state == STOPPED:
         stopped = snap.stopped
@@ -779,7 +790,7 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     """Upload's line in the header of every screen."""
     waiting = _waiting_totals(snap.rows)
     held = _held_totals(snap.rows)["takes"]
-    back = _held_back_totals(snap.rows)["batches"]
+    back = _held_back_totals(snap)["batches"]
     # Said at the end of whatever the line is about, while the station could upload: never left out.
     held_back = f"; {text.count(back, 'batch', 'batches')} held back" if back and state in _READY else ""
     if state == TAKES_HELD:
@@ -917,7 +928,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
         detail = f"{text.TAKES_HELD_DETAIL} {text.TAKES_HELD_WHAT_TO_DO}"
         notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
-    back = _held_back_totals(snap.rows)
+    back = _held_back_totals(snap)
     if back["batches"] and state != HELD_BACK:
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
         headline = text.batches_held_back(back["batches"])

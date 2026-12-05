@@ -319,6 +319,10 @@ class UploadService:
         self._epoch = 0
         self._recording = False
         self._mock_capture: bool | None = None
+        #: Whether the recorder says the batch being recorded is a practice batch.
+        self._practice = False
+        #: Raised by every hold and release, so that a look they landed in does not put an older answer back.
+        self._hold_changes = 0
         self._open_session: str | None = None
         self._settings: UploadSettings | None = None
         self._settings_problem: str | None = None
@@ -347,18 +351,28 @@ class UploadService:
 
     # --- what the event loop tells the worker ----------------------------------------------------------------
 
-    def observe(self, *, recording: bool, open_session: str | None, mock_capture: Any = _AS_IT_WAS) -> None:
+    def observe(
+        self,
+        *,
+        recording: bool,
+        open_session: str | None,
+        mock_capture: Any = _AS_IT_WAS,
+        practice: Any = _AS_IT_WAS,
+    ) -> None:
         """Note whether a take is being recorded and which session the recorder has open.
 
         Called from the event loop a few times a second with the same fact the calibration tools go by. The
         worker reads it before every file and every part. ``mock_capture`` is whether the capture side says it
-        serves its mock (None while that is not known), which the page is told; left out, it stays as it was.
+        serves its mock (None while that is not known), which the page is told, and ``practice`` whether the
+        batch being recorded is a practice batch; left out, each stays as it was.
         """
         with self._guard:
             changed = open_session != self._open_session or (self._recording and not recording)
             self._recording, self._open_session = recording, open_session
             if mock_capture is not _AS_IT_WAS:
                 self._mock_capture = mock_capture
+            if practice is not _AS_IT_WAS:
+                self._practice = bool(practice)
         if changed:
             # A batch that ended, or a take that ended: there may be something to do now.
             self._wake.set()
@@ -587,26 +601,34 @@ class UploadService:
         """Hold a listed batch back: nothing more of it is sent until :meth:`release_batch`.
 
         Refused (``NO_SUCH_BATCH``) for a batch that is not listed or whose takes never leave the station
-        anyway, and (``HOLD_NOT_NOTED``) when the hold cannot be written to disk, with nothing changed. A take
-        of it that is being sent at this moment is finished; nothing after it is started.
+        anyway (a practice batch, one of mock capture, the open batch while either is being recorded), and
+        (``HOLD_NOT_NOTED``) when the disk does not hold the mark afterwards. A take of it that is being sent
+        at this moment is finished; nothing after it is started. Reads and writes the disk: call it off the
+        event loop.
         """
         with self._guard:
             listed = next((batch for batch in self._batches if batch.row.session_id == session_id), None)
-            if listed is None or not status.can_hold(listed.row):
-                raise UploadRefused(NO_SUCH_BATCH)
+            holdable = listed is not None and status.can_hold(
+                listed.row, mock_capture=self._mock_capture, practice=self._practice
+            )
+        if not holdable:
+            raise UploadRefused(NO_SUCH_BATCH)
         try:
             self._holds.hold(session_id)
         except OSError as error:
             logger.error("a batch's hold could not be written (%s)", type(error).__name__)
-            raise UploadRefused(HOLD_NOT_NOTED) from None
-        # The worker looks again, so that what waits is what the disk now says.
-        self._wake.set()
+        # Answered by what the disk says now, not by whether every step went through: a mark that is in place
+        # is a hold, whatever failed after it.
+        if not self._held_now(session_id):
+            raise UploadRefused(HOLD_NOT_NOTED)
 
     def release_batch(self, session_id: Any) -> None:
         """Release a batch that was held back: it is sent like every other from now on.
 
-        Refused (``NO_SUCH_BATCH``) for what is not a session's name, and (``HOLD_NOT_CLEARED``) when the hold
-        cannot be removed from disk: the batch then stays held back.
+        Refused (``NO_SUCH_BATCH``) for what is not a session's name, and (``HOLD_NOT_CLEARED``) when the disk
+        still holds the mark afterwards: the batch then stays held back. A batch that is not listed, or not
+        held, is not refused: no hold is ever left without a way out. Reads and writes the disk: call it off
+        the event loop.
         """
         if not is_plain_name(session_id):
             raise UploadRefused(NO_SUCH_BATCH)
@@ -614,8 +636,22 @@ class UploadService:
             self._holds.release(session_id)
         except OSError as error:
             logger.error("a batch's hold could not be removed (%s)", type(error).__name__)
-            raise UploadRefused(HOLD_NOT_CLEARED) from None
+        # By what the disk says now, as for a hold: a mark that is gone is a release.
+        if self._held_now(session_id):
+            raise UploadRefused(HOLD_NOT_CLEARED)
+
+    def _held_now(self, session_id: str) -> bool:
+        """Read from the disk whether a batch is held back, say it on the batch's row so that the answer to
+        the command shows it, and have the worker look again for what waits; returns what was read."""
+        # Read before the guard is taken: the event loop waits for the guard, and must not wait for a disk.
+        held = self._holds.is_held(session_id)
+        with self._guard:
+            self._hold_changes += 1
+            for batch in self._batches:
+                if batch.row.session_id == session_id:
+                    batch.row.held = held
         self._wake.set()
+        return held
 
     def takes_changed(self, group: Path, names: Iterable[str]) -> None:
         """Note that takes of a group had their files rewritten (a corrected task), so they are sent again.
@@ -680,14 +716,11 @@ class UploadService:
             # A batch the recorder let go of since the last look is no longer open, and not yet seen to have
             # ended: said so at once, not at the next look.
             let_go = self._looked_open if self._looked_open != self._open_session else None
+            # From memory alone: this is read on the event loop, which must never wait for the recordings disk.
             rows = [
-                replace(
-                    batch.row,
-                    ended=None if batch.row.ended is False and batch.row.session_id == let_go else batch.row.ended,
-                    # Asked of the disk now, not taken from the last look: the answer to a hold or a release
-                    # says what a restart would find.
-                    held=self._holds.is_held(batch.row.session_id),
-                )
+                replace(batch.row, ended=None)
+                if batch.row.ended is False and batch.row.session_id == let_go
+                else batch.row
                 for batch in self._batches
             ]
             return status.Snapshot(
@@ -708,6 +741,7 @@ class UploadService:
                 requested=self._requested,
                 settling=self._settling,
                 state_unreadable=self._state.unreadable,
+                practice=self._practice,
             )
 
     def _stopped_now(self) -> dict[str, Any] | None:
@@ -978,7 +1012,7 @@ class UploadService:
     def _look(self) -> None:
         """Read which batches there are, which have ended and what of each waits. Read-only."""
         with self._guard:
-            settings, open_session = self._settings, self._open_session
+            settings, open_session, hold_changes = self._settings, self._open_session, self._hold_changes
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
         alignment_off = with_copies and self._alignment_off()
@@ -1024,9 +1058,18 @@ class UploadService:
                 older += bool(trees)
                 continue
             batches.append(_Batch(plan, ended, trees, waiting, row))
-        with self._guard:
-            self._batches, self._older_uploaded, self._look_again = batches, older, look_again
-            self._looked_open = open_session
+        while True:
+            with self._guard:
+                if hold_changes == self._hold_changes:
+                    self._batches, self._older_uploaded, self._look_again = batches, older, look_again
+                    self._looked_open = open_session
+                    return
+                hold_changes = self._hold_changes
+            # A hold or a release landed while this look was made: its rows say what the disk says now, read
+            # outside the guard, before they replace the ones the command marked. What waits follows at the
+            # next look, which the command asked for; a send asks the disk itself before every take.
+            for batch in batches:
+                batch.row.held = self._holds.is_held(batch.plan.session_id)
 
     def _row(
         self,

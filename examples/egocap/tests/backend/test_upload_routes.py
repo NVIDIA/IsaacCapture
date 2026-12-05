@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -508,6 +509,7 @@ def test_a_batch_is_held_back_and_released_from_any_device(station: Station):
     )
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator writes into any directory")
 def test_a_hold_that_cannot_be_written_is_said_without_a_path(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")

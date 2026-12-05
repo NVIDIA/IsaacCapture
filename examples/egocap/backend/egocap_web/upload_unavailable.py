@@ -55,7 +55,9 @@ class UnavailableUpload:
         """The page's answer: upload needs attention, and nothing of it can be used."""
         return status.unavailable(at_station, station_problem)
 
-    def observe(self, *, recording: bool, open_session: str | None, mock_capture: Any = None) -> None:
+    def observe(
+        self, *, recording: bool, open_session: str | None, mock_capture: Any = None, practice: Any = None
+    ) -> None:
         """Nothing listens: there is no worker to tell."""
 
     def start(self) -> None:

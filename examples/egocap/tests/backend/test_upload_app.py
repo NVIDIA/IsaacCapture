@@ -76,6 +76,11 @@ def test_the_application_runs_the_uploader_and_tells_it_when_a_take_is_recorded(
         monkeypatch.setattr(real_app.state.calibration, "take_in_progress", lambda: "a take is being recorded")
         _wait(lambda: upload._recording is True)
         assert client.get("/api/upload", headers=auth).json()["recording"] is True
+        # So does whether the batch being recorded is a practice batch, which is one nobody can hold back.
+        assert upload._practice is False
+        coordinator = real_app.state.recording_context.coordinator
+        monkeypatch.setattr(type(coordinator), "practice", property(lambda self: True))
+        _wait(lambda: upload._practice is True)
         # The day's report, which lists this station's own batches, says whether each take was uploaded.
         own = make_session(
             output, session_name(clock="100000", tail="own000"), real_app.state.station_service.label()

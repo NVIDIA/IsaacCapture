@@ -7,8 +7,8 @@
 One small private file per held batch under the hidden ``.egocap/held-batches/`` directory of the recording
 output, named after the batch's session. It is there for as long as the batch is held back and holds nothing
 else: nothing is written into a session, so a recording that is copied or shared says nothing of it. A change
-that cannot be written raises, and the caller refuses it, so that what the page shows and what a restart finds
-never differ.
+that fails part-way raises with the disk in either state: the caller asks :meth:`BatchHolds.is_held` afterwards
+and answers by what is there, so that what the page shows and what a restart finds never differ.
 """
 
 from __future__ import annotations
@@ -51,18 +51,25 @@ class BatchHolds:
         return True
 
     def hold(self, session_id: str) -> None:
-        """Leave the mark of a held batch, whole and on the disk; raises ``OSError`` when it cannot be."""
+        """Leave the mark of a held batch, whole and on the disk. Raises ``OSError`` when a step fails, which
+        can be after the mark is in place: ask :meth:`is_held` for what the disk says then."""
         self._directory.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
         write_private(self._directory / session_id, "held back\n")
         self._sync()
 
     def release(self, session_id: str) -> None:
-        """Take a batch's mark away; raises ``OSError`` when it is there and cannot be removed."""
+        """Take a batch's mark away. Raises ``OSError`` when a step fails, which can be after the mark is
+        gone: ask :meth:`is_held` for what the disk says then."""
+        mark = self._directory / session_id
         try:
-            os.unlink(self._directory / session_id)
+            os.unlink(mark)
         except (FileNotFoundError, NotADirectoryError):
             # No mark is there, which is what a release asks for.
             return
+        except (IsADirectoryError, PermissionError):
+            # A folder standing in the mark's place reads as a hold, so it must have a way out too: an empty
+            # one is removed. Anything else that refused the unlink refuses this as well, and is raised.
+            os.rmdir(mark)
         self._sync()
 
     def _sync(self) -> None:
