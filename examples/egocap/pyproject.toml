@@ -130,15 +130,16 @@ include = [
 # the explicit `include` allowlist above is what actually keeps the wheel
 # limited to these real packages.
 
-# No [tool.setuptools.package-data] section: recording/egocap/*.json and
-# *.yaml (egocap_stations.example.json, stations/ego_stations.example.yaml,
-# config/data_recording/*.yaml, config/data_check/data_check_config.yaml)
-# are checkout-local example/reference station configs, not resources any
-# installed-package code loads via a relative/importlib.resources path --
-# confirmed by grepping recording/egocap for their filenames outside tests.
-# They are deliberately NOT part of the shipped wheel; verified by
-# `uv build && unzip -l` showing none of them present. A real deployed
-# station supplies its own config, it does not ship with this package.
+[tool.setuptools.package-data]
+# The one data file installed-package code loads: the documented capture-QC
+# defaults, read beside the module by egocap/recording/capture_qc_policy.py.
+# The other recording/egocap/*.json and *.yaml files
+# (egocap_stations.example.json, stations/ego_stations.example.yaml,
+# config/data_recording/*.yaml) are checkout-local example station configs
+# that no installed code loads, and stay out of the wheel: a deployed
+# station supplies its own. `uv build --wheel && unzip -l` shows which
+# files ship.
+egocap = ["config/data_check/data_check_config.yaml"]
 
 [tool.uv.workspace]
 # Marks this pyproject.toml as its own workspace root, so `uv sync`/`uv lock` run from inside this

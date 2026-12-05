@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { CameraGrid } from "./CameraGrid";
 import type { LiveKitStreamDescriptor, PreviewSnapshot } from "./captureProtocol";
+import { SIGHT_REPORT_MS } from "./livekitSightings";
 import { STREAMS, FakeRoom } from "./livekitTestDoubles";
 
 vi.mock("livekit-client", async () => {
@@ -136,6 +137,22 @@ describe("CameraGrid with offered LiveKit streams", () => {
     expect(primary).toHaveLength(1);
     expect(primary[0].textContent).toContain("Head left");
   });
+
+  it("tells the backend what its LiveKit tiles see once it holds the control token, and nothing without it", async () => {
+    const fetchFn = stubFetch(200, { token: "tok" });
+    const reports = () => fetchFn.mock.calls.filter(([path]) => path === "/api/setup/livekit-preview").map(([, init]) => JSON.parse((init as RequestInit).body as string).streams);
+    const view = (controlToken: string | null) => <CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} controlToken={controlToken} />;
+    const { rerender } = render(view(null));
+    await settled();
+    await new Promise((r) => setTimeout(r, SIGHT_REPORT_MS + 200));
+    expect(reports()).toEqual([]);
+    rerender(view("control"));
+    await new Promise((r) => setTimeout(r, SIGHT_REPORT_MS + 200));
+    // In the room, and the camera host has published neither track.
+    expect(reports()).toEqual([{ "Head left": "no_track", "Head right": "no_track" }]);
+    const sent = fetchFn.mock.calls.find(([path]) => path === "/api/setup/livekit-preview")?.[1] as RequestInit;
+    expect((sent.headers as Record<string, string>)["X-Control-Token"]).toBe("control");
+  }, 10_000);
 
   it("does not contact the backend and keeps MJPEG behavior when no streams are offered", async () => {
     const fetchFn = stubFetch(200, { token: "tok" });

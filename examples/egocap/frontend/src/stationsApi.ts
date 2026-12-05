@@ -20,6 +20,20 @@ export interface StationRecord {
   camera_roles: Record<string, string | null>;
   /** Why this station cannot record yet, most important first; empty when it can. */
   problems: string[];
+  /** The tracking devices that must be connected before a take, by id; absent or empty when it requires none. A
+   * name the backend read from its file and does not know is listed as it was written. */
+  required_devices?: string[];
+  /** The required devices the capture session here does not report, and so cannot be connected here; absent from a
+   * backend that does not say, empty while the capture session has reported no devices yet. */
+  unreported_devices?: string[];
+}
+
+/** A tracking device a station can require. */
+export interface TrackingDevice {
+  /** The name a station stores for it. */
+  id: string;
+  /** The name the operator reads. */
+  name: string;
 }
 
 /** `GET /api/stations`, and the reply to every registry change. */
@@ -29,6 +43,8 @@ export interface StationListing {
   selected: string | null;
   roles: string[];
   camera_types: string[];
+  /** The tracking devices a station can require, in the order they are listed; absent from a backend that holds a take for none. */
+  tracking_devices?: TrackingDevice[];
   /** The station label recordings carry right now. */
   label: string;
   /** Why the station in use cannot change now (a take is being recorded), or null. */
@@ -42,6 +58,8 @@ export interface StationChange {
   name?: string;
   camera_type?: string | null;
   camera_roles?: Record<string, string | null>;
+  /** Every tracking device the station requires, by id: the list replaces the saved one, and an empty list requires none. */
+  required_devices?: string[];
 }
 
 /** The backend's public reason for a refusal, or the HTTP status when it gave none. */

@@ -12,6 +12,8 @@
   --positive: #4ade80;
   --warning: #fbbf24;
   --critical: #f87171;
+  /* A take set aside in quarantine: its own colour, apart from flagged (warning) and rejected (critical). */
+  --quarantine: #a78bfa;
   --radius-card: 10px;
   --radius-card-lg: 14px;
   --radius-chip: 6px;
@@ -295,8 +297,12 @@ body {
   color: var(--text-main);
 }
 
+/* A control held while its request is in flight, or at the end of its range, stays focusable, so it is marked
+rather than disabled. */
 .settings-primary:disabled,
-.settings-quiet:disabled {
+.settings-quiet:disabled,
+.settings-primary[aria-disabled="true"],
+.settings-quiet[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -380,7 +386,28 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   border-top: 1px solid var(--border);
 }
 
-/* A destructive confirmation: only ever shown after the operator asked to delete. */
+/* The tracking devices a station requires: a group of boxes under the editor's fields, named by its legend. */
+.station-required {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.station-required legend {
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.station-required-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+}
+
+/* A destructive action: a delete, a discard or a reset. */
 .settings-danger {
   height: 32px;
   padding: 0 var(--space-3);
@@ -394,7 +421,8 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   cursor: pointer;
 }
 
-.settings-danger:disabled {
+.settings-danger:disabled,
+.settings-danger[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -826,22 +854,27 @@ button.step:hover {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--text-secondary);
 }
 
-.wrap-up-tile-time {
+.wrap-up-tile-time,
+.wrap-up-tile-hint {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-/* One colour per outcome, shared by the tiles and the table. */
+/* The tile's edge takes the colour of its outcome's mark (see .outcome-mark below). */
 .wrap-up-tile--kept {
   border-left-color: var(--positive);
 }
 
 .wrap-up-tile--flagged,
-.wrap-up-tile--pending {
+.wrap-up-tile--pending,
+.wrap-up-tile--unknown {
   border-left-color: var(--warning);
+}
+
+.wrap-up-tile--quarantined {
+  border-left-color: var(--quarantine);
 }
 
 .wrap-up-tile--rejected {
@@ -852,29 +885,419 @@ button.step:hover {
   border-left-color: var(--accent);
 }
 
-.wrap-up-outcome {
-  font-weight: 600;
+/* Each reason of a take on a line of its own. */
+.wrap-up-finding {
+  display: block;
 }
 
-.wrap-up-outcome--kept {
-  color: var(--positive);
+.wrap-up-finding + .wrap-up-finding {
+  margin-top: 2px;
 }
 
-.wrap-up-outcome--flagged,
-.wrap-up-outcome--pending {
-  color: var(--warning);
-}
-
-.wrap-up-outcome--rejected {
-  color: var(--critical);
-}
-
-.wrap-up-outcome--discarded {
+/* A take's warnings, behind its reasons. */
+.wrap-up-findings {
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
-.wrap-up-outcome--recording {
+.wrap-up-findings > summary {
+  cursor: pointer;
+}
+
+.wrap-up-findings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* What this station's checks do differently from the built-in ones: written out above the thresholds, in the
+   warning colour with its mark, because nothing else on the page says so. */
+.capture-check-notices {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.capture-check-notices li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.capture-check-notices .outcome-icon {
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+/* --- Outcome marks: each outcome has its own outline and colour, wherever a take's outcome is named --------- */
+
+.outcome-icon {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+}
+
+/* Drawn over a filled outline, in the colour behind it. */
+.outcome-icon-cut {
+  fill: none;
+  stroke: var(--canvas);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.outcome-icon-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.outcome-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.outcome-mark--kept {
+  color: var(--positive);
+}
+
+.outcome-mark--flagged,
+.outcome-mark--pending,
+.outcome-mark--unknown {
+  color: var(--warning);
+}
+
+.outcome-mark--quarantined {
+  color: var(--quarantine);
+}
+
+.outcome-mark--rejected {
+  color: var(--critical);
+}
+
+.outcome-mark--discarded {
+  color: var(--text-secondary);
+}
+
+.outcome-mark--recording {
   color: var(--accent);
+}
+
+/* --- What became of the last take, above the cameras --------------------------------------------------------- */
+
+.take-outcome-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-outcome {
+  --outcome: var(--text-secondary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--outcome) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--outcome) 45%, var(--border));
+  border-left: 6px solid var(--outcome);
+  border-radius: var(--radius-card);
+}
+
+.take-outcome--kept {
+  --outcome: var(--positive);
+}
+
+.take-outcome--flagged,
+.take-outcome--pending,
+.take-outcome--unknown {
+  --outcome: var(--warning);
+}
+
+.take-outcome--quarantined {
+  --outcome: var(--quarantine);
+}
+
+.take-outcome--rejected {
+  --outcome: var(--critical);
+}
+
+.take-outcome-icon {
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  color: var(--outcome);
+}
+
+.take-outcome-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.take-outcome-headline {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.take-outcome-length {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* The backend's sentences: large enough to read standing at the station. */
+.take-outcome-reasons,
+.take-outcome-notes {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.take-outcome-notes {
+  color: var(--text-secondary);
+}
+
+.take-outcome-effect,
+.take-outcome-where {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-where code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.take-outcome-warnings {
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-warnings > summary {
+  cursor: pointer;
+}
+
+.take-outcome-warnings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* Takes of earlier sessions hold nothing, so they get one quiet line. */
+.take-outcome-earlier {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--warning);
+}
+
+.take-outcome-earlier > span {
+  color: var(--text-main);
+}
+
+/* --- Recover and Discard for a pending take ------------------------------------------------------------------ */
+
+.pending-take-actions {
+  flex: 0 1 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 260px;
+}
+
+.pending-take-note,
+.pending-take-blocked,
+.pending-take-feedback,
+.pending-take-unreadable {
+  margin: 0;
+  font-size: 13px;
+}
+
+.pending-take-unreadable {
+  color: var(--warning);
+}
+
+/* Discard for a complete take that only cannot be finished right now: there, but not put forward. */
+.pending-take-buttons .pending-take-discard--aside {
+  flex: 0 0 auto;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.pending-take-blocked {
+  color: var(--text-secondary);
+}
+
+.pending-take-feedback {
+  color: var(--warning);
+}
+
+.pending-take-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pending-take-buttons .recording-button {
+  flex: 1 1 150px;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+/* A running command holds its button without disabling it, so focus stays where it was. */
+.pending-take-buttons .recording-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+/* Recover is the answer that loses nothing, so it is the filled one. Scoped to the pair of buttons, so it outranks
+   the plain recording button it is drawn as. */
+.pending-take-buttons .recording-button--recover:enabled {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06111f;
+}
+
+.pending-take-buttons .recording-button--recover:enabled:hover {
+  filter: brightness(1.08);
+}
+
+/* The rows of takes waiting, at the top of the day's summary. */
+.pending-takes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pending-take {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-chip);
+}
+
+.pending-take-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+
+.pending-take-facts .settings-note {
+  margin: 0;
+}
+
+.pending-take-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pending-take-holds {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.pending-take-reason {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: 14px;
+}
+
+.pending-take .pending-take-actions {
+  flex: none;
+}
+
+/* In a row of the list the two buttons keep their own width instead of filling the dialog. */
+.pending-take .pending-take-buttons .recording-button {
+  flex: 0 0 auto;
+  min-width: 190px;
+  min-height: 40px;
+}
+
+.pending-takes + .take-outcome {
+  margin-top: var(--space-3);
+}
+
+/* --- The question before a pending take is discarded --------------------------------------------------------- */
+
+/* Above the Settings and End of day dialogs: the question can be asked over either. */
+.discard-take-backdrop {
+  z-index: 42;
+}
+
+.discard-take-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(520px, 92vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--critical);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  z-index: 43;
+}
+
+.discard-take-dialog h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 20px;
+}
+
+.discard-take-dialog p {
+  margin: 0 0 var(--space-3);
+}
+
+.discard-take-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.discard-take-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.discard-take-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.discard-take-buttons button {
+  height: 40px;
+  font-size: 14px;
 }
 
 .wrap-up-time {
@@ -937,15 +1360,26 @@ button.step:hover {
   margin-top: var(--space-2);
 }
 
-/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned. */
-.wrap-up-table th,
-.wrap-up-table td {
+/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned.
+   Named by both classes, so these outrank the tracking tables' right-aligned cells, which are defined further down. */
+.data-table.wrap-up-table thead th,
+.data-table.wrap-up-table td {
   text-align: left;
+  vertical-align: top;
+}
+
+.data-table.wrap-up-table td {
   overflow-wrap: anywhere;
 }
 
-.wrap-up-table th.num-cell,
-.wrap-up-table td.num-cell {
+/* A heading and an outcome are a word or two: broken in the middle they stop being readable. */
+.data-table.wrap-up-table thead th,
+.wrap-up-table .outcome-mark {
+  white-space: nowrap;
+}
+
+.data-table.wrap-up-table thead th.num-cell,
+.data-table.wrap-up-table td.num-cell {
   text-align: right;
 }
 
@@ -1807,8 +2241,7 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.recording-feedback,
-.recording-last-result {
+.recording-feedback {
   margin: 0;
   font-size: 13px;
   color: var(--text-secondary);
@@ -2253,6 +2686,18 @@ below for the narrow/stacked layout). */
   line-height: 1;
 }
 
+/* Takes of the batch that were not kept, each kind under its own mark. */
+.op-marked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .op-last {
   min-width: 140px;
 }
@@ -2260,19 +2705,6 @@ below for the narrow/stacked layout). */
 .op-last-value {
   display: block;
   font-size: 14px;
-  font-weight: 600;
-}
-
-.op-last--kept .op-last-value {
-  color: var(--positive);
-}
-
-.op-last--rejected .op-last-value {
-  color: var(--critical);
-}
-
-.op-last--discarded .op-last-value {
-  color: var(--text-secondary);
 }
 
 .op-health {
@@ -2344,6 +2776,41 @@ below for the narrow/stacked layout). */
   text-overflow: ellipsis;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+/* --- Last take's outcome ------------------------------------------------- */
+
+/* Filled by the recording panel; while it holds nothing it takes no room and no gap. */
+.op-outcome:empty {
+  display: none;
+}
+
+/* A take can fail for several cameras at once, each with its own sentence. The cameras keep most of the column:
+   past a third of the window's height the outcome scrolls inside itself. */
+.op-outcome {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+/* In a window too short for the outcome, the cameras and the controls together, the column scrolls: the cameras
+   are never squeezed out of sight to make room. */
+.op-main {
+  overflow-y: auto;
+}
+
+.op-main > .op-stage {
+  min-height: 120px;
+}
+
+/* A narrow main column: the two buttons go under the sentences instead of squeezing them. */
+@container op-main (max-width: 900px) {
+  .take-outcome {
+    flex-wrap: wrap;
+  }
+
+  .take-outcome .pending-take-actions {
+    flex: 1 1 100%;
+  }
 }
 
 /* --- Camera stage -------------------------------------------------------- */
@@ -2503,7 +2970,6 @@ below for the narrow/stacked layout). */
 /* The bar above already shows the state, timer, task, count and last result; the dock keeps only controls. */
 .op-dock .recording-panel-header,
 .op-dock .recording-status,
-.op-dock .recording-last-result,
 .op-dock .recording-actions-divider {
   display: none;
 }
@@ -2841,4 +3307,678 @@ below for the narrow/stacked layout). */
   inset: 0;
   height: auto;
   background: rgba(0, 0, 0, 0.6);
+}
+
+/* --- Calibration tools: the take recorder, the headset calibration dialog, the rectification tool ------------- */
+
+.calib-modal {
+  width: min(1040px, 96vw);
+  height: min(780px, 94vh);
+}
+
+/* The question that stands in for Close while a take records: its answers wrap rather than push the title out. */
+.calib-close-guard {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Where the tool is: its steps in a row, numbered, the current one lit. */
+.calib-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+  counter-reset: calib-step;
+}
+
+.calib-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  counter-increment: calib-step;
+}
+
+.calib-step::before {
+  content: counter(calib-step);
+  font-weight: 700;
+}
+
+.calib-step--on {
+  border-color: var(--accent);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.calib-instructions,
+.calib-hints,
+.calib-feedback,
+.calib-reasons {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+.calib-instructions {
+  color: var(--text-secondary);
+}
+
+.calib-figures {
+  margin-top: var(--space-2);
+}
+
+/* The recorder: the instructions, then the live picture beside the guide, then the buttons that end the take. */
+.calib-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.calib-recorder .settings-actions,
+.calib-recorder .settings-note {
+  margin-top: 0;
+}
+
+/* The take as it records: the one thing to do now across the top, then the live picture beside its measures. */
+.calib-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.calib-live-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* The one instruction, large enough to read from where the board is held. Its edge says how urgent it is: keep
+   going, stop because nothing counts, enough, or no guide at all. */
+.calib-lead {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.calib-lead--stop {
+  border-left-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-lead--ready {
+  border-left-color: var(--positive);
+  color: var(--positive);
+}
+
+.calib-lead--warning {
+  border-left-color: var(--warning);
+  font-size: 15px;
+}
+
+/* The live check's verdict: the one line under its figures, as weighty as a measure's name. */
+.calib-verdict {
+  margin: var(--space-3) 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The live picture carries the take's clock and what was covered, so neither is looked for elsewhere. */
+.calib-preview {
+  margin: 0;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.calib-preview figcaption {
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-picture {
+  position: relative;
+}
+
+/* How often each area was sampled, over the picture itself. Twice or more is what the guide's percentage counts,
+   once is on its way, none is open. */
+.calib-density {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  pointer-events: none;
+}
+
+.calib-density-cell {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 2px 4px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 0 2px #000;
+}
+
+/* Light enough that the board stays readable through them. */
+.calib-density-cell--twice {
+  background: rgb(74 222 128 / 20%);
+}
+
+.calib-density-cell--once {
+  background: rgb(251 191 36 / 14%);
+}
+
+.calib-density-cell--none {
+  color: rgb(255 255 255 / 55%);
+}
+
+.calib-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.calib-guide .settings-note {
+  margin-top: 0;
+}
+
+.calib-clock {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-chip);
+  background: rgb(11 16 24 / 80%);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calib-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rec);
+}
+
+/* Each measure of the take: what it is, where it stands against what is asked, and a bar that fills towards it.
+   A bar may also go down: the head figures are taken over the tracking the position can be solved from. */
+.calib-measures h4,
+.calib-after h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+/* The group's own list only: a measure made of parts holds a list of its own. */
+.calib-measures > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-measure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.calib-measure-name {
+  font-weight: 600;
+}
+
+.calib-measure-figure {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Drawn by hand: a browser's own progress bar is a hairline at this size, and no two draw it alike. The fill's
+   colour is one variable, so each state below changes only that. */
+.calib-measure-bar {
+  --calib-bar: var(--accent);
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-value {
+  background: var(--calib-bar);
+}
+
+.calib-measure-bar::-moz-progress-bar {
+  background: var(--calib-bar);
+}
+
+/* Met is the guide's word where it gives one, so a bar can be green a little short of full. */
+.calib-measure--met .calib-measure-bar {
+  --calib-bar: var(--positive);
+}
+
+.calib-measure--met .calib-measure-figure {
+  color: var(--positive);
+}
+
+/* What a group's figures are taken over, under its heading. */
+.calib-measures-basis {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* The parts of one measure, two to a row so the four corners of the picture sit as they do in it. */
+.calib-measure-parts {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--space-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.calib-measure-part--met {
+  color: var(--positive);
+}
+
+/* While nothing counts, the bars are no progress being made. */
+.calib-guide--held .calib-measure-bar {
+  --calib-bar: var(--text-secondary);
+}
+
+.calib-health {
+  font-size: 13px;
+}
+
+/* Each device the take needs, as a chip: lit while it is there, flagged while it is not. */
+.calib-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.calib-device {
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.calib-device::before {
+  content: "✓ ";
+  color: var(--positive);
+}
+
+.calib-device--lost {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-device--lost::before {
+  content: "✕ ";
+  color: var(--critical);
+}
+
+/* Whether a take's turns are given a sound: a choice, set apart from the buttons that act on the take. */
+.calib-cues {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* The solve and its result. */
+.calib-progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
+/* One colour per grade, the same for the whole solve and for each part. */
+.calib-grade {
+  margin-left: var(--space-2);
+  padding: 1px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.calib-grade--excellent {
+  color: var(--positive);
+}
+
+.calib-grade--acceptable {
+  color: var(--warning);
+}
+
+.calib-grade--bad {
+  color: var(--critical);
+}
+
+.calib-grade--unknown {
+  color: var(--text-secondary);
+}
+
+.calib-fov {
+  margin: var(--space-2) 0;
+  font-size: 13px;
+}
+
+/* The picked frames in one scrolling row. Each keeps its size before its picture comes, so only the frames in
+view count as in view and are fetched. */
+.calib-picks {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+}
+
+.calib-pick {
+  flex: none;
+  width: 160px;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-pick img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.calib-pick-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log summary {
+  cursor: pointer;
+}
+
+.calib-log ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+
+/* The rectification tool: what it does, then a card per camera role, then the one Save for all of them. */
+.calib-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+/* What the running capture stack does not show: a saved choice it has yet to apply, and the backend's notes on
+   the station's rectification as a whole. */
+.calib-notice--pending {
+  border-left-color: var(--warning);
+  color: var(--warning);
+}
+
+.calib-rect-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.calib-rect-camera {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.calib-rect-unsaved {
+  flex: none;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+/* What a correction rests on and what this run applies, a sentence each. */
+.calib-rect-facts {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.calib-reasons {
+  margin-top: var(--space-2);
+  color: var(--warning);
+}
+
+.calib-rect-controls {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-rect-controls .settings-note,
+.calib-rect-controls .settings-actions,
+.calib-rect-controls .calib-figures {
+  margin-top: 0;
+}
+
+/* Narrow fields: a size or a scale is a few digits, and a field as wide as the card reads as free text. */
+.calib-rect-fields {
+  grid-template-columns: minmax(150px, max-content) minmax(0, 420px);
+}
+
+.calib-rect-fields .settings-input {
+  width: 140px;
+}
+
+/* The slider with its number beside it, and what each end means beneath its own end. */
+.calib-rect-balance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 2px var(--space-3);
+  align-items: center;
+}
+
+.calib-rect-balance input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.calib-rect-balance input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.calib-rect-balance output {
+  min-width: 4ch;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.calib-rect-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Where the words wrap, each stays under its own end of the slider. */
+.calib-rect-ends span:last-child {
+  text-align: right;
+}
+
+/* How the corrected view is given: fitted from the two controls above, or stated as a camera matrix. */
+.calib-rect-view {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: 13px;
+}
+
+.calib-rect-view legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* The four numbers of a stated matrix, set apart as one thing to enter or paste whole. */
+.calib-rect-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+}
+
+/* The planner's suggestion with the button that takes it, on one line where there is room. */
+.calib-rect-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calib-rect-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A figure and its label stay within a glance of each other, however wide the card is. */
+.calib-rect-preview .calib-figures {
+  max-width: 640px;
+}
+
+/* Pictures of other values than the controls hold step back, so they are not read as the current result. */
+.calib-rect-preview--stale .calib-tiles {
+  opacity: 0.45;
+}
+
+.calib-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.calib-tile {
+  margin: 0;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-tile img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-tile figcaption {
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Under the cards and outside what scrolls: one Save for every camera, in view whichever card is being changed. */
+.calib-rect-save {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+.calib-rect-save .settings-note {
+  margin: 0;
+}
+
+/* A narrow window stacks what a wide one sets side by side. */
+@media (max-width: 720px) {
+  .calib-live-columns,
+  .calib-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

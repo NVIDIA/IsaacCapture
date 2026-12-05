@@ -30,13 +30,8 @@ import {
   type TrackingStreamDescriptor,
 } from "./captureProtocol";
 import { decodeTracking, type DecodedTracking } from "./trackingDecoder";
-import type {
-  EpisodeDisposition,
-  EpisodeResultSummary,
-  RecordingActionName,
-  RecordingCommandResult,
-  RecordingSnapshot,
-} from "./recordingTypes";
+import { parseRecordingSnapshot } from "./recordingSnapshotParser";
+import type { RecordingActionName, RecordingCommandResult, RecordingSnapshot } from "./recordingTypes";
 
 /** How long a command may wait for its reply before its outcome is treated as unknown. Stop retires the ingress
  * (up to ~32 s when a conversion is stuck), then seals, checks and finalizes the take, so it waits far longer than
@@ -51,6 +46,10 @@ const RECORDING_COMMAND_TIMEOUT_MS: Record<RecordingActionName, number> = {
   stop_episode: 120_000,
   discard_episode: 45_000,
   new_batch: 45_000,
+  // Recover checks and finalizes a take as Stop does; Discard of a pending take removes its data as Discard does.
+  // For a take of an earlier session each also opens and closes that session.
+  recover_pending: 120_000,
+  discard_pending: 45_000,
 };
 
 /** sessionStorage key for the entered control token -- scoped to this
@@ -109,15 +108,6 @@ function removeStoredTokenBackendInstanceId(): void {
   }
 }
 const KNOWN_OUTCOMES = new Set<RecordingCommandResult["outcome"]>(["ok", "rejected"]);
-const EPISODE_PHASES = new Set<RecordingSnapshot["episodePhase"]>([
-  "IDLE",
-  "STARTING",
-  "RECORDING",
-  "STOPPING",
-  "FINALIZING",
-  "RECOVERY_REQUIRED",
-]);
-const DISPOSITIONS = new Set<EpisodeDisposition>(["KEPT", "REJECTED", "DISCARDED"]);
 
 /** Rejects a `sendRecordingCommand` promise specifically for a timeout or
  * lost connection -- a command actually sent whose real outcome is
@@ -132,93 +122,6 @@ interface PendingReply {
   resolve: (result: RecordingCommandResult) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
-}
-
-/** Thrown internally by parseRecordingSnapshot's field checks; never escapes it. */
-class _InvalidRecordingSnapshot extends Error {}
-
-/** Raises unless `value` is a string. */
-function requireString(value: unknown): string {
-  if (typeof value !== "string") throw new _InvalidRecordingSnapshot();
-  return value;
-}
-
-/** Raises unless `value` is a string or null. */
-function requireNullableString(value: unknown): string | null {
-  return value === null ? null : requireString(value);
-}
-
-/** Raises unless `value` is one of `allowed`'s members. */
-function requireEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>): T {
-  if (typeof value !== "string" || !allowed.has(value as T)) throw new _InvalidRecordingSnapshot();
-  return value as T;
-}
-
-/** Raises unless `value` is a nonnegative safe integer. */
-function requireNonNegativeSafeInt(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new _InvalidRecordingSnapshot();
-  return value;
-}
-
-/** Raises unless `value` is a boolean. */
-function requireBoolean(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new _InvalidRecordingSnapshot();
-  return value;
-}
-
-/** Raises unless `value` is a nonnegative safe integer or null. */
-function requireNullableNonNegativeSafeInt(value: unknown): number | null {
-  if (value === null) return null;
-  return requireNonNegativeSafeInt(value);
-}
-
-/** Raises unless `value` is null or a well-shaped episode result object. */
-function parseEpisodeResult(value: unknown): EpisodeResultSummary | null {
-  if (value === null) return null;
-  if (typeof value !== "object") throw new _InvalidRecordingSnapshot();
-  const r = value as Record<string, unknown>;
-  const issues = r.issues;
-  if (!Array.isArray(issues) || !issues.every((issue) => typeof issue === "string")) throw new _InvalidRecordingSnapshot();
-  return {
-    episodeId: requireString(r.episode_id),
-    disposition: requireEnum(r.disposition, DISPOSITIONS),
-    issues,
-    // Frozen at the moment this episode ended -- the one piece of
-    // finished-episode timing data the UI actually renders, carried on
-    // the existing result fact rather than a second parallel record.
-    durationMs: requireNonNegativeSafeInt(r.duration_ms),
-  };
-}
-
-/** Converts the backend's snake_case recording snapshot object into the
- * frontend's typed RecordingSnapshot, or null if any field is missing or
- * wrong-shaped -- this is real backend-produced data, but still untrusted
- * input to this browser process; a malformed field must never reach render. */
-function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const r = raw as Record<string, unknown>;
-  try {
-    return {
-      batchId: requireString(r.batch_id),
-      episodePhase: requireEnum(r.episode_phase, EPISODE_PHASES),
-      currentEpisodeId: requireNullableString(r.current_episode_id),
-      currentEpisodeElapsedMs: requireNullableNonNegativeSafeInt(r.current_episode_elapsed_ms),
-      taskText: requireNullableString(r.task_text),
-      // Absent from a backend that predates task details: treat as none rather than dropping the snapshot.
-      taskDetails: r.task_details === undefined ? "" : requireString(r.task_details),
-      defaultOperator: requireNullableString(r.default_operator),
-      autoFillOperatorName: requireBoolean(r.auto_fill_operator_name),
-      savedCount: requireNonNegativeSafeInt(r.saved_count),
-      lastResult: parseEpisodeResult(r.last_result),
-      readyToRecord: requireBoolean(r.ready_to_record),
-      // Absent from a backend that predates the reason: treat as none rather than dropping the snapshot.
-      notReadyReason: r.not_ready_reason === undefined ? null : requireNullableString(r.not_ready_reason),
-      revision: requireNonNegativeSafeInt(r.revision),
-    };
-  } catch (err) {
-    if (err instanceof _InvalidRecordingSnapshot) return null;
-    throw err;
-  }
 }
 
 /** True for a parsed message that is a recording-command reply -- checked
@@ -384,7 +287,7 @@ export interface CaptureSessionState {
    * automatically, rejects immediately (without sending anything) if not
    * currently connected OR if no control token has been entered yet. Sends
    * the current `operatorToken` and `controlToken` with every call; the
-   * backend rejects any of the five mutating actions without both. */
+   * backend rejects every mutating action without both. */
   sendRecordingCommand: (action: RecordingActionName, payload: Record<string, unknown>) => Promise<RecordingCommandResult>;
   /** The operator name attached to every outgoing recording command, or
    * null before one has ever been entered -- persisted in localStorage
@@ -732,12 +635,13 @@ export function useCaptureSession(): CaptureSessionState {
             const recording = parseRecordingSnapshot(parsed.snapshot);
             if (recording !== null) installRecordingSnapshot(recording);
             if (pendingRequestRef.current?.requestId === parsed.request_id) {
-              settlePendingRequest({
-                result: {
-                  outcome: parsed.outcome as RecordingCommandResult["outcome"],
-                  reason: parsed.reason,
-                },
-              });
+              // "ok" says only that the step ran; what became of the take is in the snapshot. A reply whose
+              // snapshot cannot be read is therefore not an answer: the outcome is unknown until one arrives.
+              settlePendingRequest(
+                recording === null
+                  ? { error: new RecordingCommandUncertainError("the backend's reply could not be read") }
+                  : { result: { outcome: parsed.outcome as RecordingCommandResult["outcome"], reason: parsed.reason } },
+              );
             }
             return;
           }

@@ -8,7 +8,9 @@
 
 The raw session is only read. The episode's stored continuity evidence comes from its manifest, and which
 sources have a qualified event time from the episode's own ``timing`` attribute; an episode that lacks either is
-refused with the reason, never assumed good.
+refused with the reason, never assumed good. When the head-camera extrinsics file the session carries states
+the camera's lag, it is taken off the cameras' times before pictures are paired with tracking; the line printed
+on success says how much was taken off, or that nothing was.
 
 Usage (from any directory outside ``egocap`` itself)::
 
@@ -20,16 +22,23 @@ episode's manifest stays in the session it was recorded in), and ``--manifest-ep
 differs from ``--episode`` (a routed episode sits under its slot). The manifest is used only if it describes
 exactly this finalized, kept episode. Exit status 0 means the aligned episode was
 published; 1 means it was refused (the same input is refused every time); 2 means the manifest could not be read
-(retry later). The reason is on stderr.
+(retry later); 3 means the session carries a file written in a layout newer than this software reads (the take
+is aligned once the software is updated). The reason is on stderr.
 """
 
 import argparse
 import sys
 from pathlib import Path
 
-from egocap.recording.aligned_writer import AlignedWriteError, align_kept_episode
+from egocap.recording.aligned_writer import AlignedWriteError, NewerLayoutError, align_kept_episode
 from egocap.recording.alignment import AlignmentError
 from egocap.recording.episode_layout import manifest_path, read_manifest
+
+#: The exit statuses a caller acts on. A refusal is the same for the same input under any build; the other two
+#: are not the take's fault and are worth trying again: later, or once the software is updated.
+REFUSED = 1
+MANIFEST_UNREADABLE = 2
+NEWER_SOFTWARE_NEEDED = 3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest = read_manifest(manifest_path(args.manifest_session or args.session, manifest_episode))
     except (OSError, ValueError) as exc:
         print(f"cannot read the episode's manifest: {exc}", file=sys.stderr)
-        return 2
+        return MANIFEST_UNREADABLE
     try:
         aligned = align_kept_episode(
             args.session,
@@ -64,11 +73,18 @@ def main(argv: list[str] | None = None) -> int:
             aligned_session=args.aligned_session,
             downsample=args.downsample,
         )
+    except NewerLayoutError as exc:
+        # Said in the same words as a refusal, under a status of its own: whoever runs this must not put the
+        # take aside for good, since the build the sentence asks for aligns it.
+        print(f"not aligned: {exc}", file=sys.stderr)
+        return NEWER_SOFTWARE_NEEDED
     except (AlignedWriteError, AlignmentError) as exc:
         print(f"not aligned: {exc}", file=sys.stderr)
-        return 1
+        return REFUSED
     kept, total = int(aligned.valid_indices.sum()), len(aligned.valid_indices)
-    print(f"aligned episode_{args.episode}: {kept} of {total} frames")
+    # Said either way: a take aligned without the lag looks the same in every other respect.
+    lag = f"{aligned.camera_lag_s * 1000.0:.1f} ms of" if aligned.camera_lag_s else "no"
+    print(f"aligned episode_{args.episode}: {kept} of {total} frames, {lag} camera lag taken off")
     return 0
 
 

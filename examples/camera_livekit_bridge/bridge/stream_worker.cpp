@@ -149,11 +149,14 @@ struct StreamWorker::Impl
         layout = read_layout(stream);
         check_plane_extents(stream, layout);
         source = { static_cast<uint32_t>(stream.width), static_cast<uint32_t>(stream.height) };
-        // The steps asked for run in order at the source size, then the stream's own downscale shrinks the result.
+        // The steps asked for run in order, each on the size the one before it produces, then the stream's own
+        // downscale shrinks the result.
         for (const auto& step_spec : cfg.gpu_steps)
             pipeline.add(make_gpu_step(step_spec));
         if (cfg.scale_div > 1)
             pipeline.add(make_box_downscale_step(cfg.scale_div));
+        // The steps are told the range the publisher's catalog gives for this stream, the one the encoder signals.
+        pipeline.set_full_range(stream.full_range);
         const std::string unusable = pipeline.prepare({ source.width, source.height });
         if (!unusable.empty())
             throw std::runtime_error("stream '" + cfg.stream + "' (" + std::to_string(source.width) + "x" +

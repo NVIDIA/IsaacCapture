@@ -337,6 +337,26 @@ class CaptureStatusMonitor:
             s.name for s in self.native.started.streams if isinstance(s, (p.CameraStream, p.LiveKitCameraStream))
         )
 
+    def camera_size(self, name: str | None) -> tuple[int, int] | None:
+        """The size of the picture the accepted session says the camera ``name`` sends, which is the size
+        recorded: a CaptureServer camera's or a LiveKit stream's. None before a session has been accepted,
+        for a camera it does not offer, and for a stream that states no size."""
+        started = self.native.started
+        for stream in started.streams if started is not None else ():
+            offered = isinstance(stream, (p.CameraStream, p.LiveKitCameraStream)) and stream.name == name
+            if offered and stream.width is not None and stream.height is not None:
+                return (stream.width, stream.height)
+        return None
+
+    def livekit_stream(self, name: str | None) -> p.LiveKitCameraStream | None:
+        """The LiveKit stream the accepted session offers under the camera name ``name``; None before a
+        session has been accepted and for a camera that does not arrive over LiveKit."""
+        started = self.native.started
+        for stream in started.streams if started is not None else ():
+            if isinstance(stream, p.LiveKitCameraStream) and stream.name == name:
+                return stream
+        return None
+
     def set_station_label(self, label: str) -> None:
         """Replaces the station label every status and preview snapshot carries. The revision advances so
         each viewer is sent the change, the same as any other lifecycle fact."""

@@ -16,6 +16,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import type { RecordingSnapshot } from "./recordingTypes";
+import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
 
 afterEach(() => {
   cleanup();
@@ -44,7 +45,11 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     defaultOperator: null,
     autoFillOperatorName: false,
     savedCount: 0,
+    flaggedCount: 0,
+    quarantinedCount: 0,
+    rejectedCount: 0,
     lastResult: null,
+    pendingTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 0,
@@ -68,6 +73,34 @@ describe("RecordingPanel", () => {
     for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
+  });
+
+  it("keeps Stop/Save and Discard for the take being recorded while the backend is not ready for another take", async () => {
+    const onStopEpisode = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const onDiscardEpisode = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    // The backend can say it is not ready while a take goes on (it could not write to the recordings folder for
+    // a moment); it does not interrupt the take, so the take must still be stoppable from the page.
+    const recording = activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "ep-1", currentEpisodeElapsedMs: 3000, readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} actions={{ onStartEpisode: vi.fn(), onStopEpisode, onDiscardEpisode }} />);
+    const stop = screen.getByRole("button", { name: /stop\/save \(w\)/i }) as HTMLButtonElement;
+    expect(stop.disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /discard \(a\)/i }) as HTMLButtonElement).disabled).toBe(false);
+    // Nothing on the panel says the take failed or waits to be recovered.
+    expect(statusText()).toContain("Recording");
+    expect(statusText()).not.toContain("Recovery required");
+    expect(screen.queryByRole("region", { name: "Last take" })).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "w" });
+    });
+    expect(onStopEpisode).toHaveBeenCalledWith({ batchId: "b1", episodeId: "ep-1" });
+  });
+
+  it("gives the backend's reason on Record once that take is over and the backend is still not ready", () => {
+    const idle = activeSnapshot({ readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={idle} actions={{ onStartEpisode: vi.fn() }} />);
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
+    expect(record.disabled).toBe(true);
+    expect(record.title).toBe(RECORDER_CANNOT_WRITE);
   });
 
   it("with every action wired but no backend snapshot, Edit task is disabled too and the status line invents no values", () => {
@@ -153,7 +186,7 @@ describe("RecordingPanel", () => {
     expect(record.title).toBe("Station 'Bench A': no camera is assigned to the ego (head) role");
   });
 
-  it("after an interrupted take, Record points to New batch as the way to clear it", () => {
+  it("after an interrupted take, Record points to recovering or discarding it, not to New batch", () => {
     const noop = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
     render(
       <RecordingPanel {...defaultOperatorProps}
@@ -162,7 +195,7 @@ describe("RecordingPanel", () => {
       />,
     );
     expect((screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement).title).toBe(
-      "A take was interrupted -- use New batch to clear it",
+      "A take was interrupted -- recover or discard it first",
     );
     expect((screen.getByRole("button", { name: /new batch \(r\)/i }) as HTMLButtonElement).disabled).toBe(false);
     expect(document.querySelector(".recording-status")?.textContent ?? "").toContain("Recovery required");
@@ -334,7 +367,7 @@ describe("RecordingPanel", () => {
           <RecordingPanel {...defaultOperatorProps}
             recordingSnapshot={activeSnapshot({
               savedCount: 1,
-              lastResult: { episodeId: "e1", disposition: "KEPT", issues: [], durationMs: 3000 },
+              lastResult: takeResult("kept", { episodeId: "e1", durationMs: 3000 }),
             })}
             recordingSnapshotReceivedAtMonotonic={performance.now()}
             actions={{ onStartEpisode, onStopEpisode }}

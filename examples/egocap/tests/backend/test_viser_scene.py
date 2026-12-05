@@ -831,8 +831,10 @@ async def test_the_aligner_is_created_once_and_is_the_factorys_video_source_call
     monkeypatch.setattr(app_module, "_recording_config_factory", spy)
     async with app_module.lifespan(app_module.FastAPI()):
         (aligner,) = _FakeAligner.instances
-        (args,) = factory_args
-        assert args[3] == aligner.note_video_sources
+        # The factory that opens a session for recording tells the aligner its cameras; the one that only looks
+        # at takes earlier sessions left pending tells it nothing.
+        recording, scan = factory_args
+        assert recording[3] == aligner.note_video_sources and scan[3] is None
 
 
 async def test_no_video_source_callback_is_passed_without_an_index_camera(monkeypatch, tmp_path):

@@ -99,6 +99,17 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
 )
 
 
+def _pose_streams(spec: NumericSourceSpec) -> tuple[tuple[str, str], ...]:
+    """The (source, field) of every field of ``spec`` that holds 4x4 transforms, alone or as an array of them."""
+    return tuple((spec.name, f.name) for f in spec.fields if tuple(f.shape[-2:]) == (4, 4))
+
+
+#: The pose fields the capture checks judge, read off the schemas above so the two cannot drift apart. A trigger
+#: is a float too, but it rests at one value for a whole take, so only transforms are poses.
+PICO_POSE_STREAMS = _pose_streams(PICO_CONTROLLER_SPEC)
+MANUS_POSE_STREAMS = _pose_streams(MANUS_GLOVE_SPEC)
+
+
 class RecordingAdapterError(ValueError):
     """Raised when the actually-offered tracking descriptor doesn't match
     the fixed contract this adapter was written against -- a real

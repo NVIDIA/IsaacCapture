@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useCaptureSession, RecordingCommandUncertainError } from "./useCaptureSession";
 import { PREVIEW_VERSION, SNAPSHOT_TYPE, BINARY_HEADER_SIZE, BINARY_KIND_TRACKING } from "./captureProtocol";
+import { buildRecordingActions } from "./recordingActions";
+import { SESSION, wireResult, wireSnapshot } from "./recordingTestDoubles";
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -672,7 +674,12 @@ describe("useCaptureSession (effect integration)", () => {
       defaultOperator: null,
       autoFillOperatorName: false,
       savedCount: 0,
+      // This wire body predates the counts of takes that were not kept and the pending takes, so none.
+      flaggedCount: 0,
+      quarantinedCount: 0,
+      rejectedCount: 0,
       lastResult: null,
+      pendingTakes: [],
       readyToRecord: false,
       notReadyReason: null, // this wire body predates the reason, so none
       revision: 0,
@@ -684,6 +691,80 @@ describe("useCaptureSession (effect integration)", () => {
     act(() => ws1.emitBinary(trackingBinaryFrame(1, 10n)));
     expect(result.current.trackingSample?.decoded.head.position).toEqual([1, 2, 3]);
     expect(result.current.phase).toBe("connected");
+  });
+
+  it("sends Recover and Discard for a pending take like any command, and reads what became of the take from the reply", async () => {
+    const { result } = renderHook(() => useCaptureSession());
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => ws1.open());
+    act(() => ws1.emitText(runningSnapshotBody(1)));
+    act(() => result.current.setControlToken("test-control-token"));
+    const actions = buildRecordingActions(result.current.sendRecordingCommand);
+    const target = { batchId: "b1", episodeId: `${SESSION}/episode_1` };
+
+    for (const [send, action, outcome] of [
+      [actions.onRecoverPending, "recover_pending", wireResult()],
+      [actions.onDiscardPending, "discard_pending", wireResult({ disposition: "DISCARDED", outcome: "discarded", qc_decision: null, media_removed: true, location: null })],
+    ] as const) {
+      let settled: unknown;
+      await act(async () => {
+        const pending = send?.(target);
+        const sent = JSON.parse(ws1.sent[ws1.sent.length - 1]) as { request_id: string; action: string; payload: unknown };
+        expect(sent.action).toBe(action);
+        expect(sent.payload).toEqual({ batch_id: "b1", episode_id: `${SESSION}/episode_1` });
+        ws1.emitText(JSON.stringify({ type: "recording_reply", request_id: sent.request_id, outcome: "ok", reason: null, snapshot: wireSnapshot({ last_result: outcome }) }));
+        settled = await pending;
+      });
+      expect(settled).toEqual({ outcome: "ok", reason: null });
+      expect(result.current.recordingSnapshot?.lastResult?.outcome).toBe(outcome.outcome);
+    }
+  });
+
+  it("gives Recover as long as Stop to settle, since it checks and finishes a take as Stop does", async () => {
+    const { result } = renderHook(() => useCaptureSession());
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => ws1.open());
+    act(() => ws1.emitText(runningSnapshotBody(1)));
+    act(() => result.current.setControlToken("test-control-token"));
+    let outcome: unknown = "pending";
+    act(() => {
+      result.current.sendRecordingCommand("recover_pending", { batch_id: "b1", episode_id: "e1" }).catch((err: unknown) => {
+        outcome = err;
+      });
+    });
+    // Heartbeats keep the socket itself alive; only the command's own budget may end the wait.
+    for (let second = 1; second <= 119; second++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      act(() => ws1.emitText(runningSnapshotBody(1 + second)));
+    }
+    expect(outcome).toBe("pending");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500);
+    });
+    expect(outcome).toBeInstanceOf(RecordingCommandUncertainError);
+  });
+
+  it("treats a reply whose snapshot it cannot read as an unknown outcome, never as the answer it claims", async () => {
+    const { result } = renderHook(() => useCaptureSession());
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => ws1.open());
+    act(() => ws1.emitText(runningSnapshotBody(1)));
+    act(() => result.current.setControlToken("test-control-token"));
+    let failure: unknown;
+    await act(async () => {
+      const pending = result.current.sendRecordingCommand("stop_episode", { batch_id: "b1", episode_id: "e1" });
+      const sent = JSON.parse(ws1.sent[0]) as { request_id: string };
+      // "ok" with a snapshot of the wrong shape: the page cannot tell what became of the take.
+      ws1.emitText(JSON.stringify({ type: "recording_reply", request_id: sent.request_id, outcome: "ok", reason: null, snapshot: wireSnapshot({ last_result: "KEPT" }) }));
+      await pending.catch((err: unknown) => {
+        failure = err;
+      });
+    });
+    expect(failure).toBeInstanceOf(RecordingCommandUncertainError);
+    expect((failure as Error).message).toBe("the backend's reply could not be read");
+    expect(result.current.recordingSnapshot).toBeNull();
   });
 
   it("a Stop is given far longer than 5 s to settle before its outcome is called unknown", async () => {

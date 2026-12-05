@@ -16,6 +16,58 @@ export interface CameraSelectionSetting {
   type: string;
 }
 
+/** The thresholds takes are judged by after they stop, as far as the page shows them. The backend sends the
+ * whole documented defaults file's shape; a value it leaves out is shown as a dash. */
+export interface CaptureCheckThresholds {
+  /** The checks that reject a take or mark it bad. */
+  guardrails?: {
+    /** False: no capture check runs and every take is kept unjudged. */
+    enabled?: boolean;
+    /** True: a take marked bad is set aside in the quarantine folder; false: it stays with its session, flagged. */
+    quarantine?: boolean;
+    /** Whether a camera below its minimum rate rejects the take and removes its media. */
+    camera_min_fps_enabled?: boolean;
+    /** The minimum, as a fraction of each camera's expected rate. */
+    camera_min_fps_ratio?: number;
+    /** Whether a pose stream that stops changing marks the take bad. */
+    freeze_enabled?: boolean;
+    /** How long a pose stream may go unchanged, in seconds. */
+    freeze_seconds?: number;
+    /** Whether the glove streams are judged and required. */
+    gloves_expected?: boolean;
+    /** How long a tracking source may send no data, in seconds. */
+    tracking_gap_seconds?: number;
+    /** Whether such a gap marks the take bad, or only warns. */
+    tracking_gap_marks_bad?: boolean;
+  };
+  /** The limits on a take's length. */
+  duration?: {
+    /** The shortest and longest take, in seconds. */
+    default?: { min_duration_s?: number; max_duration_s?: number };
+    /** Whether a take outside them is marked bad, or only warned about. */
+    marks_bad?: boolean;
+  };
+}
+
+/** `quality_checks` of `GET /api/settings`: the capture checks' thresholds and where they came from. Read-only:
+ * they are deployment policy, set in a file, never from the page. */
+export interface CaptureCheckSettings {
+  /** Why the thresholds could not be read; recording is then held and the other fields are empty. */
+  error: string | null;
+  /** The defaults file's base name; never a path. */
+  defaults_file: string | null;
+  /** That file's SHA-256, so two stations can be told to run the same thresholds. */
+  defaults_sha256: string | null;
+  /** What the station file's `data_check` section changed, by dotted key. */
+  station_overrides: Record<string, unknown>;
+  /** One backend sentence for each way this station does not run the checks or the camera rate rule as built in
+   * (switched off, relaxed, judged against a rate the station set); empty when it does. Nothing else on the page
+   * says that a station stopped rejecting takes for a low camera rate. Absent from a backend that predates them. */
+  notices?: string[];
+  /** The thresholds in force. */
+  effective: CaptureCheckThresholds | null;
+}
+
 export interface EffectiveSettings {
   capture: {
     server_url: string;
@@ -36,6 +88,8 @@ export interface EffectiveSettings {
     data_dir: string | null;
   };
   recording: { output_root: string };
+  /** Absent from a backend that predates the capture checks' file; the page then shows no such card. */
+  quality_checks?: CaptureCheckSettings;
   visualization: {
     error: string | null;
     enabled: boolean;
