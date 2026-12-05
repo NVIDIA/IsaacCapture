@@ -486,7 +486,8 @@ can hold recording.
 16. Record a short batch, end it (New batch), and press **Upload now** with "Upload automatically" still off.
 17. Have whoever reads the uploaded data confirm that the takes arrived in the right folders and that their
     tools accept what upload adds beside them: a `.upload-records/` area in each folder with one small record
-    for each take, and a `.upload-check/` area with the connection test's files.
+    for each take and one for each batch that arrived whole (`<session>.batch.json`), and a `.upload-check/`
+    area with the connection test's files.
 18. Switch **Upload automatically** on if the station is to upload by itself.
 
 **Afterwards**
@@ -569,8 +570,8 @@ What holds everywhere:
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
-| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and files sent part-way name their destination by its digest, which without the random value above confirms no guess |
-| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
+| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and it, files sent part-way and the batch's own record name their destination by its digest, which without the random value above confirms no guess |
+| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take, `<take>.json`: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole. And one for each batch that arrived whole, `<session>.batch.json`: see [The batch's record](#the-batchs-record) |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
 There is no second place for any of these: no environment variable, command-line flag, station-file field or
@@ -600,6 +601,68 @@ core file either.
 record now says whether the take's capture was synthetic (`synthetic_capture`). A build from before this change
 reads versions up to 5 and refuses a version 6 record, so after a rollback to such a build the takes recorded
 meanwhile cannot be read back by it (listed, recovered, checked) until the newer build runs again.
+
+### The batch's record
+
+A take's record says that one take arrived whole. Nothing in it says whether more takes of its batch are still
+to come. The batch's own record does: `<folder>/.upload-records/<session>.batch.json`, written to every folder
+something of the batch went to, with the same content in each. A take's record is named after the take's
+directory, which always lies inside a session or a group, so no take's record lies directly in
+`.upload-records/` and none can have this name.
+
+```json
+{
+  "egocap_batch_complete": 1,
+  "batch": "session_20260102-081500_abc123",
+  "uploaded": [
+    {
+      "take": "session_20260102-081500_abc123/episode_0",
+      "episode": "session_20260102-081500_abc123/episode_0",
+      "outcome": "kept",
+      "files": 3,
+      "bytes": 2104,
+      "record_sha256": "<SHA-256 of the take's own record>",
+      "aligned_copy": {"files": 3, "bytes": 1080, "record_sha256": "<SHA-256 of the copy's record>"}
+    }
+  ],
+  "not_sent": [{"episode": "session_20260102-081500_abc123/episode_1", "why": "rejected"}],
+  "counts": {"takes": 2, "uploaded": {"kept": 1}, "not_sent": {"rejected": 1}, "aligned_copies": 1}
+}
+```
+
+- **What it holds.** Every take of the batch, once. Under `uploaded`, each take that was sent: its name under
+  the folder (`take`), what became of it (`outcome`: `kept`, `flagged` or `quarantined`, which says which
+  folder it is in), its files and bytes, and the SHA-256 of its own record in `.upload-records/`; with
+  `aligned_copy` when its time-aligned copy was sent too. Under `not_sent`, each take that stays on the station
+  and why: `rejected`, `discarded`, `calibration`, `mock`, `practice`, or `missing` (its data is not where the
+  recorder's record says). Under `counts`, how many of each.
+- **When it appears.** Once the batch has ended and every take and copy of it that is to be sent is recorded as
+  uploaded to the destination in force. It is sent last, after every take's record and the files beside the
+  takes. A batch is not called complete while a take of it waits, is part-way, is pending (it may still be
+  recovered) or is held, while a time-aligned copy is held, or while one of its records cannot be read. A
+  batch nothing of which is sent has no record: a practice batch, one recorded with mock capture, one whose
+  takes were all rejected.
+- **What a reader may rely on.** Where the record is, every take it lists under `uploaded` is at the storage
+  whole, and no other take of that batch will come. A reader that wants to be sure it holds the newest record
+  compares each `record_sha256` with the take's record: see the next point.
+- **It is sent again when what it says changed.** A label corrected at End of day sends the corrected takes
+  again, and the batch's record after them; so does a time-aligned copy made after its take was uploaded, and a
+  take whose data was missing and is found again. An upload-only key cannot remove the earlier record, so
+  between the first corrected take and the new record the storage holds the earlier one: its `record_sha256`
+  of a corrected take then differs from that take's record.
+- **A corrected destination.** A batch is called complete at one destination. Takes that were uploaded whole
+  are not sent again after the destination was corrected, so a batch part of which lies at the earlier place
+  gets no record at the new one. A take uploaded before takes noted where they lie counts for the settings in
+  force only while those settings were not saved again since.
+- **On the station.** What was sent is kept in the batch's upload record (`complete`: the content's digest, the
+  destination's digest, the folders), so it is sent once, and a station stopped between the last take and the
+  record sends it at the next run. A correction forgets it. It is sent by the same worker and the same rules
+  as a take: after a passing test, with the switch on or after a press, not while a take is recorded, and a
+  failure stops or holds uploading as any other does. The page says nothing of it: a batch whose takes are all
+  there reads "Uploaded". With "Upload automatically" off, a record that is still due goes with the next press
+  of Upload now.
+- **Batches uploaded before this record existed** get theirs at the next run that sends, when their takes lie
+  at the destination in force.
 
 ### Where a typed value goes
 
@@ -867,6 +930,9 @@ and from a keychain held in memory by the tests.
   a password, blocks, or is absent when the station's services are started by the launcher is unknown.
 - **Whether tools that read the uploaded data tolerate `.upload-records/` and `.upload-check/`** beside the
   takes in each folder.
+- **The batch's record.** That it is sent last, once, and again after a correction is known from the stand-in.
+  No reader of a real storage has used it, and how long a real storage shows an earlier record after a newer
+  one was written under the same name was not tried.
 - **No take from real capture has been uploaded.** Every take that was uploaded here was written by the tests'
   helpers or recorded with mock capture before such takes were excluded. That a take from the real devices is
   not marked as a mock take, and is uploaded, is known only from the tests.

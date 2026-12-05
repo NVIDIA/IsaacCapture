@@ -131,6 +131,9 @@ before any file is written. An existing derived episode is refused, never replac
   starts from the batch's plan, and a new reason to keep one local is added to that rule, never beside it.
   Whether a take is a practice take has one reading, `egocap.analytics.day_report.is_practice`: only a record
   that says exactly no is a real take.
+- That a batch is complete at the storage has one statement, `UploadService._batch_record`, and the record it
+  makes is sent last. A new reason a take of an ended batch may still come is added to `_Batch.open_ended`;
+  whatever makes a take go again does so through `Ledger.send_again`, which forgets the batch's record.
 - Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
   the session before is released, and frozen into each take's record at its start. Do not add a way to set or
   clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a

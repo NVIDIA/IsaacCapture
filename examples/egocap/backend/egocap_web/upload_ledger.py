@@ -11,7 +11,8 @@ into a session, so a recording that is copied or shared carries no trace of havi
 here holds an address, a bucket or a folder. An uploaded take names the random revision of the settings that
 were in force. Files sent part-way, and the files beside a batch's takes, name the destination they were sent to
 by the settings' digest of it (``sent_to``), which is keyed with a random value kept elsewhere and confirms no
-guess: what was sent to one destination is never counted for another.
+guess: what was sent to one destination is never counted for another. A batch whose own record was sent to the
+storage (its takes are all there) keeps that record's digest under ``complete``, so that it is sent once.
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ UPLOADED = "uploaded"
 PARTIAL = "partial"
 #: Under this name a part-way take and a group's record keep the digest of the destination their files went to.
 SENT_TO = "sent_to"
+#: Under this name a batch keeps what was last sent as its own record at the storage: the one that says the
+#: batch is complete there.
+COMPLETE = "complete"
 
 
 def part_way(episode_id: str, done: dict[str, list[Any]], destination: str) -> dict[str, Any]:
@@ -163,6 +167,32 @@ class Ledger:
             held[name] = {SENT_TO: destination, "files": dict(digests)}
             self._save_or_undo(session_id, held, name, before)
 
+    def total_changes(self, session_id: str) -> int:
+        """How often any take of a batch was reported as rewritten so far (see :meth:`send_again`)."""
+        with self._guard:
+            batch = self._batch(session_id)
+            return sum(_count(batch, location) for location in batch["changes"])
+
+    def completed(self, session_id: str) -> dict[str, Any] | None:
+        """What is recorded of the batch's own record as it was last sent to the storage, or None when none
+        was sent, or none since a take of the batch was last reported as rewritten."""
+        with self._guard:
+            found = self._batch(session_id).get(COMPLETE)
+            return dict(found) if isinstance(found, dict) else None
+
+    def record_completed(self, session_id: str, entry: dict[str, Any], changes_seen: int) -> bool:
+        """Record that the batch's own record was sent, unless a take of the batch was reported as rewritten
+        since the sender read ``changes_seen``: what was sent then names a take that goes again, nothing is
+        recorded, and False is returned. Asked and written under one lock, as for a take."""
+        with self._guard:
+            batch = self._batch(session_id)
+            if sum(_count(batch, location) for location in batch["changes"]) != changes_seen:
+                return False
+            before = batch.get(COMPLETE)
+            batch[COMPLETE] = entry
+            self._save_or_undo(session_id, batch, COMPLETE, before)
+            return True
+
     def save(self, session_id: str) -> None:
         """Write a batch's record now."""
         with self._guard:
@@ -190,7 +220,8 @@ class Ledger:
         returns how many records that dropped.
 
         Each take's count of changes is raised too, also when nothing was recorded for it yet: a take that is
-        being sent at this moment is then not recorded as uploaded when its sending ends.
+        being sent at this moment is then not recorded as uploaded when its sending ends. The batch's own
+        record is forgotten with them, so that it is sent again once the takes are.
         """
         with self._guard:
             batch = self._batch(session_id)
@@ -199,5 +230,7 @@ class Ledger:
             )
             for location in locations:
                 batch["changes"][location] = _count(batch, location) + 1
+            # What the storage holds as the batch's record names these takes as they were.
+            batch.pop(COMPLETE, None)
             self._save(session_id)
             return dropped
