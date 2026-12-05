@@ -21,6 +21,33 @@ the page sends one small `recording_command` JSON message at a time, and the
 backend answers each with a correlated `recording_reply` and pushes a
 `recording_snapshot` to every viewer when the shared recording state changes.
 
+## Recording snapshot and commands
+
+`recordingSnapshotParser.ts` reads the recording snapshot; `recordingTypes.ts` names its fields.
+
+| Field | Meaning |
+| --- | --- |
+| `saved_count`, `flagged_count`, `quarantined_count`, `rejected_count` | The batch's takes by what became of them. `saved_count` is good takes only: one the capture checks marked bad or rejected is counted under its own name. |
+| `last_result` | What became of the take that last ended, or of the pending take last recovered or discarded: `outcome` (`kept`, `flagged`, `quarantined`, `rejected`, `rejected_data_kept`, `discarded`, `interrupted`), the checks' `qc_decision`, `reasons` and `warnings` as sentences, `location` relative to the recording output, the recorder's `issues` and `duration_ms`. |
+| `ready_to_record`, `not_ready_reason` | Whether Record would be admitted now, and the backend's sentence of why not. The reason can also arrive while a take is being recorded (the recorder could not write to the recordings folder for a while): that take is not interrupted, so the page keeps `REC`, its clock and Stop, and says *Still recording.* before the sentence. |
+| `pending_takes` | Every take that waits for the operator: the open session's unresolved one (`current`, it holds Record), the open session's takes the integrity check rejected whose data is still on disk (`phase` `REJECTED`), and what earlier sessions of this station left behind, which can be a record found in a folder it was not written for. Each says why it waits (`reason`), what Recover would do or what the take needs (`recover_note`), and which buttons it gets: Recover when `recoverable`, Discard when `discardable`. `recoverable_known` is false while no camera has been accepted; `recoverable` is then not a finding. |
+
+Every sentence is composed by the backend (`backend/egocap_web/take_outcome.py`) and shown as it arrives; the page
+words only the outcome's name and what follows from it (`takeOutcomeText.ts`).
+
+- **A report the page does not understand is never shown as kept.** `outcome` must be a word the page knows and
+  agree with the recorder's `disposition`, with `media_removed` and, for `kept`, with the checks' decision. Anything
+  else, a missing `outcome` included, is shown as *outcome not recognised* with the backend's own word. The rest of
+  the snapshot still applies: dropping it would leave the previous take's outcome on screen.
+- **A waiting take the page cannot read costs that row its buttons, never the panel.** A `phase` it does not know
+  or a field it expects and does not find marks the one row unreadable, with the backend's own word for what was
+  wrong, and neither command is offered for it; the rest of the list and of the snapshot applies.
+- A snapshot whose structure is broken is refused whole, and a `recording_reply` carrying one settles its command
+  as outcome unknown, since "ok" only says the step ran and the snapshot says what became of the take.
+- Every reason a command is refused with is a backend sentence shown as sent. The page never matches on its text.
+- `recover_pending` and `discard_pending` take `{batch_id, episode_id}` like `stop_episode`: the current batch, and
+  the take's id from `pending_takes`, also for a take of an earlier session.
+
 ## WS /api/session snapshot fields
 
 Each `SNAPSHOT=3`/`version=1` message (`backend/egocap_web/preview_protocol.py`,
@@ -63,18 +90,46 @@ when it isn't. Snapshots arrive about once a second, so a per-frame jitter figur
 cannot be derived here and is deliberately not shown; measure jitter on the backend
 or with a direct `/stream{id}` client instead.
 
+A camera that arrives over LiveKit has a tile of its own (`src/LiveKitCameraTile.tsx`), fed by the page's own
+connection to the room. The backend is in that room only while a take records or a calibration check of the
+head camera runs, so with the control token entered and the page in view, the page tells it every two seconds what each such tile sees: frames arriving, a subscribed
+track that sends none, a track its sender has not published, or a room the page could not join
+(`src/livekitSightings.ts`, `POST /api/setup/livekit-preview`). The Devices tab's checklist passes a LiveKit camera
+only while such a report says its frames arrive. A hidden tab presents no frames, so it reports nothing, nor does
+the first interval after it comes back into view. See
+[`../LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md#checked-before-a-take).
+
 ## Operator layout
 
 The page is built for an operator mid-take: the cameras fill it, and everything else is either a glance or one click away.
 
 - **Status bar (top).** A large recording indicator (`READY`, `REC` with the live take timer, `STOPPING`, `SAVING`, `SET UP`,
-  `NOT READY`, `RECOVERY`, `NO FEED`), the task in large type, the saved count, the last take's outcome (kept / rejected /
-  discarded, duration, issue count on hover), and one chip per tracking device and camera. Chips with a problem are listed
-  first and say why; a healthy chip is just its name. The bar is read-only and derived from the backend's recording snapshot
-  and capture status (`OperatorBar.tsx`, `deviceHealth.ts`).
+  `NOT READY`, `RECOVERY`, `NO FEED`), the task in large type, the count of kept takes with the batch's flagged, quarantined
+  and rejected takes counted beside it, the last take's outcome and length, and one chip per tracking device and camera.
+  Chips with a problem are listed first and say why; a healthy chip is just its name. The bar is read-only and derived from
+  the backend's recording snapshot and capture status (`OperatorBar.tsx`, `deviceHealth.ts`). Under `NOT READY` it gives the
+  backend's reason as sent. When the backend gives such a reason while a take is being recorded, the indicator stays `REC`
+  with its clock and reads *Still recording.* followed by the backend's sentence: the backend does not interrupt the take
+  for it, and the sentence alone reads like a failure.
+- **Last take's outcome (above the cameras).** When a take ends, a banner says what became of it and stays until the next
+  take starts (`TakeOutcomeBanner.tsx`): a headline (*Take 3 kept*, *kept, but flagged*, *quarantined*, *rejected, and its
+  media removed*, *rejected, its data left on disk*, *discarded*, *interrupted*), then the backend's reasons, what the
+  outcome means for the take, and its warnings behind a disclosure. Each outcome has its own drawn mark as well as its
+  colour (`outcomeMarks.tsx`), here, in the status bar and in End of day. The banner is drawn by the recording panel, so
+  its buttons run through the same command state machine as the dock's, and its height is capped at a third of the
+  window: a take that failed for several cameras at once scrolls inside it.
+- **A take that waits** carries its buttons in that banner, with the backend's note of what Recover would do or what the
+  take needs (`PendingTakeActions.tsx`). Only the buttons the backend gives the take are drawn: *Recover* when it can be
+  finished now, *Discard* when it may be removed. A button that is not offered is not drawn, so a take whose recovery is
+  not known yet shows no Recover that looks refused, and the page says nothing of its own about whether a take can be
+  recovered. For a complete take that only cannot be finished right now, Discard is drawn small and plain rather than as
+  the way out. Discard opens a dialog that names the take and what is removed; its focus starts on *Keep the take*,
+  Escape and a click outside keep the take, and nothing is sent until *Discard* is pressed there. The open session's
+  unresolved take stays on screen with its buttons even when the last result is about another take. Every other take
+  that waits is counted in one line with *Review in End of day*.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
-  until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written),
-  because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
+  until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
+  `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
   `REC`.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
@@ -83,13 +138,26 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   where it stands. The rail shows what `GET /api/setup` reports and is read again when a dialog closes, when the
   recording readiness reason changes, and ten seconds after each read answers (a slow read is waited for, never
   cut short by the timer); it is absent when that cannot be read.
-- **Dialogs.** Settings and End of day open over the page, so the cameras stay live behind them. While either is
-  open the page behind it is inert and the recording shortcuts and voice commands are suspended.
+- **Dialogs.** Settings, End of day and the calibration tools open over the page, so the cameras stay live behind
+  them, and so does the question before a pending take is discarded. At most one of Settings, End of day and a
+  calibration tool is open. While any dialog is open the page behind it is inert and the recording shortcuts and
+  voice commands are suspended; a calibration tool depends on that, since it records a take of its own while it is
+  open. A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
+  holds keyboard focus and returns it to the control that opened it; the discard question can open over End of
+  day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
 - **Settings (dialog).** Tabs: Station, Devices, Tasks, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
-    filling each role, and why it cannot record yet. *Edit* opens the row's inline editor for its name, camera type and
-    the camera per role, saved together; only one editor is open at a time, and a save sends only the fields that
-    editor changed, so it never undoes a change made in another browser meanwhile. The editor of the station in use
+    filling each role, the tracking devices it requires, and why it cannot record yet. *Edit* opens the row's inline
+    editor for its name, camera type, the camera per role and *Required tracking devices* (a box per device the
+    backend lists), saved together. The help line under the boxes says what a tick asks: recording is held
+    while a ticked device is not delivering its data (switched off, not found, not started yet, switched off in
+    the capture configuration, or connected with nothing to send), and one that still delivers with a problem of
+    its own, such as a rejected calibration file, only warns, as an unticked one does. A requirement the registry holds under a name this build does not know keeps a box of its
+    own, labelled *(not known to this software)*, so it can be unticked, and the row warns that recording is held
+    until it is. The row also warns when a ticked device is one the capture session here does not report
+    (`unreported_devices` of the listing). Only one editor is open
+    at a time, and a save sends only the fields that editor changed, so it never undoes a change made in another
+    browser meanwhile. The editor of the station in use
     ends with the address its headset connects to, and the row warns when this host's address has changed since the
     headset was given it. While a take is being recorded the station in use cannot be replaced, edited or deleted, and
     while an interrupted take waits for recovery the backend refuses a change of the station in use; the card shows
@@ -101,37 +169,147 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     shows what the settings hold, not what that station held.
   - *Devices* is a live checklist (`DevicesTab.tsx`): the tracking devices and cameras the station needs, its
     calibration files and the free disk space, each passed (`✓`), failed with the reason (`✗`), advisory (`!`, a
-    finding that does not hold recording) or not needed (`–`), under one line that says whether station setup holds
-    recording. The backend judges them continuously and the tab reads them again two seconds after each answer while
+    finding that does not hold recording, which the row says in view: "Advisory: does not hold recording.") or not
+    needed (`–`), under one line that says whether station setup holds recording. The backend judges them continuously and the tab reads them again two seconds after each answer while
     it is shown, so there is nothing to run.
   - Under the checklist, *Require calibration files before recording* is the deployment's choice
     (`require_calibration` in the operator settings, off by default, changed with the control token). Off, missing
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
-    followed by an immediate read of the checklist. The calibration tools are listed beneath it.
+    followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
+    own dialog (see "Calibration tools" below).
+  - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
+    judged by: whether a take marked bad is quarantined or flagged, the camera minimum rate, the frozen-stream limit,
+    the defaults file's name and SHA-256, and what the station file changed. They are set in files, never from the page.
+    When a station runs with the checks or the camera rate rule switched off or loosened, the backend's sentences
+    saying so (`quality_checks.notices`) lead the card.
+- **Calibration tools (dialogs).** Opened from the Devices tab; each needs the control token, the tools that
+  record a take or install a file need the operator name as well (Rectification does not), and each says what to
+  enter when something is missing. How to use them is in [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md).
+  - *Headset calibration* (`HeadsetCalibrationDialog.tsx`, with the shared take recorder `CalibrationRecorder.tsx`):
+    Set up, Record, Solve, Result. Set up chooses the camera, what to solve, the lens model and the board. The lens
+    model is *Fisheye* or *Standard (radial-tangential)*, preselected from the default the backend names for the
+    station's camera type, and is sent with the take and with its solve; no lens model is sent when only the
+    position on the headset is solved. When the backend says the camera sends another size of picture than its
+    installed lens file was solved at (`picture_notes`), Set up shows *Picture size changed:* with the backend's
+    sentence for the take chosen, before anything is recorded; it holds nothing. Set up also has the card *Check
+    the installed calibration*: the live check (`CalibrationCheck` in `CalibrationRecorder.tsx`), started and
+    stopped from one button, followed a few times a second, which shows the picture with each corner seen and
+    predicted, the prediction's error in pixels, what a verdict still takes and the verdict in the solve's grades,
+    and says in the backend's words that it reads the installed files and writes nothing. Each graded figure has
+    the grade's two limits under it: how far the board appears to move, how well its poses fit the picture, and,
+    once the views can tell, how far the camera appears to sit off and how far its lag appears off. While views
+    that are enough by their count still carry no verdict, the card says why in the backend's sentence
+    (`no_verdict`) and goes on showing the error in pixels; what the backend says beside a verdict (`notes`, such
+    as a lag that was not tested) is shown under it. A verdict that the calibration needs repeating turns the line above the
+    picture from good news to a warning, and a picture the backend does not judge is shown with its reason and
+    without the caption of the marks. When the backend says the head camera reaches it through the video room
+    (`video_room` on the overview's camera), the card says before the start that the backend joins the room
+    while the check runs, as for a take, and that a take ends the check; while it joins, the line above the
+    picture is what the backend says it waits for. A check the backend ended itself (a take started, the page
+    stopped asking, or it ran for its longest) is said in the backend's words, with *Start check* back. Under
+    *Installed now*, a file that an install found already installed is said to have been changed by nothing
+    (`unchanged` in the ledger entry). It is ended when the tool
+    moves on from Set up. A camera whose video is being corrected in this run cannot have its lens
+    calibrated from it: Set up says so, holds the choices that solve the lens, and leaves the head camera's
+    position. Set up leads with the overview's notes on the run as sent (`rectification.notes`); while the
+    launcher's report could not be read (`rectified: null`) the camera is taken neither for corrected nor for
+    uncorrected, and the choices that solve the lens are held with the reason. An installed file's `problem` is
+    shown under it as a warning. The list of how to move, on Set up and above the recorder, follows what is
+    solved: a take the position is solved from is told to stand about a meter from the board, a lens-only take
+    to come close and go far. The result shows the lens model, its coefficients by name, and how far from the
+    optical axis a corner was seen beside the angle of the picture's own corner, and names the take it is of. A
+    refusal from the backend is shown in the backend's words.
+  - *The take recorder* (`CalibrationRecorder.tsx`), which the headset tool shows. While a take
+    records it shows the guide's record and keeps no limits of its own: one large lead line (the guide's first
+    hint, its ready line, or why there is no live guidance); the live picture with the clock and, laid over it,
+    how many views sampled each area (`coverage.density`); the measures under Board, Picture and Head,
+    each a name, a figure with what the guide asks of it, and a bar only where the guide states a target
+    (`views_needed`, `board_corners`, `coverage.asked`, `evidence.asked`, `head.asked`,
+    `head.health.sound_seconds_wanted`); the head-tracking line from `head.health` (the figure in millimeters per
+    degree beside `lost_below_mm_per_degree`, with a sentence that it is the coarse figure when `dense` is false)
+    and when and how often the position was lost; the devices as chips; and the next hints, numbered. The list of
+    how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
+    a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
+    under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.
+  - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
+    shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report
+    that could not be read, a run started with rectification switched off, a backend with no report of the camera
+    streams, a role the launcher took another camera for). Each camera role has a card: the calibration the
+    correction rests on (lens model, error, date) or why there is none, the sizes the camera bridge receives and
+    publishes (with the size the correction is made at, for a stream with an oversample), the correction this run
+    applies (its stated camera matrix, when the run was started from one) and whether it is what is saved and
+    built from the calibration installed now, that the camera bridge does not carry the camera when it does not,
+    the planner's warnings for the choice that is saved and switched on, its refusal of that choice
+    (`plan_problem`, with every control left in place), and the controls: on or off, output width and height, a
+    balance slider from "only pixels the camera supplies" to "the whole field of view", the field-of-view scale,
+    the oversample, the view (fitted from the balance and the scale, or a stated camera matrix entered as fx, fy,
+    cx and cy, which a pasted row of four numbers or a whole 3 × 3 matrix fills) and allow borders. Under a
+    stated matrix the balance and the scale are held. *Preview* sends the card's values and shows the picture as
+    received with the area kept outlined, the corrected picture at its published size, the planner's figures
+    (with the size the correction is made at, above an oversample of 1) and warnings, the oversample the planner
+    suggests when that is above the one previewed, with a button that takes it, and whether the picture is live
+    or from a recorded take; a plan the planner refuses is shown in its own words and the earlier pictures are
+    cleared. One preview per camera is on its way at a time, and an answer for values the operator has moved
+    on from is never shown. *Save* sends every role's plan in one request, a switched-off role with its values and
+    `enabled: false`, and is held, with the reason, while a value is invalid; while the plan file cannot be
+    understood it is offered with nothing changed, since saving replaces the file. Saving changes no picture of
+    the run in progress: the camera bridge applies what is saved when the capture stack is next started. The
+    dialog says that a saved choice takes effect then only for the cameras the backend says it waits for
+    (`restart_needed` on each camera), naming them, and never for a camera the bridge does not carry. Recordings
+    then hold the corrected picture and say so. Closing over unsaved choices asks "Discard unsaved changes?"
+    first.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
-  in use and needs the control token. Top to bottom: the day's takes by outcome; the station's active and down time,
-  the stretches that blocked it, and a notes field; each session with its takes (outcome, duration, task, operator,
-  issues) and a form that corrects the task of one take or a range; *Save report*, which writes the report on the
-  station and names the files. A session with any take routed into a group shows where each take is recorded, since
-  a routed take is numbered by its slot in its group and an unfinished one by its place in the session; with more
-  than one group the correction also names the group it changed. Notes come from the day report and are saved for
-  the station they were typed for: if another station is in use by then the save is refused, the dialog says "The
-  station in use changed; reload the report." and keeps the draft, and after *Reload* it is saved for the station
-  the report now shows. Each opening starts from a fresh report, so while notes are unsaved or a correction is half
-  typed, Escape, the backdrop and *Close* ask "Discard unsaved changes?" instead of closing.
+  in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
+  the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong), a
+  form that corrects the task of one take or a range, and a form that corrects the studio the whole session is
+  labelled with; *Save report*, which writes the report on the station and names the files.
+  - *Takes waiting for a decision* (`PendingTakesCard.tsx`) lists every take of the recording snapshot's
+    `pending_takes`, not of the report: the open session's and those of earlier sessions, of any day. Which takes wait
+    is the backend's to say. A row is marked *Pending*; *Rejected, data kept* for a take of the open session that a
+    failed integrity check left on disk, which the report counts as rejected; *Left alone* for a record neither
+    command is offered for; or *Unknown* for one the page could not read. After a backend start the rows of earlier
+    sessions arrive a few seconds after the first snapshot. Each row says why the take waits and what Recover would do, and has the
+    same buttons as on the recording screen, with the same question before a discard. What became of a take resolved
+    there is shown under the rows, and the report is read again.
+  - The outcomes are kept, flagged, quarantined, rejected, discarded and pending, each counted on its own, and the
+    take being written while there is one. A rejected take says whether its media was removed or its data kept. A
+    take's row writes out every reason the backend gave, and its warnings open from the row. An outcome the page
+    does not know is listed under the backend's own word, never added to a known kind. A take record the day does
+    not count (one that cannot be read, or one of a session folder copied by hand) is a line over its session, and
+    so is a session whose records cannot be listed at all.
+  - A session with any take routed into a group shows where each take is recorded, since a routed take is numbered by
+    its slot in its group and an unfinished one by its place in the session; with more than one group the correction
+    also names the group it changed.
+  - The studio form says what the takes are recorded as and that only the label changes: "the files stay where they
+    are", and for a routed group "in the folder they were recorded under". A correction the backend refuses, or
+    could not write, is shown with its sentence after "Not corrected:": that nothing was changed, or which takes say
+    the new studio, or carry the new task, now. When the reply to either form lists labels a failed correction left
+    changed (`left_changed`, carried by `CorrectionRefused` in `dayReportApi.ts`) the report is read again, so the
+    table shows what the recording holds. A form that was sent is empty again, which disables its button: focus
+    moves from the button to the form's first field, so it does not fall out of the dialog.
+  - A correction refused over a take that waits says so with the name of the card above (`... must be recovered or
+    discarded first, under Takes waiting for a decision: ...`). The take is resolved there and the correction sent
+    again; what was typed is kept. When the last waiting take is resolved its card leaves the dialog, and the focus
+    its button held is put on the dialog itself rather than falling to the page behind.
+  - Notes come from the day report and are saved for the station they were typed for: if another station is in use by
+    then the save is refused, the dialog says "The station in use changed; reload the report." and keeps the draft, and
+    after *Reload* it is saved for the station the report now shows. Each opening starts from a fresh report, so while
+    notes are unsaved or a correction is half typed, Escape, the backdrop and *Close* ask "Discard unsaved changes?"
+    instead of closing.
 - **Status strip (under the bar).** The station in use, its uptime chip, and the capture headline. The chip
   (`UptimeChip.tsx`) is read-only: the backend logs by itself when the station could record. It reads `Ready`,
   `Recording`, or `Down` with how long and why, and once the day has a take the active and down time and the number of
   blockers follow it. It is read every fifteen seconds, and at once when the recording phase, the readiness reason or
-  the saved count changes, so it does not lag the bar above. It is read without the control token, so it never
+  the number of takes of the batch changes, so it does not lag the bar above. It is read without the control token, so it never
   carries the day's notes, and after a change of the station in use it shows nothing until that station's own
   uptime has arrived.
 - **Camera stage (middle).** It takes every pixel the bar above and the dock below leave. The head camera (the one named
   `head*`, otherwise the first) takes the left two-thirds and the others stack on the right; each tile carries its name and
   measured / advertised Hz and latency on the picture. A live take puts a red frame around the stage.
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
-  and once set shrinks to a quiet line. The dock hides the recording panel's own header, status line and last-result line,
-  since the bar above shows them.
+  and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
+  above shows them, and the panel draws the last take's outcome above the cameras, not here.
 - **Side panel (right).** Always showing: the 3D tracking view on top and the raw tracking tables and session details beneath
   it (Details scrolls inside itself, so neither is pushed off the screen). **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
@@ -142,6 +320,28 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   there is no room for two columns, so the panel goes below the page and the divider is hidden.
 - The 3D view's iframe is never narrower than 640 px: Viser switches to a layout that hides its scene at 576 px and below, and
   crashes its own page when resized across that breakpoint.
+
+## Not yet verified on hardware
+
+The following were seen in this page's tests against scripted backends, and in a browser against the mock capture
+server only:
+
+- The *Required tracking devices* boxes, the failing rows they cause and the Station tab's warning for a ticked
+  device the capture session does not report: no real headset, controller or glove. A row is named as the Station
+  tab names it only for a device the station requires; what a real session calls its other devices was not seen.
+  A degraded or switched-off device was never seen from the mock, which reports only connected or unavailable,
+  so a ticked device that is connected with nothing to send was seen holding recording in tests only.
+- The check card's new figures and sentences (the implied camera offset and lag, why there is no verdict yet,
+  the lag that was not tested): seen with the backend's check run over rendered boards and its answers
+  replayed. On the mock, whose pictures hold no board, none of them appears.
+- The LiveKit preview report: the room and the video element are scripted in the tests, and no LiveKit server was
+  run, so a camera has not been seen to pass.
+- The live check of the installed calibration on Set up: the mock's pictures hold no board, so in a browser only
+  its "board not found" state and its refusal of a picture of another size were seen against the running backend.
+  Its other states were seen with the backend's check run over rendered boards and its answers replayed to the
+  page. No real camera, board or headset was used. For a camera in the video room, the card's sentence and the
+  lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
+- The *Picture size changed* note, against the mock's one picture size.
 
 ## Status presentation
 
@@ -268,7 +468,9 @@ path or backend endpoint for this.
   `save recording` (deliberately not "done" -- too common in ordinary conversation with an
   always-on mic); `discard` / `discard recording` (opens the browser's own native `confirm()`
   dialog -- discarding is never a second spoken command); `task <text>` / `set task <text>` (opens
-  or updates the task draft); `save task`; `cancel task`; `stop listening`.
+  or updates the task draft); `save task`; `cancel task`; `stop listening`. These act on the take
+  being recorded. There is no phrase for a pending take: Recover and Discard for one are buttons, and
+  that Discard asks in a dialog of the page.
 - While the task draft is open, only task-related phrases and "stop listening" are accepted;
   record/stop/discard are ignored with feedback so dictated task text can't accidentally start or
   stop an episode.

@@ -40,6 +40,8 @@ livekit:
 - Automatic time alignment of a kept episode needs the stream's time to be the sensor's capture event, so use
   `capture_monotonic_us`. With `monotonic_us`, which is when the frame was ready, the take is recorded but not
   aligned.
+- `width` and `height` are the size the publisher publishes, which is the size recorded. The backend records a
+  LiveKit stream as it is published and applies no correction of its own (see "Corrected video" below).
 
 Start CaptureServer with the file (add `--mock` for synthetic tracking):
 
@@ -104,3 +106,99 @@ uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 - Recording maps the publisher's monotonic timestamps onto the PC's clock by sending the publisher clock-sync
   requests (data messages on topic `isaaccapture.clock-sync`) and reading its replies. The publisher must stay
   in the room and answer them; without replies the mapping goes stale.
+
+## Checked before a take
+
+The backend is in the room only while a take records or a live check of the head calibration runs (see "Joined
+for a calibration check" below), so at other times it receives nothing from a LiveKit camera. The page is in the
+room all the time, to show the picture. A page that holds the control token and is in
+view therefore tells the backend, every two seconds, what its preview receives of each stream
+(`POST /api/setup/livekit-preview`), and the station checklist goes by the best report under six seconds old:
+
+| What a page reports | The camera's item | What it says |
+| --- | --- | --- |
+| frames are arriving | passes | `frames are arriving in the preview` |
+| the track is subscribed and no frame has come for three seconds | warns | `no frames in the preview: check the camera and its sender; the recorder checks this camera itself when a take starts` |
+| the sender has not published the track | warns | `its sender is not publishing it: start the camera sender; the recorder checks this camera itself when a take starts` |
+| the page could not join the room | warns | `the preview cannot join the video room; the recorder checks this camera itself when a take starts` |
+| nothing (no page with the token is in view) | warns | `not checked here: keep this page in view with the control token entered; the recorder checks this camera itself when a take starts` |
+
+A stream that cannot be recorded at all still fails, as before. A report never fails the item and never holds a
+take, and the page says so: a warning is listed as "Advisory: does not hold recording.", the Devices step reads
+"takes are not held", and each sentence above names the recorder as what checks next. A report is one browser's
+observation, and a browser can fail to receive video the recorder would receive (another network path, a codec
+the browser lacks). What refuses a take is the recorder itself, which joins the room when the take starts and
+gives up, with its reason, when a stream sends no frame within ten seconds.
+
+A check of the backend's own would need one of two things, and neither is built:
+
+- The backend staying in the room between takes: the recorder's receiver joined for as long as the session offers
+  the streams, with a take attaching to that connection. This is a second subscriber to every camera for the whole
+  day (the server forwards each stream once more, and counting frames without decoding them needs the receiver to
+  read transport statistics instead of pictures), plus a reconnect policy the take-length connection does not need.
+- Asking the LiveKit server, through its room service API, whether the publisher is in the room and publishes the
+  track. That carries no media, and needs the server's HTTP API reachable from the backend and a token with the
+  room-administration grant. It says the track is published, not that frames flow.
+
+## Joined for a calibration check
+
+The calibration tool's *Check the installed calibration* (see
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#checking-the-installed-calibration-live)) needs live pictures of
+the head camera on the head poses' clock. When that camera is a LiveKit stream, the backend joins the room for
+the length of the check: one more viewer, of that one camera's track, with a viewer's token of its own
+(`LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, as for recording). It is the recorder's own source
+(`LiveKitRecordingSource`) told of one stream, so the join, the first-frame and size check, the clock-sync
+exchange and the placing of each frame's time are a take's, and so are the conditions: a monotonic
+`timestamp_basis`, `width`, `height` and `fps` in the streams file, a publisher that answers clock-sync requests,
+and CaptureServer on the same computer. Nothing is recorded.
+
+The backend leaves the room when the check is stopped, when no page has asked about it for 20 seconds, when a
+take starts (the check ends first; a check is refused while a take records), when its video fails, when the
+check has run for ten minutes, and at shutdown. This is an operator's explicit action for a bounded time; it is
+not the standing connection the checklist does without, and between checks and takes the backend is still not
+in the room.
+
+Leaving is guarded. The frame receiver disconnects from the room whatever an earlier step of its leave raised,
+and the recorder's source leaves the room whatever stopping its feed raised; both hold for a take as well. What
+a check's leave raises is logged and fails neither the take that is starting, the stop from the page nor the
+shutdown. A take waits at most two seconds for the check to be out of the room: the two join under identities
+of their own, so a leave the room is slow to answer finishes behind the take. A way into the room that fails is
+said to the operator in one fixed sentence per stage; what the video library or the video server answered goes
+to the backend's log only, since a server's error body can hold anything.
+
+## Corrected video
+
+A LiveKit stream is recorded as it is published. When the publisher is the camera bridge started by
+`tools/start_system.py`, the published picture is corrected (rectified) whenever the station's rectification plan
+is switched on for that camera: the launcher gives the bridge a remap table, declares the corrected size in the
+streams file, and tells the backend what it applied through `EGOCAP_STREAMS_STATE`. The backend then adds
+`rectification.json`, the corrected camera and the lens it was corrected from to every session, and its
+calibration tools refuse to calibrate a lens from that video. See
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#rectification).
+
+The backend holds no picture of a LiveKit camera outside a take and a calibration check: the page shows the
+stream itself. While a calibration take records, the calibration tools' live guide looks at the frames the recorder is fed for the take,
+so such a camera is guided from the take's first frame on (see
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#live-guidance)).
+
+A backend started by hand, as in step 4, is told nothing about the streams and takes every one for uncorrected: its
+sessions carry no `rectification.json`. Publish corrected video to it only when that is understood; recording
+corrected video is what the launcher is for.
+
+## Not yet verified on hardware
+
+- The page's reports have been exercised against a scripted room and a scripted video element, and the checklist
+  against scripted reports. No LiveKit server, camera sender or emulator was run by this work, so a pass has not
+  been seen for a real stream.
+- How long a browser takes to present the first frame of a real stream, against the three seconds after which a
+  subscribed track is called silent.
+- Whether a browser tab that is in view but covered by another window keeps presenting frames; a tab the browser
+  reports hidden sends no report.
+- The room join for a calibration check was run against the recorder's test stand-in for the frame receiver only,
+  never against a real room or publisher. Whether a second viewer from the backend beside the operator's page
+  changes what the page receives, and how a LiveKit picture's mapped time and a tracking sample's time lie
+  relative to one another on a real station, are unmeasured.
+- Whether the real LiveKit library's leave returns promptly and never raises is not known: every way out of the
+  room depends on it, the stand-in's leave is instant and silent, and the guards around it (a `finally` in the
+  receiver and in the source, a limit of 1.5 seconds on the check's leave) were exercised with injected faults
+  and a stand-in that stalls, not with a real room.

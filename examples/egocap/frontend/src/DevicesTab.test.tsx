@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The Devices tab: the verdict, the live checklist and how often it is read, the calibration requirement, and the calibration tools. */
+import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
+import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
 import { SettingsHttpError } from "./settingsApi";
 import { OPERATOR_SETTINGS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
-import { SETUP_ADVISED, SETUP_HELD, SETUP_READY, SETUP_UNCALIBRATED } from "./setupTestDoubles";
+import { SETUP_ADVISED, SETUP_DEVICE_REQUIRED, SETUP_HELD, SETUP_READY, SETUP_UNCALIBRATED } from "./setupTestDoubles";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -26,18 +27,19 @@ async function settle(ms = 0) {
 
 const TOOLS: DevicesTabProps["stationSetup"] = { kind: "loaded", value: { tools: TOOLS_FIXTURE, operator: OPERATOR_SETTINGS_FIXTURE } };
 
-/** The tab over a backend whose answer a test can swap between reads. */
-async function renderTab(first: SetupStatus | Error, overrides: Partial<DevicesTabProps> = {}) {
+/** The tab over a backend whose answer a test can swap between reads, inside `wrapper` when one is given. */
+async function renderTab(first: SetupStatus | Error, overrides: Partial<DevicesTabProps> = {}, wrapper?: ComponentType<{ children: ReactNode }>) {
   const state = { answer: first };
   const loadSetup = vi.fn(async () => {
     if (state.answer instanceof Error) throw state.answer;
     return state.answer;
   });
   const saveRequireCalibration = vi.fn(async (_required: boolean) => undefined);
-  const props: DevicesTabProps = { setup: null, controlToken: "tok", loadSetup, stationSetup: TOOLS, saveRequireCalibration, ...overrides };
-  const utils = render(<DevicesTab {...props} />);
+  const onOpenTool = vi.fn();
+  const props: DevicesTabProps = { setup: null, controlToken: "tok", loadSetup, stationSetup: TOOLS, saveRequireCalibration, onOpenTool, ...overrides };
+  const utils = render(<DevicesTab {...props} />, { wrapper });
   await settle();
-  return { state, loadSetup, saveRequireCalibration, rerender: (next: Partial<DevicesTabProps>) => utils.rerender(<DevicesTab {...props} {...next} />) };
+  return { state, loadSetup, saveRequireCalibration, onOpenTool, rerender: (next: Partial<DevicesTabProps>) => utils.rerender(<DevicesTab {...props} {...next} />) };
 }
 
 /** The dialog's station setup with the calibration requirement as saved. */
@@ -69,6 +71,21 @@ describe("the verdict", () => {
   });
 });
 
+describe("a tracking device the station requires", () => {
+  it("fails in the list with why it holds here, beside one that only warns, and is what the verdict names", async () => {
+    await renderTab(SETUP_DEVICE_REQUIRED);
+    expect(screen.getByRole("status").textContent).toBe("Recording is held: Left glove: disconnected; this station requires it.");
+    expect(rowsOf("Tracking")).toEqual([
+      "✓Pico headset passed",
+      "!Left controllerDisconnectedAdvisory: does not hold recording.",
+      "✗Left glove failedDisconnected; this station requires it",
+      "✗Right glove failedNot reported by the capture session; this station requires it",
+    ]);
+    const rows = within(screen.getByRole("region", { name: "Tracking" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.className)).toEqual(["check-row check-row--pass", "check-row check-row--warn", "check-row check-row--fail", "check-row check-row--fail"]);
+  });
+});
+
 describe("a check whose outcome this page does not know", () => {
   it("is shown as unrecognised with its reason, never as passed or not needed", async () => {
     const [first, ...rest] = SETUP_READY.checks.filter((check) => check.group === "system");
@@ -82,12 +99,24 @@ describe("a check whose outcome this page does not know", () => {
 });
 
 describe("a check that only warns", () => {
-  it("has its own mark, colour class and spoken outcome, and its reason", async () => {
+  it("has its own mark and colour class, its reason, and says in view that it does not hold recording", async () => {
     await renderTab(SETUP_ADVISED);
-    expect(rowsOf("System")).toEqual(["!Camera calibration advisoryMissing head_intrinsics.json, head_extrinsics.json", "✓Free disk space passed211.3 GB free"]);
+    expect(rowsOf("System")).toEqual(["!Camera calibrationMissing head_intrinsics.json, head_extrinsics.jsonAdvisory: does not hold recording.", "✓Free disk space passed211.3 GB free"]);
     const advised = within(screen.getByRole("region", { name: "System" })).getAllByRole("listitem")[0];
     expect(advised.className).toBe("check-row check-row--warn");
-    expect(advised.querySelector(".visually-hidden")?.textContent).toBe(" advisory");
+    // Said once, in view: an advisory row has no hidden word that would be read out beside it.
+    expect(within(advised).getByText(ADVISORY_NOTE)).toBeTruthy();
+    expect(advised.querySelector(".visually-hidden")).toBeNull();
+    // No other outcome carries the note.
+    expect(screen.getAllByText(ADVISORY_NOTE)).toHaveLength(1);
+  });
+
+  it("says the same of a LiveKit camera whose frames no page reports, whose finding names the recorder as what checks next", async () => {
+    const unseen = "not checked here: keep this page in view with the control token entered; the recorder checks this camera itself when a take starts";
+    const checks = SETUP_READY.checks.map((check) => (check.id === "camera:ego" ? { ...check, status: "warn" as const, detail: unseen } : check));
+    await renderTab({ ...SETUP_READY, checks });
+    expect(rowsOf("Cameras")[0]).toBe(`!Ego (head): cam_head${unseen.charAt(0).toUpperCase()}${unseen.slice(1)}Advisory: does not hold recording.`);
+    expect(screen.getByRole("status").textContent).toBe("Station setup allows recording.");
   });
 
   it("leaves the verdict saying recording is allowed", async () => {
@@ -208,7 +237,7 @@ describe("the checklist", () => {
   it("offers nothing that runs a test", async () => {
     await renderTab(SETUP_HELD);
     expect(within(screen.getByRole("region", { name: "Checklist" })).queryByRole("button")).toBeNull();
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Open", "Open"]);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Open"]);
   });
 
   it("does not fall back to the page's older flow once its own read has answered and then fails", async () => {
@@ -236,26 +265,47 @@ describe("the checklist", () => {
 });
 
 describe("the calibration tools", () => {
-  it("lists each tool with its description, why it is unavailable, and a disabled Open button", async () => {
+  /** The dialog's station setup with other tools than the fixture's, on a station of the given camera type. */
+  const withTools = (tools: typeof TOOLS_FIXTURE, cameraType: string | null = null): DevicesTabProps["stationSetup"] => ({ kind: "loaded", value: { tools, operator: { camera_type: cameraType, require_calibration: false } } });
+
+  it("lists the headset calibration and the rectification tool, each with its description and an Open button", async () => {
     await renderTab(SETUP_READY);
     const tools = screen.getByRole("region", { name: "Calibration tools" });
     expect(within(tools).getAllByRole("listitem").map((row) => row.querySelector(".settings-list-name")?.textContent)).toEqual([
       "Headset calibration",
-      "Glove calibration",
-      "Fisheye rectification",
+      "Rectification",
     ]);
-    expect(within(tools).getByText("Intrinsics and extrinsics of the headset cameras. — not wired in this build.")).toBeTruthy();
+    expect(within(tools).getByText(TOOLS_FIXTURE[0].description)).toBeTruthy();
+    // The second tool chooses and saves a correction; it is no longer a preview only.
+    expect(within(tools).getByText(TOOLS_FIXTURE[1].description).textContent).toMatch(/^Choose, preview and save how each camera's picture is corrected/);
     const buttons = within(tools).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.every((button) => button.disabled)).toBe(true);
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false]);
     expect(buttons[0].getAttribute("aria-describedby")).toBe("tool-headset_calibration-why");
   });
 
-  it("opens a tool this build can launch, unless it is for another camera type", async () => {
-    const tools = TOOLS_FIXTURE.map((tool) => ({ ...tool, available: true, unavailable_reason: null }));
-    await renderTab(SETUP_READY, { stationSetup: { kind: "loaded", value: { tools, operator: { camera_type: "oak_d", require_calibration: false } } } });
+  it("asks the page to open the tool whose Open button is pressed, by its id", async () => {
+    const { onOpenTool } = await renderTab(SETUP_READY);
+    const buttons = within(screen.getByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
+    for (const button of buttons) fireEvent.click(button);
+    expect(onOpenTool.mock.calls).toEqual([["headset_calibration"], ["rectification"]]);
+  });
+
+  it("says why a tool this build cannot launch is unavailable, and does not open it", async () => {
+    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 0 ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
+    const { onOpenTool } = await renderTab(SETUP_READY, { stationSetup: withTools(tools) });
+    expect(screen.getByText(`${TOOLS_FIXTURE[0].description} — the calibration directory is not writable.`)).toBeTruthy();
     const buttons = screen.getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.disabled)).toEqual([false, false, true]);
-    expect(screen.getByText(/Only fisheye lenses need this; rectilinear cameras do not\. — for SENSING GMSL cameras stations\./)).toBeTruthy();
+    expect(buttons.map((button) => button.disabled)).toEqual([true, false]);
+    fireEvent.click(buttons[0]);
+    expect(onOpenTool).not.toHaveBeenCalled();
+  });
+
+  it("does not open a tool that is for another camera type than the station's, and says which it is for", async () => {
+    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 1 ? { ...tool, applies_to: "sensing_gmsl" } : tool));
+    await renderTab(SETUP_READY, { stationSetup: withTools(tools, "oak_d") });
+    const buttons = screen.getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
+    expect(buttons.map((button) => button.disabled)).toEqual([false, true]);
+    expect(screen.getByText(`${TOOLS_FIXTURE[1].description} — for SENSING GMSL cameras stations.`)).toBeTruthy();
   });
 
   it("says why the tools cannot be listed and still shows the checklist", async () => {
@@ -265,5 +315,66 @@ describe("the calibration tools", () => {
     cleanup();
     await renderTab(SETUP_READY, { stationSetup: { kind: "loading" } });
     expect(screen.getByText("Loading…")).toBeTruthy();
+  });
+});
+
+describe("coming back from a calibration tool", () => {
+  /** A dialog around the tab, with a control of its own, as Settings has. */
+  const Dialog = ({ children }: { children: ReactNode }) => (
+    <div role="dialog" tabIndex={-1} aria-label="Settings">
+      <button type="button">Close</button>
+      {children}
+    </div>
+  );
+
+  /** The tab in a dialog that holds focus, as Settings does on opening, while the tools are still being read. */
+  async function renderInDialog(overrides: Partial<DevicesTabProps>) {
+    const view = await renderTab(SETUP_READY, { stationSetup: { kind: "loading" }, ...overrides }, Dialog);
+    const dialog = screen.getByRole("dialog");
+    dialog.focus();
+    return { dialog, ...view };
+  }
+
+  const openButtons = () => within(screen.getByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
+
+  it("puts focus on the Open button of the tool the operator came back from, once the tools are listed", async () => {
+    const { dialog, rerender } = await renderInDialog({ focusTool: "rectification" });
+    expect(document.activeElement).toBe(dialog);
+    rerender({ stationSetup: TOOLS });
+    expect(document.activeElement).toBe(openButtons()[1]);
+  });
+
+  it("does so once: a later change to the station setup leaves focus where it then is", async () => {
+    const { dialog, rerender } = await renderInDialog({ focusTool: "rectification" });
+    rerender({ stationSetup: TOOLS });
+    dialog.focus();
+    rerender({ stationSetup: withRequirement(true) });
+    expect(document.activeElement).toBe(dialog);
+  });
+
+  it("leaves focus on the dialog when there is no tool to go back to, or it is not listed or cannot be opened", async () => {
+    const unavailable = TOOLS_FIXTURE.map((tool) => (tool.id === "rectification" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
+    const cases: Array<Partial<DevicesTabProps>> = [
+      { stationSetup: TOOLS },
+      { stationSetup: TOOLS, focusTool: null },
+      { stationSetup: TOOLS, focusTool: "a_tool_this_build_lacks" },
+      { stationSetup: { kind: "loaded", value: { tools: unavailable, operator: OPERATOR_SETTINGS_FIXTURE } }, focusTool: "rectification" },
+    ];
+    for (const listed of cases) {
+      const { dialog, rerender } = await renderInDialog({ focusTool: listed.focusTool });
+      rerender(listed);
+      expect(openButtons()).toHaveLength(2);
+      expect(document.activeElement).toBe(dialog);
+      cleanup();
+    }
+  });
+
+  it("leaves focus where the operator has moved it while the tools were being read", async () => {
+    const { rerender } = await renderInDialog({ focusTool: "rectification" });
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    rerender({ stationSetup: TOOLS });
+    expect(openButtons()).toHaveLength(2);
+    expect(document.activeElement).toBe(close);
   });
 });

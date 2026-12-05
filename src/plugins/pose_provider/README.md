@@ -8,6 +8,10 @@ SPDX-License-Identifier: Apache-2.0
 Pose Provider turns stereo camera images, and optionally IMU samples, into a 6-DoF pose
 stream through an interchangeable pose estimation engine.
 
+To build, run and troubleshoot it with a camera, follow the user guide,
+[Pose Provider](../../../docs/source/references/pose_provider.rst); this README is its developer
+reference.
+
 - **Engine:** the pose estimation software, for example a SLAM or VIO system.
 - **Engine library:** the library built and linked for an engine. Its license governs
   distribution.
@@ -19,7 +23,7 @@ stream through an interchangeable pose estimation engine.
 | `engine_api/` | `pose_provider::pose_engine_api` | Header-only engine interface: `IPoseEngine`, its records and `ResolvedPoseSetup`; standard library only |
 | `camera_input/` | `pose_provider::pose_camera_input` | Header-only camera input interface: `ICameraInput`, its events and `StereoFrame`, for one stereo camera source read without blocking |
 | `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory |
-| `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
+| `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, the lens check, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
 | `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only trust rules of the cuVSLAM adapter and its SlamWorld anchoring, on plain values; needs no cuVSLAM SDK, so every build has it |
@@ -63,10 +67,12 @@ latter against a `Publisher` and an `Endpoint` in the test process, the undistor
 synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses and
 covariances, and runs `PoseProvider` on a scripted camera input with the stub and with
 a scripted engine, with an output that records what it would publish and a run log it reads
-back; the `pose_engine_*` tests check adapter registration. The build places
-`pose_provider_plugin` beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`,
-so `build/src/plugins` works as a `PluginManager` search path. No target here has install
-rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
+back; the `pose_engine_*` tests check adapter registration. `pose_provider_tests` also runs
+`pose_provider_plugin` to check its command-line options, so building it builds the plugin
+too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
+`build/src/plugins/pose_provider/`, so `build/src/plugins` works as a `PluginManager` search
+path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
+stops at configuration.
 
 ## Run
 
@@ -79,6 +85,8 @@ as soon as the engine is ready; an application cannot start it separately.
 | `--camera-source=<source>` | Required. The camera group to read and its left and right streams. See [Camera input](#camera-input) |
 | `--output-collection=<id>` | Required. The `se3_tracker` collection that receives the poses, 1 to 255 bytes; use a new one for each run. See [Output](#output) |
 | `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
+| `--downscale=<factor>` | 1 (default), 2, 3 or 4: each stream reaches the engine with every factor x factor pixel block averaged into one, and its lens scaled to match. See [Camera input](#camera-input) |
+| `--engine-settings=<text>` | Passed to the engine adapter unchanged; empty by default. See the adapter's settings, such as the [cuVSLAM adapter's](#cuvslam-adapter) |
 | `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
 | `--drain-timeout=<seconds>` | Time allowed from a finish request until the camera input has ended and the engine has processed its accepted input |
 | `--plugin-root-id=<id>` | Set by the plugin launcher; the plugin's device status is published under it |
@@ -134,22 +142,40 @@ contains `,`, and the group contains no `:`.
 - **Times:** both eyes' common-clock time is the frame set's capture time; each eye's
   device-clock time is its image's camera SDK timestamp, in a clock that each camera
   plugin's README names. A frame set without a capture time is skipped, and its capture is
-  reported as lost before the next frame; skipped frame sets do not hold off the stall limit.
+  reported as lost before the next frame; skipped frame sets do not hold off the stall limit,
+  and the failure at that limit says they have no capture time.
+- **Suspect images:** a frame set with an image that its camera SDK flags as suspect
+  (`IMAGE_FLAG_SDK_WARNING`) is skipped too, and its capture is reported as lost before the
+  next frame; a warning marks where a run of them starts. Like other skipped frame sets, it
+  does not hold off the stall limit, so a camera whose SDK flags every frame set fails the run
+  with `CameraInput`, and the reason says that the camera SDK flags its frame sets as suspect.
+  With a ZED, whose SDK flags the images of a covered lens, lenses that stay covered for the
+  stall limit end the run, at the start too.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
   with 4 or 5 coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is
   `Rational8`, `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. The fisheye
   model and a model the camera interface does not name fail the run with `Setup`.
-  A camera that states all four, as the profile below takes them, reaches Ready; a stream
-  without a lens or pose fails the run with `Setup`.
-- **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
-  input; streams in GPU memory are not supported yet. An image that its camera SDK flags as
-  suspect (`IMAGE_FLAG_SDK_WARNING`) is used like any other: the flag is not read.
+  A camera that states its lens and pose, as the profile below takes them, reaches Ready; a
+  stream without a lens or pose fails the run with `Setup`.
+- **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
+  than one camera, and IMU input; streams in GPU memory are not supported yet.
 
-The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
-rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
-stated timed event is kept.
+The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with any shutter and any
+timed event, unknown ones included; the run log and the Ready line record both as stated. No
+engine adapter is told the shutter, so a rolling-shutter stream reaches the engine as a
+global-shutter one would. Each stream is prepared in this order:
+
+1. `RGBA8` and `BGRA8` become `Gray8` as integer BT.601 luma:
+   Y = (77 R + 150 G + 29 B + 128) >> 8.
+2. With `--downscale=K`, each K x K pixel block becomes one pixel, its mean rounded half up,
+   and the image floor(W/K) x floor(H/K); columns and rows past the last whole block are
+   dropped. The lens becomes fx/K, fy/K, cx' = (cx + 0.5)/K - 0.5 and likewise cy; the
+   distortion model and coefficients are kept.
+3. A stream with no distortion is copied, and so is a stream whose distortion model the
+   engine lists, with its lens; any other stream is undistorted to a distortion-free pinhole
+   of the same size.
 
 ### Camera events
 
@@ -186,8 +212,10 @@ system (see below). Once the engine is initialized, it publishes each estimate a
 on the same collection ID. A sample is valid only while the engine is tracking; any other
 sample carries an identity pose. The pose is the camera's `Body` frame, its left optical
 frame (+X right, +Y down, +Z forward), in the run's map frame, whose origin and axes the
-engine adapter documents; it is not the OpenXR session space. Sample times are the left
-image's capture times.
+engine adapter documents; it is not the OpenXR session space. A sample's time is the left
+image's capture time as the camera gives it. The left stream's capture moment, in the
+`Ready:` log line and the run log, says which moment of the exposure that is; a camera may
+leave it unknown.
 
 With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
 [`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
@@ -217,7 +245,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
@@ -326,7 +354,7 @@ with cuVSLAM on a scripted camera input of synthetic stereo images, which need a
 selects the GPU cases.
 
 - **Input:** Stereo mode without IMU, packed `Gray8` (stride equal to width), distortion
-  `none`, `radtan5` or `rational8`. The plugin undistorts both images and passes `none`.
+  `none`; the plugin undistorts a stream with any other lens to `none`.
 - **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
   first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
   +Y down, at that pose).
@@ -339,6 +367,10 @@ selects the GPU cases.
   can take longer than a frame period, and a group that arrives while `image_capacity` groups
   are pending is dropped, so the 15 consecutive groups are the ones the adapter accepted and
   can span more than 15 frames.
+  The check was measured at full resolution: with `--downscale` above 1, a start with covered lenses
+  can reach `Tracking` before they are uncovered. A camera whose SDK flags the images of covered
+  lenses, such as a ZED, ends the run at the stall limit instead; see Suspect images under
+  [Camera input](#camera-input).
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
@@ -346,5 +378,6 @@ selects the GPU cases.
   faster than 1000 degrees per second since the previous one, a step under 5 ms counting as 5 ms:
   measured hand-held and head-mounted motion stays well under that, and every jump seen was above.
 - **`engine_settings`:** `image_capacity=<n>` (default 2: one group in flight, one waiting) and
-  `pose_capacity=<n>` (default 16), separated by `;` or newlines. The plugin sets no
-  `engine_settings` yet, so the defaults apply.
+  `pose_capacity=<n>` (default 16), separated by `;` or newlines, set with `--engine-settings`,
+  for example `--engine-settings='image_capacity=8;pose_capacity=32'`; without it the defaults
+  apply.

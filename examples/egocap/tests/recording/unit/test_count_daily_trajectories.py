@@ -337,6 +337,21 @@ def test_count_trajectories_counts_valid_and_excluded(tmp_path):
     assert result[key]["timestamp"] == "2026-01-01-10-00-00"
 
 
+def test_count_trajectories_reports_the_studio_the_session_states_and_its_folder_only_without_one(tmp_path):
+    episode = {0: {"episode_duration": 5.0, "recorded_at": "2026-01-01; 10-00-00"}}
+    key = "Kitchen/2026-01-01-10-00-00"
+    session = _build_session(tmp_path, "Kitchen", "2026-01-01-10-00-00", "station_01", episode)
+    assert count_trajectories(tmp_path, "2026-01-01")[key]["studio"] == "Kitchen"
+    # A label corrected after recording, in the session's config or on its root group, is the studio counted
+    # under; the session is still keyed by the folder it lies in, which a correction never moves.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: station_01\n  studio: Larder\n")
+    assert count_trajectories(tmp_path, "2026-01-01")[key]["studio"] == "Larder"
+    _write_zarr_json(session, {"discarded_episode_indices": [], "studio": "Pantry"})
+    counted = count_trajectories(tmp_path, "2026-01-01")
+    assert list(counted) == [key] and counted[key]["studio"] == "Pantry"
+    assert counted[key]["timestamp"] == "2026-01-01-10-00-00"
+
+
 def test_count_trajectories_track_language_false_skips_descriptions(tmp_path):
     _build_session(
         tmp_path,
@@ -392,3 +407,61 @@ def test_count_trajectories_skips_non_episode_dirs_and_empty_attrs(tmp_path):
     (session_dir / "episode_x").mkdir()  # fails int() parse
     (session_dir / "episode_0").mkdir()  # no zarr.json
     assert count_trajectories(tmp_path, "2026-01-01") == {}
+
+
+def test_every_take_of_a_folder_stamped_as_quarantine_is_excluded_even_before_its_list_is_written(tmp_path):
+    """The recorder stopped after the take arrived and before the folder's list of discarded takes was written."""
+    folder = tmp_path / "_quarantine" / "session_20260101-100000_abc123"
+    _write_zarr_json(folder, {"quarantine": True, "discarded_episode_indices": [], "discarded_reasons": {}})
+    _write_session_config(folder, "station_01")
+    _write_zarr_json(folder / "episode_1", {"episode_duration": 4.0, "recorded_at": "2026-01-01; 10-00-00"})
+    counted = count_trajectories(tmp_path, "2026-01-01")["_quarantine/session_20260101-100000_abc123"]
+    assert (counted["total"], counted["valid"], counted["excluded"]) == (1, 0, 1)
+    assert (counted["valid_seconds"], counted["excluded_seconds"]) == (0.0, 4.0)
+    breakdown = compute_station_data_breakdown(tmp_path, "station_01", "2026-01-01")
+    assert breakdown == {"total_seconds": 4.0, "valid_seconds": 0.0, "excluded_seconds": 4.0}
+
+
+def test_a_quarantine_folder_is_counted_where_it_lies_under_the_studio_its_own_settings_state(tmp_path):
+    """The folder is keyed by where its data is; the studio is the one it states, as for any session."""
+    folder = tmp_path / "_quarantine" / "session_20260101-100000_abc123"
+    _write_zarr_json(folder, {"quarantine": True, "discarded_episode_indices": [], "discarded_reasons": {}})
+    _write_session_config(folder, "station_01")
+    _write_zarr_json(folder / "episode_1", {"episode_duration": 4.0, "recorded_at": "2026-01-01; 10-00-00"})
+    key = "_quarantine/session_20260101-100000_abc123"
+    # With no studio stated the folder is known by the name of the folder it lies in.
+    assert count_trajectories(tmp_path, "2026-01-01")[key]["studio"] == "_quarantine"
+    # The copy of its session's settings the recorder gives the folder states the studio it was recorded in.
+    (folder / "config.yaml").write_text("meta:\n  egocap_station_name: station_01\n  studio: Kitchen\n")
+    counted = count_trajectories(tmp_path, "2026-01-01")
+    assert list(counted) == [key] and counted[key]["studio"] == "Kitchen"
+    assert (counted[key]["valid"], counted[key]["excluded"]) == (0, 1)
+
+
+def test_a_take_that_says_it_was_quarantined_is_excluded_whatever_its_folder_says(tmp_path):
+    """The folder's own stamp is unreadable; the take still carries the fact itself."""
+    folder = tmp_path / "_quarantine" / "session_20260101-100000_abc123"
+    folder.mkdir(parents=True)
+    (folder / "zarr.json").write_text("{ not json")
+    _write_session_config(folder, "station_01")
+    attributes = {"episode_duration": 4.0, "recorded_at": "2026-01-01; 10-00-00", "quarantined": True}
+    _write_zarr_json(folder / "episode_0", attributes)
+    counted = count_trajectories(tmp_path, "2026-01-01")["_quarantine/session_20260101-100000_abc123"]
+    assert (counted["valid"], counted["excluded"]) == (0, 1)
+    assert compute_station_data_breakdown(tmp_path, "station_01", "2026-01-01")["valid_seconds"] == 0.0
+
+
+def test_an_ordinary_folder_still_counts_by_its_list_of_discarded_takes(tmp_path):
+    _build_session(
+        tmp_path,
+        "Kitchen",
+        "2026-01-01-10-00-00",
+        "station_01",
+        episodes={
+            0: {"episode_duration": 5.0, "recorded_at": "2026-01-01; 10-00-00", "quarantined": False},
+            1: {"episode_duration": 3.0, "recorded_at": "2026-01-01; 10-05-00", "quarantined": False},
+        },
+        discarded=[1],
+    )
+    counted = count_trajectories(tmp_path, "2026-01-01")["Kitchen/2026-01-01-10-00-00"]
+    assert (counted["valid"], counted["excluded"]) == (1, 1)

@@ -26,7 +26,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from egocap.core.data_root import calibration_dir
-from egocap.recording.capture_qc import CaptureQcConfig
+from egocap.recording.capture_qc_policy import (
+    CaptureQcPolicy,
+    CaptureQcPolicyError,
+    capture_config_for,
+    load_policy,
+)
 from recording_service import (
     CalibrationAsset,
     ConfigurationError,
@@ -37,7 +42,13 @@ from recording_service import (
     VideoSourceSpec,
 )
 
+from . import readiness_text
 from .auto_align import AutoAligner
+from .calibration_check import LiveCheckService
+from .calibration_check_pictures import VideoRoom
+from .calibration_frames import NewestFrames, WatchedLiveKitSource
+from .calibration_routes import router as calibration_router
+from .calibration_service import CalibrationService, stored_camera_roles, stored_camera_type
 from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor
 from .config import VisualizationConfig, config_from_env, visualization_from_env
@@ -52,24 +63,29 @@ from .livekit_recording import (
     sensor_capture_names,
     unrecordable_reason,
 )
+from .livekit_sightings import LiveKitSightings
 from .operator_settings import OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
     MANUS_GLOVE_SPEC,
+    MANUS_POSE_STREAMS,
     PICO_CONTROLLER_SPEC,
+    PICO_POSE_STREAMS,
     RecordingAdapterError,
     validate_tracking_descriptor,
 )
 from .recording_command import RecordingContext, interrupted_take
 from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
+from .rectification_routes import router as rectification_router
+from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
-from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts
+from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts, reported_tracking_devices
 from .station_config import (
     DEFAULT_VIDEO_ENCODER,
     ResolvedStation,
@@ -81,6 +97,13 @@ from .station_routes import router as station_router
 from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
 from .stations import StationError, StationStore, station_store_path
+from .streams_state import (
+    STREAMS_UNREAD_HOLDS_RECORDING,
+    SessionFiles,
+    StreamsState,
+    streams_state_from_env,
+    streams_unknown,
+)
 from .task_file_routes import router as task_file_router
 from .viser_scene import VisualizationScene
 
@@ -181,6 +204,93 @@ def _station_calibration_assets() -> tuple[CalibrationAsset, ...]:
     )
 
 
+def _session_calibration_assets(
+    session_files: SessionFiles | None = None, *, opens_sessions: bool = True
+) -> tuple[CalibrationAsset, ...]:
+    """The calibration files a new session copies: the station's, and in a run that corrects a camera's video
+    the run's own (``session_files``): its record of what was done to each camera's picture and, for each
+    corrected camera's role, the corrected camera and the lens it was built from.
+
+    A run's file takes the place of the station's file of the same name, in that file's place in the order: a
+    corrected role's intrinsics file then describes the recorded video. The run's files are required, unlike
+    the station's: a session of corrected video that did not say so would be taken for raw video by everything
+    that reads it later.
+
+    ``opens_sessions`` says which configuration asks (see ``_recording_config_factory``). Both are answered
+    the same, from memory: the files are written by the coordinator before it opens a session, never here.
+    """
+    station = _station_calibration_assets()
+    if session_files is None:
+        return station
+    # From memory: the coordinator has the copies written again, in a thread, before it asks for this
+    # (``before_session_opens``). What cannot be had is the recorder's to refuse this session over, and holds
+    # every take after it in the tools' own words (``_held_without_session_files``).
+    run = {
+        file.name: CalibrationAsset(name=file.name, path=file.source, required=True)
+        for file in session_files.files
+    }
+    return tuple(run.pop(asset.name, asset) for asset in station) + tuple(run.values())
+
+
+def _held_while_streams_unknown(
+    streams: StreamsState, check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check for a run whose launcher named a report of the camera streams that could
+    not be used: no take is ready, with the reason, since a take recorded then could not say whether its video
+    is corrected. Any other run is checked as it was."""
+    if not streams_unknown(streams):
+        return check
+
+    def held() -> tuple[bool, str | None]:
+        """Never ready, for the whole run: what the bridge does cannot change under a running backend."""
+        return False, STREAMS_UNREAD_HOLDS_RECORDING
+
+    return held
+
+
+def _held_without_session_files(
+    session_files: SessionFiles, check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check for a run whose sessions carry files of its own: no take is ready while
+    one of those files could not be had, with the sentence that says so. The recorder would refuse the session
+    too, in words that name the file's directory. A run that corrects nothing is checked as it was."""
+    if not session_files.files:
+        return check
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while the last look for the run's files found one missing; from memory."""
+        problem = session_files.problem
+        return check() if problem is None else (False, problem)
+
+    return held
+
+
+#: Names another capture-QC defaults file for a site; unset reads the one shipped with the recording package.
+QC_CONFIG_ENV = "EGOCAP_QC_CONFIG"
+#: The public reason new recordings are blocked while the capture-QC thresholds cannot be read. The cause, which
+#: can hold a file name and parser text, stays in the backend log.
+QC_CONFIG_INVALID = "quality-check configuration is invalid; see backend logs"
+
+
+def _qc_config_path_from_env() -> Path | None:
+    """The capture-QC defaults file a site configured, or None for the shipped one."""
+    raw = os.environ.get(QC_CONFIG_ENV)
+    return Path(raw).expanduser() if raw else None
+
+
+def _load_qc_policy(station: ResolvedStation | None) -> tuple[CaptureQcPolicy | None, str | None]:
+    """The station's capture-QC policy and, when it cannot be read, the public reason recording is blocked.
+
+    A bad file is never replaced by the built-in values: thresholds decide what happens to recorded media, so a
+    take must not be judged by numbers nobody chose.
+    """
+    try:
+        return load_policy(_qc_config_path_from_env(), station.data_check if station is not None else None), None
+    except CaptureQcPolicyError as exc:
+        logger.error("capture-QC configuration failed; new recording is blocked: %s", exc)
+        return None, QC_CONFIG_INVALID
+
+
 def _recorder_livekit_token(room: str) -> str:
     """A viewer-capability token (subscribe and data messages, no media) for the recorder's LiveKit connection."""
     api_key, signing_key = os.environ.get(API_KEY_ENV, ""), os.environ.get(API_SECRET_ENV, "")
@@ -196,6 +306,9 @@ def _recording_config_factory(
     on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None = None,
     video_encoder: str = DEFAULT_VIDEO_ENCODER,
     video_encoder_options: dict[str, Any] | None = None,
+    session_files: SessionFiles | None = None,
+    qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
+    opens_sessions: bool = True,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -212,9 +325,26 @@ def _recording_config_factory(
     Every camera is written with ``video_encoder`` / ``video_encoder_options`` (the station's recording writer).
 
     ``station_label`` may be a callable, read at each session open, so a session opened after the operator
-    changes the station in use carries the new station's name."""
+    changes the station in use carries the new station's name.
+
+    ``session_files`` are the files a session carries because this run corrects a camera's video; see
+    ``_session_calibration_assets``.
+
+    ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
+    arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
+    policy switches the checks off. None means the policy could not be read: no configuration is built, since
+    one built from other thresholds would judge takes by numbers nobody chose.
+
+    ``opens_sessions`` False is for the configuration that looks at, and resolves, the takes earlier sessions
+    left pending. It names the run's files, so a take of a corrected run is found recorded under this
+    configuration. Neither configuration writes them: this one is built every few seconds, during a take too,
+    and a file found missing then would hold recording in the middle of that take, so the copies are written
+    only where the coordinator is about to open a session (``before_session_opens``). A session reopened to
+    resolve a take reads its own copies, never the run's."""
 
     def factory() -> ServiceConfig:
+        if qc_policy is None:
+            raise ConfigurationError(QC_CONFIG_INVALID)
         livekit_streams = recordable_livekit_streams(monitor.native.started)
         video_sources = tuple(
             VideoSourceSpec(
@@ -249,23 +379,28 @@ def _recording_config_factory(
             )
         # A supported profile must record actual tracking AND the
         # selected cameras -- pico_controller and every configured camera
-        # are required for a KEPT result. manus_glove is NOT required:
-        # a hand legitimately going briefly untracked (the whole-row
-        # omission policy in recording_adapter.py) must not by itself
-        # invalidate an otherwise-good take.
-        required = (PICO_CONTROLLER_SPEC.name, *(v.name for v in video_sources))
-        # A LiveKit camera must average at least 0.86 of its configured fps over the take or the take is rejected.
-        capture_qc = (
-            CaptureQcConfig(camera_expected_fps=tuple((s.name, None) for s in livekit_streams))
-            if livekit_streams
-            else None
+        # are required for a KEPT result. manus_glove is required only
+        # where the station expects gloves: elsewhere a hand legitimately
+        # going untracked (the whole-row omission policy in
+        # recording_adapter.py) must not by itself invalidate an
+        # otherwise-good take, and a station without gloves records no
+        # glove row at all. A take exempt from the capture checks (a
+        # calibration recording) is let off the glove: its tool films a
+        # board, and no hand need be tracked meanwhile.
+        gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
+        required = (PICO_CONTROLLER_SPEC.name, *gloves, *(v.name for v in video_sources))
+        # Which streams the checks read follows from what this session records; the thresholds are the policy's.
+        capture_qc = capture_config_for(
+            qc_policy, [v.name for v in video_sources], PICO_POSE_STREAMS, MANUS_POSE_STREAMS
         )
         config = ServiceConfig(
             output_root=output_root,
             numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc),
-            calibration_assets=_station_calibration_assets(),
+            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
+            # A take the checks mark bad is finalized apart from its session where the station says so.
+            quarantine=qc_policy.quarantine,
+            calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -319,6 +454,7 @@ def _recording_readiness_check(
     monitor: CaptureStatusMonitor,
     station_config_error: str | None = None,
     capture_server_url: str | None = None,
+    qc_config_error: str | None = None,
 ):
     """Real backend-local capture facts, injected into the coordinator --
     it never imports CaptureStatusMonitor/CaptureClient itself (see
@@ -340,23 +476,26 @@ def _recording_readiness_check(
     ``station_config_error``, when set, unconditionally blocks new recording
     admission with that reason -- a configured-but-invalid station YAML
     must never silently fall back to a development default, but it must
-    also never prevent capture preview from running."""
+    also never prevent capture preview from running. ``qc_config_error``
+    blocks the same way when the capture-QC thresholds could not be read."""
 
     def check() -> tuple[bool, str | None]:
         if station_config_error is not None:
             return False, station_config_error
+        if qc_config_error is not None:
+            return False, qc_config_error
         if monitor.tracking_descriptor is None:
-            return False, "tracking source not yet accepted"
+            return False, readiness_text.TRACKING_NOT_ACCEPTED
         try:
             validate_tracking_descriptor(monitor.tracking_descriptor)
         except RecordingAdapterError as exc:
-            return False, f"tracking descriptor unsupported for recording: {exc}"
+            return False, f"{readiness_text.TRACKING_UNSUPPORTED}: {exc}"
         if monitor.native.status is None or not monitor.native.status.running:
-            return False, "capture is not running"
+            return False, readiness_text.CAPTURE_NOT_RUNNING
         now = time.monotonic()
         tracking = monitor.preview.tracking()
         if tracking is None or (now - tracking.received_monotonic) > _READINESS_STALE_SECONDS:
-            return False, "tracking source is stale or has no sample yet"
+            return False, readiness_text.TRACKING_STALE
         # An offered LiveKit stream that cannot be recorded blocks recording by name, never silently dropped.
         blocked = unrecordable_reason(monitor.native.started, capture_server_url)
         if blocked is not None:
@@ -365,11 +504,11 @@ def _recording_readiness_check(
         # A recordable LiveKit stream is a camera too; its liveness is checked when the take prepares and
         # while it records, not by a preview sample here.
         if not cameras and not recordable_livekit_streams(monitor.native.started):
-            return False, "no camera selected"
+            return False, readiness_text.NO_CAMERA_SELECTED
         for cam in cameras:
             slot = monitor.preview.camera(cam.name)
             if slot is None or (now - slot.received_monotonic) > _READINESS_STALE_SECONDS:
-                return False, f"camera {cam.name!r} is stale or has no sample yet"
+                return False, readiness_text.camera_stale(cam.name)
         return True, None
 
     return check
@@ -399,6 +538,9 @@ STATION_CHANGE_REFUSED = "the recording session cannot change stations in its cu
 _UPTIME_SAMPLE_SECONDS = 2.0
 #: How often a connected headset's host address is compared with the one remembered for the station.
 _HEADSET_MEMORY_SECONDS = 30.0
+#: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
+#: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
+_PENDING_TAKES_SECONDS = 5.0
 
 
 def _station_state(
@@ -463,8 +605,8 @@ async def _rotate_batch_for_station(coordinator: RecordingSessionCoordinator) ->
     """Ends the current batch so the next take opens a session under the new station label. A session's
     configuration is frozen when it opens, so the label can only change between sessions.
 
-    Refused while an interrupted take waits: a new batch would leave it on disk with nothing on the page to
-    recover or discard it, and the station would stop being logged as down for it."""
+    Refused while an interrupted take waits: it belongs to the station that recorded it, and that station is
+    logged as down until the take is recovered or discarded, which the page can do before the change."""
     if interrupted_take(coordinator.snapshot().service):
         raise StationError(RESOLVE_INTERRUPTED_TAKE)
     try:
@@ -529,6 +671,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except StationConfigError as exc:
         station_config_error = "station configuration is invalid; see backend logs"
         logger.error("station configuration failed; new recording is blocked: %s", exc)
+    # Read once, like the station file: the defaults file, then the station's own section over it. With no station
+    # file the defaults alone apply, so the configuration-free workflow is judged by the same rules as a station.
+    qc_policy, qc_config_error = _load_qc_policy(resolved_station)
     config = config_from_env()
     # The station YAML's label wins when configured, else the fixed development default.
     if resolved_station is not None and resolved_station.station_label:
@@ -567,9 +712,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Catalogs the operator imports from the page sit beside that file, apart from the shipped ones.
     app.state.imported_task_file_root = operator_settings_file.parent / "taskfiles"
     monitor = CaptureStatusMonitor(config, backend_instance_id=str(uuid.uuid4()))
-    livekit_source = LiveKitRecordingSource(
-        lambda: recordable_livekit_streams(monitor.native.started),
-        _recorder_livekit_token,
+    # The frames the recorder is fed over LiveKit are noted on their way into a take, for the calibration
+    # tools' live guide: the backend holds no other picture of a camera that arrives that way.
+    decoded_frames = NewestFrames()
+    livekit_source = WatchedLiveKitSource(
+        LiveKitRecordingSource(
+            lambda: recordable_livekit_streams(monitor.native.started),
+            _recorder_livekit_token,
+        ),
+        decoded_frames,
+        # A take and the live check never run together: the check leaves the room before the recorder joins.
+        before_join=lambda: app.state.calibration_check.yield_to_take(),
     )
     # Shared by the aligner and the end-of-day correction: whichever holds a session's lock has its labels.
     session_locks = SessionLocks()
@@ -583,26 +736,60 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
-    coordinator = RecordingSessionCoordinator(
-        _recording_config_factory(
+    # What the launcher did to each camera's stream, read once: the bridge takes its arguments only at start.
+    streams = streams_state_from_env()
+    # The files every session of a run that corrects a camera carries, written here once.
+    session_files = SessionFiles(streams, calibration_dir)
+    session_files.ensure()
+
+    def recording_config(
+        on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
+    ):
+        """The recording configuration factory; ``on_video_sources`` is told the cameras at each build, and
+        ``opens_sessions`` is False for the one that only looks at what earlier sessions left."""
+        return _recording_config_factory(
             monitor,
             # Read at each session open: the station service below owns the label once it exists.
             lambda: station_service.label(),
             recording_output_root,
-            aligner.note_video_sources if aligner is not None else None,
+            on_video_sources,
             video_encoder=resolved_station.video_encoder
             if resolved_station is not None
             else DEFAULT_VIDEO_ENCODER,
             video_encoder_options=resolved_station.video_encoder_options if resolved_station is not None else None,
-        ),
+            session_files=session_files,
+            qc_policy=qc_policy,
+            opens_sessions=opens_sessions,
+        )
+
+    coordinator = RecordingSessionCoordinator(
+        recording_config(aligner.note_video_sources if aligner is not None else None),
+        # The same configuration for looking at and resolving takes earlier sessions left pending. It is built
+        # more often than a session opens, so it does not tell the aligner which cameras "the session" records
+        # and does not write the run's session files again.
+        scan_config_factory=recording_config(None, opens_sessions=False),
+        # Every name the station in use has had, so a take left under an earlier name is still listed. Read
+        # when the output is read: the station service below owns the name once it exists.
+        station_names=lambda: station_uptime.all_names(station_service.label()),
         queue_capacity=_INGRESS_QUEUE_CAPACITY,
         queue_bytes=lambda: _ingress_queue_bytes(monitor.native.started),
-        readiness_check=_recording_readiness_check(monitor, station_config_error, config.capture_server_url),
+        readiness_check=_held_while_streams_unknown(
+            streams,
+            _held_without_session_files(
+                session_files,
+                _recording_readiness_check(
+                    monitor, station_config_error, config.capture_server_url, qc_config_error
+                ),
+            ),
+        ),
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
         capture_facts=lambda: capture_session_facts(monitor.native),
     )
+    # A copy that went away since the backend started is written again before each session opens. That is file
+    # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
+    coordinator.before_session_opens = session_files.ensure
     monitor.set_recording(coordinator)
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
@@ -611,6 +798,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
+            # The Station tab says when a station requires a device the capture session here does not report.
+            reported_devices=lambda: reported_tracking_devices(monitor),
             show_label=monitor.set_station_label,
             rotate_batch=lambda: _rotate_batch_for_station(coordinator),
             renamed=station_uptime.rename,
@@ -619,9 +808,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
+    # What operator pages see of the LiveKit cameras: between takes the backend is not in their room.
+    livekit_sightings = LiveKitSightings()
+    app.state.livekit_sightings = livekit_sightings
     # The start-of-day flow: the live station checklist, which gates a take for a station in use.
     setup_service = SetupService(
-        facts=lambda: capture_facts(monitor, config),
+        facts=lambda: capture_facts(monitor, config, livekit_sightings.seen()),
         stations=station_service,
         calibration_dir=calibration_dir,
         output_root=recording_output_root,
@@ -645,6 +837,42 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         auto_fill_operator_name=auto_fill_operator_name,
         setup_gate=setup_service.block_reason,
     )
+    # The calibration tools record their takes through the same coordinator and gate as any other take.
+    calibration = CalibrationService(
+        context=app.state.recording_context,
+        monitor=monitor,
+        stations=station_service,
+        setup_gate=setup_service.block_reason,
+        calibration_dir=calibration_dir,
+        output_root=recording_output_root,
+        stored_roles=lambda: stored_camera_roles(app.state.operator_settings_store),
+        stored_camera_type=lambda: stored_camera_type(app.state.operator_settings_store),
+        streams=streams,
+        session_files=session_files,
+        decoded_frames=decoded_frames,
+    )
+    app.state.calibration = calibration
+    # The live check of the installed head-camera calibration: it looks at live pictures and writes nothing.
+    app.state.calibration_check = LiveCheckService(
+        monitor=monitor,
+        calibration_dir=calibration_dir,
+        streams=streams,
+        camera_for=calibration.camera_for,
+        # For a head camera that arrives over LiveKit the check joins the room as the recorder does, while it runs.
+        video_room=VideoRoom(
+            lambda camera: monitor.livekit_stream(camera), _recorder_livekit_token, config.capture_server_url
+        ),
+        take_running=lambda: _station_change_blocked(coordinator) is not None,
+    )
+    # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
+    app.state.rectification = RectificationService(
+        host=calibration, streams=streams, output_root=recording_output_root
+    )
+    # A calibration take records under a task text of its own; the recording page has the operator's put back
+    # before it publishes the task or starts a take.
+    app.state.recording_context.settle_tools = calibration.settle
+    # Read once here so a role is answered from the first request on; the calibration routes read them again.
+    await calibration.refresh_roles()
     # The 3D view settings are read once, for the view itself and for the settings report.
     visualization_config: VisualizationConfig | None = None
     visualization_error: str | None = None
@@ -661,6 +889,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         visualization=visualization_config,
         visualization_error=visualization_error,
         task_file_root=task_file_root,
+        qc_policy=qc_policy,
+        qc_error=qc_config_error,
     )
     # The station's state is sampled every few seconds for the uptime log.
     sampler = UptimeSampler()
@@ -682,6 +912,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "remembering the headset address",
             )
         ),
+        # Its first pass finds what a previous run left behind; it reads manifests, so it stays off the startup
+        # path and off the event loop. Later passes open only the sessions that still hold a take.
+        asyncio.create_task(
+            _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
+        ),
     ]
     aligner_task: asyncio.Task[None] | None = None
     if aligner is not None:
@@ -697,6 +932,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for duty in duties:
             duty.cancel()
         await asyncio.gather(*duties, return_exceptions=True)
+        # A live check may be in the video room; it leaves before the application goes. Whatever its leave
+        # does, the steps of the shutdown after it still run.
+        try:
+            await app.state.calibration_check.aclose()
+        except Exception:  # noqa: BLE001 -- the check's leave must not cut the shutdown short
+            logger.exception("The live calibration check could not be closed")
+        # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
+        await calibration.aclose()
+        # Previews and listings still waiting for the planning worker are of no use to a page that is gone.
+        release_planner()
         try:
             if visualization is not None:
                 await visualization.stop()
@@ -735,6 +980,8 @@ app.include_router(operator_settings_router)
 app.include_router(station_router)
 app.include_router(setup_router)
 app.include_router(day_report_router)
+app.include_router(calibration_router)
+app.include_router(rectification_router)
 # PoC demo integration: browse/download recorded files, off unless
 # EGOCAP_RECORDINGS_ENABLED=1. Not part of the final system design -- see
 # recordings.py's own module docstring.

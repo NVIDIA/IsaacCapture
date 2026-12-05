@@ -16,7 +16,6 @@ This is separate from the browser's own connection: closing the browser does not
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Sequence
@@ -154,21 +153,35 @@ class LiveKitFrameReceiver:
                     self._attach(participant, publication.track, publication.name)
 
     async def stop(self) -> None:
-        """Leave the room and stop every reader; frames still queued stay available to the consumer."""
+        """Leave the room and stop every reader; frames still queued stay available to the consumer.
+
+        The room is left whatever an earlier step of the leave raises: a caller that was told the receiver
+        stopped must not have a subscriber still in the room. What a step raised is raised once the room is left.
+        """
         room, self._room = self._room, None
-        if self.clock_sync is not None:
-            await self.clock_sync.stop()
-            self.clock_sync = None
-        for task in self._readers.values():
-            task.cancel()
-        for task in list(self._readers.values()):
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        clock_sync, self.clock_sync = self.clock_sync, None
+        readers = list(self._readers.values())
         self._readers.clear()
-        if room is not None:
-            await room.disconnect()
-        for counters in self.counters.values():
-            counters.subscribed = False
+        try:
+            if clock_sync is not None:
+                await clock_sync.stop()
+        finally:
+            await self._leave(room, readers)
+
+    async def _leave(self, room: rtc.Room | None, readers: list[asyncio.Task[None]]) -> None:
+        """Stop the readers and disconnect from the room, the second whatever becomes of the first."""
+        try:
+            for task in readers:
+                task.cancel()
+            # A reader that ended in an error of its own keeps neither the others nor the room from being left.
+            _ = await asyncio.gather(*readers, return_exceptions=True)
+        finally:
+            try:
+                if room is not None:
+                    await room.disconnect()
+            finally:
+                for counters in self.counters.values():
+                    counters.subscribed = False
 
     async def next_frame(self, stream_id: int) -> ReceivedFrame:
         """The oldest queued frame of ``stream_id``, waiting for one if none is queued."""

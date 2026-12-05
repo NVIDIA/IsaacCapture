@@ -27,7 +27,7 @@ import numpy as np
 import zarr
 from zarr.codecs import ZstdCodec
 
-from .episode_layout import fsync_tree
+from .episode_layout import fsync_tree, naming_the_file
 from .video_writer_backends import create_video_writer, resolve_video_encoder_options
 
 #: Per-source timestamp arrays every group carries (seconds, float64).
@@ -111,9 +111,10 @@ def validate_source_specs(numeric: tuple[NumericSourceSpec, ...], video: tuple[V
 class _SourceArrays:
     """Buffered, append-only Zarr arrays for one source group."""
 
-    def __init__(self, group: zarr.Group, fields: tuple[FieldSpec, ...]) -> None:
-        """Create one empty, row-appendable Zarr array per field inside ``group``."""
+    def __init__(self, group: zarr.Group, fields: tuple[FieldSpec, ...], directory: Path) -> None:
+        """Create one empty, row-appendable Zarr array per field inside ``group``, which is ``directory``."""
         self.rows = 0
+        self._directory = directory
         self._buffers: dict[str, list[np.ndarray]] = {}
         self._arrays: dict[str, zarr.Array] = {}
         for field in fields:
@@ -152,7 +153,9 @@ class _SourceArrays:
         """Append buffered rows to disk."""
         for name, buffered in self._buffers.items():
             if buffered:
-                self._arrays[name].append(np.stack(buffered), axis=0)
+                # The rows go into files of this source's own directory and nowhere else.
+                with naming_the_file(self._directory / name):
+                    self._arrays[name].append(np.stack(buffered), axis=0)
                 buffered.clear()
 
 
@@ -188,10 +191,14 @@ class EpisodeStore:
         self._release_failures: dict[str, str] | None = None
         timestamps = (*(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS), FieldSpec(SEQUENCE_FIELD, "int64"))
         for spec in numeric:
-            self._numeric[spec.name] = _SourceArrays(self._root.create_group(spec.name), timestamps + spec.fields)
+            self._numeric[spec.name] = _SourceArrays(
+                self._root.create_group(spec.name), timestamps + spec.fields, self.pending_dir / spec.name
+            )
         for vspec in video:
             extra = (FieldSpec("intrinsics", "float64", (3, 3)),) if vspec.intrinsics else ()
-            self._video[vspec.name] = _SourceArrays(self._root.create_group(vspec.name), timestamps + extra)
+            self._video[vspec.name] = _SourceArrays(
+                self._root.create_group(vspec.name), timestamps + extra, self.pending_dir / vspec.name
+            )
 
     def start_encoders(self) -> None:
         """Start one real encoder per camera, in order.
@@ -319,7 +326,8 @@ class EpisodeStore:
         if failures:
             raise RuntimeError("video encoding failed: " + "; ".join(f"{n}: {e}" for n, e in failures.items()))
         # Payload durability must precede publishing a SEALED manifest.
-        fsync_tree(self.pending_dir)
+        with naming_the_file(self.pending_dir):
+            fsync_tree(self.pending_dir)
         self._sealed = True
         return self.counts()
 

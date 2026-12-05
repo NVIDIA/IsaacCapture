@@ -182,6 +182,62 @@ private:
     StreamDescription m_stream;
 };
 
+// A camera whose SDK fills only buffers it allocated itself, as far as the library sees one:
+// the buffers are the board's, made by the test in the SDK's place, and outlive the source.
+struct OwnBuffers
+{
+    std::unique_ptr<DmabufPool> sdk; // the SDK's buffers, once the library has said how many
+    int asked = 0; // how often the library asked for them
+    bool lost = false;
+    FrameOutput* output = nullptr;
+};
+
+class OwnBufferSource final : public CameraSource
+{
+public:
+    OwnBufferSource(OwnBuffers& own, DmabufLayout layout) : m_own(own)
+    {
+        // The stream is described from a buffer of the SDK's: the first one it makes.
+        const StreamDescription made = described(PixelFormat::NV12, layout, 1);
+        const DmabufPool first(made);
+        m_stream = stream_of(PixelFormat::NV12, DmabufLayout::ROWS, 0);
+        describe_dmabuf_stream(m_stream, first.descriptor(0));
+    }
+
+    GroupDescription describe() const override
+    {
+        return { .id = "head", .streams = { m_stream } };
+    }
+
+    std::vector<UniqueFd> own_dmabufs(std::size_t, std::uint32_t slot_count) override
+    {
+        ++m_own.asked;
+        StreamDescription wanted = m_stream;
+        wanted.slot_count = slot_count;
+        m_own.sdk = std::make_unique<DmabufPool>(wanted);
+        return duplicate_descriptors(*m_own.sdk);
+    }
+
+    void start(FrameOutput& output) override
+    {
+        m_own.output = &output;
+    }
+
+    void stop() override
+    {
+        m_own.output = nullptr;
+    }
+
+    bool lost() const override
+    {
+        return m_own.lost;
+    }
+
+private:
+    OwnBuffers& m_own;
+    StreamDescription m_stream;
+};
+
 class TemporaryDirectory
 {
 public:
@@ -225,7 +281,9 @@ TEST_CASE("dmabuf memory says why it cannot be used on another machine", "[unit]
     }
     StreamDescription stream = stream_of(PixelFormat::NV12, DmabufLayout::ROWS);
     REQUIRE_THROWS_WITH(describe_dmabuf_stream(stream), ContainsSubstring("dmabuf memory cannot be used"));
+    REQUIRE_THROWS_WITH(describe_dmabuf_stream(stream, 0), ContainsSubstring("dmabuf memory cannot be used"));
     REQUIRE_THROWS_WITH(DmabufPool(by_hand()), ContainsSubstring(dmabuf_unavailable()));
+    REQUIRE_THROWS_WITH(DmabufPool(by_hand(), {}), ContainsSubstring(dmabuf_unavailable()));
     REQUIRE_THROWS_WITH(DmabufPoolView({}, by_hand()), ContainsSubstring(dmabuf_unavailable()));
     REQUIRE_THROWS_WITH(dmabuf_display(), ContainsSubstring(dmabuf_unavailable()));
 
@@ -497,5 +555,170 @@ TEST_CASE("a camera in dmabuf memory hands its SDK the buffers, and a reader get
         const std::lock_guard<std::mutex> lock(camera.mutex);
         REQUIRE(std::find(camera.with_sdk.begin(), camera.with_sdk.end(), held->image(0).info.slot) ==
                 camera.with_sdk.end());
+    }
+}
+
+TEST_CASE("a dmabuf pool is made of buffers a camera brings", "[gpu][camera][dmabuf_pool]")
+{
+    if (!dmabuf_unavailable().empty())
+    {
+        SKIP(dmabuf_unavailable());
+    }
+    for (const DmabufLayout layout : { DmabufLayout::ROWS, DmabufLayout::BLOCKS })
+    {
+        // The SDK's buffers: the board's, as an SDK's own allocator makes them.
+        const StreamDescription made = described(PixelFormat::NV12, layout);
+        DmabufPool sdk(made);
+
+        // The camera describes its stream from one of them, and the buffer decides the layout.
+        StreamDescription stream =
+            stream_of(PixelFormat::NV12, layout == DmabufLayout::ROWS ? DmabufLayout::BLOCKS : DmabufLayout::ROWS);
+        describe_dmabuf_stream(stream, sdk.descriptor(0));
+        REQUIRE(stream.memory == MemoryKind::DMABUF);
+        REQUIRE(stream.dmabuf_layout == layout);
+        REQUIRE(stream.plane_count == 2);
+        REQUIRE(stream.slot_bytes == made.slot_bytes);
+        REQUIRE(stream.block_height_log2 == made.block_height_log2);
+        for (std::uint32_t plane = 0; plane < stream.plane_count; ++plane)
+        {
+            REQUIRE(stream.planes[plane].offset_bytes == made.planes[plane].offset_bytes);
+            REQUIRE(stream.planes[plane].stride_bytes == made.planes[plane].stride_bytes);
+        }
+        REQUIRE(problem_with(GroupDescription{ .id = "head", .streams = { stream } }).empty());
+
+        // The pool is of the SDK's buffers, through descriptors of its own, and CUDA is not
+        // given them: the SDK fills them.
+        DmabufPool pool(stream, duplicate_descriptors(sdk));
+        REQUIRE(pool.slot_count() == 3);
+        for (std::uint32_t slot = 0; slot < pool.slot_count(); ++slot)
+        {
+            REQUIRE(pool.descriptor(slot) != sdk.descriptor(slot));
+            REQUIRE(buffer_of(pool.descriptor(slot)) == buffer_of(sdk.descriptor(slot)));
+        }
+        REQUIRE_THROWS_AS(pool.descriptor(3), std::out_of_range);
+        REQUIRE_THROWS_AS(pool.cuda_plane(0, 0), std::logic_error);
+
+        // A reader's view of that pool sees what the SDK writes.
+        const DmabufPoolView view(duplicate_descriptors(pool), stream);
+        REQUIRE(view.slot_count() == 3);
+        if (layout == DmabufLayout::ROWS)
+        {
+            const std::vector<std::byte> luma = bytes_of(plane_bytes(stream, 0), 17);
+            copy_to_cuda(cuda_device_uuid(0), sdk.cuda_plane(2, 0), luma);
+            REQUIRE(read_from(view.cuda_plane(2, 0), luma.size()) == luma);
+        }
+
+        // The buffers stay while the pool has them, whatever the SDK does with its own.
+        const ino_t kept = buffer_of(pool.descriptor(1));
+        REQUIRE(buffer_of(view.descriptor(1)) == kept);
+    }
+}
+
+TEST_CASE("buffers that are not what their camera says are not taken", "[gpu][camera][dmabuf_pool]")
+{
+    if (!dmabuf_unavailable().empty())
+    {
+        SKIP(dmabuf_unavailable());
+    }
+    const StreamDescription made = described(PixelFormat::NV12, DmabufLayout::ROWS);
+    DmabufPool sdk(made);
+
+    // An image of another size, and one with other planes than the pixel format has.
+    StreamDescription smaller = stream_of(PixelFormat::NV12, DmabufLayout::ROWS);
+    smaller.width = 320;
+    REQUIRE_THROWS_AS(describe_dmabuf_stream(smaller, sdk.descriptor(0)), std::invalid_argument);
+    StreamDescription gray = stream_of(PixelFormat::GRAY8, DmabufLayout::ROWS);
+    REQUIRE_THROWS_WITH(describe_dmabuf_stream(gray, sdk.descriptor(0)), ContainsSubstring("planes"));
+
+    // A descriptor that is no buffer of the board's.
+    StreamDescription stream = stream_of(PixelFormat::NV12, DmabufLayout::ROWS);
+    const UniqueFd host_memory(::memfd_create("not_a_buffer", MFD_CLOEXEC));
+    REQUIRE(::ftruncate(host_memory.get(), static_cast<off_t>(made.slot_bytes)) == 0);
+    REQUIRE_THROWS_WITH(describe_dmabuf_stream(stream, host_memory.get()), ContainsSubstring("is not a buffer"));
+    REQUIRE_THROWS_WITH(describe_dmabuf_stream(stream, -1), ContainsSubstring("is not a buffer"));
+
+    // Fewer buffers than slots, and buffers that hold less than a slot.
+    describe_dmabuf_stream(stream, sdk.descriptor(0));
+    std::vector<UniqueFd> few = duplicate_descriptors(sdk);
+    few.pop_back();
+    REQUIRE_THROWS_AS(DmabufPool(stream, std::move(few)), std::invalid_argument);
+    std::vector<UniqueFd> small;
+    for (std::uint32_t slot = 0; slot < stream.slot_count; ++slot)
+    {
+        small.emplace_back(::memfd_create("too_small", MFD_CLOEXEC));
+        REQUIRE(::ftruncate(small.back().get(), 4096) == 0);
+    }
+    REQUIRE_THROWS_WITH(DmabufPool(stream, std::move(small)), ContainsSubstring("does not hold a slot"));
+}
+
+TEST_CASE("a camera that brings its buffers publishes in them, and keeps them when it comes back",
+          "[gpu][camera][dmabuf_pool]")
+{
+    if (!dmabuf_unavailable().empty())
+    {
+        SKIP(dmabuf_unavailable());
+    }
+    for (const DmabufLayout layout : { DmabufLayout::ROWS, DmabufLayout::BLOCKS })
+    {
+        TemporaryDirectory directory;
+        OwnBuffers camera; // before the host, which owns its source
+        const std::string endpoint = directory.socket_path();
+        CameraHost host(endpoint);
+        host.add_camera(std::make_unique<OwnBufferSource>(camera, layout), 5);
+        host.start();
+
+        // The library asked once, for as many buffers as the stream has slots.
+        REQUIRE(camera.asked == 1);
+        REQUIRE(camera.sdk->slot_count() == 5);
+        REQUIRE(camera.output->slot_count(0) == 5);
+        REQUIRE(buffer_of(camera.output->slot_dmabuf(0, 4)) == buffer_of(camera.sdk->descriptor(4)));
+        REQUIRE_THROWS_AS(camera.output->acquire(0), std::logic_error);
+
+        CameraReader reader = CameraReader::open("head", { .window = 2 }, { .endpoint = endpoint });
+        REQUIRE(reader.group().streams.at(0).dmabuf_layout == layout);
+        const auto publish = [&camera](std::uint32_t slot)
+        {
+            camera.output->claim(0, slot);
+            ImageInfo image;
+            image.slot = slot;
+            camera.output->publish({ &image, 1 }, {});
+        };
+
+        // The reader's image is the SDK's buffer, and shows what the SDK wrote into it.
+        const StreamDescription& stream = reader.group().streams.at(0);
+        const std::vector<std::byte> luma = bytes_of(plane_bytes(stream, 0), 29);
+        if (layout == DmabufLayout::ROWS)
+        {
+            copy_to_cuda(cuda_device_uuid(0), camera.sdk->cuda_plane(2, 0), luma);
+        }
+        publish(2);
+        std::uint32_t generation = 0;
+        {
+            const std::optional<FrameSet> frames = reader.next(2s);
+            REQUIRE(frames.has_value());
+            generation = frames->generation();
+            const ImageView image = frames->image(0);
+            REQUIRE(image.info.slot == 2);
+            REQUIRE(buffer_of(image.dmabuf) == buffer_of(camera.sdk->descriptor(2)));
+            if (layout == DmabufLayout::ROWS)
+            {
+                REQUIRE(read_from(image.cuda_plane(0), luma.size()) == luma);
+            }
+        }
+
+        // Lost and back: it is not asked for buffers again, and its reader goes on reading
+        // the ones it left with.
+        camera.lost = true;
+        REQUIRE(host.release_lost() == std::vector<std::string>{ "head" });
+        camera.lost = false;
+        host.add_camera(std::make_unique<OwnBufferSource>(camera, layout), 5);
+        REQUIRE(camera.asked == 1);
+        REQUIRE(camera.output != nullptr);
+        publish(3);
+        const std::optional<FrameSet> frames = reader.next(2s);
+        REQUIRE(frames.has_value());
+        REQUIRE(frames->generation() == generation + 1);
+        REQUIRE(frames->image(0).info.slot == 3);
+        REQUIRE(buffer_of(frames->image(0).dmabuf) == buffer_of(camera.sdk->descriptor(3)));
     }
 }

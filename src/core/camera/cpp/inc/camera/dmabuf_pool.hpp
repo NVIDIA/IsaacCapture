@@ -33,6 +33,18 @@ std::string dmabuf_unavailable();
 void describe_dmabuf_stream(StreamDescription& stream);
 
 /**
+ * @brief The same for a camera that brings its buffers, as one whose SDK fills only buffers
+ * it allocated itself does: what the board says of one of them. The buffer decides the
+ * stream's layout too.
+ * @param descriptor The buffer's DMA-BUF as the board's library names it (an NvBufSurface's
+ * `bufferDesc`), in the process that has the buffer.
+ * @throws std::invalid_argument when the buffer is not an image of the stream's size.
+ * @throws std::runtime_error when dmabuf memory cannot be used, the descriptor is not a
+ * buffer of the board's, or the buffer has other planes than the stream's pixel format.
+ */
+void describe_dmabuf_stream(StreamDescription& stream, int descriptor);
+
+/**
  * @brief The EGL display that dmabuf memory uses in this process, started on first use: the
  * board's default one where a display server gives it, else the display of the GPU itself.
  * A buffer reaches CUDA as an EGL image on this display. A camera SDK that takes its buffers
@@ -50,6 +62,9 @@ void* dmabuf_display();
  * that captures into buffers it is given, or CUDA. Any process that is sent the descriptors
  * reads the buffers where they are, and so do the board's encoder and image hardware. A
  * buffer lives until the pool and every view of it are gone.
+ *
+ * A pool is also made of buffers a camera brings, for an SDK that fills only buffers it
+ * allocated itself. Readers see no difference.
  */
 class DmabufPool
 {
@@ -61,6 +76,18 @@ public:
      * @throws std::runtime_error when dmabuf memory cannot be used or a buffer cannot be had.
      */
     explicit DmabufPool(const StreamDescription& stream);
+
+    /**
+     * @brief A pool of buffers a camera brings.
+     * @param stream As describe_dmabuf_stream() left it for one of the buffers, with its slot
+     * count.
+     * @param descriptors One per slot, in slot order: copies of the buffers' own descriptors
+     * (dup), which the pool keeps.
+     * @throws std::invalid_argument for an empty pool, a number of descriptors other than the
+     * stream's slots, or a descriptor that holds less than a slot.
+     * @throws std::runtime_error when dmabuf memory cannot be used.
+     */
+    DmabufPool(const StreamDescription& stream, std::vector<UniqueFd> descriptors);
     ~DmabufPool();
 
     DmabufPool(const DmabufPool&) = delete;
@@ -70,7 +97,9 @@ public:
 
     /**
      * @brief The DMA-BUF of one slot, to send to another process or to hand to the board's
-     * libraries (NvBufSurfaceFromFd). The pool keeps owning it.
+     * libraries (NvBufSurfaceFromFd). The pool keeps owning it. Of a buffer a camera brought
+     * it is the pool's copy, which the board's libraries do not know: that camera has the
+     * buffer itself.
      * @throws std::out_of_range for a slot the pool does not have.
      */
     int descriptor(std::uint32_t slot) const;
@@ -80,7 +109,8 @@ public:
      * through CUDA. The buffers are given to CUDA when this is first asked, so a pool whose
      * camera hands them to its SDK starts no CUDA.
      * @throws std::out_of_range for a slot or a plane the pool does not have.
-     * @throws std::logic_error for buffers in blocks, which CUDA has no address for.
+     * @throws std::logic_error for buffers in blocks, which CUDA has no address for, and for
+     * buffers a camera brought, which its SDK fills.
      * @throws std::runtime_error when CUDA cannot be used.
      */
     CudaAddress cuda_plane(std::uint32_t slot, std::uint32_t plane);

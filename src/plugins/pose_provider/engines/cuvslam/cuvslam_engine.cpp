@@ -139,11 +139,14 @@ CuvslamPoseEngine::~CuvslamPoseEngine()
 
 EngineCapabilities CuvslamPoseEngine::capabilities() const
 {
+    // None only, so setup undistorts every other lens. RadTan5 and Rational8 have exact cuVSLAM forms
+    // (cuvslam_calibration.cpp); list each only with a test that tracks through such a lens, since a wrong coefficient
+    // order tracks badly rather than failing.
     return EngineCapabilities{
         { InputMode::Stereo },
         { MemoryKind::Host },
         { PixelFormat::Gray8 },
-        { DistortionModel::None, DistortionModel::RadTan5, DistortionModel::Rational8 },
+        { DistortionModel::None },
     };
 }
 
