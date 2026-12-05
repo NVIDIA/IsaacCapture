@@ -17,6 +17,25 @@ void check(int result, const char* operation)
     if (result < 0)
         throw std::runtime_error(std::string("V4L2 encoder: ") + operation + ": " + std::strerror(errno));
 }
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+// Some Orin headers define the control IDs without the Thor MMAPI wrapper methods.
+template <typename EncoderType>
+bool gpu_enabled(EncoderType& encoder)
+{
+    if constexpr (requires { encoder.isGPUEnabled(); })
+        return encoder.isGPUEnabled();
+    return false;
+}
+template <typename EncoderType>
+void configure_input_memory(EncoderType& encoder)
+{
+    if constexpr (requires { encoder.setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED); })
+    {
+        if (gpu_enabled(encoder))
+            check(encoder.setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED), "host-accessible input memory");
+    }
+}
+#endif
 void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned, const char* operation)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -39,8 +58,7 @@ V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, st
     check(encoder->setCapturePlaneFormat(V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024), "H264 format");
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
     // Thor's default device allocation cannot be written with host memcpy.
-    if (encoder->isGPUEnabled())
-        check(encoder->setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED), "host-accessible input memory");
+    configure_input_memory(*encoder);
 #endif
     check(encoder->setOutputPlaneFormat(V4L2_PIX_FMT_NV12M, w, h), "NV12 input");
     check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
@@ -161,7 +179,7 @@ std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us, bool f
     if (force_keyframe)
     {
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
-        if (encoder->isGPUEnabled())
+        if (gpu_enabled(*encoder))
         {
             v4l2_ext_control control{};
             control.id = V4L2_CID_MPEG_VIDEOENC_FORCE_IDR_FRAME;

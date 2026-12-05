@@ -46,6 +46,8 @@ SPDX-License-Identifier: Apache-2.0
   Retain camera leases until asynchronous device reads finish, including error paths.
 - CUDA sender builds require an explicit working nvcc path; an installed CUDA
   runtime alone does not make CMake's compiler discovery succeed.
+- Detect MMAPI wrapper methods, not just V4L2 control macros, before using
+  Thor-specific encoder operations; Orin headers can define the controls alone.
 
 - Use explicit placeholders for site login usernames in public setup examples,
   not a developer's account name; explain what readers must substitute.
