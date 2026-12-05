@@ -4,6 +4,7 @@
 // What PoseProvider reads from one stereo pair of one camera source, in host memory. Times are int64_t nanoseconds.
 #pragma once
 
+#include <camera/types.hpp>
 #include <pose_engine_api/engine_types.hpp>
 
 #include <cstddef>
@@ -13,69 +14,23 @@
 #include <string>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace pose_provider
 {
 
-enum class Shutter
-{
-    Unknown,
-    Global,
-    Rolling,
-};
-
-/** @brief The acquisition event that a stream's sample times mark. */
-enum class TimedEvent
-{
-    Unknown,
-    ExposureStart,
-    ExposureMidpoint,
-    ExposureEnd,
-    FrameEnd,
-};
-
-/** @brief Pinhole intrinsics of the delivered pixels. The pixel origin is the upper-left pixel center. */
-struct Intrinsics
-{
-    double fx = 0.0;
-    double fy = 0.0;
-    double cx = 0.0;
-    double cy = 0.0;
-    DistortionModel distortion = DistortionModel::None;
-    std::vector<double> coefficients; //!< coefficient_count(distortion) values.
-};
-
-/**
- * @brief One stream of the selected pair. Its role comes from the source's pair declaration or, for a source that
- * declares none, from the input's configuration; never from stream order.
- */
-struct StreamDescription
-{
-    std::string stream_id; //!< The source's identity for this stream.
-    uint32_t width = 0;
-    uint32_t height = 0;
-    PixelFormat format = PixelFormat::Gray8;
-    std::optional<double> rate_hz; //!< Nominal rate.
-    Shutter shutter = Shutter::Unknown;
-    TimedEvent timed_event = TimedEvent::Unknown;
-    std::optional<Intrinsics> intrinsics;
-    std::optional<Transform> T_rig_camera; //!< Optical frame into the rig frame that both eyes share.
-};
-
 /**
  * @brief The first event of a working input: the subscription is active and this holds for every later frame.
  *
- * An absent value is unknown, never zero or identity. Values are as the source reports them, converted only where
- * the conversion is exact; a value with no exact form here fails the input instead.
+ * Each stream is described as the camera interface gives it. Its role comes from the source's pair declaration or, for
+ * a source that declares none, from the input's configuration; never from stream order.
  */
 struct SourceDescription
 {
     std::string backend;
     std::string device_id; //!< Serial or device path.
     std::string session_id; //!< This source run; a new run fails the input.
-    StreamDescription left;
-    StreamDescription right;
+    core::camera::StreamDescription left;
+    core::camera::StreamDescription right;
 };
 
 /** @brief One stream's delivered image. */
@@ -84,9 +39,26 @@ struct StreamImage
     ImageLayout layout; //!< As delivered, including the actual stride.
     const std::byte* data = nullptr; //!< First byte of the first plane; null once released.
     std::size_t size_bytes = 0; //!< Readable bytes from `data`; 0 once released.
-    std::optional<int64_t> local_common_clock_ns; //!< Sample time of the stream's timed event; absent if not given.
+    std::optional<int64_t> local_common_clock_ns; //!< Sample time of the stream's capture moment; absent if not given.
     std::optional<int64_t> raw_device_clock_ns; //!< The same sample time on the device clock; absent if not given.
 };
+
+/** @brief The frame format of a stream described in @p format: its exact form here, or nullopt if it has none. */
+inline std::optional<PixelFormat> exact_format(core::camera::PixelFormat format)
+{
+    switch (format)
+    {
+    case core::camera::PixelFormat::GRAY8:
+        return PixelFormat::Gray8;
+    case core::camera::PixelFormat::RGBA8:
+        return PixelFormat::RGBA8;
+    case core::camera::PixelFormat::BGRA8:
+        return PixelFormat::BGRA8;
+    case core::camera::PixelFormat::NV12:
+        break;
+    }
+    return std::nullopt;
+}
 
 /**
  * @brief One paired measurement and the source's lease on its images. Move-only; a frame may outlive its input.

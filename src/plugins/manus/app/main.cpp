@@ -3,6 +3,10 @@
 
 #include <log_bridge/logger.hpp>
 #include <manus/manus_hand_tracking_plugin.hpp>
+#if defined(MANUS_HAVE_REMOTE_PLUGIN_SESSION)
+#    include <remote_plugin_session/remote_address.hpp>
+#    include <remote_plugin_session/remote_plugin_session.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -11,6 +15,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -108,10 +113,18 @@ XrPosef parse_aim_to_wrist(const std::string& arg, spdlog::logger& logger)
     return pose;
 }
 
-ManusPluginConfig parse_args(int argc, char** argv)
+struct AppArgs
 {
     ManusPluginConfig config;
-    std::string datasets_arg = "human,sensors,haptic";
+    //! host[:port] of a remote_device_bridge; unset selects the local OpenXR session.
+    std::optional<std::string> remote_endpoint;
+};
+
+AppArgs parse_args(int argc, char** argv)
+{
+    AppArgs args;
+    ManusPluginConfig& config = args.config;
+    std::optional<std::string> datasets_arg;
     auto logger = isaaccapture::Logger::get("isaaccapture.plugins.manus.main");
 
     for (int i = 1; i < argc; ++i)
@@ -120,6 +133,10 @@ ManusPluginConfig parse_args(int argc, char** argv)
         if (starts_with(arg, "--datasets="))
         {
             datasets_arg = arg.substr(std::string("--datasets=").size());
+        }
+        else if (starts_with(arg, "--remote="))
+        {
+            args.remote_endpoint = arg.substr(std::string("--remote=").size());
         }
         else if (starts_with(arg, "--left-calibration="))
         {
@@ -150,7 +167,7 @@ ManusPluginConfig parse_args(int argc, char** argv)
     config.human = false;
     config.sensors = false;
     config.haptic = false;
-    for (const auto& ds : split_csv(datasets_arg))
+    for (const auto& ds : split_csv(datasets_arg.value_or("human,sensors,haptic")))
     {
         if (ds == "human")
         {
@@ -175,7 +192,20 @@ ManusPluginConfig parse_args(int argc, char** argv)
         throw std::runtime_error("ManusHandPlugin: --datasets must enable at least one of human,sensors,haptic");
     }
 
-    return config;
+    // RemotePluginSession's pull channel exposes no trackers, so the haptic reader cannot run over --remote.
+    if (args.remote_endpoint && config.haptic)
+    {
+        if (datasets_arg)
+        {
+            throw std::invalid_argument(
+                "ManusHandPlugin: --remote cannot be combined with the 'haptic' data set; "
+                "use --datasets=human,sensors");
+        }
+        config.haptic = false;
+        logger->info("ManusHandPlugin: --remote given; defaulting to --datasets=human,sensors");
+    }
+
+    return args;
 }
 
 } // namespace
@@ -186,12 +216,33 @@ try
     auto logger = isaaccapture::Logger::get("isaaccapture.plugins.manus.main");
     logger->info("Manus Hand Plugin starting...");
 
-    const ManusPluginConfig config = parse_args(argc, argv);
+    const AppArgs args = parse_args(argc, argv);
+    const ManusPluginConfig& config = args.config;
+
+    // Empty for the local path: ManusTracker then opens its own OpenXR session, so this executable links no loader.
+    core::PluginSessionFactory remote_session_factory;
+    if (args.remote_endpoint)
+    {
+#if defined(MANUS_HAVE_REMOTE_PLUGIN_SESSION)
+        // Parsed here, not in the factory: ManusTracker logs a failing factory and keeps running without a session,
+        // while a malformed --remote must stop the plugin.
+        const remote_plugin_session::RemoteAddress remote =
+            remote_plugin_session::parse_remote(*args.remote_endpoint, remote_plugin_session::kDefaultBridgePort);
+        // Ctrl+C also ends the wait for the bridge's HELLO_ACK.
+        remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(
+            config.app_name, remote, [] { return g_stop_requested.load(std::memory_order_relaxed); });
+        logger->info("Using remote plugin session at {}:{}", remote.endpoint.host, remote.endpoint.port);
+#else
+        throw std::invalid_argument(
+            "ManusHandPlugin: --remote requires a build with BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE=ON");
+#endif
+    }
 
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
 
-    auto& tracker = ManusTracker::instance(config);
+    auto& tracker = remote_session_factory ? ManusTracker::instance(config, remote_session_factory) :
+                                             ManusTracker::instance(config);
 
     logger->info("Plugin running. Press Ctrl+C to stop.");
 

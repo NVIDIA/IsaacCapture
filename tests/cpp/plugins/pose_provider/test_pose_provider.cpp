@@ -4,9 +4,9 @@
 // PoseProvider tests on a scripted camera input: the stub adapter for a live run, and a scripted engine for call
 // order, setup resolution, failures, the output and the run log, with a recording plugin session in place of OpenXR.
 
-#include "fake_camera_input.hpp"
-
+#include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <flatbuffers/flatbuffers.h>
@@ -14,6 +14,7 @@
 #include <pose_camera_input/camera_input.hpp>
 #include <pose_engine_api/pose_engine.hpp>
 #include <pose_provider/pose_provider.hpp>
+#include <pose_provider_testing/fake_camera_input.hpp>
 #include <pose_undistort/undistort.hpp>
 #include <pusherio/plugin_session.hpp>
 #include <pusherio/schema_push_channel.hpp>
@@ -503,10 +504,11 @@ void check_clean_finish(PoseProvider& provider, Script& script)
 
 constexpr uint32_t kPaddedStride = 11;
 
-// 8x4 Gray8 rows kPaddedStride bytes apart at level base + 9 x + 20 y, with every padding byte at 255.
+// 8x4 Gray8 rows kPaddedStride bytes apart at level base + 9 x + 20 y, with every padding byte at 255. The bytes end
+// with the last row's pixels, where a camera's plane may end.
 std::vector<std::byte> padded_ramp(int base)
 {
-    std::vector<std::byte> bytes(kPaddedStride * 4, std::byte{ 255 });
+    std::vector<std::byte> bytes(kPaddedStride * 3 + 8, std::byte{ 255 });
     for (uint32_t y = 0; y < 4; ++y)
     {
         for (uint32_t x = 0; x < 8; ++x)
@@ -539,6 +541,76 @@ std::vector<int> levels(const std::byte* data, std::size_t size)
     }
     return out;
 }
+
+std::vector<std::byte> bytes_of(const std::vector<int>& values)
+{
+    std::vector<std::byte> out;
+    for (const int level : values)
+    {
+        out.push_back(static_cast<std::byte>(level));
+    }
+    return out;
+}
+
+// @p row repeated @p count times.
+std::vector<int> repeated(const std::vector<int>& row, int count)
+{
+    std::vector<int> out;
+    for (int i = 0; i < count; ++i)
+    {
+        out.insert(out.end(), row.begin(), row.end());
+    }
+    return out;
+}
+
+constexpr uint32_t kColorStride = 36;
+
+// 8x4 RGBA8 or BGRA8 rows kColorStride bytes apart, each the same eight pixels, with every padding byte at 255. The
+// plane ends with the last row's pixels.
+std::vector<std::byte> color_bytes()
+{
+    constexpr std::array<std::array<int, 4>, 8> kPixels{ { { 255, 0, 0, 255 },
+                                                           { 0, 255, 0, 0 },
+                                                           { 0, 0, 255, 255 },
+                                                           { 255, 255, 255, 0 },
+                                                           { 0, 0, 0, 255 },
+                                                           { 128, 128, 128, 7 },
+                                                           { 0, 1, 0, 0 },
+                                                           { 10, 20, 30, 255 } } };
+    std::vector<std::byte> bytes(kColorStride * 3 + 4 * 8, std::byte{ 255 });
+    for (uint32_t y = 0; y < 4; ++y)
+    {
+        for (uint32_t x = 0; x < 8; ++x)
+        {
+            for (uint32_t c = 0; c < 4; ++c)
+            {
+                bytes[y * kColorStride + 4 * x + c] = static_cast<std::byte>(kPixels[x][c]);
+            }
+        }
+    }
+    return bytes;
+}
+
+// fake_frame(sequence) with color_bytes() on both eyes, in @p left and @p right.
+FakeFrame color_frame(uint64_t sequence, PixelFormat left, PixelFormat right)
+{
+    FakeFrame frame = fake_frame(sequence);
+    frame.left.layout = ImageLayout{ 8, 4, left, kColorStride };
+    frame.right.layout = ImageLayout{ 8, 4, right, kColorStride };
+    frame.left_bytes = color_bytes();
+    frame.right_bytes = color_bytes();
+    return frame;
+}
+
+// Both eyes' Gray8 frame, downscaled by factor to 2x1, and what the engine receives.
+struct BoxAverageCase
+{
+    uint32_t factor = 1;
+    ImageLayout layout; // Of the delivered frame.
+    std::vector<std::vector<int>> rows; // Padding included.
+    std::vector<int> averaged;
+    std::array<double, 4> lens{}; // fx, fy, cx, cy of fake_stereo_description()'s lens, scaled.
+};
 
 // The prepared image of @p stream in @p group.
 const HostImage& image_of(const EngineImageGroup& group, StreamId stream)
@@ -1000,6 +1072,68 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
     CHECK(provider->wait_timeout() == 0ms);
 }
 
+TEST_CASE("Without an input, the first update creates one from the camera source through the factory",
+          "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.camera_source = "head:left=head/a,right=head/b";
+    std::vector<std::string> requested;
+    std::optional<PoseProvider> provider;
+
+    SECTION("the input it creates is used from then on")
+    {
+        provider.emplace(config, fake_engine(script), nullptr, nullptr,
+                         [&](const std::string& source)
+                         {
+                             requested.push_back(source);
+                             return std::make_unique<FakeCameraInput>(camera);
+                         });
+        provider->update();
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Preparing);
+        camera->push(fake_stereo_description());
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Ready);
+        provider->abort();
+        CHECK(camera->input_destroyed());
+    }
+    SECTION("a factory that throws fails the run")
+    {
+        auto output = fake_output(script, camera);
+        config.output_collection = kPoseCollection;
+        config.plugin_root_id = "pose_root";
+        provider.emplace(config, fake_engine(script), nullptr, open_on(output),
+                         [&](const std::string& source) -> std::unique_ptr<ICameraInput>
+                         {
+                             requested.push_back(source);
+                             throw std::invalid_argument("bad source");
+                         });
+        provider->update();
+        CHECK(provider->status().failed_component == ProviderComponent::CameraInput);
+        CHECK(provider->status().failure_reason == "the camera input could not be created: bad source");
+        REQUIRE_FALSE(output->statuses.empty());
+        check_status(output->statuses.back(), core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR,
+                     "CameraInput: the camera input could not be created: bad source");
+    }
+    SECTION("a factory that returns no input fails the run")
+    {
+        provider.emplace(config, fake_engine(script), nullptr, nullptr,
+                         [&](const std::string& source) -> std::unique_ptr<ICameraInput>
+                         {
+                             requested.push_back(source);
+                             return nullptr;
+                         });
+        provider->update();
+        CHECK(provider->status().failed_component == ProviderComponent::CameraInput);
+        CHECK(provider->status().failure_reason == "the camera input factory returned no input");
+    }
+
+    CHECK(provider->status().state == ProviderState::Finished);
+    CHECK(requested == std::vector<std::string>{ config.camera_source });
+}
+
 TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
@@ -1009,16 +1143,19 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
     // length.
     const double scale = 1 + 1e-4;
     const double half = std::sqrt(0.5) * scale;
-    description.left.T_rig_camera =
-        Transform{ { 0.01, 0.02, 0.03 }, { 0.5 * scale, 0.5 * scale, 0.5 * scale, 0.5 * scale } };
-    description.right.T_rig_camera = Transform{ { 0.012, 0.095, 0.031 }, { half, half, 0.0, 0.0 } };
-    description.right.intrinsics =
-        Intrinsics{ 101.0, 102.0, 3.25, 1.75, DistortionModel::RadTan5, { -0.2, 0.05, 1e-3, -1e-3, 0.01 } };
-    description.right.rate_hz = 60.0;
-    description.right.timed_event = TimedEvent::FrameEnd;
+    description.left.pose =
+        core::camera::Pose{ { 0.01, 0.02, 0.03 }, { 0.5 * scale, 0.5 * scale, 0.5 * scale, 0.5 * scale } };
+    description.right.pose = core::camera::Pose{ { 0.012, 0.095, 0.031 }, { half, half, 0.0, 0.0 } };
+    description.right.intrinsics = core::camera::Intrinsics{
+        101.0, 102.0, 3.25, 1.75, core::camera::DistortionModel::OPENCV, { -0.2, 0.05, 1e-3, -1e-3, 0.01 }
+    };
+    description.right.frame_rate = 60.0;
+    description.right.capture_moment = core::camera::CaptureMoment::READOUT_END;
     // The profile applies to any backend.
     description.backend = "other";
-    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    ProviderConfig config;
+    config.engine_settings = "image_capacity=8;pose_capacity=32";
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
     provider.update();
     REQUIRE(provider.status().state == ProviderState::Ready);
     REQUIRE(script->initialized.has_value());
@@ -1029,6 +1166,7 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
     CHECK_FALSE(setup.imu.has_value());
     CHECK(setup.body_frame == "left_optical");
     CHECK(setup.engine_identity == EngineIdentity{ "fake", "1", "none", "none" });
+    CHECK(setup.engine_settings == config.engine_settings);
     REQUIRE(setup.streams.size() == 2);
     const StreamSetup& left = setup.streams[0];
     const StreamSetup& right = setup.streams[1];
@@ -1043,16 +1181,13 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
         CHECK(stream->calibration.coefficients.empty());
     }
 
-    // Each eye's own lens, undistorted at the delivered size, with the principal point used as given.
-    const auto widest = [](const Intrinsics& lens)
-    {
-        return widest_undistorted_calibration(
-            CameraCalibration{ lens.fx, lens.fy, lens.cx, lens.cy, lens.distortion, lens.coefficients, {} }, 8, 4);
-    };
-    const CameraCalibration left_expected = widest(*description.left.intrinsics);
-    const CameraCalibration right_expected = widest(*description.right.intrinsics);
-    CHECK(left.calibration.fx == left_expected.fx);
-    CHECK(left.calibration.fy == left_expected.fy);
+    // The left lens has no distortion and is kept; the right lens, RadTan5, which the engine does not take, is
+    // undistorted at the delivered size, with the principal point used as given.
+    const CameraCalibration right_expected = widest_undistorted_calibration(
+        CameraCalibration{ 101.0, 102.0, 3.25, 1.75, DistortionModel::RadTan5, { -0.2, 0.05, 1e-3, -1e-3, 0.01 }, {} },
+        8, 4);
+    CHECK(left.calibration.fx == 100.0);
+    CHECK(left.calibration.fy == 100.0);
     CHECK(right.calibration.fx == right_expected.fx);
     CHECK(right.calibration.fy == right_expected.fy);
     CHECK(right.calibration.fx != description.right.intrinsics->fx);
@@ -1075,36 +1210,67 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           {
               d.backend.clear();
               d.device_id.clear();
-              d.right.shutter = Shutter::Rolling;
+              d.left.frame_rate = 0.0;
           },
-          "streams 'fake/left' and 'fake/right': right eye 'fake/right' has a rolling shutter" },
-        { [](SourceDescription& d, Script&) { d.left.shutter = Shutter::Unknown; },
-          "oak device 'fake-device': left eye 'fake/left' states no shutter" },
-        { [](SourceDescription& d, Script&) { d.right.timed_event = TimedEvent::Unknown; },
-          "oak device 'fake-device': right eye 'fake/right' states no timed event" },
+          "streams 'fake/left' and 'fake/right': left eye 'fake/left' has no positive nominal rate" },
         { [](SourceDescription& d, Script& s)
           {
-              d.left.format = PixelFormat::RGBA8;
+              d.left.pixel_format = core::camera::PixelFormat::NV12;
               s.capabilities.pixel_formats.clear();
           },
-          "oak device 'fake-device': the engine does not take Stereo host Gray8 images without distortion" },
-        { [](SourceDescription& d, Script&) { d.left.format = PixelFormat::RGBA8; },
-          "oak device 'fake-device': left eye 'fake/left' is not Gray8" },
-        { [](SourceDescription& d, Script&) { d.left.rate_hz.reset(); },
+          "oak device 'fake-device': the engine does not take Stereo host Gray8 images" },
+        { [](SourceDescription&, Script& s) { s.capabilities.distortion_models = { DistortionModel::RadTan5 }; },
+          "oak device 'fake-device': left eye 'fake/left': the engine does not take None distortion" },
+        { [](SourceDescription& d, Script& s)
+          {
+              d.left.intrinsics->distortion_model = core::camera::DistortionModel::OPENCV;
+              d.left.intrinsics->distortion = { -0.2, 0.05, 1e-3, -1e-3, 0.01 };
+              s.capabilities.distortion_models = { DistortionModel::Rational8 };
+          },
+          "oak device 'fake-device': left eye 'fake/left': the engine does not take RadTan5 or None distortion" },
+        { [](SourceDescription& d, Script&) { d.left.width = 0; },
+          "oak device 'fake-device': left eye 'fake/left' has a zero width or height" },
+        { [](SourceDescription& d, Script&) { d.right.height = 0; },
+          "oak device 'fake-device': right eye 'fake/right' has a zero width or height" },
+        { [](SourceDescription& d, Script&) { d.left.pixel_format = core::camera::PixelFormat::NV12; },
+          "oak device 'fake-device': left eye 'fake/left' is not GRAY8, RGBA8 or BGRA8" },
+        { [](SourceDescription& d, Script&) { d.left.frame_rate = 0.0; },
           "oak device 'fake-device': left eye 'fake/left' has no positive nominal rate" },
-        { [](SourceDescription& d, Script&) { d.right.rate_hz = 0.0; },
+        { [](SourceDescription& d, Script&) { d.right.frame_rate = -30.0; },
           "oak device 'fake-device': right eye 'fake/right' has no positive nominal rate" },
         { [](SourceDescription& d, Script&) { d.right.intrinsics.reset(); },
           "oak device 'fake-device': right eye 'fake/right' has no intrinsics" },
-        { [](SourceDescription& d, Script&) { d.left.T_rig_camera.reset(); },
+        { [](SourceDescription& d, Script&) { d.left.pose.reset(); },
           "oak device 'fake-device': left eye 'fake/left' has no pose in the rig" },
         { [](SourceDescription& d, Script&) {
-             d.right.T_rig_camera->rotation_xyzw = { 0.0, 0.0, 0.0, 0.99 };
+             d.right.pose->orientation = { 0.0, 0.0, 0.0, 0.99 };
          },
           "oak device 'fake-device': right eye 'fake/right' has a pose in the rig that is not a rigid transform" },
-        { [](SourceDescription& d, Script&) { d.right.intrinsics->distortion = DistortionModel::Tilted14; },
+        { [](SourceDescription& d, Script&)
+          {
+              d.right.intrinsics->distortion_model = core::camera::DistortionModel::OPENCV;
+              d.right.intrinsics->distortion = { std::nan(""), 0.0, 0.0, 0.0, 0.0 };
+          },
           "oak device 'fake-device': right eye 'fake/right': source calibration needs one finite coefficient per term "
           "of its distortion model" },
+        // A lens the engine takes as delivered is checked too.
+        { [](SourceDescription& d, Script& s)
+          {
+              d.left.intrinsics->distortion_model = core::camera::DistortionModel::OPENCV;
+              d.left.intrinsics->distortion = { std::nan(""), 0.0, 0.0, 0.0, 0.0 };
+              s.capabilities.distortion_models = { DistortionModel::None, DistortionModel::RadTan5 };
+          },
+          "oak device 'fake-device': left eye 'fake/left': source calibration needs one finite coefficient per term "
+          "of its distortion model" },
+        { [](SourceDescription& d, Script&)
+          {
+              d.right.intrinsics->distortion_model = core::camera::DistortionModel::FISHEYE;
+              d.right.intrinsics->distortion = { 0.1, 0.2, 0.3, 0.4 };
+          },
+          "oak device 'fake-device': right eye 'fake/right' has OpenCV's fisheye lens model, which has no form here" },
+        { [](SourceDescription& d, Script&)
+          { d.left.intrinsics->distortion_model = core::camera::DistortionModel::UNKNOWN; },
+          "oak device 'fake-device': left eye 'fake/left' has a lens model that the camera interface does not name" },
     };
     for (const SetupRejection& row : rows)
     {
@@ -1121,6 +1287,53 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
         CHECK(status.failure_reason == row.reason);
         CHECK(script->calls == Calls{ "stop" });
     }
+}
+
+TEST_CASE("An OpenCV lens takes the engine's model for its coefficient count", "[unit][pose_provider]")
+{
+    const auto [count, model] = GENERATE(table<std::size_t, DistortionModel>({ { 4, DistortionModel::RadTan5 },
+                                                                               { 5, DistortionModel::RadTan5 },
+                                                                               { 8, DistortionModel::Rational8 },
+                                                                               { 12, DistortionModel::ThinPrism12 },
+                                                                               { 14, DistortionModel::Tilted14 } }));
+    std::vector<double> coefficients(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        coefficients[i] = 0.01 * static_cast<double>(i + 1);
+    }
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    description.right.intrinsics =
+        core::camera::Intrinsics{ 6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, coefficients };
+    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Ready);
+
+    // The applied lens is the widest undistorted one of the engine model, with k3 = 0 appended to four coefficients.
+    coefficients.resize(coefficient_count(model), 0.0);
+    const CameraCalibration expected =
+        widest_undistorted_calibration(CameraCalibration{ 6.0, 6.06, 3.25, 1.75, model, coefficients, {} }, 8, 4);
+    const CameraCalibration& applied = script->initialized->streams[1].calibration;
+    CHECK(applied.fx == expected.fx);
+    CHECK(applied.fy == expected.fy);
+}
+
+TEST_CASE("An OpenCV lens with a coefficient count of none of its forms fails the setup", "[unit][pose_provider]")
+{
+    const std::size_t count = GENERATE(as<std::size_t>{}, 0, 1, 2, 3, 6, 7, 9, 10, 11, 13);
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    description.right.intrinsics->distortion_model = core::camera::DistortionModel::OPENCV;
+    description.right.intrinsics->distortion.assign(count, 0.01);
+    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    provider.update();
+    const ProviderStatus status = provider.status();
+    CHECK(status.state == ProviderState::Finished);
+    CHECK(status.failed_component == ProviderComponent::Setup);
+    CHECK(status.failure_reason == "oak device 'fake-device': right eye 'fake/right' has " + std::to_string(count) +
+                                       " OpenCV distortion coefficients, which have no exact form here");
 }
 
 TEST_CASE("A last camera event fails the run only before a finish request", "[unit][pose_provider]")
@@ -1472,7 +1685,8 @@ TEST_CASE("Draining takes an estimate queued as the engine reports drained", "[u
     CHECK_FALSE(provider.status().failed);
 }
 
-TEST_CASE("The constructor rejects a null engine and timeouts out of range", "[unit][pose_provider]")
+TEST_CASE("The constructor rejects a null engine, and timeouts and a downscale factor out of range",
+          "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
     CHECK_THROWS_AS(PoseProvider(ProviderConfig{}, nullptr), std::invalid_argument);
@@ -1494,17 +1708,25 @@ TEST_CASE("The constructor rejects a null engine and timeouts out of range", "[u
     config = ProviderConfig{};
     config.startup_timeout = kMaxProviderTimeout + 1ms;
     CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+
+    config = ProviderConfig{};
+    config.downscale = 0;
+    CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+    config.downscale = kMaxDownscale + 1;
+    CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+    config.downscale = kMaxDownscale;
+    CHECK_NOTHROW(PoseProvider(config, fake_engine(script)));
 }
 
-TEST_CASE("Running undistorts each frame into packed storage and offers it with the anchor's times",
-          "[unit][pose_provider]")
+TEST_CASE("Running prepares each frame into packed storage and offers it with the anchor's times", "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
     auto camera = std::make_shared<FakeCameraSource>();
     SourceDescription description = fake_stereo_description();
     // Wide enough that its map moves samples by a visible fraction of a pixel at 8x4.
-    description.right.intrinsics =
-        Intrinsics{ 6.0, 6.06, 3.25, 1.75, DistortionModel::RadTan5, { -0.3, 0.05, 1e-3, -1e-3, 0.01 } };
+    description.right.intrinsics = core::camera::Intrinsics{
+        6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, { -0.3, 0.05, 1e-3, -1e-3, 0.01 }
+    };
     PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
     provider.request_start();
     provider.update();
@@ -1523,7 +1745,11 @@ TEST_CASE("Running undistorts each frame into packed storage and offers it with 
     CHECK(script->offered[1].group_id > script->offered[0].group_id);
 
     // Each group keeps its own frame's pixels while the engine holds both.
-    const std::array<Intrinsics, 2> lenses{ *description.left.intrinsics, *description.right.intrinsics };
+    // The delivered lenses in the engine's form.
+    const std::array<CameraCalibration, 2> lenses{
+        CameraCalibration{ 100.0, 100.0, 3.5, 1.5, DistortionModel::None, {}, {} },
+        CameraCalibration{ 6.0, 6.06, 3.25, 1.75, DistortionModel::RadTan5, { -0.3, 0.05, 1e-3, -1e-3, 0.01 }, {} }
+    };
     for (std::size_t g = 0; g < frames.size(); ++g)
     {
         CAPTURE(g);
@@ -1540,10 +1766,7 @@ TEST_CASE("Running undistorts each frame into packed storage and offers it with 
             const HostImage& image = image_of(group, StreamId{ i });
             CHECK(image.layout == ImageLayout{ 8, 4, PixelFormat::Gray8, 8 });
             CHECK(image.size_bytes == 32);
-            const Intrinsics& lens = lenses[i];
-            const UndistortMap map = make_undistort_map(
-                CameraCalibration{ lens.fx, lens.fy, lens.cx, lens.cy, lens.distortion, lens.coefficients, {} },
-                script->initialized->streams[i].calibration, 8, 4);
+            const UndistortMap map = make_undistort_map(lenses[i], script->initialized->streams[i].calibration, 8, 4);
             std::vector<std::byte> expected(32);
             remap_gray8(map, delivered[i]->data(), kPaddedStride, expected.data());
             CHECK(levels(image.data, 32) == levels(expected.data(), 32));
@@ -1551,6 +1774,272 @@ TEST_CASE("Running undistorts each frame into packed storage and offers it with 
     }
     // The right lens has distortion, so its prepared pixels are not a copy of the delivered ones.
     CHECK(levels(image_of(script->offered[0], StreamId{ 1 }).data, 8) != levels(frames[0].right_bytes.data(), 8));
+}
+
+TEST_CASE("A stream whose distortion model the engine takes keeps its lens and is copied", "[unit][pose_provider]")
+{
+    TempDirectory directory;
+    auto script = std::make_shared<Script>();
+    // The right lens's model is listed, but not last.
+    script->capabilities.distortion_models = { DistortionModel::None, DistortionModel::Rational8,
+                                               DistortionModel::ThinPrism12 };
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.episode_dir = directory.path();
+    SourceDescription description = fake_stereo_description();
+    const std::vector<double> rational{ -0.3, 0.05, 1e-3, -1e-3, 0.01, 0, 0, 0 };
+    description.right.intrinsics =
+        core::camera::Intrinsics{ 6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, rational };
+    // Exactly representable as Rational8, but its fourteen coefficients make it Tilted14.
+    std::vector<double> tilted = rational;
+    tilted.resize(14, 0.0);
+    description.left.intrinsics =
+        core::camera::Intrinsics{ 6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, tilted };
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+
+    const CameraCalibration& left = script->initialized->streams[0].calibration;
+    const CameraCalibration& right = script->initialized->streams[1].calibration;
+    CHECK(right.fx == 6.0);
+    CHECK(right.fy == 6.06);
+    CHECK(right.cx == 3.25);
+    CHECK(right.cy == 1.75);
+    CHECK(right.distortion == DistortionModel::Rational8);
+    CHECK(right.coefficients == rational);
+    CHECK(left.distortion == DistortionModel::None);
+    CHECK(left.fx != 6.0);
+
+    const FakeFrame frame = padded_frame(1);
+    camera->push(frame);
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+    const std::array<const std::vector<std::byte>*, 2> delivered{ &frame.left_bytes, &frame.right_bytes };
+    std::array<std::vector<int>, 2> packed;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        for (uint32_t y = 0; y < 4; ++y)
+        {
+            const std::vector<int> row = levels(delivered[i]->data() + y * kPaddedStride, 8);
+            packed[i].insert(packed[i].end(), row.begin(), row.end());
+        }
+    }
+    CHECK(levels(image_of(script->offered[0], StreamId{ 1 }).data, 32) == packed[1]);
+    CHECK(levels(image_of(script->offered[0], StreamId{ 0 }).data, 32) != packed[0]);
+
+    provider.request_finish();
+    provider.update();
+    REQUIRE(provider.finished());
+    const std::vector<RunLogRecord> records = read_run_log(directory.path());
+    REQUIRE_FALSE(records.empty());
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring("\"preparation\":\"Undistort\""));
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
+                                    "\"preparation\":\"Copy\",\"undistortion_factor\":1,\"field_of_view_deg\":null"));
+}
+
+TEST_CASE("RGBA8 and BGRA8 streams reach the engine as integer BT.601 luma", "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    description.left.pixel_format = core::camera::PixelFormat::RGBA8;
+    description.right.pixel_format = core::camera::PixelFormat::BGRA8;
+    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(color_frame(1, PixelFormat::RGBA8, PixelFormat::BGRA8));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // (77 R + 150 G + 29 B + 128) >> 8 of each pixel of color_bytes(), in each eye's channel order.
+    const std::array<std::vector<int>, 2> rows{ std::vector<int>{ 77, 149, 29, 255, 0, 128, 1, 18 },
+                                                std::vector<int>{ 29, 149, 77, 255, 0, 128, 1, 22 } };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ 8, 4, PixelFormat::Gray8, 8 });
+        CHECK(levels(image.data, 32) == repeated(rows[i], 4));
+    }
+
+    FakeFrame short_plane = color_frame(2, PixelFormat::RGBA8, PixelFormat::BGRA8);
+    short_plane.left_bytes.pop_back();
+    camera->push(std::move(short_plane));
+    provider.update();
+    CHECK(provider.status().failed_component == ProviderComponent::InputPreparation);
+    CHECK(provider.status().failure_reason == "left eye 'fake/left': frame has 139 readable bytes; its layout needs 140");
+}
+
+TEST_CASE(
+    "Downscaling averages each K x K block, rounded half up, and drops the columns and rows "
+    "past the last whole block",
+    "[unit][pose_provider]")
+{
+    const BoxAverageCase cases[] = {
+        { 2,
+          { 5, 3, PixelFormat::Gray8, 6 },
+          {
+              { 0, 1, 2, 3, 255, 255 },
+              { 4, 5, 9, 9, 255, 255 },
+              { 255, 255, 255, 255, 255, 255 },
+          },
+          { 3, 6 },
+          { 50.0, 50.0, 1.5, 0.5 } },
+        { 3,
+          { 7, 4, PixelFormat::Gray8, 8 },
+          {
+              { 0, 0, 0, 9, 9, 9, 255, 255 },
+              { 0, 0, 0, 9, 9, 9, 255, 255 },
+              { 0, 0, 5, 9, 9, 13, 255, 255 },
+              { 255, 255, 255, 255, 255, 255, 255, 255 },
+          },
+          { 1, 9 },
+          { 100.0 / 3, 100.0 / 3, 5.0 / 6, 1.0 / 6 } },
+    };
+    for (const BoxAverageCase& c : cases)
+    {
+        CAPTURE(c.factor);
+        auto script = std::make_shared<Script>();
+        auto camera = std::make_shared<FakeCameraSource>();
+        SourceDescription description = fake_stereo_description();
+        for (core::camera::StreamDescription* eye : { &description.left, &description.right })
+        {
+            eye->width = c.layout.width;
+            eye->height = c.layout.height;
+        }
+        ProviderConfig config;
+        config.downscale = c.factor;
+        PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+        provider.request_start();
+        provider.update();
+        REQUIRE(provider.status().state == ProviderState::Running);
+        std::vector<int> delivered;
+        for (const std::vector<int>& row : c.rows)
+        {
+            delivered.insert(delivered.end(), row.begin(), row.end());
+        }
+        FakeFrame frame = fake_frame(1);
+        frame.left.layout = c.layout;
+        frame.right.layout = c.layout;
+        frame.left_bytes = bytes_of(delivered);
+        frame.right_bytes = frame.left_bytes;
+        camera->push(frame);
+        provider.update();
+        REQUIRE(script->offered.size() == 1);
+
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            CAPTURE(i);
+            const HostImage& image = image_of(script->offered[0], StreamId{ i });
+            CHECK(image.layout == ImageLayout{ 2, 1, PixelFormat::Gray8, 2 });
+            CHECK(levels(image.data, image.size_bytes) == c.averaged);
+        }
+        const CameraCalibration& left = script->initialized->streams[0].calibration;
+        CHECK_THAT(left.fx, WithinAbs(c.lens[0], 1e-12));
+        CHECK_THAT(left.fy, WithinAbs(c.lens[1], 1e-12));
+        CHECK_THAT(left.cx, WithinAbs(c.lens[2], 1e-12));
+        CHECK_THAT(left.cy, WithinAbs(c.lens[3], 1e-12));
+    }
+}
+
+TEST_CASE("Downscaling scales each lens to the prepared size, and an undistorted stream is remapped there",
+          "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    const std::vector<double> coefficients{ -0.3, 0.05, 1e-3, -1e-3, 0.01 };
+    description.right.intrinsics =
+        core::camera::Intrinsics{ 6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, coefficients };
+    ProviderConfig config;
+    config.downscale = 2;
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(padded_frame(1));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // The right lens at 4x2, its distortion kept. The engine does not take RadTan5, so it is undistorted at that size.
+    const CameraCalibration scaled{ 3.0, 3.03, 1.375, 0.625, DistortionModel::RadTan5, coefficients, {} };
+    const CameraCalibration expected = widest_undistorted_calibration(scaled, 4, 2);
+    const CameraCalibration& right = script->initialized->streams[1].calibration;
+    CHECK(right.fx == expected.fx);
+    CHECK(right.fy == expected.fy);
+    CHECK(right.cx == 1.375);
+    CHECK(right.cy == 0.625);
+
+    // The 2x2 means of padded_frame(1)'s ramps; the right one's then remapped.
+    const HostImage& left_image = image_of(script->offered[0], StreamId{ 0 });
+    CHECK(left_image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+    CHECK(levels(left_image.data, 8) == std::vector<int>{ 26, 44, 62, 80, 66, 84, 102, 120 });
+    const std::vector<std::byte> averaged = bytes_of({ 116, 134, 152, 170, 156, 174, 192, 210 });
+    std::vector<std::byte> remapped(8);
+    remap_gray8(make_undistort_map(scaled, expected, 4, 2), averaged.data(), 4, remapped.data());
+    const HostImage& right_image = image_of(script->offered[0], StreamId{ 1 });
+    CHECK(right_image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+    CHECK(levels(right_image.data, 8) == levels(remapped.data(), 8));
+    CHECK(levels(right_image.data, 8) != levels(averaged.data(), 8));
+}
+
+TEST_CASE(
+    "A stream with a rolling or an unstated shutter and no stated capture moment is accepted, converted to gray, "
+    "then downscaled, and the run log records it as stated",
+    "[unit][pose_provider]")
+{
+    // As a ZED Mini states its streams, or a camera that does not say its shutter.
+    const auto [shutter, spelling] = GENERATE(table<core::camera::Shutter, std::string>(
+        { { core::camera::Shutter::ROLLING, "ROLLING" }, { core::camera::Shutter::UNKNOWN, "UNKNOWN" } }));
+    TempDirectory directory;
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    for (core::camera::StreamDescription* eye : { &description.left, &description.right })
+    {
+        eye->pixel_format = core::camera::PixelFormat::BGRA8;
+        eye->shutter = shutter;
+        eye->capture_moment = core::camera::CaptureMoment::UNKNOWN;
+    }
+    ProviderConfig config;
+    config.downscale = 2;
+    config.episode_dir = directory.path();
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(color_frame(1, PixelFormat::BGRA8, PixelFormat::BGRA8));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // The 2x2 means of the gray row { 29, 149, 77, 255, 0, 128, 1, 22 }.
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+        CHECK(levels(image.data, 8) == std::vector<int>{ 89, 166, 64, 12, 89, 166, 64, 12 });
+    }
+
+    provider.request_finish();
+    REQUIRE(update_until_finished(provider));
+    CHECK_FALSE(provider.status().failed);
+    const std::vector<RunLogRecord> records = read_run_log(directory.path());
+    REQUIRE_FALSE(records.empty());
+    for (const std::string id : { "fake/left", "fake/right" })
+    {
+        CHECK_THAT(records[0].json,
+                   Catch::Matchers::ContainsSubstring("{\"id\":\"" + id +
+                                                      "\",\"width\":8,\"height\":4,\"pixel_format\":\"BGRA8\","
+                                                      "\"frame_rate\":30,\"shutter\":\"" +
+                                                      spelling + "\",\"capture_moment\":\"UNKNOWN\""));
+    }
+    // A copied stream's factor is 1 at any downscale: its applied lens is the delivered one scaled.
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
+                                    "\"conversion\":\"Bt601Luma\",\"preparation\":\"Copy\",\"undistortion_factor\":1,"));
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring("\"prepared_image_groups\":8,\"downscale\":2"));
 }
 
 TEST_CASE("Only the left stream's times are checked", "[unit][pose_provider]")
@@ -1616,6 +2105,12 @@ TEST_CASE("A frame that cannot be prepared fails the run with InputPreparation, 
           "left eye 'fake/left': frame is 8x4 with stride 7, not 8x4 with stride at least 8" },
         { [](FakeCameraSource&, FakeFrame& f) { f.right_bytes.resize(31); },
           "right eye 'fake/right': frame has 31 readable bytes; its layout needs 32" },
+        { [](FakeCameraSource&, FakeFrame& f)
+          {
+              f = padded_frame(2);
+              f.left_bytes.pop_back();
+          },
+          "left eye 'fake/left': frame has 40 readable bytes; its layout needs 41" },
         { [](FakeCameraSource&, FakeFrame& f) { f.left.local_common_clock_ns.reset(); },
           "left eye 'fake/left': frame lacks a common-clock or device-clock time" },
         { [](FakeCameraSource&, FakeFrame& f) { f.left.raw_device_clock_ns.reset(); },
@@ -2176,11 +2671,16 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     auto output = fake_output(script, camera);
     ProviderConfig config = output_config();
     config.episode_dir = directory.path();
+    config.camera_source = "fake:instance=bench";
     PoseProvider provider(config, fake_engine(script), std::make_unique<FakeCameraInput>(camera), open_on(output));
     provider.request_start();
-    // The description arrives after the first update, as from a camera that is still opening.
+    // The description arrives after the first update, as from a camera that is still opening. The right lens has four
+    // OpenCV coefficients, which the engine takes as five.
     provider.update();
-    camera->push(fake_stereo_description());
+    SourceDescription description = fake_stereo_description();
+    description.right.intrinsics->distortion_model = core::camera::DistortionModel::OPENCV;
+    description.right.intrinsics->distortion = { -0.01, 0.0, 0.0, 0.0 };
+    camera->push(description);
     provider.update();
     REQUIRE(provider.status().state == ProviderState::Running);
 
@@ -2245,20 +2745,24 @@ TEST_CASE("The run log records the setup, every input decision, each published e
 
     const std::string& setup = records[0].json;
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(
-                          "\"source\":{\"backend\":\"oak\",\"device_id\":\"fake-device\",\"session_id\":\"fake-session\","
-                          "\"streams\":[{\"stream_id\":\"fake/left\",\"width\":8,\"height\":4,\"format\":\"Gray8\","
-                          "\"rate_hz\":30,\"shutter\":\"Global\",\"timed_event\":\"ExposureMidpoint\",\"intrinsics\":{"
-                          "\"fx\":100,\"fy\":100,\"cx\":3.5,\"cy\":1.5,\"distortion\":\"None\",\"coefficients\":[]},"
-                          "\"T_rig_camera\":{\"translation_m\":[0,0,0],\"rotation_xyzw\":[0,0,0,1]}},"
-                          "{\"stream_id\":\"fake/right\""));
+                          "\"source\":{\"camera_source\":\"fake:instance=bench\",\"session_id\":\"fake-session\","
+                          "\"streams\":[{\"id\":\"fake/left\",\"width\":8,\"height\":4,\"pixel_format\":\"GRAY8\","
+                          "\"frame_rate\":30,\"shutter\":\"GLOBAL\",\"capture_moment\":\"EXPOSURE_MIDDLE\","
+                          "\"intrinsics\":{\"fx\":100,\"fy\":100,\"cx\":3.5,\"cy\":1.5,\"distortion_model\":\"NONE\","
+                          "\"distortion\":[]},\"pose\":{\"position\":[0,0,0],\"orientation\":[0,0,0,1]}},"
+                          "{\"id\":\"fake/right\""));
+    CHECK_THAT(
+        setup, Catch::Matchers::ContainsSubstring("\"distortion_model\":\"OPENCV\",\"distortion\":[-0.01,0,0,0]},"
+                                                  "\"pose\":{\"position\":[0.075,0,0],\"orientation\":[0,0,0,1]}}]}"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"T_body_camera\":{\"translation_m\":[0.075,0,0]"));
-    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"undistortion_factor\":1.00000"));
-    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"field_of_view_deg\":[4.581"));
+    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"conversion\":\"None\",\"preparation\":\"Copy\","
+                                                         "\"undistortion_factor\":1,\"field_of_view_deg\":[4.581"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(
                           "\"engine\":{\"adapter\":\"fake\",\"adapter_version\":\"1\",\"engine_library\":\"none\","
                           "\"engine_library_version\":\"none\",\"input_modes\":[\"Stereo\"],\"memory_kinds\":[\"Host\"],"
                           "\"pixel_formats\":[\"Gray8\"],\"distortion_models\":[\"None\"]},\"prepared_image_groups\":8,"
-                          "\"output_collection\":\"pose/run\",\"startup_timeout_ms\":30000,\"drain_timeout_ms\":5000}"));
+                          "\"downscale\":1,\"output_collection\":\"pose/run\",\"startup_timeout_ms\":30000,"
+                          "\"drain_timeout_ms\":5000}"));
 
     std::vector<std::string> read_frames;
     std::vector<std::string> admissions;

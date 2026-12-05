@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Agent notes — `src/viz` (Televiz)
+# Agent notes — `src/viz`
 
 **CRITICAL (non-optional):** Before editing under `src/viz/`, complete the
 mandatory **`AGENTS.md` preflight** in [`../../AGENTS.md`](../../AGENTS.md)
@@ -64,7 +64,7 @@ single sub-module. Each sub-module is its own static library. Tests live under
   `TileLayout`, and the display backends (offscreen, window/GLFW, and
   XR). Library: `viz_session`. Links `viz::core`, `viz::xr`,
   `oxr::oxr_utils`, `glfw`. Public API for the
-  whole module — applications interact with Televiz through
+  whole module — applications interact with the module through
   `VizSession::create()`.
 - **`viz/xr/`** — OpenXR instance/session lifecycle, event polling, and
   the `xrWaitFrame`/`xrBeginFrame`/`xrEndFrame` loop. Swapchain wrapping
@@ -112,7 +112,7 @@ When `BUILD_VIZ=ON` the build machine must have:
 
 ## Code conventions
 
-- **C++ namespace:** all Televiz symbols in `viz`. Internal helpers go in
+- **C++ namespace:** all of the module's symbols in `viz`. Internal helpers go in
   an anonymous namespace in the `.cpp` that needs them — there is no
   `viz::detail`. Test infrastructure in `viz::testing`.
   This is shared across all sub-modules — no per-module nested namespace.
@@ -223,4 +223,4 @@ the package step globs `viz_*_tests` and the runner loops over them.
 OpenXR stage space conventions throughout: **right-handed, Y-up,
 meters, radians**. Robotics/ROS users converting from TF frames or
 other coordinate systems must do so at the application boundary —
-Televiz does not bridge to TF.
+the viz module does not bridge to TF.

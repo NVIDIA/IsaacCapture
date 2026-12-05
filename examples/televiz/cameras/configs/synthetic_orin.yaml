@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# synthetic.yaml for a headset on a Jetson Orin: the drawn camera, shown
+# with the built-in compositor, which the CloudXR runtime on an Orin needs
+# (``compositor: builtin`` in the camera's placement, a flat plane). Select
+# H.264 as Video Codec in the CloudXR web client before you connect.
+# Runs on every machine; elsewhere synthetic.yaml needs no such setting.
+
+source: local                   # local | rtp — see real-camera configs for rtp
+streaming:
+  host: 127.0.0.1               # only used by camera_streamer (rtp mode)
+encoder: auto                   # auto | native | gstreamer
+
+cameras:
+  - name: synth
+    enabled: true
+    type: synthetic
+    width: 1280
+    height: 720
+    fps: 60
+    hue_speed_hz: 0.25
+    rtp:                        # only used when source: rtp + camera_streamer
+      port: 5000
+      bitrate_mbps: 15
+      # gop:                    # default: fps*5 (ULL tuning)
+
+display:
+  mode: xr                      # xr | window (xr is the default)
+  window:
+    width: 1280
+    height: 720
+  xr:
+    near_z: 0.05
+    far_z: 100.0
+    # How long create() waits for the headset to connect. -1 (default) waits
+    # forever, so you can start the viewer before putting the Quest on; 0
+    # fails fast.
+    system_wait_seconds: -1
+  clear_color: [0.05, 0.05, 0.08, 1.0]
+  placements:
+    synth:                      # size defaults to 1.0 m wide × aspect-derived height
+      compositor: builtin       # openxr (default) | builtin; an Orin needs builtin
+      lock_mode: lazy
+      distance: 1.0

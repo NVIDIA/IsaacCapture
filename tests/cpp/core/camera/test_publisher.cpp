@@ -408,6 +408,9 @@ TEST_CASE("the slot-free callback fires when the last holder lets go", "[unit][c
                                          (void)publisher.stats(group);
                                          freed.emplace_back(stream, slot);
                                      });
+    // Every slot is free to begin with, and the backend is told of each.
+    REQUIRE(freed == std::vector<std::pair<std::size_t, std::uint32_t>>{ { 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 } });
+    freed.clear();
     RecordingSink sink;
     const SubscribeResult reader = open(publisher, sink, group, { .window = 1 });
     REQUIRE(reader);
@@ -440,6 +443,44 @@ TEST_CASE("the slot-free callback fires when the last holder lets go", "[unit][c
     publisher.claim_slot(group, 0, 0);
     publisher.abandon_slot(group, 0, 0);
     REQUIRE(freed.size() == 2);
+}
+
+TEST_CASE("a backend that comes back is told which slots are free, and of the others as they are given back",
+          "[unit][camera][slots]")
+{
+    Publisher publisher;
+    const GroupId group = publisher.add_group(make_group(4, 1));
+    std::vector<std::uint32_t> with_sdk;
+    const auto to_sdk = [&](std::size_t, std::uint32_t slot) { with_sdk.push_back(slot); };
+    publisher.set_slot_free_callback(group, to_sdk);
+    RecordingSink sink;
+    const SubscribeResult reader = open(publisher, sink, group, { .window = 1 });
+    REQUIRE(reader);
+    REQUIRE(publisher.request_newest(reader.id, 0));
+
+    // The reader holds slot 1 and the backend was filling slot 2 when the camera went away.
+    for (const std::uint32_t slot : { 0u, 1u })
+    {
+        publisher.claim_slot(group, 0, slot);
+        ImageInfo image;
+        image.slot = slot;
+        publisher.publish(group, { &image, 1 }, {});
+        if (slot == 0)
+        {
+            publisher.release(reader.id, sink.events[0].lease_id);
+            REQUIRE(publisher.request_newest(reader.id, 1));
+        }
+    }
+    publisher.claim_slot(group, 0, 2);
+    publisher.detach_backend(group);
+    publisher.restart_group(group);
+
+    // The camera is back: its SDK gets every buffer but the reader's.
+    with_sdk.clear();
+    publisher.set_slot_free_callback(group, to_sdk);
+    REQUIRE(with_sdk == std::vector<std::uint32_t>{ 0, 2, 3 });
+    publisher.release(reader.id, sink.events[1].lease_id);
+    REQUIRE(with_sdk == std::vector<std::uint32_t>{ 0, 2, 3, 1 });
 }
 
 TEST_CASE("unsubscribing returns every frame set the reader held", "[unit][camera][slots]")
@@ -791,6 +832,50 @@ TEST_CASE("a description is checked without sums that can wrap", "[unit][camera]
                      }),
                  Catch::Matchers::ContainsSubstring("ring of between"));
 
+    // A stream in dmabuf memory has its planes one after another, which is how a reader
+    // knows where each ends, and says how its buffers store the image.
+    const auto in_dmabuf_memory = [](GroupDescription& group)
+    {
+        StreamDescription& stream = group.streams[0];
+        stream.memory = MemoryKind::DMABUF;
+        stream.pixel_format = PixelFormat::NV12;
+        stream.plane_count = 2;
+        stream.planes[0] = { .offset_bytes = 0, .stride_bytes = stream.width };
+        stream.planes[1] = { .offset_bytes = stream.width * stream.height, .stride_bytes = stream.width };
+        stream.slot_bytes = std::uint64_t{ stream.width } * stream.height * 2;
+    };
+    REQUIRE(with(in_dmabuf_memory).empty());
+    REQUIRE(with(
+                [&](GroupDescription& group)
+                {
+                    in_dmabuf_memory(group);
+                    group.streams[0].dmabuf_layout = DmabufLayout::BLOCKS;
+                    group.streams[0].block_height_log2 = { 4, 4 };
+                })
+                .empty());
+    REQUIRE_THAT(with(
+                     [&](GroupDescription& group)
+                     {
+                         in_dmabuf_memory(group);
+                         std::swap(group.streams[0].planes[0], group.streams[0].planes[1]);
+                     }),
+                 Catch::Matchers::ContainsSubstring("do not follow one another"));
+    REQUIRE_THAT(with(
+                     [&](GroupDescription& group)
+                     {
+                         in_dmabuf_memory(group);
+                         group.streams[0].dmabuf_layout = static_cast<DmabufLayout>(7);
+                     }),
+                 Catch::Matchers::ContainsSubstring("how its buffers store the image"));
+    REQUIRE_THAT(with(
+                     [&](GroupDescription& group)
+                     {
+                         in_dmabuf_memory(group);
+                         group.streams[0].dmabuf_layout = DmabufLayout::BLOCKS;
+                         group.streams[0].block_height_log2 = { 4, 40 };
+                     }),
+                 Catch::Matchers::ContainsSubstring("how its buffers store the image"));
+
     // A stream in CUDA memory says on which device.
     REQUIRE_THAT(with([](GroupDescription& group) { group.streams[0].memory = MemoryKind::CUDA; }),
                  Catch::Matchers::ContainsSubstring("does not say on which device"));
@@ -847,17 +932,13 @@ TEST_CASE("a pool owned by the camera SDK never leaves the SDK short of its rese
     Publisher publisher;
     const GroupId group = publisher.add_group(make_group(BUFFERS, 2), RESERVE);
 
-    // What the SDK has to fill, per eye. A buffer goes back the moment nobody holds it.
+    // What the SDK has to fill, per eye: every buffer to begin with, and a buffer goes back
+    // the moment nobody holds it.
     std::array<std::deque<std::uint32_t>, 2> with_sdk;
-    for (std::deque<std::uint32_t>& buffers : with_sdk)
-    {
-        for (std::uint32_t buffer = 0; buffer < BUFFERS; ++buffer)
-        {
-            buffers.push_back(buffer);
-        }
-    }
     publisher.set_slot_free_callback(
         group, [&](std::size_t stream, std::uint32_t slot) { with_sdk[stream].push_back(slot); });
+    REQUIRE(with_sdk[0].size() == BUFFERS);
+    REQUIRE(with_sdk[1].size() == BUFFERS);
 
     // An encoder that reads every frame set and holds two at a time, and a viewer that wants
     // the newest. With the reserve they fit ten buffers; a recorder on top would not.
