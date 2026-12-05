@@ -25,7 +25,9 @@ namespace isaaccapture::detail
 // Best-effort: a record is dropped, not queued or retried, if the leader is
 // unreachable -- losing a line during a connection hiccup beats blocking the
 // caller or crashing the process. Reconnects lazily on the next record after
-// a failure.
+// a failure, and in a child forked without exec: a connection belongs to the
+// process that opened it, since records from two processes on one stream
+// would interleave their length prefixes and payloads.
 class SocketForwardSink : public spdlog::sinks::base_sink<std::mutex>
 {
 public:
@@ -44,6 +46,7 @@ private:
 
     std::string socket_path_;
     int fd_ = -1; // -1 when disconnected
+    int fd_pid_ = -1; // the process that opened fd_
 };
 
 // Value of ISAACCAPTURE_LOG_SOCKET when something accepts connections there;

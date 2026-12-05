@@ -259,3 +259,17 @@ TEST_CASE("The two-way offset and RTT are exact before they are clamped", "[remo
     CHECK(negative.offset_source() == ClockOffsetEstimator::Source::OneWay);
     CHECK(negative.rtt_min_ns() == 0);
 }
+
+TEST_CASE("better_one_way_sample picks the sample add_sample's offset keeps", "[remote_device_bridge][unit]")
+{
+    // a: 2 ms one-way, b: 5 ms one-way (same remote clock).
+    constexpr int64_t kMs = 1'000'000;
+    CHECK(ClockOffsetEstimator::better_one_way_sample(100 * kMs, 102 * kMs, 200 * kMs, 205 * kMs));
+    CHECK_FALSE(ClockOffsetEstimator::better_one_way_sample(200 * kMs, 205 * kMs, 100 * kMs, 102 * kMs));
+    CHECK_FALSE(ClockOffsetEstimator::better_one_way_sample(100 * kMs, 102 * kMs, 200 * kMs, 202 * kMs));
+
+    ClockOffsetEstimator estimator;
+    estimator.add_sample(200 * kMs, 205 * kMs);
+    estimator.add_sample(100 * kMs, 102 * kMs);
+    CHECK(estimator.offset_ns() == 2 * kMs);
+}

@@ -36,6 +36,14 @@ void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_
                       ->offset_ns;
 }
 
+bool ClockOffsetEstimator::better_one_way_sample(int64_t a_remote_t_send_ns,
+                                                 int64_t a_local_t_recv_ns,
+                                                 int64_t b_remote_t_send_ns,
+                                                 int64_t b_local_t_recv_ns)
+{
+    return saturating_sub(a_local_t_recv_ns, a_remote_t_send_ns) < saturating_sub(b_local_t_recv_ns, b_remote_t_send_ns);
+}
+
 void ClockOffsetEstimator::add_two_way_sample(int64_t t1_ns, int64_t t2_ns, int64_t t3_ns, int64_t t4_ns)
 {
     // Exact in 128 bits, clamped once at the end: clamping the differences first would change the result (a halved
