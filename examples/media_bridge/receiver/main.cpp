@@ -241,6 +241,8 @@ int main(int argc, char** argv)
             std::shared_ptr<mt::Subscriber> reader;
             std::deque<mt::DecodedFrame> pending;
             Clock::time_point last_frame = Clock::now();
+            Clock::time_point last_shown{};
+            double max_update_gap_ms = 0;
             std::uint64_t received = 0, shown = 0, metadata = 0, previous = 0, pairing_dropped = 0;
             bool ended = false;
         };
@@ -256,6 +258,15 @@ int main(int argc, char** argv)
         auto show = [&](std::size_t i)
         {
             display.upload(i, channels[i].pending.front());
+            const auto now = Clock::now();
+            if (channels[i].shown)
+            {
+                const auto gap = std::chrono::duration<double, std::milli>(now - channels[i].last_shown).count();
+                channels[i].max_update_gap_ms = std::max(channels[i].max_update_gap_ms, gap);
+                if (gap > 100)
+                    logger->debug("Viewer update gap: track={} gap_ms={:.2f}", tracks[i], gap);
+            }
+            channels[i].last_shown = now;
             channels[i].pending.pop_front();
             ++channels[i].shown;
         };
@@ -365,11 +376,12 @@ int main(int argc, char** argv)
                     auto& c = channels[i];
                     const auto stats = c.reader->stats();
                     logger->info(
-                        "track={} received={} shown={} interval_fps={:.1f} metadata={} app_overwritten={} pairing_dropped={} decoder={}",
+                        "track={} received={} shown={} interval_fps={:.1f} metadata={} app_overwritten={} pairing_dropped={} decoder={} max_update_gap_ms={:.2f}",
                         tracks[i], c.received, c.shown,
                         (c.shown - c.previous) / std::chrono::duration<double>(now - report).count(), c.metadata,
-                        stats.overwritten, c.pairing_dropped, stats.decoder);
+                        stats.overwritten, c.pairing_dropped, stats.decoder, c.max_update_gap_ms);
                     c.previous = c.shown;
+                    c.max_update_gap_ms = 0;
                 }
                 if (eyes)
                     logger->info("Stereo pairs={} interval_fps={:.1f}", pairs,

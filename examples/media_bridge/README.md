@@ -427,6 +427,15 @@ A frame timeout is not proof of camera failure: keep camera/sender/receiver logs
 when diagnosing it. Append `2>&1 | tee /path/to/trial.log` if desired; log capture
 is optional and `tee` overwrites that file.
 
+For cadence diagnostics, `target_bps` is the encoder target after transport feedback;
+`--bitrate` is its ceiling, not a guaranteed network rate. `previous_report_ms`
+measures sender status-report work. The window receiver reports
+`max_update_gap_ms` between texture updates, not photon-to-photon latency.
+Set `ISAACCAPTURE_LOG_LEVEL=debug` before launching to include keyframe sizes,
+individual window-update gaps over 100 ms, and asynchronous LiveKit RTP statistics.
+These include cumulative packet-send delay and packet counts; compare their deltas.
+Redirect diagnostic output to a file when investigating terminal-related stalls.
+
 ## Optional opaque-message test
 
 Send application-defined binary status/control records without a camera. Start

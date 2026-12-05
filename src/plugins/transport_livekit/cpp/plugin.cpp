@@ -295,6 +295,7 @@ public:
     }
     mt::Feedback feedback() override
     {
+        report_stats();
         auto f = source->takeFeedback();
         mt::Feedback result;
         result.keyframe_requested = f.keyframe_requested;
@@ -320,10 +321,54 @@ public:
     }
 
 private:
+    void report_stats()
+    {
+        auto logger = isaaccapture::Logger::get("isaaccapture.transport.livekit");
+        if (!logger->should_log(spdlog::level::debug))
+            return;
+        try
+        {
+            if (pending_stats && pending_stats->wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            {
+                for (const auto& entry : pending_stats->get())
+                {
+                    if (const auto* s = std::get_if<livekit::RtcOutboundRtpStats>(&entry.stats))
+                        logger->debug(
+                            "LiveKit outbound track={} target_bps={} frames={} keyframes={} bytes={} packets={} packet_delay_s={} nack={} pli={} limitation={}",
+                            config.track, s->outbound.target_bitrate, s->outbound.frames_sent,
+                            s->outbound.key_frames_encoded, s->sent.bytes_sent, s->sent.packets_sent,
+                            s->outbound.total_packet_send_delay, s->outbound.nack_count, s->outbound.pli_count,
+                            static_cast<int>(s->outbound.quality_limitation_reason));
+                    if (const auto* s = std::get_if<livekit::RtcRemoteInboundRtpStats>(&entry.stats))
+                        logger->debug("LiveKit remote track={} lost={} fraction_lost={} rtt_s={}", config.track,
+                                      s->received.packets_lost, s->remote_inbound.fraction_lost,
+                                      s->remote_inbound.round_trip_time);
+                    if (const auto* s = std::get_if<livekit::RtcCandidatePairStats>(&entry.stats))
+                        logger->debug("LiveKit path track={} available_outgoing_bps={}", config.track,
+                                      s->candidate_pair.available_outgoing_bitrate);
+                }
+                pending_stats.reset();
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (!pending_stats && now - last_stats >= std::chrono::seconds(5))
+            {
+                pending_stats = track->getStats();
+                last_stats = now;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            pending_stats.reset();
+            last_stats = std::chrono::steady_clock::now();
+            logger->debug("LiveKit publisher statistics unavailable: {}", e.what());
+        }
+    }
     mt::VideoConfig config;
     std::shared_ptr<VideoRoom> connection;
     std::shared_ptr<livekit::EncodedVideoSource> source;
     std::shared_ptr<livekit::LocalVideoTrack> track;
+    std::optional<std::future<std::vector<livekit::RtcStats>>> pending_stats;
+    std::chrono::steady_clock::time_point last_stats = std::chrono::steady_clock::now();
 };
 class Subscriber final : public mt::Subscriber
 {
