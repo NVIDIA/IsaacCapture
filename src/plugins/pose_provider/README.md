@@ -8,6 +8,10 @@ SPDX-License-Identifier: Apache-2.0
 Pose Provider turns stereo camera images, and optionally IMU samples, into a 6-DoF pose
 stream through an interchangeable pose estimation engine.
 
+To build, run and troubleshoot it with a camera, follow the user guide,
+[Pose Provider](../../../docs/source/references/pose_provider.rst); this README is its developer
+reference.
+
 - **Engine:** the pose estimation software, for example a SLAM or VIO system.
 - **Engine library:** the library built and linked for an engine. Its license governs
   distribution.
