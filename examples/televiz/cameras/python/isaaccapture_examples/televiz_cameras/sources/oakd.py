@@ -61,7 +61,9 @@ NO_MATCH_TIMEOUT_S = 3.0
 RECONNECT_DELAY_S = 5.0
 
 # How long stop() waits for the producer.
-_STOP_S = 5.0
+# Below the 5 s a stage of the tracked view is given to stop, which
+# includes this wait.
+_STOP_S = 3.0
 
 # A stamp this far behind the newest is of a clock that started again.
 _CLOCK_RESTART_NS = 1_000_000_000

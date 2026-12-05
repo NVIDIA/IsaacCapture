@@ -57,19 +57,22 @@ def _on_jetson_orin() -> bool:
     return is_jetson_orin()
 
 
-def _check_composition(config: AppConfig, path) -> None:
+def _check_composition(
+    config: AppConfig, path, setting: str = "render.composition"
+) -> None:
     """Refuse a headset run that the CloudXR runtime on a Jetson Orin cannot
-    show, before that runtime is started."""
+    show, before that runtime is started. ``setting`` is the key the file
+    sets the compositor with."""
     composition = config.render.composition
     if config.display.mode != "xr" or composition == "builtin":
         return
     if not _on_jetson_orin():
         return
     raise ConfigError(
-        f"{path}: render.composition must be builtin on a Jetson Orin in the "
+        f"{path}: {setting} must be builtin on a Jetson Orin in the "
         f"headset mode. With {composition}, the CloudXR runtime there can exit "
         "when the headset connects, or show the plane black. Set "
-        "render.composition: builtin, and select H.264 as Video Codec in the "
+        f"{setting}: builtin, and select H.264 as Video Codec in the "
         "CloudXR web client before you connect"
     )
 
@@ -455,8 +458,14 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         plan = plan_run(args.config, display_mode=args.mode)
-        if plan.tracked is not None:
+        if plan.tracked is not None and plan.listed is None:
             _check_composition(plan.tracked, args.config)
+        elif plan.tracked is not None:
+            # A camera list sets it in the camera's placement.
+            name = plan.tracked.source.camera.get("name")
+            _check_composition(
+                plan.tracked, args.config, f"display.placements.{name}.compositor"
+            )
     except ConfigError as exc:
         log.error("%s", exc)
         return 2
@@ -553,7 +562,9 @@ def _check_untracked(listed: dict, mode: str) -> None:
     source = str(listed.get("source") or "local").lower()
     if source not in ("local", "rtp"):
         raise ValueError(f"source must be local|rtp, got {source!r}")
-    cameras.check_display(listed, mode)
+    # On an Orin the viewer refuses a headset run without the built-in
+    # compositor, so the check refuses it too.
+    cameras.check_display(listed, mode, is_orin=mode == "xr" and _on_jetson_orin())
     if mode == "xr":
         # A tracked list's display.cloudxr is checked as this example's own.
         cameras.cloudxr_env().env_from_yaml(listed.get("display") or {})
@@ -600,6 +611,11 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         log.info("--stats is not used: the viewer prints a status of its own")
     limit_s = plan.max_runtime_s if args.max_runtime is None else args.max_runtime
     limit = None
+    ignored = limit_s is not None and signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    if ignored:
+        # A job started in the background by a script ignores Ctrl-C, and
+        # would ignore the limit with it.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         if limit_s is not None:
             # The viewer stops on Ctrl-C, so the limit is one sent to itself.
@@ -623,6 +639,8 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         # A viewer that ended on its own must not get the Ctrl-C later.
         if limit is not None:
             limit.cancel()
+        if ignored:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _destroy_session(session, pipeline) -> None:

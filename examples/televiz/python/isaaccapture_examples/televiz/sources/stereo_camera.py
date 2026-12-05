@@ -52,6 +52,9 @@ log = logging.getLogger("isaaccapture.televiz.sources.stereo_camera")
 
 #: How long the camera may take to deliver its first capture.
 START_ALLOWANCE_S = 15.0
+# A run that ends sooner than that with no frame says so, when the camera
+# had at least this long.
+NO_FRAME_WORD_S = 2.0
 #: How long it may then go without delivering one.
 GAP_ALLOWANCE_S = 3.0
 #: How long a recording that does not loop may go without a frame before it
@@ -135,12 +138,51 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
                 "stereo calibration file in source.calibration"
             )
         check_calibration_file(calibration, rectify_alpha)
+        if _is_recording(entry):
+            _check_recording_size(entry, calibration)
     if traits.calibrated and not traits.rectified and rectify_alpha < 0.0:
         raise ConfigError(
             "source.rectify_alpha must be in [0, 1] for this camera: the "
             "calibration it stores holds no rectification to use"
         )
     return traits.picture
+
+
+def _check_recording_size(entry, calibration: str) -> None:
+    """Raise ConfigError when the recording's eyes are not of the size its
+    calibration file is for, as the run would on the first frame. A file
+    that cannot be read is left to the camera package, which names it."""
+    import cv2
+
+    from ._rectify import load_calib
+
+    capture = cv2.VideoCapture(str(entry.get("path", "")))
+    try:
+        native = (
+            int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        )
+    finally:
+        capture.release()
+    if not (native[0] > 0 and native[1] > 0):
+        return
+    # The camera package's rule, in its sources/video_file.py: the entry's size,
+    # per eye, or the file's own, whose width holds both eyes.
+    eyes = 2 if entry.get("stereo") else 1
+    try:
+        size = (
+            int(entry.get("width") or native[0] // eyes),
+            int(entry.get("height") or native[1]),
+        )
+        calib = load_calib(calibration)
+        calibrated = (int(calib["image_width"]), int(calib["image_height"]))
+    except (TypeError, ValueError, KeyError):
+        return  # refused elsewhere, by what reads the value
+    if size != calibrated:
+        raise ConfigError(
+            f"source.camera: the recording is {size[0]}x{size[1]} per eye but "
+            f"the calibration {calibration} is for {calibrated[0]}x{calibrated[1]}"
+        )
 
 
 def _is_recording(entry) -> bool:
@@ -331,6 +373,17 @@ class StereoCameraStage(Stage):
 
     def teardown(self) -> None:
         if self._camera is not None:
+            waited = self._clock() - self._waiting_since
+            if not self._delivered and waited > NO_FRAME_WORD_S:
+                # A run that ends before the start allowance would end
+                # without a word on why nothing was shown.
+                log.warning(
+                    "camera %r delivered no frame in the %.0f s it was open: is "
+                    "it connected, and may this user read it? Its own messages "
+                    "are above",
+                    self._camera.spec.name,
+                    waited,
+                )
             self._camera.stop()
             self._camera = None
 

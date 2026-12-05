@@ -57,6 +57,7 @@ CAMERA_PACKAGE_PLANS = [
     ("realsense.yaml", False, "camera 'cam' is not a stereo camera"),
     ("replay.yaml", False, "camera 'replay' is not a stereo camera"),
     ("synthetic.yaml", False, "camera 'synth' is not a stereo camera"),
+    ("synthetic_orin.yaml", False, "camera 'synth' is not a stereo camera"),
     ("synthetic_stereo.yaml", False, "camera 'synth' is not a stereo camera"),
     ("argus_shw5g.yaml", False, "camera 'shw5g' is not a stereo camera"),
 ]
@@ -538,6 +539,23 @@ def test_a_limit_of_zero_stops_an_untracked_list_at_once(tmp_path, monkeypatch):
         raise AssertionError("the limit's Ctrl-C escaped the app") from None
 
 
+def test_the_limit_also_stops_a_run_that_ignores_ctrl_c(tmp_path, monkeypatch):
+    """As a job that a script starts in the background does."""
+
+    def main(argv):
+        time.sleep(5.0)
+        return 9  # not reached: the limit interrupts the wait
+
+    monkeypatch.setattr(cameras, "viewer", lambda: SimpleNamespace(main=main))
+    path = write(tmp_path, {"cameras": [MONO]})
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert televiz.main([path, "--max-runtime", "0"]) == 0
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN  # as it was found
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def test_a_viewer_that_ends_before_the_limit_gets_no_ctrl_c_afterwards(
     tmp_path, viewer
 ):
@@ -645,6 +663,32 @@ def test_check_takes_the_viewer_s_word_for_what_it_cannot_show(
     assert "requires XR mode" in caplog.text
 
 
+def test_the_shipped_orin_list_passes_the_check_on_an_orin(viewer, capsys, monkeypatch):
+    monkeypatch.setattr(televiz, "_on_jetson_orin", lambda: True)
+    shipped = str(CAMERA_PACKAGE_CONFIGS / "synthetic_orin.yaml")
+    assert televiz.main([shipped, "--check"]) == 0
+    assert "check ok" in capsys.readouterr().out
+    assert (
+        televiz.main([str(CAMERA_PACKAGE_CONFIGS / "synthetic.yaml"), "--check"]) == 2
+    )
+
+
+def test_on_an_orin_check_refuses_an_untracked_list_as_the_run_would(
+    tmp_path, viewer, caplog, capsys, monkeypatch
+):
+    monkeypatch.setattr(televiz, "_on_jetson_orin", lambda: True)
+    path = write(tmp_path, {"cameras": [MONO]})
+    with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
+        assert televiz.main([path, "--check"]) == 2
+    assert "placements.cam.compositor must be builtin on Jetson Orin" in caplog.text
+    # The window is composited here, and the built-in compositor is allowed.
+    assert televiz.main([path, "--check", "--mode", "window"]) == 0
+    placements = {"cam": {"compositor": "builtin"}}
+    path = write(tmp_path, {"cameras": [MONO], "display": {"placements": placements}})
+    assert televiz.main([path, "--check"]) == 0
+    assert viewer.argv is None
+
+
 @pytest.mark.parametrize(
     "extra, complaint",
     [
@@ -671,7 +715,7 @@ def test_check_refuses_what_the_viewer_would_refuse_before_opening_a_camera(
 def test_a_bug_in_the_viewer_s_checks_is_not_reported_as_a_config_mistake(
     tmp_path, viewer, monkeypatch
 ):
-    def broken(listed, mode):
+    def broken(listed, mode, **how):
         raise AttributeError("'NoneType' object has no attribute 'get'")
 
     monkeypatch.setattr(cameras, "check_display", broken)

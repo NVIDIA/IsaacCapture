@@ -159,8 +159,10 @@ added (:ref:`camera-streaming-jetson-cuda`):
 - **An Orin with JetPack 7** has no cuVSLAM SDK. Skip that command and the tracked first run
   there, and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
-  builtin`` in a tracked config, ``compositor: builtin`` on every camera of a camera list. No
-  shipped config sets it, and without it the example refuses the headset run and ``--check``
+  builtin`` in a tracked config, ``compositor: builtin`` on every camera of a camera list, as
+  :code-file:`cameras/configs/synthetic_orin.yaml
+  <examples/televiz/cameras/configs/synthetic_orin.yaml>` has it. No other shipped config sets
+  it, and without it the example refuses the headset run and ``--check``
   (add ``--mode none`` to check a shipped config as it is). In the CloudXR web client select
   **H.264** as **Video Codec**, or **H.265** if the client then says Running and shows no
   image.

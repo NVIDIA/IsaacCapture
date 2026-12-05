@@ -32,6 +32,9 @@ step() { echo "${_C_STEP}▸ $*${_C_RESET}"; }
 note() { echo "${_C_DIM}  $*${_C_RESET}"; }
 warn() { echo "${_C_WARN}warning:${_C_RESET} $*" >&2; }
 die()  { echo "${_C_ERR}error:${_C_RESET} $*" >&2; exit 1; }
+# Whether there is a terminal to ask on. /dev/tty exists without one (over
+# ssh with no tty, in a script), and reading it then fails with a message.
+have_tty() { ( : </dev/tty ) 2>/dev/null; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TELEVIZ_CAMERAS_DIR="$(cd "$HERE/.." && pwd)"
@@ -120,7 +123,7 @@ The exact command:
 EOF
 
     local ans=""
-    if ( : </dev/tty ) 2>/dev/null; then
+    if have_tty; then
         read -r -p "Run those apt-get commands now? [y/N] " ans </dev/tty || ans=""
     fi
     case "$ans" in
@@ -133,6 +136,17 @@ EOF
             ;;
         *) die "aborted — install the packages above and re-run";;
     esac
+}
+
+# The system python3 when the package can run on it (requires-python in
+# pyproject.toml), or nothing.
+sender_system_python() {
+    local sys_py
+    sys_py="$(command -v python3 || true)"
+    if [[ -x "$sys_py" ]] && "$sys_py" -c \
+            'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' >/dev/null 2>&1; then
+        echo "$sys_py"
+    fi
 }
 
 check_system_deps() {
@@ -156,13 +170,16 @@ check_system_deps() {
     local py_dev_ver="$PYTHON_VERSION"
     if [[ "$MODE" == sender ]]; then
         local sys_py
-        sys_py="$(command -v python3 || true)"
-        if [[ -x "$sys_py" ]]; then
-            py_dev_ver="$("$sys_py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "$PYTHON_VERSION")"
+        sys_py="$(sender_system_python)"
+        # Without a system python3 the package can use, the venv gets a
+        # Python that uv manages, which brings its own headers.
+        py_dev_ver=""
+        if [[ -n "$sys_py" ]]; then
+            py_dev_ver="$("$sys_py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
         fi
     fi
-    if ! pkg-config --exists "python-$py_dev_ver" 2>/dev/null \
-            || [[ ! -f "/usr/include/python$py_dev_ver/Python.h" ]]; then
+    if [[ -n "$py_dev_ver" ]] && { ! pkg-config --exists "python-$py_dev_ver" 2>/dev/null \
+            || [[ ! -f "/usr/include/python$py_dev_ver/Python.h" ]]; }; then
         pkgs+=("python${py_dev_ver}-dev")
     fi
     pkg-config --exists cairo 2>/dev/null                       || pkgs+=(libcairo2-dev)
@@ -253,7 +270,15 @@ check_cuda_symlinks() {
             fi
         fi
     done
-    if ! ldconfig -p 2>/dev/null | grep -q "$lib64"; then
+    # Wired when the loader's cache has this toolkit's libnvrtc, whatever it
+    # calls the directory: JetPack's own entry is the one lib64 links to.
+    local wired=false entry
+    while read -r entry; do
+        if [[ "$(dirname "$entry")" -ef "$lib64" ]]; then
+            wired=true
+        fi
+    done < <(ldconfig -p 2>/dev/null | awk '$1 ~ /^libnvrtc\.so/ {print $NF}')
+    if ! $wired; then
         cmds+=("echo $lib64 | sudo tee /etc/ld.so.conf.d/zz-televiz-cameras-cuda.conf >/dev/null"
                "sudo ldconfig")
     fi
@@ -270,7 +295,7 @@ check_cuda_symlinks() {
     } >&2
 
     local ans=""
-    if [[ -e /dev/tty ]]; then
+    if have_tty; then
         read -r -p "Run those now? [y/N] " ans </dev/tty || ans=""
     fi
     case "${ans,,}" in
@@ -288,7 +313,7 @@ check_cuda_symlinks() {
                     fi
                 fi
             done
-            if ! ldconfig -p 2>/dev/null | grep -q "$lib64"; then
+            if ! $wired; then
                 echo "$lib64" | sudo tee /etc/ld.so.conf.d/zz-televiz-cameras-cuda.conf >/dev/null
                 sudo ldconfig
                 echo "    registered $lib64 with ldconfig"
@@ -330,7 +355,7 @@ The exact commands:
 EOF
 
     local ans=""
-    if [[ -e /dev/tty ]]; then
+    if have_tty; then
         read -r -p "Install the OAK-D udev rule now? [y/N] " ans </dev/tty || ans=""
     fi
     case "${ans,,}" in
@@ -375,7 +400,7 @@ The exact command:
   sudo apt-get install -y --no-install-recommends curl
 EOF
             curl_ans=""
-            if [[ -e /dev/tty ]]; then
+            if have_tty; then
                 read -r -p "Run those apt-get commands now? [y/N] " curl_ans </dev/tty || curl_ans=""
             fi
             case "${curl_ans,,}" in
@@ -482,7 +507,7 @@ EOF
 
     if ! $BUILD_FROM_SOURCE; then
         local ans=""
-        if [[ -e /dev/tty ]]; then
+        if have_tty; then
             # As with the apt prompt: do NOT redirect stderr, ``read -p`` writes
             # the prompt there.
             read -r -p "Build isaaccapture from source now? [y/N] " ans </dev/tty || ans=""
@@ -490,6 +515,7 @@ EOF
         case "$ans" in
             y|Y|[yY][eE][sS]) ;;
             *)
+                have_tty || die "no terminal to ask on — pass --build-from-source to build without the question"
                 die "aborted — pass --build-from-source to skip this prompt";;
         esac
     fi
@@ -523,13 +549,17 @@ if [[ ! -d "$VENV_DIR" ]]; then
     step "creating venv"
     # Strict venv isolation: no --system-site-packages. PyGObject + every
     # other Python dep is installed into the venv via uv below. Sender mode
-    # still defaults to system python3 because Jetson images sometimes
-    # don't have a uv-managed Python build for the JetPack arch+libc combo
-    # — but the venv itself stays isolated.
+    # takes the system python3 where the package runs on it, and a Python
+    # that uv manages where it does not (run on JetPack 6, Python 3.10).
     if [[ "$MODE" == sender ]]; then
-        sys_py="$(command -v python3 || true)"
-        [[ -x "$sys_py" ]] || die "system python3 required in --sender-only mode"
-        uv venv "$VENV_DIR" --python "$sys_py"
+        sys_py="$(sender_system_python)"
+        if [[ -n "$sys_py" ]]; then
+            uv venv "$VENV_DIR" --python "$sys_py"
+        else
+            # JetPack 6 has Python 3.10, which the package does not run on.
+            note "the system python3 is not 3.11 to 3.13: using Python $PYTHON_VERSION from uv"
+            uv venv "$VENV_DIR" --python "$PYTHON_VERSION" --python-preference only-managed
+        fi
     else
         uv venv "$VENV_DIR" --python "$PYTHON_VERSION"
     fi
@@ -732,8 +762,30 @@ if [[ "$MODE" == full ]]; then
     # Absolute paths: setup may be invoked from anywhere (repo root, the sample
     # dir, or over ssh). Don't hand out a command that depends on the reader's cwd.
     note "source $VENV_DIR/bin/activate"
-    note "python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
-    note "a tracked picture also needs cuVSLAM: step 2 of 'Setup' in the Televiz guide"
+    note "next, for the tracked view: cuVSLAM (step 2 of 'Setup' in the Televiz guide),"
+    note "then the guide's 'First run', which needs no display"
+    note "the cameras without tracking, in a desktop window:"
+    note "  python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
+    # A build of isaaccapture from the checkout, which setup falls back to
+    # while no release is on the package index, leaves the CloudXR runtime
+    # out. The import check above cannot see that: the Python modules are
+    # there. Say it here, not at the first headset run.
+    if ! "$PY" - <<'PY'
+import pathlib, sys
+import isaaccapture
+
+root = pathlib.Path(isaaccapture.__file__).parent
+sys.exit(not any((root / name / "native/libcloudxr.so").exists() for name in ("cloudxr", "cloudxr_exp")))
+PY
+    then
+        py_ver="$("$PY" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+        warn "this isaaccapture has no CloudXR runtime, so the headset view (--mode xr) cannot start."
+        echo "         The window and --mode none work. For the headset, build the wheel and rerun setup with it" >&2
+        echo "         (the Televiz guide's 'Troubleshooting' has the details), from the repository root:" >&2
+        echo "           cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=$py_ver" >&2
+        echo "           cmake --build build --parallel && cmake --install build" >&2
+        echo "           examples/televiz/televiz.sh setup --wheel install/wheels/isaaccapture-*-cp${py_ver/./}-*.whl" >&2
+    fi
 else
     note "sender ready — start it with:"
     note "$PY -m isaaccapture_examples.televiz_cameras.camera_streamer <config>"

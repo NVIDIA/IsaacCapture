@@ -29,7 +29,6 @@ import yaml
 
 from isaaccapture import logging_config
 from isaaccapture.cloudxr import CloudXRLauncher
-from isaaccapture.cloudxr.runtime import _is_tegra_t234
 
 from . import cloudxr_env, config, cuda_env, display
 from .controls import (
@@ -165,6 +164,14 @@ def _render_extent_note(session, entries) -> List[str]:
     return [note]
 
 
+def _on_jetson_orin() -> bool:
+    """Whether this machine is a Jetson Orin, as the CloudXR runtime tells
+    it, which also sees it from inside a container."""
+    from isaaccapture.cloudxr.runtime import is_jetson_orin
+
+    return is_jetson_orin()
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     cuda_env.apply_recorded_cuda_path()
@@ -189,7 +196,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
 
     effective_mode = (args.mode or cfg.get("display", {}).get("mode", "xr")).lower()
-    is_orin = effective_mode == "xr" and _is_tegra_t234()
+    is_orin = effective_mode == "xr" and _on_jetson_orin()
     config.check_shapes_are_displayable(cfg, effective_mode, is_orin=is_orin)
 
     # CloudXR runtime settings (display.cloudxr) go through a generated
@@ -284,7 +291,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         # Shape switching needs every shape resident, and the shaped layers
         # are XR-only, so it is off outside XR regardless of the config.
-        # Curved layers always use OpenXR composition, including preloaded ones.
+        # The shaped layers it keeps resident are composited by the runtime,
+        # which the one on a Jetson Orin cannot show.
         switch_shapes = (
             want_controls and is_xr and controls_cfg.shape_switching and not is_orin
         )
@@ -350,8 +358,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             notes=notes,
         )
 
+        stop_asked = []
+
         def _on_signal(signum, frame):
             print(f"televiz_cameras: stopping (signal {signum})...", flush=True)
+            stop_asked.append(signum)
             runner.stop()
 
         signal.signal(signal.SIGINT, _on_signal)
@@ -365,6 +376,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if controls is not None:
             controls.__enter__()
         runner.start()
+        if stop_asked:
+            # A signal that came while the controls were starting, such as a
+            # run limit that had passed: start() cleared the stop it asked for.
+            runner.stop()
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
