@@ -53,6 +53,8 @@ class TactileSource(IDeviceIOSource):
         num_segments: int,
         num_taxels: int,
         max_flatbuffer_size: Optional[int] = None,
+        *,
+        max_sample_age_ns: Optional[int] = None,
     ) -> None:
         """Initialize the tactile source.
 
@@ -62,13 +64,18 @@ class TactileSource(IDeviceIOSource):
             num_segments: Referenced joint count; fixes the LBS layout output spec.
             num_taxels: Taxel count of the device; fixes the output specs.
             max_flatbuffer_size: Override for ``TactileTracker``'s default collection size.
+            max_sample_age_ns: Maximum age of live forces in nanoseconds.
         """
         from isaaccapture.deviceio_trackers import TactileTracker
 
-        self._tracker = (
-            TactileTracker(collection_id)
-            if max_flatbuffer_size is None
-            else TactileTracker(collection_id, max_flatbuffer_size)
+        self._tracker = TactileTracker(
+            collection_id,
+            max_flatbuffer_size=(
+                TactileTracker.DEFAULT_MAX_FLATBUFFER_SIZE
+                if max_flatbuffer_size is None
+                else max_flatbuffer_size
+            ),
+            max_sample_age_ns=max_sample_age_ns,
         )
         self._num_segments = int(num_segments)
         self._num_taxels = int(num_taxels)

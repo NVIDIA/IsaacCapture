@@ -9,6 +9,10 @@
 #endif
 
 #include <cstddef>
+#if @HAS_SAMPLE_AGE_LIMIT@
+#include <chrono>
+#include <optional>
+#endif
 #include <string>
 #include <string_view>
 namespace core
@@ -23,6 +27,15 @@ public:
 #endif
 
     explicit @CLASS@(const std::string& collection_id, size_t max_flatbuffer_size = DEFAULT_MAX_FLATBUFFER_SIZE);
+#if @HAS_SAMPLE_AGE_LIMIT@
+    //! Limit the age of samples returned by the live tracker. Replay uses its recorded timeline.
+    @CLASS@(const std::string& collection_id, size_t max_flatbuffer_size,
+             std::optional<std::chrono::nanoseconds> max_sample_age);
+    std::optional<std::chrono::nanoseconds> max_sample_age() const
+    {
+        return max_sample_age_;
+    }
+#endif
     std::string_view get_name() const override
     {
         return TRACKER_NAME;
@@ -47,5 +60,8 @@ private:
     static constexpr const char* TRACKER_NAME = "@CLASS@";
     std::string collection_id_;
     size_t max_flatbuffer_size_;
+#if @HAS_SAMPLE_AGE_LIMIT@
+    std::optional<std::chrono::nanoseconds> max_sample_age_;
+#endif
 };
 } // namespace core

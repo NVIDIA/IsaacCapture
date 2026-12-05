@@ -20,6 +20,9 @@ SchemaTrackerConfig make_@NAME@_tensor_config(const @CLASS@* tracker)
     cfg.max_flatbuffer_size = tracker->max_flatbuffer_size();
     cfg.tensor_identifier = @TENSOR_IDENTIFIER_EXPR@;
     cfg.localized_name = "@LOCALIZED_NAME@";
+#if @HAS_SAMPLE_AGE_LIMIT@
+    cfg.max_sample_age = tracker->max_sample_age();
+#endif
     return cfg;
 }
 } // namespace

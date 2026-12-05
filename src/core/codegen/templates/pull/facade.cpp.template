@@ -3,13 +3,39 @@
 
 #include <deviceio_trackers/@HEADER@.hpp>
 
+#if @HAS_SAMPLE_AGE_LIMIT@
+#include <stdexcept>
+#endif
+
 namespace core
 {
+#if @HAS_SAMPLE_AGE_LIMIT@
+@CLASS@::@CLASS@(const std::string& collection_id, size_t max_flatbuffer_size,
+                  std::optional<std::chrono::nanoseconds> max_sample_age)
+    : collection_id_(collection_id), max_flatbuffer_size_(max_flatbuffer_size), max_sample_age_(max_sample_age)
+{
+    if (max_sample_age_ && *max_sample_age_ <= std::chrono::nanoseconds::zero())
+    {
+        throw std::invalid_argument("@CLASS@: max_sample_age must be positive");
+    }
+#if @HAS_DEFAULT_SAMPLE_AGE@
+    if (!max_sample_age_ && (@DEFAULT_SAMPLE_AGE_MATCH@))
+    {
+        max_sample_age_ = std::chrono::nanoseconds(@DEFAULT_SAMPLE_AGE_NS@);
+    }
+#endif
+}
+@CLASS@::@CLASS@(const std::string& collection_id, size_t max_flatbuffer_size)
+    : @CLASS@(collection_id, max_flatbuffer_size, std::nullopt)
+{
+}
+#else
 @CLASS@::@CLASS@(const std::string& collection_id, size_t max_flatbuffer_size)
     : collection_id_(collection_id), max_flatbuffer_size_(max_flatbuffer_size)
 {
     // No-op: members set in the initializer list.
 }
+#endif
 const Serialized<@FB_TABLE@>& @CLASS@::get_data(const ITrackerSession& session) const
 {
     return static_cast<const @IFACE@&>(session.get_tracker_impl(*this)).get_data();

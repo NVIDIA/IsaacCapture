@@ -20,6 +20,7 @@
 #include <mcap/reader.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/writer.hpp>
+#include <oxr_utils/os_time.hpp>
 #include <replay_trackers/replay_tactile_tracker_impl.hpp>
 #include <schema/metadata_validation.hpp>
 #include <schema/pedals_generated.h>
@@ -32,12 +33,15 @@
 
 #include <XR_NVX1_tensor_data.h>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -452,6 +456,80 @@ TEST_CASE("Live tactile metadata is semantically verified before adoption and re
         writer->close();
     }
     CHECK(read_channel<core::TactileMetadata>(path, "metadata").size() == 1);
+}
+
+TEST_CASE("Live tactile forces expire even when the runtime keeps both collections", "[unit][tracker_metadata]")
+{
+    using namespace std::chrono_literals;
+    constexpr int64_t age_ns = std::chrono::nanoseconds(200ms).count();
+    const std::string collection = "/glove/omniglove_left";
+    FakeTensorRuntime runtime;
+    const core::TactileTracker tracker(collection);
+    const core::TactileTracker unlimited(DATA_COLLECTION);
+    CHECK(core::TactileTracker("/glove/omniglove_right").max_sample_age() == 200ms);
+    CHECK(core::TactileTracker(collection, core::TactileTracker::DEFAULT_MAX_FLATBUFFER_SIZE, 50ms).max_sample_age() ==
+          50ms);
+    core::LiveTactileTrackerImpl live(runtime.handles(), &tracker, nullptr);
+    core::LiveTactileTrackerImpl legacy(runtime.handles(), &unlimited, nullptr);
+
+    core::HandSkeletonRefT hand;
+    hand.joint_ids = { core::HandJoint_WRIST };
+    core::LBST lbs;
+    lbs.segment_bind_poses.emplace_back(core::Point(0, 0, 0), core::Quaternion(0, 0, 0, 1));
+    lbs.taxel_bind_poses = lbs.segment_bind_poses;
+    const std::array<uint32_t, 4> indices{};
+    const std::array<float, 4> weights{ 1.0f, 0.0f, 0.0f, 0.0f };
+    lbs.taxel_segment_indices.emplace_back(flatbuffers::span<const uint32_t, 4>(indices.data(), 4));
+    lbs.taxel_segment_weights.emplace_back(flatbuffers::span<const float, 4>(weights.data(), 4));
+    core::TactileMetadataT metadata;
+    metadata.geometry_mapping.Set(std::move(lbs));
+    metadata.segment_source.Set(std::move(hand));
+    core::TactileDataArrayT forces;
+    forces.taxel_forces.emplace_back(0.0f, 0.0f, 1.0f);
+    const auto bytes = core::pack<core::TactileDataArray>(forces);
+    const auto metadata_bytes = core::pack<core::TactileMetadata>(metadata);
+    const int64_t now_ns = core::os_monotonic_now_ns();
+    for (const std::string& id : { collection, DATA_COLLECTION })
+    {
+        const auto companion = core::tracker_metadata_collection_id(id);
+        runtime.create(companion, core::TRACKER_METADATA_MAX_SIZE, std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER));
+        runtime.push(companion, metadata_bytes.buffer(), 1);
+        runtime.create(id, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
+        runtime.push(id, bytes.buffer(), now_ns);
+    }
+    live.update(now_ns);
+    legacy.update(now_ns);
+    REQUIRE(live.get_data());
+    REQUIRE(legacy.get_data());
+    std::this_thread::sleep_for(200ms);
+    live.update(core::os_monotonic_now_ns());
+    legacy.update(core::os_monotonic_now_ns());
+    CHECK_FALSE(live.get_data());
+    CHECK(live.get_metadata());
+    CHECK(legacy.get_data());
+
+    const int64_t latest_ns = core::os_monotonic_now_ns();
+    constexpr int64_t future_offset_ns = std::chrono::nanoseconds(1min).count();
+    const std::array bad_capture_times = { latest_ns - age_ns, latest_ns + future_offset_ns,
+                                           std::numeric_limits<int64_t>::max(), int64_t{ 0 } };
+    for (const int64_t bad_time : bad_capture_times)
+    {
+        runtime.push(collection, bytes.buffer(), bad_time, latest_ns);
+        live.update(latest_ns);
+        CHECK_FALSE(live.get_data());
+    }
+    runtime.push(collection, bytes.buffer(), 0, 0);
+    live.update(latest_ns);
+    CHECK_FALSE(live.get_data());
+    const int64_t valid_capture_ns = core::os_monotonic_now_ns();
+    runtime.push(collection, bytes.buffer(), valid_capture_ns);
+    live.update(valid_capture_ns - 1);
+    CHECK(live.get_data());
+
+    runtime.destroy(collection);
+    runtime.create(collection, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
+    live.update(core::os_monotonic_now_ns());
+    CHECK_FALSE(live.get_data());
 }
 
 TEST_CASE("Live publishes and records data only once the producer's metadata arrives", "[unit][tracker_metadata]")

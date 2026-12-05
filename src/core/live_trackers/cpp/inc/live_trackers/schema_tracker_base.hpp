@@ -36,6 +36,9 @@ struct SchemaTrackerConfig
 
     //! Human-readable description for debugging and runtime display.
     std::string localized_name;
+
+    //! Optional live data freshness limit. Metadata readers retain their own publication policy.
+    std::optional<std::chrono::nanoseconds> max_sample_age = std::nullopt;
 };
 
 /*!

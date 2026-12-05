@@ -120,3 +120,5 @@ table = "TactileDataArray"
 schema = "tactile_array"
 metadata = "TactileMetadata"
 max_flatbuffer_size = 16384
+sample_age_limit = true
+default_sample_age = { nanoseconds = 200000000, collection_ids = ["/glove/omniglove_left", "/glove/omniglove_right"] }

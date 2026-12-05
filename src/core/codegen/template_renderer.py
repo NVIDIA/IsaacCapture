@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from templates import TrackerGenContext
@@ -64,6 +65,13 @@ def template_values(ctx: TrackerGenContext) -> dict[str, str]:
         "TENSOR_IDENTIFIER_EXPR": _tensor_identifier_expr(ctx),
         "HAS_TENSOR_IDENTIFIER": "1" if ctx.facade_tensor_constant else "0",
         "HAS_METADATA": "1" if ctx.metadata else "0",
+        "HAS_SAMPLE_AGE_LIMIT": "1" if ctx.sample_age_limit else "0",
+        "HAS_DEFAULT_SAMPLE_AGE": "1" if ctx.default_sample_age_ns else "0",
+        "DEFAULT_SAMPLE_AGE_NS": str(ctx.default_sample_age_ns or 0),
+        "DEFAULT_SAMPLE_AGE_MATCH": " || ".join(
+            f"collection_id == {json.dumps(cid)}"
+            for cid in ctx.default_sample_age_collections
+        ),
         # Only referenced inside `#if @HAS_METADATA@` blocks.
         "METADATA": ctx.metadata.table if ctx.metadata else "",
         "METADATA_SCHEMA": ctx.metadata.schema if ctx.metadata else "",

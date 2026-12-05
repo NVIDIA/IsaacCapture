@@ -346,10 +346,16 @@ bool SchemaTrackerBase::read_next_sample(SampleResult& out)
         m_last_sample_index = metadata.sampleIndex;
     }
 
-    // Convert XrTime values from tensor metadata back to monotonic nanoseconds.
-    int64_t available_ns =
-        m_time_converter.convert_xrtime_to_monotonic_ns(static_cast<XrTime>(metadata.arrivalTimestamp));
-    int64_t sample_ns = m_time_converter.convert_xrtime_to_monotonic_ns(static_cast<XrTime>(metadata.timestamp));
+    // Drain invalid capture timestamps so the age-limited reader can discard them.
+    const bool requires_capture_time = m_config.max_sample_age.has_value();
+    const int64_t sample_ns =
+        requires_capture_time && metadata.timestamp <= 0 ?
+            0 :
+            m_time_converter.convert_xrtime_to_monotonic_ns(metadata.timestamp, requires_capture_time);
+    const int64_t available_ns =
+        requires_capture_time && metadata.arrivalTimestamp <= 0 ?
+            0 :
+            m_time_converter.convert_xrtime_to_monotonic_ns(metadata.arrivalTimestamp, requires_capture_time);
 
     out.timestamp = DeviceDataTimestamp(available_ns, // available_time_local_common_clock
                                         sample_ns, // sample_time_local_common_clock

@@ -31,6 +31,7 @@ public:
      * @throws std::runtime_error if the tensor collection cannot be created.
      */
     OpenXRSchemaPushChannel(const OpenXRSessionHandles& handles, SchemaPusherConfig config);
+    ~OpenXRSchemaPushChannel() override;
 
     OpenXRSchemaPushChannel(OpenXRSchemaPushChannel&&) = delete;
     OpenXRSchemaPushChannel& operator=(OpenXRSchemaPushChannel&&) = delete;
@@ -39,6 +40,9 @@ public:
     static std::vector<std::string> get_required_extensions();
 
     const SchemaPusherConfig& config() const;
+
+    //! Close the collection. On failure the channel retains the handle for another close attempt.
+    XrResult close() noexcept;
 
     /*!
      * Pads the sample to max_flatbuffer_size to satisfy the fixed-size tensor, and

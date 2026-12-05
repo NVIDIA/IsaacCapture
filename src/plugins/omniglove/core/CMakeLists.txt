@@ -4,6 +4,8 @@
 add_library(omniglove_plugin_core STATIC
     omniglove_hand_conversion.cpp
     omniglove_plugin.cpp
+    omniglove_tactile.cpp
+    inc/omniglove_plugin/omniglove_tactile.hpp
     inc/omniglove_plugin/omniglove_hand_conversion.hpp
     inc/omniglove_plugin/omniglove_plugin.hpp
 )
@@ -15,8 +17,10 @@ target_include_directories(omniglove_plugin_core
 
 target_link_libraries(omniglove_plugin_core
     PRIVATE
-        OmnigloveSDK::api
+        yaml-cpp::yaml-cpp
     PUBLIC
+        OmnigloveSDK::api
+        pusherio::pusherio
         Teleop::plugin_utils
         deviceio::deviceio_session
         deviceio::deviceio_trackers
