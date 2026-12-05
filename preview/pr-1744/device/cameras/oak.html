@@ -601,7 +601,9 @@ copied once: into shared host memory, or with <code class="docutils literal notr
 readers.</p></li>
 <li><p><strong>Parameters.</strong> The images are not rectified. Each stream has the pinhole of the image as
 published and the lens’s distortion, in OpenCV’s model or its fisheye model. The
-reference frame is the left sensor’s.</p></li>
+reference frame is the left sensor’s. <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is global for the OV9282, OV9782,
+OV7251 and AR0234, rolling for the IMX378, IMX214, IMX462, IMX477, IMX577, IMX582 and
+IMX586, and unknown for other sensors.</p></li>
 <li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is DepthAI’s time for the image, the end of its exposure, on the
 host’s monotonic clock. <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is the device’s sequence number.</p></li>
 </ul>

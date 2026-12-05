@@ -121,7 +121,9 @@ What a camera publishes
   readers.
 - **Parameters.** The images are not rectified. Each stream has the pinhole of the image as
   published and the lens's distortion, in OpenCV's model or its fisheye model. The
-  reference frame is the left sensor's.
+  reference frame is the left sensor's. ``shutter`` is global for the OV9282, OV9782,
+  OV7251 and AR0234, rolling for the IMX378, IMX214, IMX462, IMX477, IMX577, IMX582 and
+  IMX586, and unknown for other sensors.
 - **Times.** ``capture_ns`` is DepthAI's time for the image, the end of its exposure, on the
   host's monotonic clock. ``device_frame_id`` is the device's sequence number.
 

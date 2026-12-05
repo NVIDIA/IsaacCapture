@@ -476,6 +476,8 @@ encoder. What passes between the plugin and a reader is a short message, never t
 <a class="reference internal image-reference" href="../../_images/camera-interface.svg"><img alt="A camera feeds a camera plugin, one per vendor or SDK, in which a backend writes into shared buffers. Readers, any number of them, read from those buffers." src="../../_images/camera-interface.svg" style="width: 100%;" />
 </a>
 </figure>
+<p>A reader runs on the machine its camera plugin runs on. To send a camera’s images to another
+machine or to a headset, see <a class="reference internal" href="../../references/camera_streaming.html"><span class="doc">Camera Streaming</span></a>.</p>
 <p>This page lists the supported cameras, gets you a first frame, and then covers how an
 application reads frames and how a camera plugin is run.</p>
 <section id="supported-cameras">
@@ -664,21 +666,33 @@ one camera.</p>
 Python</label><div class="sd-tab-content docutils">
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.camera</span><span class="w"> </span><span class="kn">import</span> <span class="n">CameraGroupNotPublished</span><span class="p">,</span> <span class="n">CameraReader</span>
 
+<span class="c1"># The newest frame set each time: a viewer, a live encoder, a model.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># Every frame set in order, three held at a time: a recorder.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"in_order"</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span> <span class="k">as</span> <span class="n">recorder</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># From one plugin, by its instance name.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">instance</span><span class="o">=</span><span class="s2">"zed"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># No running plugin publishes "head" yet: open again later.</span>
 <span class="k">try</span><span class="p">:</span>
     <span class="n">reader</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span>
 <span class="k">except</span> <span class="n">CameraGroupNotPublished</span><span class="p">:</span>
-    <span class="o">...</span>   <span class="c1"># no running plugin publishes "head" yet: open again later</span>
-
-<span class="n">recorder</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"in_order"</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
-<span class="n">one_plugin</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">instance</span><span class="o">=</span><span class="s2">"zed"</span><span class="p">)</span>
+    <span class="o">...</span>
 </pre></div>
 </div>
 </div>
 <input id="sd-tab-item-5" name="sd-tab-set-2" type="radio">
 <label class="sd-tab-label" for="sd-tab-item-5">
 C++</label><div class="sd-tab-content docutils">
-<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">CameraReader</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">);</span>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="c1">// The newest frame set each time: a viewer, a live encoder, a model.</span>
+<span class="n">CameraReader</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">);</span>
 
+<span class="c1">// Or every frame set in order, three held at a time: a recorder.</span>
 <span class="n">ReaderOptions</span><span class="w"> </span><span class="n">every_frame</span><span class="p">;</span>
 <span class="n">every_frame</span><span class="p">.</span><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">DeliveryOrder</span><span class="o">::</span><span class="n">IN_ORDER</span><span class="p">;</span>
 <span class="n">every_frame</span><span class="p">.</span><span class="n">window</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
@@ -832,6 +846,8 @@ camera.</p></td>
 </tbody>
 </table>
 </div>
+<p>Each image of a frame set also carries <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code>, the time on its sensor’s own
+clock, and <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code>, the number of its capture.</p>
 </section>
 <section id="frames-on-a-gpu">
 <span id="cameras-frames-on-a-gpu"></span><h3>Frames on a GPU<a class="headerlink" href="#frames-on-a-gpu" title="Link to this heading">#</a></h3>
@@ -1011,8 +1027,9 @@ hand to go on capturing, and the windows of all its readers. A reader that does 
 is refused when it opens the camera, with the numbers. When readers want every frame in
 order, the frame sets waiting for them are kept in place of the newest one: as many as
 the largest of their windows. An in-order reader with a window of three therefore needs
-six slots, and what the SDK or framework keeps in hand. Raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers
-that hold more.</p>
+six slots, and what the SDK or framework keeps in hand. A Python reader’s window is two
+unless it asks for another, a C++ reader’s one. Readers that are open at the same time
+add up, so raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers that hold more.</p>
 </div>
 </details></section>
 </section>

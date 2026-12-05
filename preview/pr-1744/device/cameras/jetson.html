@@ -532,11 +532,12 @@ NITO tuning files</p></li>
 </div>
 <ul class="simple">
 <li><p><strong>Streams.</strong> One sensor is <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/0</span></code>. A pair is <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/left</span></code> and
-<code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/right</span></code>, two sensors that are triggered together and published as one frame
-set. The images are <code class="docutils literal notranslate"><span class="pre">nv12</span></code>.</p></li>
+<code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/right</span></code>, two sensors whose images are published as one frame set. The images
+are <code class="docutils literal notranslate"><span class="pre">nv12</span></code>.</p></li>
 <li><p><strong>A pair is put together by time.</strong> The framework stamps each image with its sensor’s
-start of frame, and two images less than half a frame apart are of one moment. An image
-whose partner does not come is dropped and counted.</p></li>
+start of frame, and two images less than half a frame apart are of one moment, whether or
+not the sensors share a trigger. Each image carries its own start of frame in
+<code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code>. An image whose partner does not come is dropped and counted.</p></li>
 <li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is the sensor’s start of frame, read on the board’s counter and
 placed on the host’s monotonic clock. A gap in a sensor’s <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is a frame
 that was lost before publication.</p></li>

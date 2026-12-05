@@ -69,11 +69,12 @@ Both plugins publish the same thing.
    }   // the frame set goes back here
 
 - **Streams.** One sensor is ``<camera>/0``. A pair is ``<camera>/left`` and
-  ``<camera>/right``, two sensors that are triggered together and published as one frame
-  set. The images are ``nv12``.
+  ``<camera>/right``, two sensors whose images are published as one frame set. The images
+  are ``nv12``.
 - **A pair is put together by time.** The framework stamps each image with its sensor's
-  start of frame, and two images less than half a frame apart are of one moment. An image
-  whose partner does not come is dropped and counted.
+  start of frame, and two images less than half a frame apart are of one moment, whether or
+  not the sensors share a trigger. Each image carries its own start of frame in
+  ``device_time_ns``. An image whose partner does not come is dropped and counted.
 - **Times.** ``capture_ns`` is the sensor's start of frame, read on the board's counter and
   placed on the host's monotonic clock. A gap in a sensor's ``device_frame_id`` is a frame
   that was lost before publication.
