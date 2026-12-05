@@ -118,6 +118,7 @@ Table of Contents
    references/cloudxr
    references/oob_teleop_control
    references/haptic_feedback
+   references/remote_device_bridge
 
 Indices and tables
 ------------------
