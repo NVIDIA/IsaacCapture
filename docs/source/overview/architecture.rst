@@ -56,10 +56,10 @@ Shared :code-dir:`FlatBuffers schemas <src/core/schema/fbs>` define device data.
 Visualization and streaming
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:doc:`Televiz </development/televiz>` (``isaaccapture.viz``) composites camera and
+The :doc:`visualization module </development/visualization>` (``isaaccapture.viz``) composites camera and
 sensor feeds and 3D content for XR headsets or desktop windows. It supports
 per-eye stereo views and GPU frame submission, and can share an OpenXR session
-with device tracking. See :doc:`/references/camera_streaming` for streaming
+with device tracking. See :doc:`/references/televiz` for streaming
 camera data and :doc:`/references/cloudxr` for the CloudXR service.
 
 Integration and distribution

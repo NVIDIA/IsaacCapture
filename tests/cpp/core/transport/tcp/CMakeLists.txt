@@ -12,5 +12,9 @@ target_link_libraries(transport_tcp_tests PRIVATE
     Catch2::Catch2WithMain
 )
 
+# send() calls of transport_tcp (a static library) reach the test's __wrap_send, which hands them to the real send()
+# unless a test asks it to take only a few bytes per call; nothing in the library changes for it.
+target_link_options(transport_tcp_tests PRIVATE "LINKER:--wrap=send")
+
 message(STATUS "transport_tcp_tests target enabled with Catch2")
 catch_discover_tests(transport_tcp_tests ADD_TAGS_AS_LABELS)

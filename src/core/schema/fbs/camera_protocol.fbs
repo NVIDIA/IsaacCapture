@@ -16,7 +16,12 @@ namespace core;
 
 // Zero means "a value this build does not know" for the kinds a newer peer may extend.
 enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4 }
-enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2 }
+enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2, Dmabuf = 3 }
+
+// How a dmabuf stores an image, of the two ways a Jetson's hardware buffers do: row after
+// row, which CUDA has an address for, or in blocks, which the board's encoder and image
+// hardware read and nothing else.
+enum CameraDmabufLayout : uint32 { Unknown = 0, Rows = 1, Blocks = 2 }
 enum CameraDeliveryOrder : uint32 { Default = 0, Newest = 1, InOrder = 2 }
 
 // How a lens bends its image: which coefficients CameraIntrinsics.distortion holds. None is
@@ -34,6 +39,12 @@ enum CameraShutter : uint32 { Unknown = 0, Global = 1, Rolling = 2 }
 enum CameraCaptureMoment : uint32 {
   Unknown = 0, ExposureStart = 1, ExposureMiddle = 2, ExposureEnd = 3, ReadoutEnd = 4
 }
+
+// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// black and white (Limited is 16 to 235 for luma, Full 0 to 255), and which matrix takes
+// them to RGB. They mean nothing for an RGB or a gray format.
+enum CameraColorRange : uint32 { Unknown = 0, Limited = 1, Full = 2 }
+enum CameraColorMatrix : uint32 { Unknown = 0, Bt601 = 1, Bt709 = 2, Bt2020 = 3 }
 
 // Bits of CameraFrameRef.flags. A bit this build does not know is passed on untouched.
 enum CameraFrameFlag : uint32 (bit_flags) {
@@ -111,6 +122,17 @@ table CameraStream {
   // What the camera says of its sensor. Each is Unknown when the camera does not say.
   shutter: CameraShutter (id: 12);
   capture_moment: CameraCaptureMoment (id: 13);
+
+  // CameraMemoryKind.Dmabuf only: how a slot's buffer stores the image, and for one in
+  // blocks the height of a block in each plane, as a power of two. A slot is one buffer of
+  // slot_bytes; a plane ends where the next one starts, the last one at the buffer's end.
+  dmabuf_layout: CameraDmabufLayout (id: 14);
+  block_heights_log2: [uint32] (id: 15);
+
+  // What the camera says of a luma and chroma image's values. Each is Unknown when the
+  // camera does not say.
+  color_range: CameraColorRange (id: 16);
+  color_matrix: CameraColorMatrix (id: 17);
 }
 
 // Streams that are captured together and published as one frame set.
@@ -141,12 +163,13 @@ table CameraHandshakeRequest {
 // `error` set the reader is refused and the connection ends. Otherwise `groups` is the group
 // that was asked for, or every group the plugin publishes when the request named none.
 //
-// Attachments, for a group that was asked for: one file descriptor per stream, in stream
-// order, for the stream's pool: the sealed memory file of CameraMemoryKind.Host, or the
-// descriptor the CUDA driver exports for the allocation of CameraMemoryKind.Cuda. A kind of
-// memory that needs something else says so when it is added. On a connection of version 2
-// or newer, a group with an inertial sensor has one descriptor more, after the streams': the
-// sealed memory file of its sample ring.
+// Attachments, for a group that was asked for: the file descriptors of each stream's memory,
+// in stream order. A stream of CameraMemoryKind.Host has one, the sealed memory file of its
+// pool, and one of CameraMemoryKind.Cuda the descriptor the CUDA driver exports for the
+// pool's allocation. A stream of CameraMemoryKind.Dmabuf has slot_count of them, the DMA-BUF
+// of each slot in slot order, and is read on a connection of version 3 or newer. On a
+// connection of version 2 or newer, a group with an inertial sensor has one descriptor more,
+// after the streams': the sealed memory file of its sample ring.
 table CameraHandshakeResponse {
   // The version both sides speak on this connection: the reader's or the plugin's newest,
   // whichever is older.

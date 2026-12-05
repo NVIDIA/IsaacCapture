@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,11 +26,22 @@ inline constexpr std::chrono::milliseconds kMaxProviderTimeout{ 3'600'000 };
 /** @brief Longest accepted ProviderConfig::output_collection, in bytes: OpenXR's limit for a collection ID. */
 inline constexpr std::size_t kMaxOutputCollectionBytes = 255;
 
+/** @brief Largest accepted ProviderConfig::downscale. */
+inline constexpr uint32_t kMaxDownscale = 4;
+
 /** @brief The run log's file name in ProviderConfig::episode_dir. */
 inline constexpr const char* kRunLogFileName = "pose_metadata.mcap";
 
 struct ProviderConfig
 {
+    //! Selects the camera source; PoseProvider passes it to its camera input factory as it is, and writes it into the
+    //! run log.
+    std::string camera_source;
+    //! Each stream reaches the engine with every downscale x downscale pixel block averaged into one, and its lens
+    //! scaled to match; 1, the default, to kMaxDownscale.
+    uint32_t downscale = 1;
+    //! Passed to the engine unchanged as ResolvedPoseSetup::engine_settings.
+    std::string engine_settings;
     //! From construction until the camera input is ready and the run is started; initialize() is not interrupted, but
     //! a camera source description or initialize() that completes after it fails the run.
     std::chrono::milliseconds startup_timeout{ 30'000 };
@@ -62,11 +74,12 @@ enum class ProviderComponent
     Setup, //!< The source description does not resolve to a setup, or the engine rejected the setup.
     Engine, //!< An engine call threw, a fatal error, a rejected image group, an estimate out of accepted-group order,
             //!< or no drain within the drain timeout.
-    CameraInput, //!< No source description within the startup timeout or one that completes after it, the input failed
-                 //!< or ended before a finish, or it did not end within the drain timeout.
-    InputPreparation, //!< A frame does not match the setup, a frame or loss report repeats or goes back in capture
-                      //!< number, or the left eye's times are missing, negative on the device clock, or do not
-                      //!< increase.
+    CameraInput, //!< The input could not be created, no source description within the startup timeout or one that
+                 //!< completes after it, the input failed or ended before a finish, or it did not end within the drain
+                 //!< timeout.
+    InputPreparation, //!< A frame does not match its stream's description, a frame or loss report repeats or goes
+                      //!< back in capture number, or the left eye's times are missing, negative on the device clock,
+                      //!< or do not increase.
     Output, //!< The plugin session, the device status or the output collection did not open, or an estimate was not
             //!< published.
     RunLog, //!< The run log could not be created, written or closed.
@@ -89,10 +102,14 @@ struct ProviderStatus
     std::optional<int64_t> last_publication_time_ns; //!< Common-clock time the latest estimate was published.
 };
 
+/** @brief Creates the camera input for ProviderConfig::camera_source; throws when it cannot. */
+using CameraInputFactory = std::function<std::unique_ptr<ICameraInput>(const std::string& camera_source)>;
+
 class PoseInputAdapter;
 class OutputSession;
 class PoseOutput;
 class RunLog;
+struct ProviderSetup;
 
 /**
  * @brief Runs one engine adapter through one run on one camera input.
@@ -105,16 +122,18 @@ class PoseProvider
 {
 public:
     /**
-     * @brief Without @p camera_input no source description arrives, and the startup timeout fails the run. With an
-     * output collection, the first update() opens the plugin session through @p session_factory, which tests pass, or
-     * else an OpenXR session that does not wait for a system.
-     * @throws std::invalid_argument for a null engine, a timeout outside (0, kMaxProviderTimeout] or an output
-     * collection longer than kMaxOutputCollectionBytes.
+     * @brief Without @p camera_input, the first update() creates one from the camera source through @p camera_factory;
+     * without either, no source description arrives, and the startup timeout fails the run. With an output collection,
+     * the first update() opens the plugin session through @p session_factory, which tests pass, or else an OpenXR
+     * session that does not wait for a system.
+     * @throws std::invalid_argument for a null engine, a timeout outside (0, kMaxProviderTimeout], an output
+     * collection longer than kMaxOutputCollectionBytes or a downscale outside [1, kMaxDownscale].
      */
     PoseProvider(ProviderConfig config,
                  std::unique_ptr<IPoseEngine> engine,
                  std::unique_ptr<ICameraInput> camera_input = nullptr,
-                 core::PluginSessionFactory session_factory = nullptr);
+                 core::PluginSessionFactory session_factory = nullptr,
+                 CameraInputFactory camera_factory = nullptr);
 
     /** @brief Aborts an unfinished run. */
     ~PoseProvider();
@@ -159,9 +178,11 @@ private:
     using Clock = std::chrono::steady_clock;
 
     // Explicit inputs only. Throws std::invalid_argument with the reason the source cannot be used.
-    static ResolvedPoseSetup resolve_pose_setup(const SourceDescription& source,
-                                                const EngineCapabilities& capabilities,
-                                                const EngineIdentity& identity);
+    static ProviderSetup resolve_pose_setup(const SourceDescription& source,
+                                            const EngineCapabilities& capabilities,
+                                            const EngineIdentity& identity,
+                                            uint32_t downscale,
+                                            const std::string& engine_settings);
 
     void step(); // One state's step.
     void prepare(); // Preparing
@@ -182,9 +203,10 @@ private:
 
     ProviderConfig config_;
     core::PluginSessionFactory session_factory_;
+    CameraInputFactory camera_factory_;
     std::unique_ptr<ICameraInput> camera_; // Destroyed by finish_run().
     std::optional<SourceDescription> source_; // As delivered, so its lenses are not the applied ones.
-    std::optional<ResolvedPoseSetup> setup_;
+    std::unique_ptr<ProviderSetup> setup_; // The engine's setup, and how each of its streams is prepared.
     std::unique_ptr<PoseInputAdapter> input_; // Built after initialize().
     std::unique_ptr<IPoseEngine> engine_; // After any collaborator whose storage the engine may hold.
     std::unique_ptr<OutputSession> session_; // Closed last.
