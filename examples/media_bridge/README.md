@@ -112,10 +112,12 @@ After a reboot, prepare the Sensing driver/PWM at **30 Hz** using the vendor's
 instructions, then start/restart `nvargus-daemon`. Do not reload drivers while
 any camera process is using them. `v4l2-ctl --list-devices` confirms device nodes,
 not that frames are arriving. The sample
-[argus-s56-stereo.yaml](argus-s56-stereo.yaml) selects Argus sensors 0/1, mode 1
-(2560x1984 at 30 fps on our S56); verify these indices and physical left/right
-order for your board. They are not `/dev/video` indices. Other sensors/modes need
-their own configuration, not changes to the transport.
+[argus-s56-stereo.yaml](argus-s56-stereo.yaml) selects Argus sensors 0/1, mode 0.
+Mode numbering depends on the installed driver: verify **2560x1984 at 30 fps**
+with the sender's `--list` command after starting the plugin, and adjust `mode`
+if needed. Verify the physical left/right order too; Argus indices are not
+`/dev/video` indices. Other sensors/modes need their own configuration, not
+changes to the transport.
 
 Keep `layout: rows`: CameraReader maps the plugin's DMA-BUF as CUDA planes, and
 the sender copies both eyes into its own encoder input before releasing the

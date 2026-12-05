@@ -6,7 +6,7 @@ cameras:
     # Argus indices, not /dev/video numbers: verify physical eye order on your rig.
     left: 0
     right: 1
-    # S56 mode 1 is 2560x1984; the board's external trigger must also run at 30 Hz.
-    mode: 1
+    # Mode numbering depends on the driver; verify 2560x1984 with sender --list.
+    mode: 0
     fps: 30
     layout: rows
