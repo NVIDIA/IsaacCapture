@@ -9,7 +9,7 @@
  * The backend decides everything and words it: the tab reads one status every second while it is shown and
  * draws its state line, its set-up rows, the connection test and the batches from it, each sentence as sent. The
  * tab adds the buttons and sends their commands. Uploading itself runs on the station and carries on after this
- * dialog, and the page, are closed.
+ * dialog, and the page, are closed. Each batch has one button that holds it back from upload or releases it.
  *
  * Nothing typed is ever shown again: the status says only that where recordings go and the key are set, when and
  * by whom. Both are typed in the one form (`UploadEntryForm`), which the tab opens at the station computer only:
@@ -30,7 +30,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ForgetKeyDialog } from "./ForgetKeyDialog";
 import { Card } from "./settingsParts";
-import { REAL_UPLOAD_BACKEND, uploadFailure, type UploadAction, type UploadBackend, type UploadCheck, type UploadNotice, type UploadStatus, type UploadTest } from "./uploadApi";
+import { REAL_UPLOAD_BACKEND, uploadFailure, type UploadAction, type UploadBackend, type UploadBatch, type UploadCheck, type UploadNotice, type UploadStatus, type UploadTest } from "./uploadApi";
 import { UploadEntryForm, type UploadEntryMode } from "./UploadEntryForm";
 import { UploadMark, checkMark, markShape } from "./uploadMarks";
 import { ENTRY_ACTIONS, UploadBatchList, UploadBoundary, UploadStateText, actionLabel, knownActions, sendCommand, typedHere, type UploadCommand } from "./uploadParts";
@@ -178,6 +178,8 @@ function UploadTabBody({ controlToken, operatorName, onQuestionChange, backend =
     if (action === "test") setChecksShown(true);
     run(action, () => sendCommand(backend, controlToken, action as UploadCommand));
   };
+  /** Hold a batch back, or release one that is held: the row's one button. */
+  const holdOrRelease = (batch: UploadBatch) => run(`hold:${batch.id}`, () => (batch.held ? backend.releaseBatch(controlToken, batch.id) : backend.holdBatch(controlToken, batch.id)));
   /** Close the form and put focus on the state line, which says where upload stands now. */
   const closeEntry = (testFailure?: string) => {
     setEntry(null);
@@ -243,7 +245,9 @@ function UploadTabBody({ controlToken, operatorName, onQuestionChange, backend =
           <ConnectionTest test={status.test} connection={status.setup.connection.sentence} shown={checksShown} onShown={setChecksShown} />
           <AutoSwitch status={status} atStation={atStation} remoteId={remoteId} busy={pending !== null} onSwitch={(on) => run("auto", () => backend.setAuto(controlToken, on))} />
           <Card title="Batches" lead={status.batches_note}>
-            <UploadBatchList status={status}>{status.never_note !== "" && <p className="settings-note">{status.never_note}</p>}</UploadBatchList>
+            <UploadBatchList status={status} holding={{ onPress: holdOrRelease, busy: pending !== null, pending: pending?.startsWith("hold:") ? pending.slice("hold:".length) : null }}>
+              {status.never_note !== "" && <p className="settings-note">{status.never_note}</p>}
+            </UploadBatchList>
           </Card>
           <Card title="Set-up">
             {status.recording && (

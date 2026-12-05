@@ -136,6 +136,10 @@ before any file is written. An existing derived episode is refused, never replac
   clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a
   command that names no kind leave practice: ending it is asked for outright, after a question. A change of
   kind that cannot be noted on disk is refused, so the page and a restart never disagree.
+- Whether an operator holds a batch back from upload has one reading, `upload_hold.BatchHolds.is_held`, from a
+  file under the recording output and never from a take's record. Anything that sends a batch starts from the
+  worker's list of what waits, which leaves a held batch out. A hold or a release is answered by what the disk
+  holds afterwards. The status is put together on the event loop and reads no disk: it goes by the rows.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

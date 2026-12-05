@@ -26,8 +26,9 @@ export type RawAnswer = Record<string, unknown>;
  * (`test_not_current`), an uploader that waits for the storage to answer a request an earlier run left on its way
  * (`settling`), a batch in which takes hold a file that cannot be sent as it is while others wait (`held_files`)
  * or are being sent (`held_while_uploading`), held takes with nothing else left to send (`takes_held`), a record
- * of upload that could not be read at the start (`state_unreadable`), and a key forgotten because the station's
- * own random value was lost (`key_dropped_value_lost`). */
+ * of upload that could not be read at the start (`state_unreadable`), a key forgotten because the station's
+ * own random value was lost (`key_dropped_value_lost`), a batch an operator holds back while another waits
+ * (`batch_held_back`), and one held back with nothing else left to send (`held_back`). */
 export type UploadAnswerName =
   | "not_set_up"
   | "needs_key"
@@ -69,7 +70,16 @@ export type UploadAnswerName =
   | "takes_held"
   | "held_while_uploading"
   | "state_unreadable"
-  | "key_dropped_value_lost";
+  | "key_dropped_value_lost"
+  | "batch_held_back"
+  | "held_back";
+
+/** The batches of the base answer: two that wait and the open one, each of which can be held back. */
+const WAITING_BATCHES = [
+  { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It can be uploaded once it has ended.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+];
 
 const WAITING: RawAnswer = {
   at_station: true,
@@ -137,14 +147,11 @@ const WAITING: RawAnswer = {
     report: "Upload connection test, today at 08:57\n- Storage settings: In place. Saved where they belong, readable by this station's login only.\n- Storage address: Reachable. Answered in 0.0 seconds.\n- Secure connection: Local. The storage address is on this computer, so nothing crosses a network.\n- This computer's clock: Right. 1 second from the storage's clock.\n- Access key: Accepted. Accepted by the storage.\n- Folder for kept takes: Can be written to. A small test file was written and confirmed.\n- Folder for time-aligned copies: Can be written to. A small test file was written and confirmed.\n- Folder for flagged and quarantined takes: Can be written to. A small test file was written and confirmed.\n- A large file, sent in parts: Works. Two parts were written, joined and confirmed.\n- Damage on the way: Checked on arrival. The storage checks every file it receives and refuses a damaged one.\n- Stopping part-way: Clean. An upload that is stopped leaves nothing behind on the storage.\n- What this key may do: Upload only. Upload only: it cannot list or delete. That is the safest kind. The test files stay in the storage's check folder.\n- Speed: 3 MB a second. A batch of 4 GB takes about 21 minutes.",
     report_note: "The report holds no address, folder name or key, so it is safe to send to whoever helps you.",
   },
-  batches: [
-    { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-    { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-    { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It can be uploaded once it has ended.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
-  ],
+  batches: WAITING_BATCHES,
   batches_note: "A batch can be uploaded once it has ended.",
   waiting: { batches: 2, takes: 75, bytes: 7900000000 },
   takes_held: { batches: 0, takes: 0 },
+  held_back: { batches: 0, takes: 0 },
   practice_takes: 0,
   unmarked_takes: 0,
   unmarked_note: null,
@@ -167,15 +174,15 @@ const WAITING: RawAnswer = {
 };
 
 const BATCHES_NOT_SET_UP = [
-  { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-  { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-  { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+  { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
 ];
 
 const BATCHES_UPLOADING = [
-  { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploading", state: "uploading", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-  { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-  { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+  { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploading", state: "uploading", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+  { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
 ];
 
 const TEST_NOT_SET_UP = {
@@ -291,6 +298,12 @@ const WAITING_UPLOADING = { batches: 2, takes: 53, bytes: 5584210527 };
 
 const WAITING_UP_TO_DATE = { batches: 0, takes: 0, bytes: 0 };
 
+/** What the backend says under the count of batches held back. */
+const HELD_BACK_DETAIL = "Nothing more of a batch that is held back is uploaded, by Upload automatically, Upload now or a retry. What was uploaded of it before stays uploaded. Press Release on the batch when it may be uploaded.";
+
+/** The first batch of the base answer, held back by an operator. */
+const HELD_BACK_BATCH = { ...WAITING_BATCHES[0], sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB. Held back: nothing more of it is uploaded until it is released.", word: "Held back", state: "held_back", held: true };
+
 const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   not_set_up: {
     state: "not_set_up",
@@ -398,9 +411,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
   },
   uploading: {
@@ -424,9 +437,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     recording: true,
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Paused", state: "paused", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. A take is being recorded.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Paused", state: "paused", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. A take is being recorded.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -439,9 +452,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Trying again", state: "trying_again", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Trying again", state: "trying_again", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -454,9 +467,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Stopped", state: "stopped", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Stopped", state: "stopped", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -474,9 +487,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Trying again at 14:35", state: "trying_again", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Trying again at 14:35", state: "trying_again", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -490,9 +503,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     paused: true,
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Paused", state: "paused", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Paused", state: "paused", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Paused", state: "paused", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Paused", state: "paused", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -507,7 +520,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     batches: [
       { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploaded at 11:53", state: "uploaded", progress: "38 of 38 takes, 4.0 GB of 4.0 GB", takes: 38, takes_uploaded: 38, copies: 37, copies_uploaded: 37, bytes: 4000000000, bytes_uploaded: 4000000000, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: "2026-03-09T11:53:00-08:00" },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Uploaded at 12:11", state: "uploaded", progress: "37 of 37 takes, 3.9 GB of 3.9 GB", takes: 37, takes_uploaded: 37, copies: 34, copies_uploaded: 34, bytes: 3900000000, bytes_uploaded: 3900000000, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: "2026-03-09T12:11:00-08:00" },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UP_TO_DATE,
   },
@@ -535,7 +548,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     batches: [
       { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploaded at 11:53", state: "uploaded", progress: "38 of 38 takes, 4.0 GB of 4.0 GB", takes: 38, takes_uploaded: 38, copies: 37, copies_uploaded: 37, bytes: 4000000000, bytes_uploaded: 4000000000, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: "2026-03-09T11:53:00-08:00" },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Uploaded at 12:11", state: "uploaded", progress: "37 of 37 takes, 3.9 GB of 3.9 GB", takes: 37, takes_uploaded: 37, copies: 34, copies_uploaded: 34, bytes: 3900000000, bytes_uploaded: 3900000000, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: "2026-03-09T12:11:00-08:00" },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UP_TO_DATE,
   },
@@ -561,9 +574,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     },
     test: TEST_KEY_RUN_OUT,
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting for a key", state: "waiting_for_key", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. When it ends it waits here for a key.", word: "Will wait", state: "will_wait", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -1070,7 +1083,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     batches: [
       { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploaded at 11:53", state: "uploaded", progress: "38 of 38 takes, 4.0 GB of 4.0 GB", takes: 38, takes_uploaded: 38, copies: 37, copies_uploaded: 37, bytes: 4000000000, bytes_uploaded: 4000000000, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: "2026-03-09T11:53:00-08:00" },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Uploaded at 12:11", state: "uploaded", progress: "37 of 37 takes, 3.9 GB of 3.9 GB", takes: 37, takes_uploaded: 37, copies: 34, copies_uploaded: 34, bytes: 3900000000, bytes_uploaded: 3900000000, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: "2026-03-09T12:11:00-08:00" },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: false, sentence: "Started at 10:55. It is not open on this station. It is looked at once more, to be sure that no recorder is still writing it, before it is uploaded.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: false, sentence: "Started at 10:55. It is not open on this station. It is looked at once more, to be sure that no recorder is still writing it, before it is uploaded.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UP_TO_DATE,
   },
@@ -1105,9 +1118,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
-      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null, held: false, can_hold: true },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
   },
@@ -1117,9 +1130,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     ],
     line: { text: "Upload off: 2 batches waiting; 2 takes held", shape: "waiting" },
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Waiting", state: "waiting", progress: "0 of 38 takes, 0 KB of 4.0 GB", takes: 38, takes_uploaded: 0, copies: 37, copies_uploaded: 0, bytes: 4000000000, bytes_uploaded: 0, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB. 2 takes hold a file that cannot be sent as it is (a file that also has a name somewhere else, or a name with a control character in it): not uploaded until that is put right and the station's services are started again.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, odd: 2 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It can be uploaded once it has ended.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It can be uploaded once it has ended.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     takes_held: { batches: 1, takes: 2 },
   },
@@ -1139,7 +1152,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     batches: [
       { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploaded at 11:53", state: "uploaded", progress: "38 of 38 takes, 4.0 GB of 4.0 GB", takes: 38, takes_uploaded: 38, copies: 37, copies_uploaded: 37, bytes: 4000000000, bytes_uploaded: 4000000000, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: "2026-03-09T11:53:00-08:00" },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB. 3 takes hold a file that cannot be sent as it is (a file that also has a name somewhere else, or a name with a control character in it): not uploaded until that is put right and the station's services are started again.", word: "Uploaded at 12:11", state: "uploaded", progress: "37 of 37 takes, 3.9 GB of 3.9 GB", takes: 37, takes_uploaded: 37, copies: 34, copies_uploaded: 34, bytes: 3900000000, bytes_uploaded: 3900000000, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, odd: 3 }, uploaded_at: "2026-03-09T12:11:00-08:00" },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UP_TO_DATE,
     takes_held: { batches: 1, takes: 3 },
@@ -1156,9 +1169,9 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
-      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploading", state: "uploading", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Uploading", state: "uploading", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null, held: false, can_hold: true },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB. 2 takes hold a file that cannot be sent as it is (a file that also has a name somewhere else, or a name with a control character in it): not uploaded until that is put right and the station's services are started again.", word: "Next", state: "next", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, odd: 2 }, uploaded_at: null },
-      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null, held: false, can_hold: true },
     ],
     waiting: WAITING_UPLOADING,
     takes_held: { batches: 1, takes: 2 },
@@ -1212,6 +1225,28 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     test: TEST_NOT_SET_UP,
     batches: BATCHES_NOT_SET_UP,
   },
+  batch_held_back: {
+    headline: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB.",
+    notices: [{ id: "held_back", headline: "1 batch is held back on this station: not uploaded until released.", detail: HELD_BACK_DETAIL }],
+    line: { text: "Upload off: 1 batch waiting; 1 batch held back", shape: "waiting" },
+    batches: [HELD_BACK_BATCH, ...WAITING_BATCHES.slice(1)],
+    waiting: { batches: 1, takes: 37, bytes: 3900000000 },
+    held_back: { batches: 1, takes: 38 },
+  },
+  held_back: {
+    state: "held_back",
+    headline: "1 batch is held back on this station: not uploaded until released.",
+    detail: `Nothing else is waiting to be uploaded. ${HELD_BACK_DETAIL}`,
+    actions: [],
+    line: { text: "Upload: 1 batch held back", shape: "waiting" },
+    batches: [
+      HELD_BACK_BATCH,
+      { ...WAITING_BATCHES[1], word: "Uploaded at 11:53", state: "uploaded", progress: "37 of 37 takes, 3.9 GB of 3.9 GB", takes_uploaded: 37, copies_uploaded: 34, bytes_uploaded: 3900000000, uploaded_at: "2026-03-09T11:53:00-08:00" },
+      WAITING_BATCHES[2],
+    ],
+    waiting: WAITING_UP_TO_DATE,
+    held_back: { batches: 1, takes: 38 },
+  },
 };
 
 /** Every answer as the backend sends it, by name. */
@@ -1251,9 +1286,16 @@ export interface FakeUploadBackend extends UploadBackend {
 /** The backend's sentence once End of day has ended the open batch. */
 export const ENDED_SENTENCE = "End of day ended the open batch so that it is uploaded. Uploading finishes by itself, also after this page is closed.";
 
+/** A status with one batch held back or released, as the answer to that command shows it: the row's flag and
+ * word, and the count. */
+function withHold(status: UploadStatus, id: string, held: boolean): UploadStatus {
+  const batches = status.batches.map((batch) => (batch.id === id ? { ...batch, held, word: held ? "Held back" : "Waiting", state: held ? "held_back" : "waiting" } : batch));
+  return { ...status, batches, held_back: { batches: batches.filter((batch) => batch.held).length, takes: 0 } };
+}
+
 /** A backend that starts from `initial` and moves as the real one does: saved settings ask for a key, a saved
  * key asks for a test, a started test runs, Upload now queues what waits, Pause pauses at once, Carry on takes
- * the run up again, Forget key forgets. */
+ * the run up again, Forget key forgets, and a hold or a release marks the batch. */
 export function fakeUploadBackend(initial: UploadAnswerName | UploadStatus = "waiting"): FakeUploadBackend {
   /** An outcome as the status it stands for. */
   const statusOf = (outcome: UploadAnswerName | UploadStatus): UploadStatus => (typeof outcome === "string" ? uploadAnswer(outcome) : outcome);
@@ -1281,6 +1323,8 @@ export function fakeUploadBackend(initial: UploadAnswerName | UploadStatus = "wa
     uploadNow: (...args) => answer("uploadNow", args, () => "queued"),
     pause: (...args) => answer("pause", args, () => "paused"),
     resume: (...args) => answer("resume", args, () => "uploading"),
+    holdBatch: (...args) => answer("holdBatch", args, () => withHold(backend.status, args[1], true)),
+    releaseBatch: (...args) => answer("releaseBatch", args, () => withHold(backend.status, args[1], false)),
     endOfDay: (...args) => answer("endOfDay", args, () => backend.status).then((status) => ({ ...status, ...backend.ended })),
   };
   return backend;
