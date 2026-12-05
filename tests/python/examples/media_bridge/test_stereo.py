@@ -81,6 +81,37 @@ int main() {
         (["--track", "left", "--track", "left"], "unique tracks"),
         (["--track", "left", "--stereo", "left,right"], "distinct selected tracks"),
         (["--stereo", "left"], "LEFT,RIGHT"),
+        (["--display", "invalid"], "--display must be window or xr"),
+        (["--display", "xr"], "requires exactly two tracks"),
+        (
+            [
+                "--display",
+                "xr",
+                "--track",
+                "left",
+                "--track",
+                "right",
+                "--stereo",
+                "left,right",
+                "--headless",
+            ],
+            "omit --headless",
+        ),
+        (
+            [
+                "--display",
+                "xr",
+                "--track",
+                "left",
+                "--track",
+                "right",
+                "--track",
+                "color",
+                "--stereo",
+                "left,right",
+            ],
+            "requires exactly two tracks",
+        ),
     ],
 )
 def test_receiver_rejects_invalid_selection(args, message):
