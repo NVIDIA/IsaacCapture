@@ -242,7 +242,7 @@ calibration files it kept with the batch. Those are the camera calibration files
 they came to be, the wrist offsets, the record of how the cameras' pictures were corrected
 (`rectification.json`) with the lens files it was built from, and the copy of the operator's glove calibration
 the batch was recorded with. A note or any other file someone put in a recording's folder is never sent. The
-day's report and notes are never uploaded. Uploading moves and changes nothing on the station: the recordings
+day's report and notes are never uploaded, and neither is a session's failure log (`errors.jsonl`). Uploading moves and changes nothing on the station: the recordings
 stay where they are.
 
 **Corrected copies stay on the station.** A corrected (rectified) copy of a take, written from the Rectification
