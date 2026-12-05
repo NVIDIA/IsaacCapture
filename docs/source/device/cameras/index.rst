@@ -29,6 +29,9 @@ encoder. What passes between the plugin and a reader is a short message, never t
    :width: 100%
    :align: center
 
+A reader runs on the machine its camera plugin runs on. To send a camera's images to another
+machine or to a headset, see :doc:`/references/camera_streaming`.
+
 This page lists the supported cameras, gets you a first frame, and then covers how an
 application reads frames and how a camera plugin is run.
 
@@ -202,20 +205,32 @@ one camera.
 
          from isaaccapture.camera import CameraGroupNotPublished, CameraReader
 
+         # The newest frame set each time: a viewer, a live encoder, a model.
+         with CameraReader.open("head") as reader:
+             ...
+
+         # Every frame set in order, three held at a time: a recorder.
+         with CameraReader.open("head", order="in_order", window=3) as recorder:
+             ...
+
+         # From one plugin, by its instance name.
+         with CameraReader.open("head", instance="zed") as reader:
+             ...
+
+         # No running plugin publishes "head" yet: open again later.
          try:
              reader = CameraReader.open("head")
          except CameraGroupNotPublished:
-             ...   # no running plugin publishes "head" yet: open again later
-
-         recorder = CameraReader.open("head", order="in_order", window=3)
-         one_plugin = CameraReader.open("head", instance="zed")
+             ...
 
    .. tab-item:: C++
 
       .. code-block:: cpp
 
+         // The newest frame set each time: a viewer, a live encoder, a model.
          CameraReader reader = CameraReader::open("head");
 
+         // Or every frame set in order, three held at a time: a recorder.
          ReaderOptions every_frame;
          every_frame.order = DeliveryOrder::IN_ORDER;
          every_frame.window = 3;
@@ -322,6 +337,9 @@ Every frame set carries a ``timeline`` on the host's monotonic clock.
      - The plugin published the frame set.
    * - ``sent_ns``
      - The frame set was sent to this reader.
+
+Each image of a frame set also carries ``device_time_ns``, the time on its sensor's own
+clock, and ``device_frame_id``, the number of its capture.
 
 .. _cameras-frames-on-a-gpu:
 
@@ -487,8 +505,9 @@ Arguments
    is refused when it opens the camera, with the numbers. When readers want every frame in
    order, the frame sets waiting for them are kept in place of the newest one: as many as
    the largest of their windows. An in-order reader with a window of three therefore needs
-   six slots, and what the SDK or framework keeps in hand. Raise ``--slots`` for readers
-   that hold more.
+   six slots, and what the SDK or framework keeps in hand. A Python reader's window is two
+   unless it asks for another, a C++ reader's one. Readers that are open at the same time
+   add up, so raise ``--slots`` for readers that hold more.
 
 Let an agent do it
 ------------------
