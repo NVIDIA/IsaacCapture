@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="330" viewBox="0 0 940 330" role="img" aria-labelledby="title desc">
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<title id="title">Pose Provider data flow</title>
+<desc id="desc">A camera plugin serves stereo frames to Pose Provider and to other readers. Pose Provider runs a pose engine through its adapter and publishes poses on an se3_tracker collection through the OpenXR runtime, optionally writing a run log. Applications, se3_printer and MCAP recordings read the poses.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#536773"/></marker></defs>
+<rect width="940" height="330" rx="20" fill="#f5f8fa"/>
+<g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
+<rect x="20" y="40" width="200" height="120" rx="12" fill="#ecf5fb" stroke="#bdcbd3" stroke-width="1.5"/>
+<text x="120" y="80" font-size="23" font-weight="bold" fill="#243843">Camera plugin</text>
+<text x="120" y="108" font-size="18" fill="#243843">owns the camera,</text>
+<text x="120" y="132" font-size="18" fill="#243843">serves its frames</text>
+<rect x="260" y="40" width="200" height="120" rx="12" fill="#f0f7e7" stroke="#76b900" stroke-width="2"/>
+<text x="360" y="80" font-size="23" font-weight="bold" fill="#243843">Pose Provider</text>
+<text x="360" y="108" font-size="18" fill="#243843">runs a pose engine</text>
+<text x="360" y="132" font-size="18" fill="#243843">through its adapter</text>
+<rect x="500" y="40" width="200" height="120" rx="12" fill="#ecf5fb" stroke="#bdcbd3" stroke-width="1.5"/>
+<text x="600" y="80" font-size="23" font-weight="bold" fill="#243843">Pose collection</text>
+<text x="600" y="108" font-size="18" fill="#243843">se3_tracker</text>
+<text x="600" y="132" font-size="18" fill="#243843">over OpenXR</text>
+<rect x="740" y="40" width="180" height="120" rx="12" fill="#ecf5fb" stroke="#bdcbd3" stroke-width="1.5"/>
+<text x="830" y="80" font-size="23" font-weight="bold" fill="#243843">Readers</text>
+<text x="830" y="108" font-size="18" fill="#243843">your app,</text>
+<text x="830" y="132" font-size="18" fill="#243843">se3_printer, MCAP</text>
+<line x1="222" y1="100" x2="256" y2="100" stroke="#536773" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="462" y1="100" x2="496" y2="100" stroke="#536773" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="702" y1="100" x2="736" y2="100" stroke="#536773" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="20" y="220" width="200" height="80" rx="12" fill="#ffffff" stroke="#bdcbd3" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="120" y="254" font-size="20" font-weight="bold" fill="#243843">Other readers</text>
+<text x="120" y="280" font-size="18" fill="#243843">viewers, recorders</text>
+<rect x="260" y="220" width="200" height="80" rx="12" fill="#ffffff" stroke="#bdcbd3" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="360" y="254" font-size="20" font-weight="bold" fill="#243843">Run log (optional)</text>
+<text x="360" y="280" font-size="18" fill="#243843">pose_metadata.mcap</text>
+<line x1="120" y1="162" x2="120" y2="216" stroke="#536773" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="360" y1="162" x2="360" y2="216" stroke="#536773" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+</g>
+</svg>
