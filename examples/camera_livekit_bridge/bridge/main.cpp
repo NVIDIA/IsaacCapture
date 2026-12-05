@@ -5,6 +5,8 @@
 
 #include "stream_worker.hpp"
 
+#include <gpu_ops/gpu_step.hpp>
+#include <gpu_ops/gpu_step_spec.hpp>
 #include <livekit_publisher/livekit_session.hpp>
 #include <nvenc/cuda_context.hpp>
 
@@ -36,12 +38,16 @@ void usage()
 {
     std::cerr
         << "usage: camera_livekit_bridge --livekit-url URL --livekit-token-file FILE --stream NAME=TRACK[:DIV] [--stream ...]\n"
-           "         [--socket PATH] [--fps N] [--bitrate-mbps N] [--idr-period N] [--nvenc-preset 1|4] [--max-notice-age-ms N] [--gpu N]\n         [--gpu-step NAME[=ARGS] ...] [--timestamp-basis monotonic_us|capture_monotonic_us]\n"
+           "         [--socket PATH] [--fps N] [--bitrate-mbps N] [--idr-period N] [--nvenc-preset 1|4] [--max-notice-age-ms N] [--gpu N]\n         [--gpu-step [STREAM:]NAME[=ARGS] ...] [--timestamp-basis monotonic_us|capture_monotonic_us]\n"
            "         capture_monotonic_us: --chrony-sender HOST[:PORT] --chrony-sender-refid HEX [--chrony-pc-port PORT]\n"
            "           [--chronyc PATH]\n"
            "  NAME is a stream in camera_receiver's IPC catalog; TRACK is the LiveKit track name egocap expects;\n  DIV shrinks the picture on the GPU by that integer factor before encoding.\n"
            "  --gpu-step adds a per-frame GPU image operation, repeatable, run in the order given before the downscale;\n"
-           "  none run by default. Known: sine-warp[=AMPLITUDE_PX,WAVELENGTH_PX,PHASE_RAD] (an example, not rectification).\n";
+           "  none run by default. With STREAM: (a --stream NAME) the step is added to that stream only, otherwise to\n"
+           "  every stream. Known steps:\n"
+           "    sine-warp[=AMPLITUDE_PX,WAVELENGTH_PX,PHASE_RAD]  an example ripple, not rectification\n"
+           "    rectify=PATH  remap through the table file PATH, written by a separate planning tool for that camera\n"
+           "                  and picture size; the step produces the table's output size, which a :DIV then divides\n";
 }
 
 std::string read_token(const std::string& path)
@@ -72,6 +78,7 @@ int main(int argc, char** argv)
         uint32_t scale_div = 1;
     };
     std::vector<StreamSpec> streams;
+    std::vector<GpuStepOption> gpu_steps;
     WorkerConfig defaults;
     int gpu = 0;
     ChronyCaptureClockConfig chrony_config;
@@ -160,7 +167,16 @@ int main(int argc, char** argv)
         else if (arg == "--chronyc")
             chrony_config.chronyc_path = next();
         else if (arg == "--gpu-step")
-            defaults.gpu_steps.push_back(next());
+        {
+            const std::string text = next();
+            const auto option = parse_gpu_step_option(text);
+            if (!option)
+            {
+                std::cerr << "--gpu-step needs [STREAM:]NAME[=ARGS], got '" << text << "'\n";
+                return 2;
+            }
+            gpu_steps.push_back(*option);
+        }
         else if (arg == "--gpu")
             gpu = std::atoi(next().c_str());
         else if (arg == "--stream")
@@ -192,6 +208,30 @@ int main(int argc, char** argv)
     if (url.empty() || token_file.empty() || streams.empty() || defaults.fps == 0)
     {
         usage();
+        return 2;
+    }
+
+    std::vector<std::string> stream_names;
+    for (const auto& spec : streams)
+        stream_names.push_back(spec.name);
+    if (const GpuStepOption* stray = gpu_step_for_unknown_stream(gpu_steps, stream_names))
+    {
+        std::cerr << "--gpu-step '" << stray->stream << ":" << stray->spec << "' is for stream '" << stray->stream
+                  << "', and no --stream has that NAME\n";
+        return 2;
+    }
+    if (const GpuStepOption* shared = gpu_step_shared_between_cameras(gpu_steps, streams.size()))
+    {
+        std::cerr << "--gpu-step '" << shared->spec << "' names no stream, so all " << streams.size()
+                  << " streams would use the one table; a table is for one camera: --gpu-step STREAM:" << shared->spec
+                  << "\n";
+        return 2;
+    }
+    // Making a step touches no device, so a mistyped name or a missing argument stops the bridge here, with the flag,
+    // before the room is joined.
+    if (const auto refused = first_refused_gpu_step(gpu_steps, [](const std::string& spec) { make_gpu_step(spec); }))
+    {
+        std::cerr << "--gpu-step '" << refused->option << "': " << refused->reason << "\n";
         return 2;
     }
 
@@ -232,6 +272,7 @@ int main(int argc, char** argv)
             config.track = spec.track;
             config.scale_div = spec.scale_div;
             config.socket_path = socket_path;
+            config.gpu_steps = gpu_steps_for_stream(gpu_steps, spec.name);
             workers.push_back(std::make_unique<StreamWorker>(config, context, *session));
         }
         for (auto& worker : workers)
