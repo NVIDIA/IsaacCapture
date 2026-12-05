@@ -95,10 +95,12 @@ deserializers' buses and `gpio`.
 
 An option the plugin does not know is an error. A sensor belongs to one camera.
 
-**A sensor's pipeline index is its place in the configuration**, counted from 0 over the
-configuration's camera modules in the order the platform file lists them. It is not the
-number of the link the module is on, nor the `id` a sensor has in the file. A camera that
-names an index the configuration does not have is refused with the list of the ones it has.
+**A sensor's pipeline index is the sensor id SIPL gives it in the configuration**: unique
+and sequential within a configuration, from 0. Where a configuration sets no ids of its own,
+as the ones this has run with, the sensors are numbered over the configuration's camera
+modules in the order the platform file lists them. It is not the number of the link the
+module is on, nor the `id` in a camera module's own `sensorInfo`. A camera that names an
+index the configuration does not have is refused with the list of the ones it has.
 The plugin opens the sensors its cameras name and no others: it works out SIPL's link masks
 from them.
 

@@ -1,41 +1,169 @@
 .. SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 .. SPDX-License-Identifier: Apache-2.0
 
-OAK Camera Plugin
-=================
+OAK cameras
+===========
 
-C++ plugin that captures H.264 video from OAK cameras and saves to raw H.264
-files. Source and plugin README:
-:code-file:`src/plugins/oak/README.md`.
+Two plugins use a Luxonis OAK device, each for a different purpose. ``camera_oak`` publishes
+pixels through the :doc:`camera interface <index>`: the stereo pair of a device or its
+colour sensor, read by any number of readers with ``CameraReader``. The ``oak`` plugin
+records the H.264 video the device encodes on board, with per-frame metadata for MCAP. The
+two are built by different options and do not share a device at the same time.
 
-.. contents:: On this page
-   :local:
-   :depth: 2
+.. grid:: 1 1 2 2
+   :gutter: 3
 
-Features
---------
+   .. grid-item-card:: Read frames
+      :link: oak-camera-oak
+      :link-type: ref
 
-- **Hardware H.264 Encoding** — Uses OAK's built-in video encoder
-- **Raw H.264 Recording** — Writes H.264 NAL units directly to file (no
-  container overhead)
-- **OpenXR Integration** — Optional CloudXR runtime integration
-- **Self-contained build** — DepthAI built automatically via CMake
+      - **Plugin:** ``camera_oak``
+      - **Gives:** the stereo pair in ``gray8`` or the colour sensor in ``nv12``, as pixels
+      - **For:** viewers, encoders, recorders and models that read frames
+      +++
+      camera_oak
+
+   .. grid-item-card:: Record H.264
+      :link: oak-recorder
+      :link-type: ref
+
+      - **Plugin:** ``oak``
+      - **Gives:** raw H.264 files, encoded on the device, and frame metadata
+      - **For:** recording a session to disk
+      +++
+      The OAK recorder
+
+.. _oak-camera-oak:
+
+Read frames: camera_oak
+-----------------------
+
+A camera is the stereo pair of a device, whose two images are captured together and
+published as one frame set, or the device's colour sensor. One device can serve both, as
+two cameras.
+
+.. list-table::
+   :widths: 28 72
+
+   * - Backend name
+     - ``oak``
+   * - Executable, socket
+     - ``camera_oak_plugin``, ``camera-oak.sock``
+   * - Needs
+     - `DepthAI <https://github.com/luxonis/depthai-core>`__ 3
+   * - Source
+     - :code-dir:`src/plugins/camera_oak`
+
+**Build.** DepthAI is found as a CMake package. Point ``depthai_DIR`` or
+``CMAKE_PREFIX_PATH`` at it when it is not in a default place.
+
+.. code-block:: bash
+
+   cmake -B build -DBUILD_PLUGIN_CAMERA_OAK=ON
+   cmake --build build --target camera_oak_plugin --parallel
+
+**Configure.**
+
+.. code-block:: yaml
+
+   # ~/.config/isaaccapture/cameras.yaml
+   cameras:
+     head:
+       backend: oak          # the stereo pair: head/left and head/right
+     face:
+       backend: oak
+       sensor: color         # the same device's colour sensor: face/color
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 26 58
+
+   * - Option
+     - Default
+     - Takes
+   * - ``device``
+     - the first device found, kept while the plugin runs
+     - The device's id, as DepthAI prints it
+   * - ``sensor``
+     - ``stereo``
+     - ``stereo`` for the left and right sensor as a pair, ``color`` for the colour sensor
+   * - ``width``, ``height``
+     - 640, 400
+     - 64 to 1280, 64 to 800. The defaults are the size at which the device is fastest.
+   * - ``fps``
+     - 60
+     - 1 to 60
+   * - ``memory``
+     - ``host``
+     - ``host``, or ``gpu`` for frames on a GPU, on the device ``gpu`` names
+   * - ``imu``
+     - 0
+     - 0 for no inertial samples, or how many a second, up to 500
+
+**Run.** With ``--auto``, or with no configuration file and no ``--camera``, the plugin
+serves the stereo pair of every device that is plugged in and free, each as
+``oak-<device id>``.
+
+.. code-block:: bash
+
+   ./build/src/plugins/camera_oak/app/camera_oak_plugin
+
+What a camera publishes
+~~~~~~~~~~~~~~~~~~~~~~~
+
+- **The pair** (``sensor: stereo``): ``head/left`` and ``head/right``, ``gray8``. Two
+  images are a frame set only when the device gave them the same sequence number. An image
+  whose partner does not come is dropped and counted.
+- **The colour sensor** (``sensor: color``): ``face/color``, ``nv12``, the device's own
+  output.
+- **Memory.** The device sends its images over USB, so they arrive in host memory and are
+  copied once: into shared host memory, or with ``memory: gpu`` to the GPU, once for all
+  readers.
+- **Parameters.** The images are not rectified. Each stream has the pinhole of the image as
+  published and the lens's distortion, in OpenCV's model or its fisheye model. The
+  reference frame is the left sensor's. ``shutter`` is global for the OV9282, OV9782,
+  OV7251 and AR0234, rolling for the IMX378, IMX214, IMX462, IMX477, IMX577, IMX582 and
+  IMX586, and unknown for other sensors.
+- **Times.** ``capture_ns`` is DepthAI's time for the image, the end of its exposure, on the
+  host's monotonic clock. ``device_frame_id`` is the device's sequence number.
+
+.. dropdown:: When a device is not there
+
+   - A device that is not plugged in, or is used by another process, is logged once. The
+     plugin serves its other cameras and looks again every two seconds.
+   - A device that goes away is let go of with every camera on it, and connected to again
+     when it is back. Readers stay connected and see ``generation`` go up.
+   - The plugin sets ``DEPTHAI_CRASHDUMP_TIMEOUT=0`` in its own process unless the variable
+     is set already, so that DepthAI does not hold a lost device.
+   - A camera that names no ``device`` stays on the device it was first opened on.
+
+Every detail is in :code-file:`src/plugins/camera_oak/README.md`, and the plugin's rules in
+:code-file:`src/plugins/camera_oak/AGENTS.md`.
+
+.. _oak-recorder:
+
+Record H.264: the OAK recorder
+------------------------------
+
+The ``oak`` plugin captures H.264 video from an OAK device and saves it to raw H.264 files.
+Source and plugin README: :code-file:`src/plugins/oak/README.md`.
+
+- **Hardware H.264 encoding** on the device's built-in video encoder
+- **Raw H.264 recording**: NAL units written directly to a file, with no container
+- **OpenXR integration**: optional CloudXR runtime integration
+- **Self-contained build**: DepthAI is built automatically through CMake
 
 Build
------
+~~~~~
 
 DepthAI v3.x is fetched and built automatically via FetchContent. Its transitive
-dependencies are managed by **vcpkg**: rather than tracking our own ``vcpkg.json``,
-the build downloads **DepthAI's own vcpkg manifest** for the pinned tag at configure
-time (see ``cmake/DepthAIVcpkgManifest.cmake``) and enables its ``usb`` feature for
-libusb. The first build takes ~10–15 minutes (mostly vcpkg deps + DepthAI);
-subsequent builds are fast.
+dependencies are managed by **vcpkg**: rather than tracking our own ``vcpkg.json``, the
+build downloads **DepthAI's own vcpkg manifest** for the pinned tag at configure time (see
+``cmake/DepthAIVcpkgManifest.cmake``) and enables its ``usb`` feature for libusb. The first
+build takes about 10 to 15 minutes; later builds are fast.
 
-Prerequisites
-~~~~~~~~~~~~~
-
-Complete the :doc:`source-build prerequisites </development/build_from_source/index>`
-first, then install the OAK-specific dependencies:
+Complete the :doc:`source-build prerequisites </development/build_from_source/index>` first,
+then install the OAK-specific dependencies:
 
 .. code-block:: bash
 
@@ -47,28 +175,24 @@ first, then install the OAK-specific dependencies:
    ~/.vcpkg/bootstrap-vcpkg.sh
    echo 'export VCPKG_ROOT=~/.vcpkg' >> ~/.bashrc && source ~/.bashrc
 
-Configure and Build
-~~~~~~~~~~~~~~~~~~~
-
 .. warning::
 
-   ``CMAKE_TOOLCHAIN_FILE`` is a CMake constraint: it is only read on the
-   **first** configure of a build tree and is silently ignored on any
-   re-configure. **If** ``build/`` **already exists, delete it before running
-   the commands below**, otherwise the vcpkg toolchain will not be picked up and
-   configure will fail.
+   ``CMAKE_TOOLCHAIN_FILE`` is a CMake constraint: it is only read on the **first**
+   configure of a build tree and is silently ignored on any re-configure. **If** ``build/``
+   **already exists, delete it before running the commands below**, otherwise the vcpkg
+   toolchain will not be picked up and configure will fail.
 
 .. code-block:: bash
 
    cd IsaacCapture
 
-   rm -rf build/   # required if build/ already exists or was previously configured without CMAKE_TOOLCHAIN_FILE
+   rm -rf build/   # required if build/ already exists
    cmake -B build -DBUILD_PLUGIN_OAK_CAMERA=ON \
        -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
    cmake --build build --target camera_plugin_oak --parallel
 
 Usage
------
+~~~~~
 
 .. code-block:: bash
 
@@ -90,18 +214,48 @@ Usage
 
 Press ``Ctrl+C`` to stop recording.
 
+.. list-table::
+   :widths: 36 18 46
+   :header-rows: 1
+
+   * - Option
+     - Default
+     - Description
+   * - ``--add-stream=camera=<name>,output=<path>``
+     - (at least one required)
+     - Add a capture stream. ``camera`` is one of ``Color``, ``MonoLeft``, ``MonoRight``.
+       Repeatable.
+   * - ``--fps=N``
+     - 30
+     - Frame rate for all streams
+   * - ``--bitrate=N``
+     - 8000000
+     - H.264 bitrate (bps)
+   * - ``--quality=N``
+     - 80
+     - H.264 quality (1–100)
+   * - ``--device-id=ID``
+     - first available
+     - OAK device MxId
+   * - ``--preview``
+     - off
+     - Open a live SDL2 window showing the color camera feed
+   * - ``--collection-prefix=PREFIX``
+     -
+     - Push per-frame metadata via OpenXR tensor extensions
+   * - ``--mcap-filename=PATH``
+     -
+     - Record per-frame metadata to an MCAP file
+
 Record camera metadata in MCAP
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Each captured frame emits metadata (sequence number, timestamps) as FlatBuffer
-``FrameMetadataOak`` messages. There are two ways to record it —
+``FrameMetadataOak`` messages. There are two ways to record it, and
 ``--collection-prefix`` and ``--mcap-filename`` are **mutually exclusive**.
 
-Local MCAP file (``--mcap-filename``)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-The plugin writes per-stream metadata directly to an MCAP file. No host-side
-tracker or TeleopSession is required.
+**Local MCAP file** (``--mcap-filename``). The plugin writes per-stream metadata directly
+to an MCAP file. No host-side tracker or TeleopSession is required.
 
 .. code-block:: bash
 
@@ -110,26 +264,22 @@ tracker or TeleopSession is required.
      --add-stream=camera=MonoLeft,output=./left.h264 \
      --mcap-filename=./metadata.mcap
 
-TeleopSession (multi-device recording)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+**TeleopSession** (multi-device recording). Record camera metadata in the same MCAP file as
+other teleop data (hands, head, controllers, etc.):
 
-Record camera metadata in the same MCAP file as other teleop data (hands, head,
-controllers, etc.):
-
-1. **Plugin** — launch ``oak_camera`` via PluginManager or
-   :doc:`TeleopSession <../../teleop/teleop_session>`'s ``PluginConfig``,
-   passing ``--collection-prefix`` so the plugin pushes metadata via OpenXR
-   ``SchemaPusher``.
-2. **Host trackers** — create one ``FrameMetadataTrackerOak`` **per stream**,
-   each with collection id ``{collection_prefix}/{StreamName}`` using the
-   **same** prefix the plugin was given (see :doc:`../trackers`). TeleopSession's
-   DeviceIO layer uses the live tracker implementation to read the pushed
-   tensors and write MCAP channels.
-3. **MCAP config** — add every tracker to both ``TeleopSessionConfig.trackers``
-   and ``McapRecordingConfig.tracker_names``, each under its own base name. See
-   also :doc:`../../references/mcap_record_replay`.
+1. **Plugin**: launch ``oak_camera`` via PluginManager or
+   :doc:`TeleopSession <../../teleop/teleop_session>`'s ``PluginConfig``, passing
+   ``--collection-prefix`` so the plugin pushes metadata via OpenXR ``SchemaPusher``.
+2. **Host trackers**: create one ``FrameMetadataTrackerOak`` **per stream**, each with
+   collection id ``{collection_prefix}/{StreamName}`` using the **same** prefix the plugin
+   was given (see :doc:`../trackers`). TeleopSession's DeviceIO layer uses the live tracker
+   implementation to read the pushed tensors and write MCAP channels.
+3. **MCAP config**: add every tracker to both ``TeleopSessionConfig.trackers`` and
+   ``McapRecordingConfig.tracker_names``, each under its own base name. See also
+   :doc:`../../references/mcap_record_replay`.
 
 .. code-block:: python
+   :class: code-100col
 
    from pathlib import Path
 
@@ -172,13 +322,13 @@ controllers, etc.):
        while True:
            session.step()  # metadata is recorded each update
 
-The test script :code-file:`tests/python/xr_runtime/test_oak_camera.py` runs the
-same SchemaPusher flow with ``PluginManager`` and ``DeviceIOSession`` directly.
-It loads the plugin from ``install/plugins``, so it needs a full build and install
-of the tree configured above, not only ``camera_plugin_oak``. With ``isaaccapture``
-installed in the active environment (step 4 of :doc:`/development/build_from_source/index`),
-start the CloudXR service and load its environment (see
-:ref:`load-cloudxr-environment-variables`), then run from the repository root:
+The test script :code-file:`tests/python/xr_runtime/test_oak_camera.py` runs the same
+SchemaPusher flow with ``PluginManager`` and ``DeviceIOSession`` directly. It loads the
+plugin from ``install/plugins``, so it needs a full build and install of the tree configured
+above, not only ``camera_plugin_oak``. With ``isaaccapture`` installed in the active
+environment (step 4 of :doc:`/development/build_from_source/index`), start the CloudXR
+service and load its environment (see :ref:`load-cloudxr-environment-variables`), then run
+from the repository root:
 
 .. code-block:: bash
 
@@ -188,74 +338,11 @@ start the CloudXR service and load its environment (see
    source ~/.cloudxr/run/cloudxr.env
    python tests/python/xr_runtime/test_oak_camera.py --mode schema-pusher
 
-Configuration
--------------
+Output format
+~~~~~~~~~~~~~
 
-.. list-table::
-   :widths: 30 15 55
-   :header-rows: 1
-
-   * - Option
-     - Default
-     - Description
-   * - ``--add-stream=camera=<name>,output=<path>``
-     - (at least one required)
-     - Add a capture stream. ``camera`` is one of ``Color``, ``MonoLeft``,
-       ``MonoRight``. Repeatable.
-   * - ``--fps=N``
-     - 30
-     - Frame rate for all streams
-   * - ``--bitrate=N``
-     - 8000000
-     - H.264 bitrate (bps)
-   * - ``--quality=N``
-     - 80
-     - H.264 quality (1–100)
-   * - ``--device-id=ID``
-     - first available
-     - OAK device MxId
-   * - ``--preview``
-     - off
-     - Open a live SDL2 window showing the color camera feed
-   * - ``--collection-prefix=PREFIX``
-     -
-     - Push per-frame metadata via OpenXR tensor extensions
-   * - ``--mcap-filename=PATH``
-     -
-     - Record per-frame metadata to an MCAP file
-
-Architecture
-------------
-
-.. code-block:: text
-
-   ┌─────────────────┐     ┌──────────────────┐     ┌───────────────┐     ┌──────────────┐
-   │   OakCamera     │────>│    FrameSink     │────>│ RawDataWriter │────>│  .h264 File  │
-   │  (H.264 encode) │     │ (write + push)   │     │ (file writer) │     │              │
-   └─────────────────┘     └──────┬───────────┘     └───────────────┘     └──────────────┘
-        core/                     │    core/                core/
-                                  v
-                        ┌──────────────────┐
-                        │ MetadataPusher   │
-                        │ (OpenXR tensor)  │
-                        └──────────────────┘
-
-Dependencies
-------------
-
-Transitive dependencies via **vcpkg**, DepthAI and SDL2 via FetchContent:
-
-- **DepthAI v3.x** — OAK camera interface (FetchContent)
-- **SDL2** — Live preview window (FetchContent, used by ``--preview``)
-- **vcpkg** — DepthAI's transitive deps (nlohmann-json, spdlog, libusb,
-  libarchive, etc.), resolved from DepthAI's own auto-downloaded manifest
-  (``usb`` feature enabled for libusb)
-
-Output Format
--------------
-
-The plugin writes raw H.264 NAL units (Annex B format) to ``.h264`` files. To
-play or convert:
+The plugin writes raw H.264 NAL units (Annex B format) to ``.h264`` files. To play or
+convert:
 
 .. code-block:: bash
 
@@ -268,22 +355,33 @@ play or convert:
    # Convert with specific framerate
    ffmpeg -f h264 -framerate 30 -i recording.h264 -c copy output.mp4
 
+.. dropdown:: How the recorder is built
+
+   ``OakCamera`` encodes H.264 on the device. A ``FrameSink`` hands each frame to a
+   ``RawDataWriter``, which writes the ``.h264`` file, and to a ``MetadataPusher``, which
+   pushes the frame's metadata as an OpenXR tensor. All of them are in the plugin's
+   ``core/``.
+
+   Transitive dependencies come through **vcpkg**, DepthAI and SDL2 through FetchContent:
+
+   - **DepthAI v3.x**: the OAK camera interface (FetchContent)
+   - **SDL2**: the live preview window (FetchContent, used by ``--preview``)
+   - **vcpkg**: DepthAI's transitive dependencies (nlohmann-json, spdlog, libusb,
+     libarchive, etc.), resolved from DepthAI's own auto-downloaded manifest, with the
+     ``usb`` feature enabled for libusb
+
 Troubleshooting
 ---------------
 
-Device USB Connection
-~~~~~~~~~~~~~~~~~~~~~
-
 .. code-block:: bash
 
-   # Check OAK camera connection
+   # Check that the OAK device is connected
    lsusb | grep 03e7
 
 For more connection troubleshooting, see the
 `OAK USB deployment guide <https://docs.luxonis.com/hardware/platform/deploy/usb-deployment-guide>`_.
 
-Inspect the Recording
-~~~~~~~~~~~~~~~~~~~~~
+To inspect a recording:
 
 .. code-block:: bash
 
