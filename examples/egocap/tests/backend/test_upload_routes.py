@@ -21,7 +21,7 @@ from egocap_web import upload_routes
 from egocap_web import upload_text as text
 from egocap_web.recording_session import CoordinatorBusyError
 from egocap_web.upload_unavailable import UnavailableUpload
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session
+from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 TOKEN = "t" * 43
@@ -554,3 +554,22 @@ def test_end_of_day_leaves_an_open_batch_that_is_held_back_open(station: Station
     assert (
         client.post("/api/upload/end-of-day", json={}).json()["ended_open_batch"] is True and recorder.ended == 1
     )
+
+
+def test_end_of_day_ends_its_own_batch_whatever_another_recorder_holds_back(station: Station):
+    own = make_session(station.out)
+    add_take(own, 0, "kept")
+    other = make_session(station.out, session_name(clock="110000", tail="other0"))
+    add_take(other, 0, "kept")
+    app, recorder = _app(station)
+    client = _at_station(app)
+    station.set_up()
+    station.service.set_auto(True)
+    # The uploader takes the other batch for an open one, and it is held back; this recorder has its own open.
+    station.service.observe(recording=False, open_session=other.name)
+    station.service.round()
+    held = client.post("/api/upload/hold", json={"batch": other.name}).json()
+    assert [(row["open"], row["held"]) for row in held["batches"] if row["id"] == other.name] == [(True, True)]
+    recorder.open = own.name
+    ended = client.post("/api/upload/end-of-day", json={}).json()
+    assert ended["ended_open_batch"] is True and recorder.ended == 1

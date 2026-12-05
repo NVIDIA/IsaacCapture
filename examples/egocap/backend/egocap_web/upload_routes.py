@@ -307,15 +307,18 @@ async def _end_of_day(request: Request, service: Any) -> JSONResponse:
     """End the open batch so that it is uploaded, when Upload automatically is on and the station can upload.
 
     With the switch off nothing is ended: the batch stays as the operator left it. A practice batch is not
-    ended either: nothing of it is uploaded, and leaving practice is the operator's own step. Neither is an
-    open batch that is held back: ending it would send nothing. Refused while a take is being recorded or
-    finished.
+    ended either: nothing of it is uploaded, and leaving practice is the operator's own step. Neither is
+    this recorder's open batch while it is held back: ending it would send nothing. Refused while a take is
+    being recorded or finished.
     """
     described = _described(service, request)
     coordinator = request.app.state.recording_context.coordinator
     ended = False
-    held_back = any(batch["open"] and batch["held"] for batch in described["batches"])
-    sends = coordinator.open_session_id() is not None and not coordinator.practice and not held_back
+    # Only the batch this recorder has open: a held batch that another recorder has open is not what End of
+    # day would end, and must not keep this one open.
+    own = coordinator.open_session_id()
+    held_back = any(batch["id"] == own and batch["held"] for batch in described["batches"])
+    sends = own is not None and not coordinator.practice and not held_back
     if described["auto"]["on"] and described["ready"] and sends:
         try:
             await coordinator.new_batch()

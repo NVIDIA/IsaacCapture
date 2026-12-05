@@ -808,8 +808,10 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   in two places: where the worker lists what waits of each batch (`UploadService._look`, the list every send
   starts from) and before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
   the batch after the take in flight. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
-  reads back what it holds and puts that on the row; when the disk does not say what was asked for, the command
-  is refused (`hold_not_noted`, `hold_not_cleared`). The status itself reads no disk: it is put together on the
+  reads back what it holds and puts that on the row, one command at a time; when the disk does not say what was
+  asked for, the command is refused (`hold_not_noted`, `hold_not_cleared`). A hold whose write failed is
+  acknowledged only by a mark that was seen: a folder that cannot be looked into keeps the batch on the station,
+  and is not taken for a hold that was noted. The status itself reads no disk: it is put together on the
   event loop, from the rows the worker and these two commands keep. Whether the open batch is a practice batch
   or one of mock capture is what the application tells the uploader (`observe`), and such a batch is not held. The status counts held batches apart from what waits (`held_back`: batches and their
   takes not yet uploaded): beside another state the header's line ends with "; n batches held back" and the

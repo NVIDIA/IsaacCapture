@@ -15,6 +15,7 @@ import datetime
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -433,6 +434,94 @@ def test_a_hold_that_lands_while_the_station_looks_is_not_put_back(station: Stat
     assert station.sent() == [] and station.state() == "held_back"
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator writes into any directory")
+def test_a_hold_is_not_acknowledged_by_a_folder_that_cannot_be_looked_into(station: Station, caplog):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    folder = station.out / HOLD_DIR
+    folder.mkdir(parents=True)
+    folder.chmod(0o000)
+    try:
+        with caplog.at_level(logging.ERROR):
+            # Nothing was written, and nothing can be seen: the hold is not said to have been noted.
+            assert _refused(station.service.hold_batch, session.name) == HOLD_NOT_NOTED
+        assert "a batch's hold could not be written (PermissionError)" in caplog.text
+        # While nobody can vouch for the batch it stays on the station, as before.
+        station.service.upload_now()
+        station.service.round()
+        assert station.sent() == [] and _batch(station, session)["held"] is True
+    finally:
+        folder.chmod(0o700)
+    assert os.listdir(folder) == [] and BatchHolds(station.out).is_marked(session.name) is False
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts(session.name, "head.mp4") == 1
+
+
+def test_a_release_and_upload_now_that_land_while_the_station_looks_send_the_batch(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.hold_batch(session.name)
+    station.service.round()
+    looked = station.service._holds.is_held
+    landed = []
+
+    def released_while_looking(session_id: str) -> bool:
+        """What the look reads of the disk, with a release and Upload now landing right after its first read."""
+        answer = looked(session_id)
+        if not landed:
+            landed.append(answer)
+            station.service.release_batch(session_id)
+            station.service.upload_now()
+        return answer
+
+    monkeypatch.setattr(station.service._holds, "is_held", released_while_looking)
+    # Upload automatically is off: this one round is all that Upload now asked for.
+    station.service.round()
+    assert landed == [True] and _batch(station, session)["held"] is False
+    assert station.state() == "up_to_date" and station.puts(session.name, "head.mp4") == 1
+
+
+def test_a_hold_and_a_release_at_once_leave_the_row_saying_what_the_disk_holds(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    holds = station.service._holds
+    read_back, released = threading.Event(), threading.Event()
+    read = holds.is_held
+
+    def read_then_wait(session_id: str) -> bool:
+        """The hold's reading of its own mark, kept back so that a release asked for meanwhile could get in
+        between the reading and the row; every later reading answers at once."""
+        answer = read(session_id)
+        if not read_back.is_set():
+            read_back.set()
+            released.wait(0.5)
+        return answer
+
+    monkeypatch.setattr(holds, "is_held", read_then_wait)
+
+    def release() -> None:
+        station.service.release_batch(session.name)
+        released.set()
+
+    holding = threading.Thread(target=station.service.hold_batch, args=(session.name,))
+    releasing = threading.Thread(target=release)
+    holding.start()
+    assert read_back.wait(5)
+    # The hold is at the disk, and the guard is free: a status read on the event loop does not wait for it.
+    assert station.service._guard.acquire(blocking=False)
+    station.service._guard.release()
+    releasing.start()
+    holding.join(5)
+    releasing.join(5)
+    assert not holding.is_alive() and not releasing.is_alive()
+    # The release waited for the whole hold, so it came last, on the disk and on the row alike.
+    assert not _mark(station, session).exists() and _batch(station, session)["held"] is False
+
+
 def test_the_status_is_put_together_without_reading_the_disk(station: Station, monkeypatch):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -529,6 +618,7 @@ def test_marks_are_read_from_the_disk_alone(tmp_path: Path):
     holds.hold("session_a")
     assert holds.is_held("session_a") is True and BatchHolds(tmp_path).is_held("session_a") is True
     assert BatchHolds(tmp_path).is_held("session_b") is False
+    assert (holds.is_marked("session_a"), holds.is_marked("session_b")) == (True, False)
     # Held twice is held once, and nothing is left beside the mark.
     holds.hold("session_a")
     assert os.listdir(tmp_path / HOLD_DIR) == ["session_a"]

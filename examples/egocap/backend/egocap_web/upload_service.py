@@ -323,6 +323,10 @@ class UploadService:
         self._practice = False
         #: Raised by every hold and release, so that a look they landed in does not put an older answer back.
         self._hold_changes = 0
+        # One hold or release at a time, from the change on disk to the row that says it, so that two of them
+        # never leave the row of the earlier one. Taken before the guard, and held across the disk, which the
+        # guard never is.
+        self._hold_commands = threading.Lock()
         self._open_session: str | None = None
         self._settings: UploadSettings | None = None
         self._settings_problem: str | None = None
@@ -602,9 +606,9 @@ class UploadService:
 
         Refused (``NO_SUCH_BATCH``) for a batch that is not listed or whose takes never leave the station
         anyway (a practice batch, one of mock capture, the open batch while either is being recorded), and
-        (``HOLD_NOT_NOTED``) when the disk does not hold the mark afterwards. A take of it that is being sent
-        at this moment is finished; nothing after it is started. Reads and writes the disk: call it off the
-        event loop.
+        (``HOLD_NOT_NOTED``) when the mark is not on the disk afterwards: after a step that failed, only a
+        mark that was seen there counts. A take of it that is being sent at this moment is finished; nothing
+        after it is started. Reads and writes the disk: call it off the event loop.
         """
         with self._guard:
             listed = next((batch for batch in self._batches if batch.row.session_id == session_id), None)
@@ -613,13 +617,18 @@ class UploadService:
             )
         if not holdable:
             raise UploadRefused(NO_SUCH_BATCH)
-        try:
-            self._holds.hold(session_id)
-        except OSError as error:
-            logger.error("a batch's hold could not be written (%s)", type(error).__name__)
-        # Answered by what the disk says now, not by whether every step went through: a mark that is in place
-        # is a hold, whatever failed after it.
-        if not self._held_now(session_id):
+        with self._hold_commands:
+            noted = True
+            try:
+                self._holds.hold(session_id)
+            except OSError as error:
+                logger.error("a batch's hold could not be written (%s)", type(error).__name__)
+                # A mark that is in place is a hold, whatever failed after it. One that cannot be looked at
+                # is not: the row then says held back, as every send takes it, but nobody is told it was
+                # noted, since the batch would be uploaded once the folder can be read again.
+                noted = self._holds.is_marked(session_id)
+            held = self._held_now(session_id)
+        if not (noted and held):
             raise UploadRefused(HOLD_NOT_NOTED)
 
     def release_batch(self, session_id: Any) -> None:
@@ -632,17 +641,20 @@ class UploadService:
         """
         if not is_plain_name(session_id):
             raise UploadRefused(NO_SUCH_BATCH)
-        try:
-            self._holds.release(session_id)
-        except OSError as error:
-            logger.error("a batch's hold could not be removed (%s)", type(error).__name__)
-        # By what the disk says now, as for a hold: a mark that is gone is a release.
-        if self._held_now(session_id):
+        with self._hold_commands:
+            try:
+                self._holds.release(session_id)
+            except OSError as error:
+                logger.error("a batch's hold could not be removed (%s)", type(error).__name__)
+            # By what the disk says now: a mark that is gone is a release, whatever failed after it.
+            held = self._held_now(session_id)
+        if held:
             raise UploadRefused(HOLD_NOT_CLEARED)
 
     def _held_now(self, session_id: str) -> bool:
         """Read from the disk whether a batch is held back, say it on the batch's row so that the answer to
-        the command shows it, and have the worker look again for what waits; returns what was read."""
+        the command shows it, and have the worker look again for what waits; returns what was read. Called
+        with the lock of the hold commands held, so that the row is the one of the latest change."""
         # Read before the guard is taken: the event loop waits for the guard, and must not wait for a disk.
         held = self._holds.is_held(session_id)
         with self._guard:
@@ -1011,6 +1023,14 @@ class UploadService:
 
     def _look(self) -> None:
         """Read which batches there are, which have ended and what of each waits. Read-only."""
+        # A hold or a release that landed while the batches were read makes the whole reading out of date,
+        # what waits of the batch included: it is made again, never patched, before anything is shown or sent.
+        while not self._looked():
+            pass
+
+    def _looked(self) -> bool:
+        """Read the batches once and put them in place; False, with nothing put in place, when a hold or a
+        release landed meanwhile."""
         with self._guard:
             settings, open_session, hold_changes = self._settings, self._open_session, self._hold_changes
         root = self._root.resolve()
@@ -1058,18 +1078,12 @@ class UploadService:
                 older += bool(trees)
                 continue
             batches.append(_Batch(plan, ended, trees, waiting, row))
-        while True:
-            with self._guard:
-                if hold_changes == self._hold_changes:
-                    self._batches, self._older_uploaded, self._look_again = batches, older, look_again
-                    self._looked_open = open_session
-                    return
-                hold_changes = self._hold_changes
-            # A hold or a release landed while this look was made: its rows say what the disk says now, read
-            # outside the guard, before they replace the ones the command marked. What waits follows at the
-            # next look, which the command asked for; a send asks the disk itself before every take.
-            for batch in batches:
-                batch.row.held = self._holds.is_held(batch.plan.session_id)
+        with self._guard:
+            if hold_changes != self._hold_changes:
+                return False
+            self._batches, self._older_uploaded, self._look_again = batches, older, look_again
+            self._looked_open = open_session
+        return True
 
     def _row(
         self,

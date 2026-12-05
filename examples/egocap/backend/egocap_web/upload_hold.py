@@ -50,9 +50,18 @@ class BatchHolds:
                 logger.warning("whether a batch is held back could not be read (%s)", type(error).__name__)
         return True
 
+    def is_marked(self, session_id: str) -> bool:
+        """Whether a batch's mark was seen on the disk. Unlike :meth:`is_held`, a mark that cannot be looked
+        at is not one that was seen: this is what a hold is acknowledged by, never what a send goes by."""
+        try:
+            os.lstat(self._directory / session_id)
+        except OSError:
+            return False
+        return True
+
     def hold(self, session_id: str) -> None:
         """Leave the mark of a held batch, whole and on the disk. Raises ``OSError`` when a step fails, which
-        can be after the mark is in place: ask :meth:`is_held` for what the disk says then."""
+        can be after the mark is in place: ask :meth:`is_marked` for whether it is."""
         self._directory.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
         write_private(self._directory / session_id, "held back\n")
         self._sync()
