@@ -66,6 +66,14 @@ class ConfigurationError(RecordingError):
     """The configuration cannot be recorded with; raised before any effect."""
 
 
+class SessionNotFoundError(ConfigurationError):
+    """The session asked for is not under the recording output."""
+
+
+class FrozenSessionError(ConfigurationError):
+    """A session cannot be reopened: what it froze (source declarations, calibration files) no longer matches."""
+
+
 class ValidationError(RecordingError):
     """A submitted sample does not match its declared source schema."""
 
@@ -97,6 +105,8 @@ class Disposition(Enum):
     """What ultimately happened to an episode's data."""
 
     KEPT = "KEPT"
+    # Kept, but finalized in the quarantine folder because the capture checks marked it bad.
+    QUARANTINED = "QUARANTINED"
     REJECTED = "REJECTED"
     DISCARDED = "DISCARDED"
     RECOVERY_REQUIRED = "RECOVERY_REQUIRED"
@@ -114,11 +124,14 @@ class QcConfig:
     """Quality policy. ``required_sources`` must contain data (a failed integrity check rejects the take).
 
     ``capture`` optionally adds capture-quality checks over the sealed recording; ``None`` leaves them not run
-    (recorded as SKIPPED, never as passed).
+    (recorded as SKIPPED, never as passed). ``not_required_when_exempt`` names the required sources a take
+    started as exempt from the capture checks may leave empty: a calibration recording is judged by its own
+    tool, and one that films a board holds no glove rows.
     """
 
     required_sources: tuple[str, ...] = ()
     capture: CaptureQcConfig | None = None
+    not_required_when_exempt: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +159,8 @@ class ServiceConfig:
     # at the submission rate, FULL repeats and a size-based or per-source budget would be needed before live use.
     queue_capacity: int = 512
     close_deadline_seconds: float = 30.0
+    # True finalizes a take the capture checks marked bad at <output_root>/_quarantine/<session>/episode_<N>
+    # instead of with the session's kept takes; False keeps it in place, flagged.
     quarantine: bool = False
     calibration_assets: tuple[CalibrationAsset, ...] = ()
     latency: dict[str, float] | None = None
@@ -251,11 +266,19 @@ class EpisodeResult:
     # The kept output's slot in its routed group (None when not routed or not kept); ``episode_index`` stays the
     # attempt identity and never changes, so a rejected attempt leaves no gap in the output numbering.
     output_index: int | None = None
+    # Where a quarantined take was finalized. Separate from ``final_path`` so that no consumer of published
+    # output takes a quarantined take for one.
+    quarantine_path: Path | None = None
 
 
 @dataclass(frozen=True)
 class PendingEpisode:
-    """An unresolved episode found on disk."""
+    """An episode on disk that waits for someone: unresolved, or rejected with its data kept.
+
+    ``storage_phase`` is WRITING, SEALED or CHECKED for an unresolved episode, which must be recovered or
+    discarded before the session records again. It is REJECTED for an episode the integrity check rejected
+    whose data is still on disk: that one blocks nothing, cannot be recovered, and can be discarded.
+    """
 
     session_id: str
     episode_id: str
@@ -264,6 +287,25 @@ class PendingEpisode:
     storage_phase: str
     recoverable: bool
     issues: tuple[str, ...] = ()
+    # What the take was recorded as, for a caller that lists pending takes to an operator.
+    task: str = ""
+    operator: str = ""
+    duration_seconds: float = 0.0
+    # The notes the recorder kept in the take's manifest (``issues`` holds only why it is pending now), and the
+    # finalization intent recorded with its checks, which is what a recovery would finish; None before the checks.
+    recorded_issues: tuple[str, ...] = ()
+    finalization: str | None = None
+    # True once a discard of the episode was started: its data may be partly gone, so it can only be discarded.
+    discard_requested: bool = False
+    # True for a record found in a session directory it was not written for (a copied or renamed directory).
+    # It is listed so it can be seen; ``session_id`` and ``episode_id`` then name the directory it was found in,
+    # ``written_for`` is the session the record names, and no command acts on it.
+    misplaced: bool = False
+    written_for: str = ""
+    # True for a recoverable take that is still to be judged and was recorded under other checking rules than
+    # the ones in force (thresholds, the quarantine switch, the checking algorithm): a recovery judges it by
+    # today's and its record then names them.
+    settings_changed: bool = False
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ add_executable(camera_tests
     test_camera_plugin.cpp
     test_camera_reader.cpp
     test_codec.cpp
+    test_counter_clock.cpp
     test_cross_process.cpp
     test_cuda_pool.cpp
     test_endpoint.cpp

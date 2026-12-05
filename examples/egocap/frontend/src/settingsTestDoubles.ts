@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** A complete `/api/settings` body for tests: a development default with one camera. */
+/** Settings bodies for tests, as the backend sends them: a development default with one camera, its operator
+ * settings, task files, calibration tools, and an in-memory station registry. */
 import type { EffectiveSettings, OperatorSettings, TaskFileContents, TaskFileListing, ToolInfo } from "./settingsApi";
 import type { StationChange, StationListing, StationRecord } from "./stationsApi";
 
+/** The operator settings of a site with no camera type or roles chosen, no task file, and calibration not required. */
 export const OPERATOR_SETTINGS_FIXTURE: OperatorSettings = {
   camera_type: null,
   camera_types: ["sensing_gmsl", "oak_d"],
@@ -22,12 +24,21 @@ export const STATIONS_FIXTURE: StationListing = {
   selected: null,
   roles: ["ego", "wrist_left", "wrist_right"],
   camera_types: ["sensing_gmsl", "oak_d"],
+  tracking_devices: [
+    { id: "headset", name: "Headset" },
+    { id: "controller_left", name: "Left controller" },
+    { id: "controller_right", name: "Right controller" },
+    { id: "glove_left", name: "Left glove" },
+    { id: "glove_right", name: "Right glove" },
+  ],
   label: "Station 01",
   locked_reason: null,
 };
 
+/** A task-file directory holding one catalog, with nothing imported. */
 export const TASK_FILES_FIXTURE: TaskFileListing = { files: ["Kitchen.csv"], imported: [] };
 
+/** That catalog's contents: two tasks of one studio. */
 export const KITCHEN_FIXTURE: TaskFileContents = {
   name: "Kitchen.csv",
   format: "studio_csv",
@@ -37,33 +48,27 @@ export const KITCHEN_FIXTURE: TaskFileContents = {
   ],
 };
 
+/** The calibration tools as the backend lists them: every one can be opened, on any station. */
 export const TOOLS_FIXTURE: ToolInfo[] = [
   {
     id: "headset_calibration",
     name: "Headset calibration",
-    description: "Intrinsics and extrinsics of the headset cameras.",
+    description: "Record a ChArUco board with live guidance, then solve, grade and install a camera's intrinsics and the head camera's position on the headset.",
     applies_to: null,
-    available: false,
-    unavailable_reason: "not wired in this build",
+    available: true,
+    unavailable_reason: null,
   },
   {
-    id: "glove_calibration",
-    name: "Glove calibration",
-    description: "Hand-tracking glove calibration against the headset controllers.",
+    id: "rectification",
+    name: "Rectification",
+    description: "Choose, preview and save how each camera's picture is corrected; the camera bridge applies it when the capture stack is next started.",
     applies_to: null,
-    available: false,
-    unavailable_reason: "not wired in this build",
-  },
-  {
-    id: "fisheye_rectification",
-    name: "Fisheye rectification",
-    description: "Rectification maps for the three SENSING GMSL cameras. Only fisheye lenses need this; rectilinear cameras do not.",
-    applies_to: "sensing_gmsl",
-    available: false,
-    unavailable_reason: "not wired in this build",
+    available: true,
+    unavailable_reason: null,
   },
 ];
 
+/** A complete `/api/settings` body: a development default with one camera. */
 export const SETTINGS_FIXTURE: EffectiveSettings = {
   capture: {
     server_url: "ws://127.0.0.1:8082",
@@ -84,6 +89,27 @@ export const SETTINGS_FIXTURE: EffectiveSettings = {
     data_dir: null,
   },
   recording: { output_root: "/var/egocap/recordings" },
+  quality_checks: {
+    error: null,
+    defaults_file: "data_check_config.yaml",
+    defaults_sha256: "<sha-256 of the defaults file>",
+    station_overrides: { "guardrails.gloves_expected": true },
+    notices: [],
+    effective: {
+      guardrails: {
+        enabled: true,
+        quarantine: true,
+        camera_min_fps_enabled: true,
+        camera_min_fps_ratio: 0.86,
+        freeze_enabled: true,
+        freeze_seconds: 1,
+        gloves_expected: true,
+        tracking_gap_seconds: 1,
+        tracking_gap_marks_bad: false,
+      },
+      duration: { default: { min_duration_s: 1, max_duration_s: 600 }, marks_bad: false },
+    },
+  },
   visualization: {
     error: null,
     enabled: true,
@@ -135,6 +161,7 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
       return listing;
     },
     updateStation: async (_token: string, id: string, changes: StationChange): Promise<StationListing> => {
+      // As the backend does: roles are merged, and a list of required devices replaces the saved one.
       replace(id, (station) => ({ ...station, ...changes, camera_roles: { ...station.camera_roles, ...changes.camera_roles } }));
       return relabel();
     },
@@ -147,4 +174,18 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
       return relabel();
     },
   };
+}
+
+/** Longer than the slice React's scheduler gives work before it lets other tasks in, in milliseconds. */
+const RENDER_SLICE_OUTLASTED_MS = 12;
+
+/**
+ * Hold the caller as a slow render does. Called from something a component reads while it renders, it makes that
+ * render outlast the scheduler's slice, so the render's effects run in a later task than the one that changed the
+ * page: what any render can do on a loaded machine. Whatever must hold by the time the page has changed can then
+ * be seen not to, by looking between the two.
+ */
+export function outlastRenderSlice(): void {
+  const until = performance.now() + RENDER_SLICE_OUTLASTED_MS;
+  while (performance.now() < until);
 }

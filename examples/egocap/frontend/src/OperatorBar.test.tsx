@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { DeviceState } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
-import { OperatorBar, deriveRecIndicator } from "./OperatorBar";
+import { OperatorBar, STILL_RECORDING, deriveRecIndicator } from "./OperatorBar";
 import type { RecordingSnapshot } from "./recordingTypes";
+import { CAMERA_SLOW, DROP_WARNINGS, RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
 
 afterEach(cleanup);
 
@@ -23,7 +24,11 @@ function snap(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapshot {
     defaultOperator: null,
     autoFillOperatorName: false,
     savedCount: 0,
+    flaggedCount: 0,
+    quarantinedCount: 0,
+    rejectedCount: 0,
     lastResult: null,
+    pendingTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,
@@ -50,6 +55,16 @@ describe("deriveRecIndicator", () => {
     expect(deriveRecIndicator(snap({ episodePhase }), true)).toMatchObject({ label, variant });
   });
 
+  it("tells the operator to recover or discard an interrupted take, not to start a new batch", () => {
+    expect(deriveRecIndicator(snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false }), true).hint).toBe("An interrupted take is holding Record -- recover or discard it");
+  });
+
+  it("shows a pending take being resolved at once, before the backend's snapshot changes", () => {
+    const held = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false });
+    expect(deriveRecIndicator(held, true, undefined, "recovering")).toMatchObject({ label: "RECOVERING", variant: "busy" });
+    expect(deriveRecIndicator(held, true, undefined, "discardingPending")).toMatchObject({ label: "DISCARDING", variant: "busy" });
+  });
+
   it("is READY only when the backend would admit a take and this browser may start one", () => {
     expect(deriveRecIndicator(snap(), true)).toMatchObject({ label: "READY", variant: "ready" });
     expect(deriveRecIndicator(snap({ readyToRecord: false }), true)).toMatchObject({ label: "NOT READY" });
@@ -60,6 +75,16 @@ describe("deriveRecIndicator", () => {
     const blocked = { readyToRecord: false, notReadyReason: "select a station before recording" };
     expect(deriveRecIndicator(snap(blocked), true)).toMatchObject({ label: "NOT READY", hint: "Select a station before recording" });
     expect(deriveRecIndicator(snap({ ...blocked, taskText: "" }), true).hint).toBe("Select a station before recording");
+  });
+
+  it("stays REC while a take goes on although the backend is not ready for another, and says the take goes on before the backend's reason", () => {
+    const recording = snap({ episodePhase: "RECORDING", readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE });
+    // Not NOT READY, not a warning: the backend does not interrupt the take for it.
+    expect(deriveRecIndicator(recording, true)).toEqual({ label: "REC", variant: "recording", hint: `${STILL_RECORDING} ${RECORDER_CANNOT_WRITE}` });
+    // Once the take is over the same reason is why Record is refused, as sent.
+    expect(deriveRecIndicator({ ...recording, episodePhase: "IDLE" }, true)).toEqual({ label: "NOT READY", variant: "idle", hint: RECORDER_CANNOT_WRITE });
+    // A take that goes on with nothing to report says nothing.
+    expect(deriveRecIndicator(snap({ episodePhase: "RECORDING", readyToRecord: false }), true).hint).toBeNull();
   });
 
   it("asks for whatever setup is missing instead of claiming READY", () => {
@@ -115,12 +140,33 @@ function bar(props: Partial<Parameters<typeof OperatorBar>[0]> = {}) {
 }
 
 describe("OperatorBar", () => {
-  it("shows the state, the task and the saved count", () => {
+  it("shows the state, the task and the count of kept takes", () => {
     bar({ recordingSnapshot: snap({ savedCount: 12 }) });
     const region = screen.getByRole("region", { name: "Operator status" });
     expect(within(region).getByText("READY")).not.toBeNull();
     expect(within(region).getByText("Place the object")).not.toBeNull();
     expect(within(region).getByText("12")).not.toBeNull();
+    expect(within(region).getByText("kept")).not.toBeNull();
+    // Nothing was flagged, quarantined or rejected, so no such count is drawn.
+    expect(within(region).queryByRole("list", { name: "Takes of this batch that were not kept" })).toBeNull();
+  });
+
+  it("counts flagged, quarantined and rejected takes beside the kept ones, each under its own mark", () => {
+    bar({ recordingSnapshot: snap({ savedCount: 4, flaggedCount: 1, quarantinedCount: 2, rejectedCount: 3 }) });
+    const marked = within(screen.getByRole("list", { name: "Takes of this batch that were not kept" })).getAllByRole("listitem");
+    expect(marked.map((item) => item.textContent)).toEqual(["1 flagged", "2 quarantined", "3 rejected"]);
+    expect(marked.map((item) => item.querySelector(".outcome-mark")?.className)).toEqual([
+      "outcome-mark outcome-mark--flagged",
+      "outcome-mark outcome-mark--quarantined",
+      "outcome-mark outcome-mark--rejected",
+    ]);
+    // Each count carries a drawn mark, so the kind does not rest on its colour.
+    expect(marked.every((item) => item.querySelector("svg.outcome-icon") !== null)).toBe(true);
+  });
+
+  it("leaves out a kind of take the batch has none of", () => {
+    bar({ recordingSnapshot: snap({ quarantinedCount: 1 }) });
+    expect(within(screen.getByRole("list", { name: "Takes of this batch that were not kept" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1 quarantined"]);
   });
 
   it("shows the task details under the task, and nothing when there are none", () => {
@@ -157,6 +203,15 @@ describe("OperatorBar", () => {
     expect(screen.queryByText("0:42")).toBeNull();
   });
 
+  it("keeps REC and its clock on screen beside the backend's reason it is not ready, while the take goes on", () => {
+    bar({ recordingSnapshot: snap({ episodePhase: "RECORDING", currentEpisodeElapsedMs: 42_000, readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE }) });
+    const region = screen.getByRole("region", { name: "Operator status" });
+    expect(within(region).getByText("REC")).not.toBeNull();
+    expect(within(region).getByText("0:42")).not.toBeNull();
+    expect(within(region).getByText(`Still recording. ${RECORDER_CANNOT_WRITE}`)).not.toBeNull();
+    expect(region.querySelector(".op-rec")?.className).toBe("op-rec op-rec--recording");
+  });
+
   it("shows no running timer next to NO FEED", () => {
     bar({
       live: false,
@@ -167,15 +222,39 @@ describe("OperatorBar", () => {
     expect(screen.queryByText("0:42")).toBeNull();
   });
 
-  it("summarises the last take, with its issues on hover", () => {
-    bar({
-      recordingSnapshot: snap({
-        lastResult: { episodeId: "e1", disposition: "REJECTED", issues: ["dropped frames", "short clip"], durationMs: 41_000 },
-      }),
-    });
-    const last = screen.getByText(/Rejected/);
-    expect(last.textContent).toBe("Rejected · 0:41 · 2 issues");
-    expect(last.closest(".op-last")?.getAttribute("title")).toBe("dropped frames; short clip");
+  it("summarises the last take in its outcome's word and mark and its length, with the reasons a hover away", () => {
+    bar({ recordingSnapshot: snap({ lastResult: takeResult("rejected", { durationMs: 41_000 }) }) });
+    const last = document.querySelector(".op-last") as HTMLElement;
+    expect(last.querySelector(".op-last-value")?.textContent).toBe("Rejected · 0:41");
+    expect(last.querySelector(".outcome-mark")?.className).toBe("outcome-mark outcome-mark--rejected");
+    expect(last.getAttribute("title")).toBe(CAMERA_SLOW);
+  });
+
+  it.each([
+    ["kept", "Kept · 0:02", "kept"],
+    ["flagged", "Flagged · 0:02", "flagged"],
+    ["quarantined", "Quarantined · 0:02", "quarantined"],
+    ["rejected_data_kept", "Rejected · 0:02", "rejected"],
+    ["discarded", "Discarded · 0:00", "discarded"],
+    ["interrupted", "Interrupted · 0:01", "pending"],
+  ] as const)("names a %s take as such, under that outcome's mark", (outcome, line, shape) => {
+    bar({ recordingSnapshot: snap({ lastResult: takeResult(outcome) }) });
+    const value = document.querySelector(".op-last-value") as HTMLElement;
+    expect(value.textContent).toBe(line);
+    expect(value.querySelector(".outcome-mark")?.className).toBe(`outcome-mark outcome-mark--${shape}`);
+  });
+
+  it("names a take whose outcome it does not recognise as unknown with the backend's word, never as kept", () => {
+    bar({ recordingSnapshot: snap({ lastResult: takeResult("unknown", { reportedAs: "kept (disposition REJECTED)" }) }) });
+    const value = document.querySelector(".op-last-value") as HTMLElement;
+    expect(value.textContent).toBe("Unknown (kept (disposition REJECTED)) · 0:02");
+    expect(value.querySelector(".outcome-mark")?.className).toBe("outcome-mark outcome-mark--unknown");
+  });
+
+  it("counts a kept take's warnings without calling them reasons", () => {
+    bar({ recordingSnapshot: snap({ lastResult: takeResult("kept", { warnings: DROP_WARNINGS }) }) });
+    expect(document.querySelector(".op-last-value")?.textContent).toBe("Kept · 0:02 · 2 warnings");
+    expect(document.querySelector(".op-last")?.getAttribute("title")).toBeNull();
   });
 
   it("never says all devices are fine from a stale feed", () => {

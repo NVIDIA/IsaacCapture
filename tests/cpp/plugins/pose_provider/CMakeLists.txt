@@ -13,6 +13,7 @@ add_executable(pose_provider_tests
     test_camera_input.cpp
     test_camera_reader_input.cpp
     test_cuvslam_trust.cpp
+    test_plugin_options.cpp
     test_pose_provider.cpp
     test_stub_contract.cpp
     test_undistort.cpp
@@ -36,10 +37,14 @@ target_link_libraries(pose_provider_tests
         pose_provider::pose_undistort
 )
 
-# The copy of plugin.yaml beside the plugin executable, which the plugin launcher reads.
+# The copy of plugin.yaml beside the plugin executable, which the plugin launcher reads, and the plugin, which the
+# option tests run.
 target_compile_definitions(pose_provider_tests
     PRIVATE
         POSE_PROVIDER_MANIFEST="$<TARGET_FILE_DIR:pose_provider_plugin>/plugin.yaml"
+        POSE_PROVIDER_PLUGIN="$<TARGET_FILE:pose_provider_plugin>"
 )
+# A compile definition adds no build dependency.
+add_dependencies(pose_provider_tests pose_provider_plugin)
 
 catch_discover_tests(pose_provider_tests ADD_TAGS_AS_LABELS)

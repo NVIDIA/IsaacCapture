@@ -76,6 +76,7 @@ option(BUILD_PLUGIN_JMEX "Build j-mex AgileMaster plugin (Linux x86_64; skips wi
 option(BUILD_PLUGIN_REALHAND_FFG_GLOVE "Build RealHand FFG Glove USB serial plugin (Linux only)" OFF)
 option(BUILD_PLUGIN_CAMERA_ZED "Build the ZED camera plugin (Linux; skips without the ZED SDK or the CUDA Toolkit)" OFF)
 option(BUILD_PLUGIN_CAMERA_ARGUS "Build the Argus camera plugin of the camera interface (a Jetson; skips without the Jetson Multimedia API)" OFF)
+option(BUILD_PLUGIN_CAMERA_SIPL "Build the SIPL camera plugin of the camera interface (a Jetson; skips without the Jetson SIPL API)" OFF)
 option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interface (Linux; skips without an installed DepthAI 3)" OFF)
 option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the RemotePluginSession library for remote device bridge clients (Teleop::remote_plugin_session: wire codec, TCP transport, session; POSIX sockets, skipped on Windows)" ON)
 option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)

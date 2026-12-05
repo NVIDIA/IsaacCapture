@@ -541,6 +541,75 @@ def test_camera_optional_failure_fault_raises_from_fill():
         pipeline.stop()
 
 
+def _poll_at(queue, clock, start: float, offsets) -> list[bool]:
+    """Poll at ``start`` plus each offset; True where a frame came."""
+    got = []
+    for offset in offsets:
+        clock.t = start + offset
+        got.append(queue.tryGet() is not None)
+    return got
+
+
+def _after_each_frame(count: int, later: float = 0.0) -> list[float]:
+    """Poll offsets one frame interval apart at 10 fps, each 0.03 s after a frame becomes due.
+
+    ``later`` moves every poll but the first a little further. A stall cycle starts at the first frame asked for
+    with the fault on, so that keeps the later polls clear of the instants at which a stall begins or ends: no
+    result then hangs on the last bit of a float.
+    """
+    return [0.13 + 0.1 * k + (later if k else 0.0) for k in range(count)]
+
+
+def test_camera_stall_fault_delivers_for_a_second_then_withholds_for_a_second_and_a_half_and_repeats():
+    pipeline, queue, clock = _build_pipeline(faults={"camera_stall"})
+    try:
+        assert queue.tryGet() is not None  # the cycle starts with this first frame, at time zero
+        got = _poll_at(queue, clock, 0.0, _after_each_frame(59))
+        # A second with frames, a second and a half without, and again: no stall reaches the two seconds after
+        # which the backend calls a camera stale.
+        assert got == [True] * 9 + [False] * 15 + [True] * 10 + [False] * 15 + [True] * 10
+        # The rate a take spanning the first two cycles would record is under half the declared 10 fps.
+        frames, span = 1 + got[:49].count(True), 0.13 + 0.1 * 48
+        assert (frames - 1) / span < 0.4 * 10.0
+    finally:
+        pipeline.stop()
+
+
+def test_camera_stall_fault_never_raises_and_keeps_the_frame_numbers_unbroken():
+    pipeline, queue, clock = _build_pipeline(faults={"camera_stall"})
+    try:
+        numbers = []
+        for offset in [0.0, *_after_each_frame(39)]:
+            clock.t = offset
+            frame = queue.tryGet()
+            if frame is not None:
+                numbers.append(frame.getSequenceNum())
+        assert numbers == list(range(1, 21))
+    finally:
+        pipeline.stop()
+
+
+def test_camera_stall_fault_switched_on_live_starts_with_a_delivering_second_and_off_delivers_at_once():
+    pipeline, queue, clock = _build_pipeline()
+    try:
+        assert queue.tryGet() is not None
+        assert _poll_at(queue, clock, 0.0, _after_each_frame(30)) == [True] * 30
+        pipeline.set_faults({"camera_stall"})
+        # The cycle begins at the first frame asked for with the fault on, not when the pipeline started.
+        assert _poll_at(queue, clock, 3.0, _after_each_frame(20, later=0.02)) == [True] * 10 + [False] * 10
+        pipeline.set_faults(None)
+        assert _poll_at(queue, clock, 5.0, _after_each_frame(5)) == [True] * 5
+        # Switched on again, the cycle starts over with its delivering second.
+        pipeline.set_faults({"camera_stall"})
+        assert _poll_at(queue, clock, 5.5, _after_each_frame(12, later=0.02)) == [True] * 10 + [False] * 2
+    finally:
+        pipeline.stop()
+
+
+def test_camera_stall_is_a_known_camera_fault():
+    assert dai.KNOWN_FAULTS == {"camera_required_failure", "camera_optional_failure", "camera_stall"}
+
+
 def test_queue_closes_and_stops_producing_after_pipeline_stop():
     pipeline, queue, clock = _build_pipeline()
     pipeline.stop()

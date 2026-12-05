@@ -81,3 +81,18 @@ def test_exact_limit_accepts_header_and_legacy_body_credentials(legacy):
     request = Request({"type": "http", "headers": headers}, receive)
     body, response = asyncio.run(read_authorized_json(request, TOKEN, len(raw)))
     assert response is None and body == expected
+
+
+@pytest.mark.parametrize("credential", ["header", "none"])
+def test_a_body_nested_deeper_than_the_parser_follows_is_a_client_error_like_any_malformed_body(credential):
+    # Well inside the size bound, and refused before the body's own token could be looked at.
+    raw = b"[" * 100_000
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    headers = [(b"x-control-token", TOKEN.encode())] if credential == "header" else []
+    request = Request({"type": "http", "headers": headers}, receive)
+    body, response = asyncio.run(read_authorized_json(request, TOKEN, 256 * 1024))
+    assert body is None and response.status_code == 400
+    assert json.loads(response.body) == {"detail": "body must be JSON"}

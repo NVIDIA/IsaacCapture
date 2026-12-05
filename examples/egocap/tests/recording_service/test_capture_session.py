@@ -6,8 +6,10 @@
 
 import pytest
 import zarr
+from synthetic import make_config, submit_all, take_samples
 
 from recording_service import (
+    Disposition,
     FieldSpec,
     NumericSample,
     NumericSourceSpec,
@@ -60,3 +62,22 @@ async def test_capture_session_for_an_unknown_episode_is_refused(tmp_path, own):
     await service.open_session()
     with pytest.raises(StateError, match="no active episode"):
         service.set_episode_capture_session("not-an-episode", FACTS)
+
+
+@pytest.mark.parametrize(("quarantine", "set_apart"), [(True, True), (False, False)])
+async def test_a_take_the_capture_checks_marked_bad_carries_the_capture_session_wherever_it_is_put(
+    tmp_path, own, quarantine, set_apart
+):
+    # A take whose tracked pose never changes is marked bad: set apart in quarantine, or kept and flagged.
+    service = own(RecordingService(make_config(tmp_path / "out", quarantine=quarantine)))
+    await service.open_session()
+    episode = await service.start_episode("t", "op")
+    service.set_episode_capture_session(episode.episode_id, FACTS)
+    await submit_all(service, episode.episode_id, take_samples(frozen=True))
+    result = await service.stop_episode(episode.episode_id)
+    assert (result.disposition is Disposition.QUARANTINED) is set_apart
+    where = result.quarantine_path if set_apart else result.final_path
+    attrs = zarr.open_group(str(where), mode="r").attrs
+    assert attrs["bad_episode"] is True and attrs["quarantined"] is set_apart
+    # What the capture side said of the take is kept with it: a take set apart is looked at later to see why.
+    assert attrs["capture_session"] == FACTS

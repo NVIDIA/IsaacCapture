@@ -33,10 +33,10 @@ struct WorkerConfig
     /// A read that finishes later than this after its slot's notice is treated as possibly overwritten and dropped.
     /// Zero derives it from the ring: the time the publisher needs to wrap it at `fps`.
     uint32_t max_notice_age_ms = 0;
-    /// Integer factor the picture is shrunk by on the GPU before encoding (1 keeps the source size).
+    /// Integer factor the picture is shrunk by on the GPU before encoding (1 does not shrink it).
     uint32_t scale_div = 1;
-    /// GPU steps run, in order, on every picture before the downscale (see gpu_ops/gpu_step.hpp). Empty by default:
-    /// the picture is only copied or shrunk.
+    /// GPU steps run, in order, on every picture of this stream before the downscale (see gpu_ops/gpu_step.hpp), each
+    /// as `NAME[=ARGS]`. Empty by default: the picture is only copied or shrunk.
     std::vector<std::string> gpu_steps;
     /// What each frame's user_timestamp means; the consumer's streams file must name the same basis.
     TimestampBasis timestamp_basis = TimestampBasis::MonotonicUs;

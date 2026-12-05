@@ -21,6 +21,8 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from egocap.recording.capture_qc_policy import CaptureQcPolicy, effective_mapping
+
 from . import recordings
 from .config import CaptureStatusConfig, VisualizationConfig
 from .preview_protocol import CAMERA_SAMPLE_HZ, TRACKING_SAMPLE_HZ
@@ -39,6 +41,36 @@ def _enum_name(value: Any) -> Any:
     return name.lower() if isinstance(name, str) else value
 
 
+def camera_rule_notices(policy: CaptureQcPolicy) -> list[str]:
+    """What an operator should know when this station does not run the camera rate rule as it is built in.
+
+    The rule rejects a take whose camera averaged under 0.86 of its expected rate. A station's file, or the
+    defaults file of a site, can switch it off, lower the fraction, or replace a camera's expected rate; the
+    take is then kept and counted as saved with at most a warning. One sentence per way it was changed, and none
+    when the rule runs as built in.
+    """
+    built_in = CaptureQcPolicy()
+    if not policy.enabled:
+        return ["Capture checks are switched off for this station: no take is judged, rejected or marked bad."]
+    notices = []
+    if not policy.camera_min_fps_enabled:
+        notices.append(
+            "The camera rate rule is switched off for this station: no take is rejected for a low camera rate."
+        )
+    elif policy.camera_min_fps_ratio < built_in.camera_min_fps_ratio:
+        notices.append(
+            f"The camera rate rule is relaxed for this station: a camera may fall to "
+            f"{policy.camera_min_fps_ratio:g} of its expected rate (built in: {built_in.camera_min_fps_ratio:g})."
+        )
+    if policy.camera_expected_fps:
+        rates = ", ".join(f"{name} at {fps:g} Hz" for name, fps in policy.camera_expected_fps)
+        notices.append(
+            f"This station sets its own expected camera rate ({rates}): the camera rate rule judges against "
+            "that rate, not the camera's declared one."
+        )
+    return notices
+
+
 @dataclass(frozen=True)
 class EffectiveSettings:
     """What the backend is running with, resolved once at startup by the application lifespan."""
@@ -54,6 +86,40 @@ class EffectiveSettings:
     visualization: VisualizationConfig | None
     visualization_error: str | None
     task_file_root: Path
+    #: The capture-QC policy takes are judged by; ``None`` when it could not be read, and ``qc_error`` then holds
+    #: the public (path-free) reason.
+    qc_policy: CaptureQcPolicy | None = None
+    qc_error: str | None = None
+
+    def _quality_checks(self) -> dict[str, Any]:
+        """The thresholds in force, the defaults file they started from and what the station changed.
+
+        The file is named by base name and digest only: the page shows where the numbers came from, not where
+        the file is. ``notices`` says in sentences when this station does not run the camera rate rule as built
+        in, since nothing else on the page shows that a take is no longer rejected for a low camera rate.
+        """
+        policy = self.qc_policy
+        if policy is None:
+            return {
+                "error": self.qc_error,
+                "defaults_file": None,
+                "defaults_sha256": None,
+                "station_overrides": {},
+                "effective": None,
+                "notices": [],
+            }
+        overrides = {
+            key: dict(value) if isinstance(value, tuple) else value
+            for key, value in policy.source.station_overrides
+        }
+        return {
+            "error": self.qc_error,
+            "defaults_file": policy.source.defaults_file,
+            "defaults_sha256": policy.source.defaults_sha256,
+            "station_overrides": overrides,
+            "effective": effective_mapping(policy),
+            "notices": camera_rule_notices(policy),
+        }
 
     def to_json(self) -> dict[str, Any]:
         """The wire form: plain JSON types, enum names instead of numbers, secrets as booleans."""
@@ -86,6 +152,7 @@ class EffectiveSettings:
                 else None,
             },
             "recording": {"output_root": str(self.recording_output_root)},
+            "quality_checks": self._quality_checks(),
             "visualization": {
                 "error": self.visualization_error,
                 "enabled": viz.enabled if viz is not None else False,
