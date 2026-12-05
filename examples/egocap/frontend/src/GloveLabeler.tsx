@@ -245,6 +245,9 @@ const NOT_STARTED_FROM = "The offsets installed on this station could not be sta
 /** Why Install is held while a fitted hand holds clicks its fit did not use: said beside the button. */
 export const OUTDATED_FIT_HOLDS_INSTALL = "A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them, before installing.";
 
+/** Said when neither an install's reply nor a read of the session says whether the offsets were written. */
+const INSTALL_OUTCOME_UNKNOWN =
+  "Press Install again to be sure the offsets are installed. If they went in the first time, the batch that is open does not carry them: start a new batch on the recording page before recording.";
 /** What Install does, said on its button: the guide says the rest. */
 const INSTALL_WRITES = `Writes ${WRIST_OFFSETS_FILE} for this station and archives the file it replaces.`;
 
@@ -362,8 +365,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   const [turn, runTurn] = useAction();
   const [reset, runReset] = useAction();
   const [install, runInstall] = useAction();
-  // Whether the install that failed last may have been carried out all the same, with nothing to tell by.
-  const [installUnsure, setInstallUnsure] = useState(false);
+  // Why the install that failed last may have been carried out all the same, with nothing to tell by: the offsets
+  // were "installed" before it, so the session's word is an earlier install's, or the session was "unread".
+  const [installUnsure, setInstallUnsure] = useState<"installed" | "unread" | null>(null);
   // One change to the session at a time: the answer to each replaces the session the others would act on.
   const working = fit.busy || turn.busy || reset.busy || install.busy;
   const pictureRef = useRef<HTMLDivElement>(null);
@@ -765,15 +769,18 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     });
   };
 
-  /** The session as the backend holds it, when it says the offsets as they stand are the installed ones; null otherwise. */
-  const installedSession = async (): Promise<GloveSession | null> => {
+  /**
+   * The session as the backend holds it, when it says the offsets as they stand are the installed ones; null when
+   * it says they are not, and "unread" when it says neither.
+   */
+  const installedSession = async (): Promise<GloveSession | "unread" | null> => {
     try {
       const held = await backend.session(controlToken);
       // Another session's word says nothing of this one's offsets.
-      return held.id === sessionId && held.installed ? held : null;
+      if (held.id !== sessionId) return "unread";
+      return held.installed ? held : null;
     } catch {
-      // With no word of the session either, the install's failure stands as it was reported.
-      return null;
+      return "unread";
     }
   };
 
@@ -783,7 +790,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     if (working || !session.install.allowed || fitOutdated) return;
     // Whether the offsets as they stand were installed before this attempt.
     const installedBefore = installed;
-    setInstallUnsure(false);
+    setInstallUnsure(null);
     runInstall(async () => {
       let next: GloveSession;
       let carried: BatchNote | null;
@@ -796,15 +803,16 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
           // in place and only the calibration log is short. Its sentence says that and what became of the batch,
           // and it stays up as a warning until an install that is logged replaces it.
           const held = await installedSession();
-          [next, carried] = [held ?? { ...session, installed: true }, { note: reasonSentence(failure.message), needed: true }];
+          [next, carried] = [held === null || held === "unread" ? { ...session, installed: true } : held, { note: reasonSentence(failure.message), needed: true }];
         } else {
           // The offsets are written before the batch is ended and before the answer is sent, so an install can
           // fail after it was carried out. A refusal says it was not. Otherwise the session says whether it was,
           // unless it said so already: that is then an earlier install's doing, which cannot be told from this one's.
           const open = outcomeOpen(failure);
           const held = open && !installedBefore ? await installedSession() : null;
-          if (held === null) {
-            setInstallUnsure(open && installedBefore);
+          if (held === null || held === "unread") {
+            // An unread session leaves the file's state open: "Not installed" would be a guess.
+            setInstallUnsure(open && installedBefore ? "installed" : held);
             throw failure;
           }
           [next, carried] = [held, batchNoteAfter(failure)];
@@ -1069,11 +1077,17 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
             {session.install.allowed && fitOutdated && <span className="settings-note tone-warning">{OUTDATED_FIT_HOLDS_INSTALL}</span>}
             {install.failure !== null && (
               <span className="settings-note tone-warning">
-                {installUnsure ? "This install failed, and it is not known whether it was carried out" : "Not installed"}: {install.failure}
+                {installUnsure !== null ? "This install failed, and it is not known whether it was carried out" : "Not installed"}: {install.failure}
               </span>
             )}
             {/* The mark below is held back while a failure shows; without this the offsets would read as not installed at all. */}
-            {install.failure !== null && installUnsure && <span className="settings-note">The offsets as they stand were installed before this attempt.</span>}
+            {install.failure !== null && installUnsure === "installed" && <span className="settings-note">The offsets as they stand were installed before this attempt.</span>}
+            {/* The write may be in place with a batch open that predates it, and nothing here can tell. */}
+            {install.failure !== null && installUnsure === "unread" && (
+              <span className="settings-note tone-warning" role="alert">
+                {INSTALL_OUTCOME_UNKNOWN}
+              </span>
+            )}
             {installedShown && <span className="settings-note tone-positive">✓ {WRIST_OFFSETS_FILE} was installed.</span>}
             {/* Takes carry an install only from a batch opened after it. That one was started is said with the
                 install it followed; that one is still to be started holds until the next install says otherwise. */}
