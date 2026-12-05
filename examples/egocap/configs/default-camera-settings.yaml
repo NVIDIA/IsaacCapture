@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Default camera settings for tools/start_system.py: what the Orin's camera sender runs with.
-# It is the only profile for now and describes one rig, a single SHW5G head camera on the SIPL backend. Pass another
-# file with --sender-config for a different rig. CAMERA_SETTINGS.md describes every key.
+# It describes one rig, a single SHW5G head camera on the SIPL backend. Pass another file with --sender-config for a
+# different rig; three-camera-settings.example.yaml beside this file shows the structure for a head camera and two
+# wrist cameras. CAMERA_SETTINGS.md describes every key.
 #
 # The launcher uploads this file to the Orin, where the sender reads it once at start; to change a value, stop the
 # sender and start it again. The same effective values also set the receiver, the bridge and the stream descriptor

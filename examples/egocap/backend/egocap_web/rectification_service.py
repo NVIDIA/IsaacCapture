@@ -578,8 +578,8 @@ def _role_state(
         "plan": None if saved is None else dict(saved),
         "applied": None,
         "stream": None,
-        # The role this run started the camera's stream as, which is what its track and what the run applies
-        # to it went by: another than this role once the roles changed, none for a camera identified since.
+        # The role this run started the camera's stream as, which is what the run applies to it went by:
+        # another than this role once the roles changed, none for a camera identified since.
         "started_as": None if stream is None else stream.role,
     }
     intrinsics = sha256 = None

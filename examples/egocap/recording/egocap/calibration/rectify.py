@@ -34,7 +34,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .camera_model import field_limit_deg, normalised_rays
+from .camera_model import field_limit_deg, normalised_rays, resampled_K
 from .files import FISHEYE, PINHOLE, CalibrationFileError, Intrinsics, intrinsics_from_record, intrinsics_identity
 
 #: A solve at or above this reprojection RMS is not rectified with: its error would be in every frame.
@@ -324,10 +324,7 @@ def _before_box_filter(K: np.ndarray, divisor: int) -> np.ndarray:
 
     A box-filtered pixel's centre sits ``(d - 1) / 2`` pixels of the larger picture past ``d`` times its index.
     """
-    larger = np.array(K, dtype=np.float64)
-    larger[:2, :] *= divisor
-    larger[:2, 2] += (divisor - 1) / 2.0
-    return larger
+    return resampled_K(K, divisor, divisor)
 
 
 def _box_filtered(picture: np.ndarray, divisor: int) -> np.ndarray:

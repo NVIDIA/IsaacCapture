@@ -60,9 +60,9 @@ ROLE_CALIBRATION = {
 }
 #: Needed once a station has any wrist camera.
 WRIST_OFFSETS = "wrist_calibration_offsets.json"
-#: Of those files, the one that holds a transform between tracked poses. Such a transform is right only for the
+#: Of those files, the ones that hold a transform between tracked poses. Such a transform is right only for the
 #: tracking it was made with, which the file states; a lens file is the same lens whatever tracks the headset.
-POSE_CALIBRATION = ("head_camera_extrinsics.json",)
+POSE_CALIBRATION = ("head_camera_extrinsics.json", WRIST_OFFSETS)
 
 
 @dataclass(frozen=True)
@@ -264,6 +264,10 @@ _LIVEKIT_SEEN = {
 LIVEKIT_UNSEEN = f"not checked here: keep this page in view with the control token entered; {_RECORDER_CHECKS}"
 
 
+#: What the checklist calls a bridged camera that fills no camera role of the station in use.
+NO_ROLE_CAMERA = "No role"
+
+
 def _livekit_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> CheckItem:
     """How one camera that arrives over LiveKit stands: failed when it cannot be recorded at all, passed only
     while an operator's page reports its frames arriving, and otherwise a warning that says what to check."""
@@ -293,7 +297,8 @@ def _camera_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> Ch
 
 
 def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -> list[CheckItem]:
-    """The station's cameras by role; with no station in use, every camera the session offers by name."""
+    """The station's cameras by role, then every bridged camera no role names; with no station in use, every
+    camera the session offers by name."""
     if roles is None:
         names = sorted({*(facts.cameras or {}), *facts.livekit_cameras})
         return [_camera_item(f"camera:{name}", name, name, facts) for name in names]
@@ -305,6 +310,10 @@ def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -
             items.append(CheckItem(f"camera:{role}", CAMERAS, label, SKIP, "not used by this station"))
         else:
             items.append(_camera_item(f"camera:{role}", f"{label}: {camera}", camera, facts))
+    # A bridged camera is recorded, and required of a kept take, whether or not a role names it. Its item's id
+    # says stream, so that a camera called as a role is, is not taken for that role's item.
+    for name in sorted(facts.livekit_cameras - {camera for camera in roles.values() if camera is not None}):
+        items.append(_livekit_item(f"camera:stream:{name}", f"{NO_ROLE_CAMERA}: {name}", name, facts))
     return items
 
 
@@ -350,14 +359,14 @@ def _calibration_item(
     always warns, and to nothing else: a missing file stays nobody's concern there.
 
     Calibration files are optional unless the deployment requires them: a missing one, one written in a
-    newer layout than this software reads, and a head-camera position that states another tracking source,
-    fails when ``required`` and otherwise warns, so a station that has not captured its calibration still
-    records. A head-camera position that states no tracking source warns whatever ``required`` is: a station
-    must not stop recording because its file has no stamp. A file solved for another camera than the one now
-    in its role always fails: recorded with a take, it would describe a camera the take's video was not made
-    with. A file that names no camera always warns and never fails, whether or not files are required: a
-    station whose files were made before files named their camera still records, and is told where to confirm
-    them.
+    newer layout than this software reads, and a head-camera position or wrist offsets that state another
+    tracking source, fails when ``required`` and otherwise warns, so a station that has not captured its
+    calibration still records. A position or offsets that state no tracking source warn whatever ``required``
+    is: a station must not stop recording because its file has no stamp. A file solved for another camera than
+    the one now in its role always fails: recorded with a take, it would describe a camera the take's video
+    was not made with. A file that names no camera always warns and never fails, whether or not files are
+    required: a station whose files were made before files named their camera still records, and is told
+    where to confirm them.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:

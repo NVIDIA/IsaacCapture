@@ -15,6 +15,7 @@ import math
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -26,8 +27,9 @@ from fastapi.testclient import TestClient
 from egocap.calibration import files, rectification_files, station_store
 from egocap.calibration.board import BoardSpec
 from egocap.recording.episode_layout import write_episode_attributes
-from egocap_web import calibration_routes, rectification_routes, rectification_service
+from egocap_web import calibration_routes, glove_offset_session, rectification_routes, rectification_service
 from egocap_web.app import app as real_app
+from egocap_web.calibration_common import CalibrationRefusal
 from egocap_web.calibration_frames import WatchedLiveKitSource
 from egocap_web.calibration_service import ANOTHER_SOLVE, BATCH_ENDED, NO_TRACKING_RECORDED, CalibrationService
 from egocap_web.capture_preview import TRACKING_HISTORY_SECONDS
@@ -52,6 +54,7 @@ from tests.backend.test_calibration_service import (
     BOARD,
     CAMERA_TAKE,
     DATA_KEPT,
+    GLOVE_TAKE,
     HEAD,
     NO_CAMERA_ROWS,
     NO_CAMERA_ROWS_SAID,
@@ -146,7 +149,7 @@ def test_every_route_reads_included_needs_the_application_and_the_control_token(
     assert world.recorder.calls == [] and world.service.job_status() == {"state": "idle"}
 
 
-def test_the_overview_carries_what_is_installed_and_what_is_in_progress(tmp_path):
+def test_the_overview_carries_the_glove_tools_session_when_that_tool_has_one(tmp_path):
     client, world = station(tmp_path)
     with client:
         overview = client.get(ROOT, headers=AUTH)
@@ -157,6 +160,7 @@ def test_the_overview_carries_what_is_installed_and_what_is_in_progress(tmp_path
             "camera_job",
             "cameras",
             "files",
+            "glove_session",
             "last_camera_take",
             "ledger",
             "recording",
@@ -167,13 +171,19 @@ def test_the_overview_carries_what_is_installed_and_what_is_in_progress(tmp_path
         assert body["last_camera_take"] is None
         assert [camera["default_model"] for camera in body["cameras"]] == ["pinhole"] * 3
         assert [camera["rectified"] for camera in body["cameras"]] == [False] * 3
-        assert body["recording"] is None and body["camera_job"] == {"state": "idle"}
+        assert (
+            body["glove_session"] is None and body["recording"] is None and body["camera_job"] == {"state": "idle"}
+        )
         assert body["board"] == BoardSpec().to_record() and [camera["role"] for camera in body["cameras"]] == [
             "ego",
             "wrist_left",
             "wrist_right",
         ]
         assert [file["name"] for file in body["files"]] == list(station_store.CALIBRATION_FILES)
+        # The glove tool's routes own the session; the overview only passes on its summary.
+        summary = {"take": f"{SESSION}/episode_4", "samples": 40, "installed": False}
+        client.app.state.glove_session = SimpleNamespace(summary=lambda: summary)
+        assert client.get(ROOT, headers=AUTH).json()["glove_session"] == summary
 
 
 def test_a_calibration_take_is_started_followed_and_stopped_through_the_routes(tmp_path):
@@ -223,7 +233,7 @@ def test_a_calibration_take_is_started_followed_and_stopped_through_the_routes(t
             {"detail": "a calibration recording is already in progress"},
         )
         malformed = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "tool": "lidar"}, headers=AUTH)
-        assert (malformed.status_code, malformed.json()) == (400, {"detail": "tool must be camera"})
+        assert (malformed.status_code, malformed.json()) == (400, {"detail": "tool must be camera or glove"})
 
         world.now += 1.5
         world.show(HEAD, board_picture(0.3))
@@ -492,7 +502,7 @@ def test_a_fisheye_take_is_solved_as_a_fisheye_stamped_with_its_stream_and_corre
         assert applied["K"] == shown["figures"]["K"] and applied["calibration_divisor"] == 2
 
 
-def test_the_tracking_latency_a_headset_take_was_recorded_under_is_installed_beside_the_lag(
+def test_the_tracking_latency_a_headset_take_was_recorded_under_is_installed_beside_the_lag_the_glove_tool_reads(
     tmp_path,
 ):
     client, world = station(tmp_path)
@@ -519,9 +529,17 @@ def test_the_tracking_latency_a_headset_take_was_recorded_under_is_installed_bes
         # The lag was measured against tracking times recorded under that latency, and the file says both.
         assert installed["camera_latency_s"] == pytest.approx(0.05)
         assert installed["tracking_latency_s"] == 0.02
-        # Solved from a take that does not say, the file states none.
+        # Which is the pair the glove tool reads: for a glove take recorded under another tracking latency
+        # the lag is moved by what the latency changed by, and a take that does not say its own is refused.
+        assert glove_offset_session._camera_lag_s(installed, 0.02) == pytest.approx(0.05)
+        assert glove_offset_session._camera_lag_s(installed, 0.0625) == pytest.approx(0.0925)
+        with pytest.raises(CalibrationRefusal) as unknown:
+            glove_offset_session._camera_lag_s(installed, None)
+        assert unknown.value.status == 409 and "does not say which tracking latency" in unknown.value.detail
+        # Solved from a take that does not say, the file states none, and its lag is used as it is stored.
         installed = solved_and_installed(silent)
         assert "tracking_latency_s" not in installed and installed["camera_latency_s"] == pytest.approx(0.05)
+        assert glove_offset_session._camera_lag_s(installed, None) == pytest.approx(0.05)
 
 
 #: The ideal pinhole camera the synthetic takes are drawn through, as a corrected stream's record describes it.
@@ -751,8 +769,8 @@ FAULT_TAKE_SECONDS = 3.5
             {**CAMERA_TAKE, "mode": "intrinsic"},
             ("rejected", "REJECTED_CAMERA", True),
         ),
-        # Every tracking pose stops changing, as a headset held still does.
-        ({"ic_faults": {"sample_freeze"}}, CAMERA_TAKE, ("quarantined", "FLAGGED_BAD", False)),
+        # Every tracking pose stops changing, as hands and a headset held still do.
+        ({"ic_faults": {"sample_freeze"}}, GLOVE_TAKE, ("quarantined", "FLAGGED_BAD", False)),
     ],
     ids=["a camera that withholds frames", "tracking that does not change"],
 )
@@ -766,6 +784,9 @@ def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_se
     station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
     calibration = tmp_path / "calibration"
     calibration.mkdir()
+    # The glove tool builds on the head camera's installed calibration.
+    (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
+    (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(calibration))
@@ -883,6 +904,9 @@ def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records
             assert context.snapshot()["not_ready_reason"] == missing
             refused = page("start_episode")
             assert (refused["outcome"], refused["reason"]) == ("rejected", missing)
+            # The glove tool records with the gloves, so its take waits for them like an ordinary one.
+            glove = client.post(f"{ROOT}/recording", json=GLOVE_TAKE, headers=auth)
+            assert (glove.status_code, glove.json()) == (409, {"detail": missing})
             assert not output.exists() or not any(output.glob("session_*"))
 
             # The headset tool records no glove: its take starts, and it is not judged by the capture checks,
@@ -1000,15 +1024,20 @@ def test_the_real_application_serves_every_calibration_route_and_each_asks_for_t
     monkeypatch.delenv("EGOCAP_STATION_CONFIG", raising=False)
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path / "recordings")
     with TestClient(real_app) as client:
-        # Registered, and not the catch-all's 404: the camera tool's routes and the rectification tool's alike.
-        for method, path, body in [*ROUTES, *RECTIFICATION_ROUTES]:
+        # Registered, and not the catch-all's 404: the camera tool's routes, the glove tool's and the
+        # rectification tool's alike.
+        for method, path, body in [*ROUTES, *GLOVE_ROUTES, *RECTIFICATION_ROUTES]:
             refused = call(client, method, path, body)
             assert (refused.status_code, refused.json()) == (403, {"detail": "control token rejected"}), path
         auth = {"X-Control-Token": client.app.state.recording_context.control_token}
-        # With the token the overview answers, and no take was recorded yet.
+        session = client.get(f"{ROOT}/glove/session", headers=auth)
+        assert session.status_code == 404 and "labelling session" in session.json()["detail"]
+        # The glove routes ask the calibration service which take is meant; none was recorded yet.
         client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
-        overview = client.get(ROOT, headers=auth)
-        assert overview.status_code == 200 and overview.json()["last_camera_take"] is None
+        client.get(ROOT, headers=auth)
+        prepared = client.post(f"{ROOT}/glove/session", json={"take": None, "samples": 40}, headers=auth)
+        assert (prepared.status_code, prepared.json()) == (404, {"detail": "record a calibration take first"})
+        assert client.get(ROOT, headers=auth).json()["glove_session"] is None
         # The listing was planned on the planning worker, which the application lets go when it stops.
         assert client.get(f"{ROOT}/rectification", headers=auth).status_code == 200
         assert rectification_service._PLANNER is not None
@@ -1085,7 +1114,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
                     ),
                 },
             }
-            assert overview["recording"] is None
+            assert overview["recording"] is None and overview["glove_session"] is None
 
             started = client.post(f"{ROOT}/recording", json=take_request, headers=auth)
             assert started.status_code == 200, started.json()
@@ -1152,6 +1181,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
                 "headset_calibration": True,
                 "wrist_camera_calibration": True,
                 "glove_calibration": True,
+                "glove_offset": True,
                 "rectification": True,
             }
 
@@ -1172,16 +1202,41 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert (discarded["phase"], discarded["problem"]) == ("failed", "the take was discarded")
             assert context.snapshot()["task_text"] == "Pour water."
 
-            # A position another tool wrote, for another tracking source's head poses, is listed with why
-            # it is not built on; one this project's tools wrote is listed without.
+            # The glove tool's take needs the headset calibrated, then follows the mock's real tracking payload.
+            glove = {"tool": "glove", "operator": "alex"}
+            uncalibrated = client.post(f"{ROOT}/recording", json=glove, headers=auth)
+            assert uncalibrated.status_code == 409
+            assert uncalibrated.json()["detail"].startswith("calibrate the headset first")
             calibration = tmp_path / "calibration"
+            # Solved at the size of the picture the mock camera sends: the guide refuses to look through
+            # intrinsics that are for a picture of another shape.
+            live_size = [polled["preview"]["width"], polled["preview"]["height"]]
+            (calibration / "head_camera_intrinsics.json").write_text(
+                json.dumps(good_record(image_size_wh=live_size))
+            )
+            # A position another tool wrote, for another tracking source's head poses, is not built on.
             foreign = {"T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()}
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(foreign))
+            untrusted = client.post(f"{ROOT}/recording", json=glove, headers=auth)
+            assert (untrusted.status_code, untrusted.json()) == (
+                409,
+                {
+                    "detail": "calibrate the headset first: head_camera_extrinsics.json does not state its "
+                    "pose source: calibrate again to stamp it"
+                },
+            )
             files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
             assert files["head_camera_extrinsics.json"]["problem"].endswith("calibrate again to stamp it")
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
-            files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
-            assert "problem" not in files["head_camera_extrinsics.json"]
+            hands = client.post(f"{ROOT}/recording", json=glove, headers=auth).json()
+            assert (hands["tool"], hands["camera"], hands["phase"]) == ("glove", "head_human_camera", "recording")
+            assert context.snapshot()["task_text"] == "Calibration: controller–glove offset"
+            guide = hands["guide"]
+            assert guide["available"] is True and sorted(guide["hands"]) == ["left", "right"]
+            assert isinstance(guide["head_tracked"], bool) and isinstance(guide["ready"], bool) and guide["hints"]
+            cancelled = client.post(f"{ROOT}/recording/cancel", json={}, headers=auth).json()
+            assert (cancelled["phase"], cancelled["problem"]) == ("failed", "cancelled")
+            assert context.snapshot()["task_text"] == "Pour water."
     finally:
         server.stop()
 

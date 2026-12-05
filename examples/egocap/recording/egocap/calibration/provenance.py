@@ -40,9 +40,22 @@ SOFTWARE = "egocap"
 
 #: The solvers that make calibration files, as a file names them.
 CAMERA_CALIBRATION = "camera_calibration"
-_TOOLS = (CAMERA_CALIBRATION,)
+WRIST_OFFSET_FIT = "wrist_offset_fit"
+_TOOLS = (CAMERA_CALIBRATION, WRIST_OFFSET_FIT)
 #: The grades a solve is given (grading.py); a kind of calibration that is not graded states a null.
 _GRADES = ("excellent", "acceptable", "bad")
+#: What a statement's ``evidence`` may hold: per hand, the figures an install rule was held against. A closed
+#: set, so that nothing a caller happens to pass is written into a file every session copies.
+EVIDENCE_HANDS = ("left", "right")
+EVIDENCE_FIGURES = (
+    "rms_px",
+    "clicks",
+    "frames",
+    "at_translation_limit",
+    "fingertip_sigma_mm",
+    "view_turn_deg",
+    "held_out_px",
+)
 #: The longest install rule written; the rules are a sentence or two.
 _MAX_RULE_CHARS = 300
 
@@ -55,21 +68,50 @@ def software_version() -> str:
         return "unknown"
 
 
+def _figure(value: Any) -> tuple[bool, Any]:
+    """Whether ``value`` is a figure, and the figure as a strict JSON reader takes it: a number that is not
+    finite becomes a null."""
+    if isinstance(value, (bool, int)):
+        return True, value
+    if isinstance(value, float):
+        return True, value if math.isfinite(value) else None
+    return False, None
+
+
+def _closed_evidence(evidence: Mapping[str, Any]) -> dict[str, Any]:
+    """``evidence`` as a statement holds it: per hand a null or its known figures, and nothing else."""
+    stated: dict[str, Any] = {}
+    for hand in EVIDENCE_HANDS:
+        if hand not in evidence:
+            continue
+        given = evidence[hand]
+        if given is None:
+            # A hand whose offset was not fitted this time says so with a null.
+            stated[hand] = None
+        elif isinstance(given, Mapping):
+            figures = ((key, _figure(given[key])) for key in EVIDENCE_FIGURES if key in given)
+            stated[hand] = {key: figure for key, (usable, figure) in figures if usable}
+    return stated
+
+
 def stamp(
     record: dict[str, Any],
     *,
     tool: str,
     grade: str | None = None,
     install_rule: str | None = None,
+    evidence: Mapping[str, Any] | None = None,
 ) -> None:
     """State in ``record`` its layout, what made it, how it was graded and the rule it may be installed
     under. In place, beside the record's own keys, which are left as they are.
 
     ``tool`` is the solver. ``grade`` is the solve's grade, None for a kind of calibration that has none.
-    ``install_rule`` is the rule in words.
+    ``install_rule`` is the rule in words. ``evidence`` is what the rule was held against, when the record's
+    own keys do not already say it.
 
     What is written is a closed set whatever is passed: the solver and the grade are ones this module knows
-    (``ValueError`` otherwise, with ``record`` unchanged), and the rule is one bounded line.
+    (``ValueError`` otherwise, with ``record`` unchanged), the rule is one bounded line, and of ``evidence``
+    only each hand's known figures are kept.
     """
     if tool not in _TOOLS:
         raise ValueError(f"a calibration file is made by one of {', '.join(_TOOLS)}")
@@ -83,6 +125,8 @@ def stamp(
         # One line: the rule is shown as a sentence, and a file is no place for a caller's paragraphs.
         "install_rule": None if install_rule is None else " ".join(install_rule.split())[:_MAX_RULE_CHARS],
     }
+    if evidence is not None:
+        statement["evidence"] = _closed_evidence(evidence)
     record[SCHEMA_VERSION_KEY] = SCHEMA_VERSION
     record[PROVENANCE_KEY] = statement
 

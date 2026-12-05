@@ -33,8 +33,8 @@ plus two independent Vite/TypeScript frontends:
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
 See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
-[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras
-and each operator's gloves, and for choosing how each camera's picture
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras, its
+controller-to-glove wrist offsets and each operator's gloves, and for choosing how each camera's picture
 is corrected (rectified) before it is shown and recorded,
 [`UPLOAD.md`](UPLOAD.md) for uploading finished recordings to a station's remote storage (the operator's guide,
 the checklist for a new station, and what has not been verified against a real storage), and
@@ -136,9 +136,10 @@ rule exactly and says what it leaves unjudged.
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
 That is for a calibration recording, which holds still on purpose. Where the station expects gloves
-(`gloves_expected`), such a take need not hold glove rows either: its tool films a board, and the integrity check
-still asks for the controller and every camera. The headset calibration under Settings,
-Devices records every take of its own that way, and
+(`gloves_expected`), such a take need not hold glove rows as far as the integrity check goes, which still asks
+for the controller and every camera: the headset tool films a board, and the controller–glove offset tool needs
+the glove rows for its own fit and says so itself when a take holds none. The calibration tools under Settings,
+Devices record every take of theirs that way (the headset calibration and the controller–glove offset), and
 the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
 a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
 check rejects, waits on the recording page like any other; see
@@ -590,29 +591,64 @@ built from the same effective values. `--bridge-bitrate-mbps` and `--bridge-idr-
 bitrate maximum and keyframe period for each LiveKit track; without them the bridge's defaults stand. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
+**All the station's cameras.** A profile may hold from one to eight mono streams, one for each station camera:
+the head camera and the two wrist cameras, and any camera a station has beside them. The launcher then deploys and starts one sender for all of them, writes
+one receiver config that lists each stream with its own size and CUDA IPC name, and starts one bridge with a
+`--stream` for each, every stream under a LiveKit track of its own, `sensing-<stream id>`. Which stream is which camera is the station's
+saved assignment, made on the page (Settings, Station: by port label, or by identifying one camera at a time) and
+read by the launcher at every start; it takes no role from a stream's name or its place in the profile, and a
+stream without a role is published and recorded as received until the page gives it one. When the roles are changed there,
+each camera's lens calibration follows it to its new role, and the page says what the change will do to the
+calibration files before it is made. A calibration file that names no camera stays where it is, unless the
+operator answers there that it was made with the camera that had the role:
+
+```bash
+uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
+  --sender-config YOUR_COPY_OF_THE_EXAMPLE --station-config YOUR_STATION_FILE
+```
+
+The station file is part of the command: the default one requests CaptureServer cameras, which the launcher
+refuses to start without. `recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a
+station whose cameras all arrive through the bridge.
+
+`configs/three-camera-settings.example.yaml` shows such a profile for an Orin with the SIPL API, and
+`configs/three-camera-settings.argus.example.yaml` for one without it, which captures through Argus
+([`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-example-a-station-uses) says how to tell). Each has a placeholder
+for every value that belongs to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
+link between the Orin and the PC, and `--fps` and `--bitrate-mbps` set every stream alike. See
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras) for what the streams share, what the
+station file and the station's roles on the page must then name, and the bitrate.
+
 **Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
-saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
-correction from the role's installed lens calibration before anything is started, writes a remap table into its run
-directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown and
-recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+saved by the page's Rectification tool) switches on the camera role of a bridged stream, the launcher plans that
+correction from the role's own installed lens calibration before anything is started, writes a remap table into its
+run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. Each bridged stream is planned by
+itself, from its own role's calibration and saved choice, and has a table of its own. The video is then published,
+shown and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
 stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run
 in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received
-whatever the plan says, which calibrating a camera's lens needs. The camera role of the bridged stream is the
-station's saved assignment (the profile's stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE`
+whatever the plan says, which calibrating a camera's lens needs. The camera role of each bridged stream is the
+station's saved assignment (a profile's only stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE`
 saves one for a station that has none yet, at a start that goes ahead and not at one that is refused. A start is
 refused when the flag contradicts the saved roles, when saving it would move a camera's lens file, which only the
 page does, and while a move of the lens files that the page began stands unfinished: the launcher then prints what
 ends it (see [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes
-`--stream-role` at every start is refused in the same way once its role crosses a lens file that names its camera:
+`--stream-role` at every start is refused in the same way once its roles cross lens files that name their cameras:
 drop the flag and assign the cameras on the page. A lens file that names another camera than the stream's stops the
 start; one that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops
-nothing. The launcher writes a camera's name into no file. It tells the backend what it applied
+nothing. The launcher writes a camera's name into no file. It tells the backend what it applied to each camera
 through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
+
+Not yet verified on hardware:
+
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 
 ### Integration boundary
 

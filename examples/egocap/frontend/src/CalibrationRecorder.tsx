@@ -145,14 +145,14 @@ function saysTakeLost(error: unknown): error is SettingsHttpError & { status: nu
 
 /** The tool a take was started from, by the entry of the tools list: a camera take is Headset calibration's or
  * Wrist camera calibration's by the camera it is of. */
-type TakeTool = CameraSubject;
+type TakeTool = "glove" | CameraSubject;
 
 /** Each of them as the operator knows it, for a take that another tool started. */
-const TOOL_NAMES: Record<TakeTool, string> = { head: "headset calibration", wrist: "wrist camera calibration" };
+const TOOL_NAMES: Record<TakeTool, string> = { head: "headset calibration", wrist: "wrist camera calibration", glove: "controller–glove offset" };
 
 /** Which tool a recording, or a request for one, is of. */
-function takeToolOf(take: { role?: CameraRole }): TakeTool {
-  return subjectOfRole(take.role);
+function takeToolOf(take: { tool: CalibrationRecording["tool"]; role?: CameraRole }): TakeTool {
+  return take.tool === "glove" ? "glove" : subjectOfRole(take.role);
 }
 
 /** A request the operator made that has not answered yet, or the one that last failed. */
@@ -450,6 +450,11 @@ function uncountedWords(head: Record<string, unknown>, guide: CalibrationGuide):
   return guide.headset_tracked !== true ? "Head tracking is not arriving, so head movement is not counted." : `Head movement is not counted while ${trackingGap(guide)}.`;
 }
 
+/** One hand in the glove take: how often the camera has seen it against the times needed. */
+function handMeasure(name: string, hand: Record<string, unknown>, needed: number | null): Measure | null {
+  return counted(name, numberOf(hand.observations), needed);
+}
+
 /** One thing the take needs to be there, as the guide last saw it. */
 interface Presence {
   /** What it says of the device, as the chip reads. */
@@ -458,14 +463,19 @@ interface Presence {
   good: boolean;
 }
 
-/** Whether each device the take needs is tracked; one the guide says nothing of is left out. */
+/** Whether each device the take needs is tracked, delivering or in view; one the guide says nothing of is left out. */
 function presenceOf(guide: CalibrationGuide): Presence[] {
   const controllers = fieldsOf(guide.controllers_tracked);
+  const hands = fieldsOf(guide.hands);
   // Each device with what is said of it when it is there and when it is not.
   const devices: Array<[unknown, string, string]> = [
-    [guide.headset_tracked, "Headset tracked", "Headset not tracked"],
+    [guide.headset_tracked ?? guide.head_tracked, "Headset tracked", "Headset not tracked"],
     [controllers?.left, "Left controller tracked", "Left controller not tracked"],
     [controllers?.right, "Right controller tracked", "Right controller not tracked"],
+    [fieldsOf(hands?.left)?.glove_present, "Left glove delivering", "Left glove not delivering"],
+    [fieldsOf(hands?.right)?.glove_present, "Right glove delivering", "Right glove not delivering"],
+    [fieldsOf(hands?.left)?.in_view, "Left hand in view", "Left hand out of view"],
+    [fieldsOf(hands?.right)?.in_view, "Right hand in view", "Right hand out of view"],
   ];
   return devices.flatMap(([state, there, gone]) => (typeof state === "boolean" ? [{ words: state ? there : gone, good: state }] : []));
 }
@@ -567,6 +577,19 @@ function LiveTake({ recording, state, pollFailure, actions }: { recording: Calib
   const density = fieldsOf(coverage?.density);
   const head = fieldsOf(guide.head);
   const health = fieldsOf(head?.health);
+  const hands = fieldsOf(guide.hands);
+  const needed = numberOf(guide.needed);
+  const handMeasures = (
+    [
+      ["Left hand seen", "left"],
+      ["Right hand seen", "right"],
+    ] as const
+  )
+    .map(([name, side]) => {
+      const hand = fieldsOf(hands?.[side]);
+      return hand === null ? null : handMeasure(name, hand, needed);
+    })
+    .filter((measure) => measure !== null);
   const said = health === null ? null : healthWords(health);
   const uncounted = head === null ? null : uncountedWords(head, guide);
   const devices = presenceOf(guide);
@@ -597,6 +620,7 @@ function LiveTake({ recording, state, pollFailure, actions }: { recording: Calib
           <Measures title="Board" measures={boardMeasures(guide)} />
           {coverage !== null && <Measures title="Picture" measures={pictureMeasures(coverage, guide)} />}
           {head !== null && <Measures title="Head" measures={headMeasures(head)} basis={headBasis(health)} />}
+          <Measures title="Hands" measures={handMeasures} />
           {said !== null && <p className={`settings-note calib-health${said.trouble ? " tone-critical" : ""}`}>{said.words}</p>}
           {uncounted !== null && <p className="settings-note tone-warning calib-health">{uncounted}</p>}
           {devices.length > 0 && (

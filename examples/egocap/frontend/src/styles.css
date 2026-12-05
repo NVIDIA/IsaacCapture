@@ -3490,6 +3490,11 @@ below for the narrow/stacked layout). */
   grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 
+/* More than four tiles: one row beside the main view for each of the others. */
+.op-stage .camera-grid-items--many {
+  grid-template-rows: repeat(var(--side-count), minmax(0, 1fr));
+}
+
 .op-stage .camera-tile--primary {
   grid-column: 1;
   grid-row: 1 / -1;
@@ -5070,7 +5075,581 @@ view count as in view and are fetched. */
   }
 }
 
-/* --- Glove calibration (the guided calibration dialog) --- */
+/* --- Controller–glove offset tool ------------------------------------------ */
+
+/* Taller than Settings: the picture being labelled is the tool's whole point. One colour per hand, kept apart
+from the red, green and blue the axes take. */
+.glove-modal {
+  --glove-modal-height: min(1500px, 97vh);
+  --glove-left: var(--warning);
+  --glove-right: #e879f9;
+  width: min(1800px, 98vw);
+  height: var(--glove-modal-height);
+}
+
+.glove-refusal {
+  margin: 0;
+  font-size: 13px;
+}
+
+.glove-instructions {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-take {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The picture beside the fit and the install; beneath one another where the dialog is too narrow for both. */
+.glove-labeler {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+/* What to read before the first click, across both columns so it stays ahead of the picture at any width. */
+.glove-before {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glove-before .settings-note {
+  margin: 0;
+}
+
+/* A hand's offset takes a line of its own in its details: six numbers do not share one with the fit's figures. */
+.glove-offset {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-labeler-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@media (max-width: 960px) {
+  .glove-labeler {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.glove-instruction {
+  margin: 0 0 var(--space-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The tools beside the picture: which fingertip the next click places, and how the picture is shown. Beside it
+and not above it, so the picture has the dialog's height; above it where the dialog is too narrow for both. */
+.glove-work {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.glove-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .glove-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glove-tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+/* The fingertip picker: a column of lettered buttons a hand, in the hand's colour, each with the key that picks it. */
+.glove-picker {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.glove-pick-hand {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-pick-hand .settings-note {
+  max-width: 70px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.glove-pick-name {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--glove-hand);
+}
+
+.glove-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 62px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.glove-pick:hover {
+  border-color: var(--glove-hand);
+}
+
+.glove-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.glove-pick[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.glove-pick-letter {
+  font-weight: 700;
+  color: var(--glove-hand);
+}
+
+.glove-pick-key {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-pick-done {
+  min-width: 10px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--positive);
+}
+
+/* The picked fingertip is the one the next click places: it is filled, not only outlined. */
+.glove-pick--picked {
+  border-color: var(--glove-hand);
+  background: color-mix(in srgb, var(--glove-hand) 28%, transparent);
+  box-shadow: 0 0 0 1px var(--glove-hand);
+}
+
+/* How the picture is shown: the zoom, the skeleton and the axes, under the picker. */
+.glove-view {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+.glove-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.glove-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-bones {
+  width: auto;
+  padding: 2px 4px;
+}
+
+/* The room the picture is shown in: as wide as its card and as tall as the dialog has left beside its header,
+what is read before the first click, the rows above the picture and the controls beneath it, so those stay in
+view. The frame is fitted whole into it, or magnified and moved inside it; what overhangs is cut off. */
+.glove-picture {
+  position: relative;
+  width: 100%;
+  height: max(300px, calc(var(--glove-modal-height) - 400px));
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.glove-picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A magnified picture can be dragged; while a fingertip is being placed the crosshair says so instead. */
+.glove-picture--zoomed {
+  cursor: grab;
+}
+
+.glove-picture--moving,
+.glove-picture--moving .glove-overlay--placing {
+  cursor: grabbing;
+}
+
+/* The box the frame and its marks share. Its place and size come from the view; it is the room until that is known. */
+.glove-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.glove-frame,
+.glove-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.glove-frame {
+  display: block;
+  user-select: none;
+}
+
+.glove-overlay--placing {
+  cursor: crosshair;
+}
+
+.glove-picture-note {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.glove-hand--left {
+  --glove-hand: var(--glove-left);
+}
+
+.glove-hand--right {
+  --glove-hand: var(--glove-right);
+}
+
+/* Line widths are in screen pixels whatever the frame's size: the view box scales everything else. */
+.glove-bone,
+.glove-axis,
+.glove-click-link,
+.glove-click-arm,
+.glove-tip-leader,
+.glove-tip-ring {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+
+/* A dark edge under every mark, so it reads against a bright part of the picture as well as a dark one. */
+.glove-hand,
+.glove-click {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 85%));
+}
+
+/* Only the fingertip markers take the pointer; everything else lets a click through to the picture. */
+.glove-bone,
+.glove-axes,
+.glove-click {
+  pointer-events: none;
+}
+
+.glove-bone {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+/* Faint or gone, so the real fingers under the lines can be judged; the fingertips' marks stay. */
+.glove-overlay--bones-faint .glove-bone {
+  opacity: 0.25;
+}
+
+.glove-overlay--bones-hidden .glove-bone {
+  display: none;
+}
+
+.glove-axis--x {
+  --glove-axis: var(--critical);
+}
+
+.glove-axis--y {
+  --glove-axis: var(--positive);
+}
+
+.glove-axis--z {
+  --glove-axis: var(--accent);
+}
+
+.glove-axis {
+  stroke: var(--glove-axis);
+  stroke-width: 3px;
+  stroke-linecap: round;
+}
+
+/* The controller as tracked is context for the fitted wrist, so it is half as prominent. */
+.glove-axes--controller .glove-axis {
+  stroke-width: 1.5px;
+  opacity: 0.5;
+}
+
+.glove-tip {
+  cursor: pointer;
+  outline: none;
+}
+
+.glove-tip-hit {
+  fill: transparent;
+}
+
+.glove-tip-ring {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+}
+
+/* The ring marks the fingertip and lets the pointer through: rings drawn on one another would hide each other. */
+.glove-tip-ring,
+.glove-tip-leader {
+  pointer-events: none;
+}
+
+.glove-tip-leader {
+  stroke: var(--glove-hand);
+  stroke-width: 1px;
+  opacity: 0.9;
+}
+
+/* The lettered control: a dark disc edged in the hand's colour, so the letter reads over any picture. */
+.glove-tip-badge {
+  fill: rgb(0 0 0 / 62%);
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.glove-tip-letter {
+  fill: var(--glove-hand);
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+}
+
+.glove-tip--selected .glove-tip-badge {
+  fill: var(--glove-hand);
+  stroke: var(--text-main);
+  stroke-width: 2.5px;
+}
+
+.glove-tip--selected .glove-tip-letter {
+  fill: #0b0f14;
+}
+
+.glove-tip:focus-visible .glove-tip-badge {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+}
+
+.glove-tip--outside .glove-tip-ring {
+  stroke-dasharray: 3 3;
+}
+
+.glove-tip--selected .glove-tip-ring {
+  stroke: var(--text-main);
+  stroke-width: 3px;
+}
+
+.glove-tip:focus-visible .glove-tip-ring {
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
+
+/* While a fingertip is being placed the other markers step back, so the picture under them can be judged. */
+.glove-overlay--placing .glove-tip:not(.glove-tip--selected) {
+  opacity: 0.35;
+}
+
+.glove-click-link {
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.glove-click-arm {
+  stroke: var(--text-main);
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+
+/* Why the picture or its hands are missing, each on its own, with the way to ask again. */
+.glove-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.glove-nav {
+  justify-content: flex-start;
+}
+
+.glove-position {
+  min-width: 110px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.glove-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-1);
+  border-radius: 2px;
+  background: var(--glove-hand);
+}
+
+.glove-axis-name {
+  margin-right: var(--space-1);
+  font-weight: 700;
+  color: var(--glove-axis);
+}
+
+.glove-hands {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* One hand: its face (name, state, the one figure, one sentence), its turns while it has any, its details. */
+.glove-hand-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--glove-hand);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.glove-hand-face {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+/* The figure and the sentence each take a line of their own under the name and the state. */
+.glove-held,
+.glove-todo {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.glove-held {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The quarter turns of a hand that is not fitted yet: two small buttons in the hand's own block. */
+.glove-turn {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.glove-turn button {
+  height: 24px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+
+/* What the face leaves out, closed until asked for. */
+.glove-hand-details {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.glove-hand-details summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.glove-hand-details > span {
+  display: block;
+}
+
+/* The question that stands in for the Reset button until it is answered. */
+.glove-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+/* --- Glove calibration (the fit's word, and the guided calibration dialog) --- */
+
+/* A hand's state beside its name. The word says it; the colour only repeats the word. */
+.glove-grade {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.glove-grade--pass {
+  color: var(--positive);
+}
+
+.glove-grade--review {
+  color: var(--warning);
+}
+
+.glove-grade--unfitted,
+.glove-grade--installed,
+.glove-grade--ungraded {
+  color: var(--text-secondary);
+}
 
 /* The guided calibration: the step in hand as one loud line, then both gloves' steps and what to expect. */
 .glovecal-modal {

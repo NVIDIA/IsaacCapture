@@ -126,6 +126,45 @@ describe("CameraGrid with offered LiveKit streams", () => {
     expect(screen.getByText("Wrist left", { exact: false }).closest(".camera-tile--primary")).toBeNull();
   });
 
+  it("gives every tile beyond four a row of its own beside the main view", async () => {
+    stubFetch(200, { token: "tok" });
+    // Five cameras none of which is called a head camera: ids are free, and say nothing of a role.
+    const offered = ["cam_a", "cam_b", "cam_c", "cam_d", "cam_e"].map((name, index) => ({
+      ...STREAMS[0],
+      stream_id: 16 + index,
+      name,
+      track: `sensing-${name}`,
+    }));
+    const { container } = render(
+      <CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />,
+    );
+    await settled();
+    const grid = container.querySelector<HTMLElement>(".camera-grid-items");
+    expect(grid?.className).toContain("camera-grid-items--n4");
+    expect(grid?.className).toContain("camera-grid-items--many");
+    expect(grid?.style.getPropertyValue("--side-count")).toBe("4");
+    expect(container.querySelectorAll(".camera-tile")).toHaveLength(5);
+    expect(container.querySelectorAll(".camera-tile--primary")).toHaveLength(1);
+  });
+
+  it("lays four tiles out as before, with no row count of its own", async () => {
+    stubFetch(200, { token: "tok" });
+    const offered = ["cam_a", "cam_b", "cam_c", "cam_d"].map((name, index) => ({
+      ...STREAMS[0],
+      stream_id: 16 + index,
+      name,
+      track: `sensing-${name}`,
+    }));
+    const { container } = render(
+      <CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />,
+    );
+    await settled();
+    const grid = container.querySelector<HTMLElement>(".camera-grid-items");
+    expect(grid?.className).toContain("camera-grid-items--n4");
+    expect(grid?.className).not.toContain("camera-grid-items--many");
+    expect(grid?.style.getPropertyValue("--side-count")).toBe("");
+  });
+
   it("keeps the single-tile layout when only one LiveKit tile is offered", async () => {
     stubFetch(200, { token: "tok" });
     const { container } = render(

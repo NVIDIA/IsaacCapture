@@ -2,4 +2,4 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Station calibration: camera intrinsics, head-camera extrinsics, rectification."""
+"""Station calibration: camera intrinsics, head-camera extrinsics, controller-to-glove offsets, rectification."""

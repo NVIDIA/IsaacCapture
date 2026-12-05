@@ -37,7 +37,7 @@ const STREAMS: LiveKitStreamDescriptor[] = ["cam_a", "cam_b", "cam_c"].map((name
   url: "wss://lk",
   room: "r",
   publisher: "sender",
-  track: `sensing-camera-${index}`,
+  track: `sensing-${name}`,
   timestamp_basis: 4,
 }));
 

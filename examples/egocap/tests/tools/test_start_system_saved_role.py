@@ -59,7 +59,7 @@ def test_a_start_with_nothing_saved_is_the_head_camera_and_saves_nothing(recorde
     assert "no camera role" not in capsys.readouterr().out
 
 
-def test_the_stream_takes_the_role_the_station_gives_it_and_keeps_the_head_track(recorded_main, saved_roles_file):
+def test_the_stream_takes_the_role_the_station_gives_it_and_keeps_its_own_track(recorded_main, saved_roles_file):
     name = _stream()
     _station_in_use(saved_roles_file, {"wrist_left": name})
     assert ss.main(START) == 0

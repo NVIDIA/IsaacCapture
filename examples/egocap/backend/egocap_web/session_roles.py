@@ -57,7 +57,7 @@ _NEVER_A_FILE = Path(os.devnull)
 def roles_record(roles: Mapping[str, str | None], streams: StreamsState) -> dict[str, Any]:
     """What a session states of its cameras: the camera in each role, as saved when the session opened, and
     for a run the launcher bridges, the role each bridged stream was started as (None for none), which is what
-    its track and any correction of its picture went by."""
+    any correction of its picture went by."""
     record: dict[str, Any] = {"version": RECORD_VERSION, "camera_roles": dict(roles)}
     if streams.cameras:
         record["started_as"] = {name: stream.role for name, stream in streams.cameras.items()}
@@ -92,7 +92,7 @@ def _with_started(saved: dict[str, str], started_as: Any) -> dict[str, str]:
     """A session's saved roles with what its run was started as where they say nothing: a role with no saved
     camera goes to the stream started as it, unless the saved roles give that stream another role. A profile's
     only stream is started as the head camera with no role saved (``camera_assignment.launch_roles``), and
-    its track and the session's head lens went by that."""
+    the session's head lens went by that."""
     roles = dict(saved)
     for stream, role in started_as.items() if isinstance(started_as, dict) else ():
         named = isinstance(stream, str) and role in ROLE_INTRINSICS

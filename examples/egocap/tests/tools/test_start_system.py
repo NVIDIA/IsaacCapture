@@ -31,6 +31,7 @@ from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
     LEFT_WRIST_INTRINSICS,
+    WRIST_OFFSETS,
     load_intrinsics,
 )
 from egocap.calibration.rectification_files import STREAMS_STATE_ENV, plan_path, read_streams_state, write_plan
@@ -84,11 +85,11 @@ def test_publisher_token_is_a_verifiable_hs256_jwt():
 
 
 def test_generated_configs_parse_and_carry_parameters():
-    streams = yaml.safe_load(ss.streams_yaml("ws://h:1", "r", "p", "trk", 640, 480, 30, "b", "head"))
+    streams = yaml.safe_load(ss.streams_yaml("ws://h:1", "r", "p", [("head", 640, 480)], 30, "b"))
     stream = streams["livekit"]["streams"][0]
-    assert (stream["track"], stream["width"], stream["height"]) == ("trk", 640, 480)
+    assert (stream["track"], stream["width"], stream["height"]) == ("sensing-head", 640, 480)
 
-    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, "/tmp/s.sock", 640, 480, "head"))
+    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)]))
     assert receiver["receiver"]["port"] == 5555
     assert (receiver["streams"][0]["width"], receiver["streams"][0]["height"]) == (640, 480)
 
@@ -98,7 +99,7 @@ def test_generated_configs_parse_and_carry_parameters():
     assert receiver["streams"][0]["ipc"]["mono"] == "head"
     assert (receiver["streams"][0]["full_range"], receiver["streams"][0]["color_matrix"]) == (False, "bt601")
     sipl = yaml.safe_load(
-        ss.receiver_yaml("h", 5555, "/tmp/s.sock", 640, 480, "head", full_range=True, color_matrix="bt709")
+        ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)], full_range=True, color_matrix="bt709")
     )
     assert (sipl["streams"][0]["full_range"], sipl["streams"][0]["color_matrix"]) == (True, "bt709")
 
@@ -209,7 +210,13 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
 def test_default_profile_gives_the_head_camera_settings():
     config = ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG)
     assert ss.sender_settings(config) == ss.SenderSettings(
-        port=5000, fps=60, bitrate_mbps=4, stream_id="head", full_range=True, sipl=True
+        port=5000,
+        fps=60,
+        total_bitrate_mbps=4,
+        stream_ids=("head",),
+        full_range=True,
+        sipl=True,
+        sizes=((None, None),),
     )
 
 
@@ -222,10 +229,16 @@ def test_argus_backend_is_not_full_range():
 def test_overrides_replace_only_their_values():
     config = ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG, 60, 9, 5100)
     assert ss.sender_settings(config) == ss.SenderSettings(
-        port=5100, fps=60, bitrate_mbps=9, stream_id="head", full_range=True, sipl=True
+        port=5100,
+        fps=60,
+        total_bitrate_mbps=9,
+        stream_ids=("head",),
+        full_range=True,
+        sipl=True,
+        sizes=((None, None),),
     )
     partial = ss.sender_settings(ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG, fps=15))
-    assert (partial.fps, partial.bitrate_mbps, partial.port) == (15, 4, 5000)
+    assert (partial.fps, partial.total_bitrate_mbps, partial.port) == (15, 4, 5000)
 
 
 @pytest.mark.parametrize(
@@ -246,13 +259,13 @@ def test_sender_settings_rejects_an_incomplete_profile(mutate):
         ss.sender_settings(config)
 
 
-def test_load_sender_config_rejects_missing_file_and_two_streams(tmp_path: Path):
+def test_load_sender_config_rejects_missing_file_and_no_streams(tmp_path: Path):
     with pytest.raises(ss.StartupError):
         ss.load_sender_config(tmp_path / "absent.yaml")
-    two = tmp_path / "two.yaml"
-    two.write_text("streams:\n  - {id: a}\n  - {id: b}\n")
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("streams: []\n")
     with pytest.raises(ss.StartupError):
-        ss.load_sender_config(two)
+        ss.load_sender_config(empty)
 
 
 def _profile_with(tmp_path: Path, mutate) -> Path:
@@ -478,7 +491,7 @@ def test_second_ctrl_c_kills_the_child_and_the_rest_at_once(stack, tmp_path: Pat
 
 def test_mock_sender_command_follows_the_profile():
     settings = ss.sender_settings(ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG))
-    command = ss.mock_sender_command("python", Path("mock.py"), settings, 2560, 1984)
+    command = ss.mock_sender_command("python", Path("mock.py"), settings, [("head", 2560, 1984)])
     assert command == ["python", "mock.py", "--port", "5000", "--stream", "head:2560x1984@60"]
 
 
@@ -777,9 +790,12 @@ def test_a_child_that_dies_during_time_sync_stops_startup(recorded_main, monkeyp
 
     def start(self, name, command, *args, **kwargs):
         managed = real_start(self, name, command, *args, **kwargs)
-        if name == "bridge":
-            managed.process.poll = lambda: 3
-            managed.process.returncode = 3
+        if name == "timesync-follower":
+            # The bridge dies once time sync is under way. One that had exited before the page is announced is
+            # said in place of the announcement.
+            bridge = next(child for child in self.children if child.name == "bridge")
+            bridge.process.poll = lambda: 3
+            bridge.process.returncode = 3
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)
@@ -1162,27 +1178,27 @@ def test_load_sender_config_refuses_a_stream_that_is_not_mono(tmp_path: Path):
 
 def test_frame_size_defaults_to_the_sensor_size_and_follows_the_flags():
     settings = ss.sender_settings(ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG))
-    assert ss.frame_size(settings, None, None) == (2560, 1984)
-    assert ss.frame_size(settings, 640, 480) == (640, 480)
+    assert ss.frame_size(settings.sizes[0], None, None) == (2560, 1984)
+    assert ss.frame_size(settings.sizes[0], 640, 480) == (640, 480)
     with pytest.raises(ss.StartupError, match="divide"):
-        ss.frame_size(settings, 641, 480)
+        ss.frame_size(settings.sizes[0], 641, 480)
 
 
 def test_frame_size_follows_the_profile_and_refuses_contradicting_flags(tmp_path: Path):
     config = yaml.safe_load(_profile_with(tmp_path, _sized(1280, 960)).read_text())
     settings = ss.sender_settings(config)
-    assert ss.frame_size(settings, None, None) == (1280, 960)
-    assert ss.frame_size(settings, 1280, 960) == (1280, 960)
+    assert ss.frame_size(settings.sizes[0], None, None) == (1280, 960)
+    assert ss.frame_size(settings.sizes[0], 1280, 960) == (1280, 960)
     with pytest.raises(ss.StartupError, match="--width 2560 contradicts"):
-        ss.frame_size(settings, 2560, None)
+        ss.frame_size(settings.sizes[0], 2560, None)
     with pytest.raises(ss.StartupError, match="--height"):
-        ss.frame_size(settings, None, 1984)
+        ss.frame_size(settings.sizes[0], None, 1984)
 
 
 def test_frame_size_refuses_a_profile_that_sets_only_one_dimension(tmp_path: Path):
     config = ss.load_sender_config(_profile_with(tmp_path, _sized(1280, None)))
     with pytest.raises(ss.StartupError, match="both"):
-        ss.frame_size(ss.sender_settings(config), None, None)
+        ss.frame_size(ss.sender_settings(config).sizes[0], None, None)
 
 
 def test_main_writes_the_profile_output_size_into_the_receiver_and_the_descriptor(recorded_main, tmp_path: Path):
@@ -2075,64 +2091,60 @@ def _pose_warnings(capsys) -> list[str]:
     return [line for line in capsys.readouterr().out.splitlines() if line.startswith(("WARNING: ", "note: "))]
 
 
-def test_a_position_file_stamped_for_another_pose_source_is_warned_of_and_the_stack_still_starts(
-    recorded_main, station_calibration, capsys
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
+def test_a_position_or_offsets_file_stamped_for_another_pose_source_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys, name
 ):
     station_calibration.mkdir(parents=True)
-    (station_calibration / HEAD_EXTRINSICS).write_text(
+    (station_calibration / name).write_text(
         json.dumps({"T_headset_camera": np.eye(4).tolist(), "pose_source": "another tracker"})
     )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+        f"WARNING: {name} was made with another tracking source or another tool: calibrate again"
     ]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
 
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
 @pytest.mark.parametrize("stamp", [pytest.param({}, id="absent"), pytest.param({"pose_source": None}, id="null")])
-def test_a_position_file_that_states_no_pose_source_is_a_note_and_not_a_warning(
-    recorded_main, station_calibration, capsys, stamp
+def test_a_position_or_offsets_file_that_states_no_pose_source_is_a_note_and_not_a_warning(
+    recorded_main, station_calibration, capsys, name, stamp
 ):
     """A station calibrated before the stamp existed has such a file: it is told, without a WARNING on
     every start."""
     station_calibration.mkdir(parents=True)
-    (station_calibration / HEAD_EXTRINSICS).write_text(
-        json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp})
-    )
+    (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
-    assert _pose_warnings(capsys) == [
-        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it"
-    ]
+    assert _pose_warnings(capsys) == [f"note: {name} does not state its pose source: calibrate again to stamp it"]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
 
-def test_a_file_that_says_its_poses_are_the_openxr_ones_and_a_station_without_one_are_not_warned_of(
+def test_files_that_say_their_poses_are_the_openxr_ones_and_a_station_without_them_are_not_warned_of(
     recorded_main, station_calibration, capsys
 ):
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == []
     station_calibration.mkdir(parents=True)
-    (station_calibration / HEAD_EXTRINSICS).write_text(json.dumps({"pose_source": "openxr"}))
+    for name in (HEAD_EXTRINSICS, WRIST_OFFSETS):
+        (station_calibration / name).write_text(json.dumps({"pose_source": "openxr"}))
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == []
 
 
-def test_the_position_file_is_warned_of_and_a_lens_file_is_not_asked(recorded_main, station_calibration, capsys):
+def test_both_files_are_each_warned_of_and_one_that_cannot_be_read_is_said_as_that(
+    recorded_main, station_calibration, capsys
+):
     station_calibration.mkdir(parents=True)
     (station_calibration / HEAD_EXTRINSICS).write_text("{}")
+    (station_calibration / WRIST_OFFSETS).write_text("{not json")
     # A lens file is not asked which tracking it was made with: a lens is a lens.
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
     assert ss.main(["--mock"]) == 0
     assert _pose_warnings(capsys) == [
         f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it",
+        f"WARNING: {WRIST_OFFSETS} is not valid JSON",
     ]
-
-
-def test_a_position_file_that_is_not_json_is_said_as_that(recorded_main, station_calibration, capsys):
-    station_calibration.mkdir(parents=True)
-    (station_calibration / HEAD_EXTRINSICS).write_text("{not json")
-    assert ss.main(["--mock"]) == 0
-    assert _pose_warnings(capsys) == [f"WARNING: {HEAD_EXTRINSICS} is not valid JSON"]
 
 
 def test_a_position_file_out_of_reach_is_said_to_be_unreadable_and_is_not_taken_for_none(
@@ -2173,7 +2185,7 @@ def test_stream_names_the_bridge_parses_as_meant_are_passed_to_it_as_they_are(
     profile = _profile_with_stream_id(tmp_path, stream_id)
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--sender-config", str(profile)]) == 0
     bridge = _child(recorded_main, "bridge").command
-    assert bridge[bridge.index("--stream") + 1] == f"{stream_id}=sensing-head:1"
+    assert bridge[bridge.index("--stream") + 1] == f"{stream_id}=sensing-{stream_id}:1"
     assert bridge[bridge.index("--gpu-step") + 1] == f"{stream_id}:rectify={recorded_main.workdir / TABLE}"
 
 

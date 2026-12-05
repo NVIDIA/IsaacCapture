@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { fakeHeadsetBackend } from "./calibrationTestDoubles";
 import { GLOVE_REFRESH_MS, GloveCalibrationDialog } from "./GloveCalibrationDialog";
+import { GloveOffsetDialog } from "./GloveOffsetDialog";
+import { fakeGloveBackend } from "./gloveOffsetTestDoubles";
 import { fakeGloves } from "./glovesTestDoubles";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import type { PendingTakeControls } from "./PendingTakesCard";
@@ -91,10 +93,24 @@ function tools(): Tool[] {
         await settle(1000);
       },
     },
+    {
+      name: "Controller–glove offset",
+      open: async (controls) => {
+        const backend = fakeGloveBackend();
+        inPage(() => <GloveOffsetDialog onClose={vi.fn()} controlToken="tok" operatorName="alex" backend={backend} />)(controls);
+        await settle();
+        fireEvent.click(screen.getByRole("button", { name: /Record a (new )?take/ }));
+        await settle();
+      },
+      again: async (controls) => {
+        rerender(controls);
+        await settle(1000);
+      },
+    },
   ];
 }
 
-const TOOL_NAMES = ["Glove calibration", "Headset calibration"] as const;
+const TOOL_NAMES = ["Glove calibration", "Headset calibration", "Controller–glove offset"] as const;
 
 describe.each(TOOL_NAMES)("the discard question over %s", (name) => {
   /** The tool with its question open, as the operator opens it. */

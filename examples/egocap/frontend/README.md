@@ -485,14 +485,14 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     to come close and go far. The result shows the lens model, its coefficients by name, and how far from the
     optical axis a corner was seen beside the angle of the picture's own corner, and names the take it is of. A
     refusal from the backend is shown in the backend's words.
-  - *The take recorder* (`CalibrationRecorder.tsx`), which the headset tool shows. While a take
+  - *The take recorder* (`CalibrationRecorder.tsx`), shared by the camera tools and the glove tool. While a take
     records it asks where the take stands again `RECORDER_POLL_MS` after each answer, never two requests
     at once, and `RECORDER_RETRY_MS`, a longer pause, after a read that failed; the live picture is as fresh as the last
     answer. Each read names the picture the recorder holds (`preview.seq`, sent as `?have=`), and an answer that
     names it back without its JPEG leaves that picture on screen. It shows the guide's record and keeps no
     limits of its own: one large lead line (the guide's first
     hint, its ready line, or why there is no live guidance); the live picture with the clock and, laid over it,
-    how many views sampled each area (`coverage.density`); the measures under Board, Picture and Head,
+    how many views sampled each area (`coverage.density`); the measures under Board, Picture, Head and Hands,
     each a name, a figure with what the guide asks of it, and a bar only where the guide states a target
     (`views_needed`, `board_corners`, `coverage.asked`, `evidence.asked`, `head.asked`,
     `head.health.sound_seconds_wanted`); the head-tracking line from `head.health` (the figure in millimeters per
@@ -517,6 +517,27 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     backend's note, `DiscardTakeDialog` for the question, `TakeResultBody` for what became of a take resolved
     there. Escape over the question keeps the take and does not reach the tool under it, and the take keys do
     nothing while it is open.
+  - *Controller–glove offset* (`GloveOffsetDialog.tsx`, `GloveLabeler.tsx`): record a take, click the true
+    fingertips on sampled frames, fit, install. The labelling step says which description of the head camera the
+    hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
+    Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
+    the instruction to check that the controller axes sit on the real controllers. The Fit card shows each
+    hand as one block: on its face the hand's name, its state (the backend's word for the fit: **Good** for
+    `pass`, **Needs more** for `review`; the page judges no fit itself), how firmly the clicks hold the
+    fingertips (`fingertip_sigma_mm`, with what an install needs; once that is met, the figure the backend's
+    `held_by` names as the one that holds the fit, beside what a pass needs of it) and at most one sentence on what to do next,
+    which for a fit is the backend's and names the first requirement of a pass that is not met; behind its
+    Details, closed by default, the clicks placed, the fit's error with the clicks and frames it rests on as
+    the backend counted them, how differently those frames show the hand and how well the fit predicts frames
+    left out of it (`view_turn_deg`, `view_distance_ratio`, `held_out_px`, each beside what `pass_needs` says a
+    pass needs), and the offset the fit left. A hand that
+    may still be turned by hand has its Roll and Swing buttons in its block. One line under the card's title
+    says where the fit starts: from the installed offsets, from how a controller is usually worn, or that the
+    installed ones could not be started from (by the overview's list of files); where the
+    session warns of its offsets, the warning is the only statement. Install is held, with a sentence beside
+    it, while a hand that has a fit holds a click the dialog has not seen fitted (`fitOutdated`). An install
+    whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
+    shown as installed, with the backend's sentence beside it.
   - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration
     for the operator. Every call names the page's operator, and each reply is the state as it stands for that
     operator. Opening the tool has the operator's files looked for (`POST /api/gloves/operator`) and changes

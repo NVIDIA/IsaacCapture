@@ -194,18 +194,20 @@ def test_the_calibration_tools_are_listed_as_launchable_for_every_camera_type(tm
         "headset_calibration",
         "wrist_camera_calibration",
         "glove_calibration",
+        "glove_offset",
         "rectification",
     ]
     assert [tool["name"] for tool in body["tools"]] == [
         "Headset calibration",
         "Wrist camera calibration",
         "Glove calibration",
+        "Controller–glove offset",
         "Rectification",
     ]
     # The glove maker's calibration says what it costs meanwhile; the last tool saves a choice as well as
     # showing one.
     assert "the cameras and tracking pause while it runs" in body["tools"][2]["description"]
-    assert "save how each camera's picture is corrected" in body["tools"][3]["description"]
+    assert "save how each camera's picture is corrected" in body["tools"][4]["description"]
     for tool in body["tools"]:
         assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
         # One sentence the page shows beside the name.
@@ -224,7 +226,11 @@ def test_the_head_camera_and_the_wrist_cameras_are_calibrated_from_two_entries(t
     assert (head["camera_roles"], wrist["camera_roles"]) == (["ego"], ["wrist_left", "wrist_right"])
     assert sorted(head["camera_roles"] + wrist["camera_roles"]) == sorted(CAMERA_ROLES)
     # A tool that is not about one camera names none, and is offered whatever cameras the station has.
-    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "rectification")] == [None, None]
+    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "glove_offset", "rectification")] == [
+        None,
+        None,
+        None,
+    ]
 
 
 def test_the_real_application_honors_the_settings_path_override(monkeypatch, unused_tcp_port, tmp_path):

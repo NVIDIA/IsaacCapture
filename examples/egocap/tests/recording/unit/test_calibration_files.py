@@ -22,6 +22,7 @@ from egocap.calibration.files import (
     PINHOLE,
     POSE_SOURCE_KEY,
     ROLE_INTRINSICS,
+    WRIST_OFFSETS,
     CalibrationFileError,
     absent,
     camera_stamp_note,
@@ -372,11 +373,13 @@ def test_a_lens_file_that_names_a_camera_needs_no_note_whichever_camera_it_names
     assert camera_stamp_note({**GOOD, "camera": "wrist1"}, HEAD_INTRINSICS) is None
 
 
-def test_a_position_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on():
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
+def test_a_position_or_offsets_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on(name):
     assert (POSE_SOURCE_KEY, OPENXR_POSES) == ("pose_source", "openxr")
-    assert pose_source_problem({"pose_source": "openxr", "T_headset_camera": []}, HEAD_EXTRINSICS) is None
+    assert pose_source_problem({"pose_source": "openxr", "T_headset_camera": []}, name) is None
 
 
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
 @pytest.mark.parametrize(
     "stamp",
     [
@@ -389,14 +392,17 @@ def test_a_position_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on
         pytest.param({"pose_source": {"openxr": True}}, id="an object"),
     ],
 )
-def test_a_position_file_that_states_another_pose_source_was_made_with_another_source_or_tool(stamp):
+def test_a_position_or_offsets_file_that_states_another_pose_source_was_made_with_another_source_or_tool(
+    name, stamp
+):
     record = {"T_headset_camera": [], **stamp}
     assert states_pose_source(record)
-    assert pose_source_problem(record, HEAD_EXTRINSICS) == (
-        f"{HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+    assert pose_source_problem(record, name) == (
+        f"{name} was made with another tracking source or another tool: calibrate again"
     )
 
 
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
 @pytest.mark.parametrize(
     "stamp",
     [
@@ -404,12 +410,12 @@ def test_a_position_file_that_states_another_pose_source_was_made_with_another_s
         pytest.param({"pose_source": None}, id="null"),
     ],
 )
-def test_a_position_file_that_states_no_pose_source_is_said_to_state_none(stamp):
+def test_a_position_or_offsets_file_that_states_no_pose_source_is_said_to_state_none(name, stamp):
     """Nothing is known of such a file but that the stamp is missing, so the sentence claims no more."""
     record = {"T_headset_camera": [], **stamp}
     assert not states_pose_source(record)
-    assert pose_source_problem(record, HEAD_EXTRINSICS) == (
-        f"{HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it"
+    assert pose_source_problem(record, name) == (
+        f"{name} does not state its pose source: calibrate again to stamp it"
     )
 
 

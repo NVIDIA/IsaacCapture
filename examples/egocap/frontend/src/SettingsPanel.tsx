@@ -549,7 +549,7 @@ const TAKE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
 
 /** Where those keys apply, said over their list. */
 export const TAKE_TOOL_SHORTCUTS_WHERE =
-  "On the Record step of Headset calibration and of Wrist camera calibration. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.";
+  "On the Record step of Headset calibration, of Wrist camera calibration and of Controller–glove offset. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.";
 
 /** The keys the Glove calibration tool takes, each with what it does there. */
 const GLOVE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [

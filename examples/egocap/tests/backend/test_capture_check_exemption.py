@@ -22,7 +22,7 @@ from egocap_web import calibration_routes
 from egocap_web.recording_command import RecordingContext, handle_recording_command, parse_recording_command
 from recording_service import Disposition, QcDecision
 from tests.backend.qc_takes import CAMERA_NAME, make_coordinator, offer, take_frames, with_verdict
-from tests.backend.test_calibration_service import CAMERA_TAKE, World
+from tests.backend.test_calibration_service import CAMERA_TAKE, GLOVE_TAKE, World
 
 TOKEN = "<test-token>"
 #: A take the checks would reject (a stalled camera) and mark bad (a frozen headset).
@@ -112,18 +112,18 @@ def test_no_field_sent_to_the_calibration_routes_or_with_a_command_decides_which
         return read_manifest(root / session / ".recording" / f"{episode}.json")
 
     with TestClient(application) as client:
-        # A take a tool starts is exempt whatever its request says of the checks, one way or the other.
-        for request, said in (
-            (CAMERA_TAKE, False),
-            ({**CAMERA_TAKE, "mode": "intrinsic"}, True),
-            (CAMERA_TAKE, "no"),
-        ):
+        # A take either tool starts is exempt whatever its request says of the checks, one way or the other.
+        for request, said in ((CAMERA_TAKE, False), (GLOVE_TAKE, True), (CAMERA_TAKE, "no")):
             claims = dict.fromkeys(CLAIMS, said)
             started = client.post("/api/calibration/recording", json={**request, **claims}, headers=auth)
             assert started.status_code == 200, started.json()
             client.portal.call(offer, coordinator, take_frames(**DEFECTIVE))
             stopped = client.post("/api/calibration/recording/stop", json=claims, headers=auth).json()
             assert (stopped["phase"], stopped["problem"]) == ("saved", None), stopped
+            # A tool's stop, the glove offset tool's as the headset tool's, is answered with the verdict itself:
+            # the take is filed when the reply comes, and nothing of it is left being checked.
+            assert manifest(stopped["take"]).storage_phase == "FINALIZED"
+            assert coordinator.takes_being_checked() == () and context.checking_takes == []
             assert manifest(stopped["take"]).capture_checks_exempt is True
             assert manifest(stopped["take"]).qc_decision == "SKIPPED"
 
