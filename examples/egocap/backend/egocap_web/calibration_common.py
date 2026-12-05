@@ -18,6 +18,7 @@ import json
 import math
 import re
 from collections.abc import Awaitable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -221,6 +222,12 @@ class CalibrationHost(Protocol):
 
     def camera_for(self, role: str) -> str | None:
         """The camera the station in use assigns to a role (``ego``, ``wrist_left``, ``wrist_right``)."""
+        ...
+
+    def roles_held(self) -> AbstractAsyncContextManager[str | None]:
+        """Hold the camera roles as they are while a calibration is installed: no change of them begins
+        until this is left. Entered, it answers why nothing may be installed now (a move of lens files that
+        is not ended), or None."""
         ...
 
     def take_in_progress(self) -> str | None:

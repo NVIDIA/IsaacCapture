@@ -8,6 +8,7 @@ true fingertips and installed, with the calibration service faked down to what t
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 from pathlib import Path
@@ -26,8 +27,10 @@ from egocap_web import glove_offset_routes, glove_offset_session
 from egocap_web.calibration_common import CalibrationHost, CalibrationRefusal
 
 from .test_glove_offset_session import (
+    BUILD_STOOD_ASIDE,
     CAMERA,
     DIRECTORY_CHANGED,
+    FIT_STOOD_ASIDE,
     HEADSET_CHANGED,
     KEYS_OF_THE_SAVED_FILE,
     LATENCY_UNKNOWN,
@@ -95,6 +98,25 @@ class _Host:
         #: What the calibration directory held each time the service was told of an install.
         self.told_of_installs: list[list[str]] = []
         self.batch_breaks = False
+        #: Whether the recorder was asked for a take whose start it has not answered yet.
+        self.take_asked = False
+        #: Why nothing may be installed now, as the station service says it of a move that is not ended, and
+        #: whether the roles are held at this moment.
+        self.half_done: str | None = None
+        self.roles_are_held = False
+
+    def take_holds_background_work(self) -> bool:
+        """The application's answer, as ``app.py`` gives it: a take is coming or being written."""
+        return self.take_asked or self.writing is not None
+
+    @contextlib.asynccontextmanager
+    async def roles_held(self):
+        self._asked("roles_held")
+        self.roles_are_held = True
+        try:
+            yield self.half_done
+        finally:
+            self.roles_are_held = False
 
     def _asked(self, what: str) -> None:
         self.asked.append((what, threading.current_thread().name))
@@ -154,6 +176,7 @@ def _app(tmp_path: Path, recorded: Path, ready: bool = True) -> tuple[TestClient
     install_headset_calibration(host.calibration)
     if ready:
         small.state.calibration = host
+        small.state.take_holds_background_work = host.take_holds_background_work
         small.state.recording_context = SimpleNamespace(control_token=TOKEN)
     return TestClient(small), host
 
@@ -194,7 +217,8 @@ def test_the_fake_service_offers_only_what_a_route_module_may_ask_of_it():
     def public(cls):
         return {name for name in vars(cls) if not name.startswith("_")}
 
-    assert public(_Host) == public(CalibrationHost)
+    # But for the application's own answer on takes, which the routes read from the application's state.
+    assert public(_Host) - {"take_holds_background_work"} == public(CalibrationHost)
 
 
 @pytest.mark.parametrize(("method", "path"), ROUTES)
@@ -860,13 +884,21 @@ def test_an_install_that_failed_after_it_replaced_the_file_can_be_fitted_and_tri
     }
     assert host.told_of_installs == [sorted(path.name for path in host.calibration.iterdir())]
     assert "the ledger could not be written" in str(caplog.records[-1].exc_info[1])
+    # The state the recovery is for: the offsets are the station's, and the ledger has no word of them.
+    unlogged = (host.calibration / WRIST_OFFSETS).read_bytes()
+    assert not (host.calibration / LEDGER_NAME).exists()
     read = client.get(SESSION, headers=AUTH).json()
     assert read["installed"] is True and read["stale"] is None
+    # Installed again as it is, the file stays and the ledger is brought up to date.
+    again = _post(client, "install", operator="alex")
+    assert again.status_code == 200 and again.json()["installed"] is True
+    assert (host.calibration / WRIST_OFFSETS).read_bytes() == unlogged
+    assert json.loads((host.calibration / LEDGER_NAME).read_text())["wrist"]["files"] == [WRIST_OFFSETS]
     # The file is the session's own, not a change under it.
     assert _fit(client, some_clicks("left", PINNING)).status_code == 200
     again = _post(client, "install", operator="alex")
     assert again.status_code == 200 and again.json()["installed"] is True
-    assert len(host.told_of_installs) == 2
+    assert len(host.told_of_installs) == 3
 
 
 def test_offsets_that_went_in_unlogged_say_so_alone_when_no_batch_was_open_and_say_it_of_a_batch_that_broke(
@@ -924,9 +956,15 @@ def test_only_the_lookup_of_a_take_on_disk_is_asked_of_the_service_from_a_worker
     assert _fit(client, some_clicks("left", PINNING)).status_code == 200
     assert _post(client, "install", operator="alex").status_code == 200
     # A fit and an install each ask where the calibration directory is now, to hold the session to its own.
+    # A fit asks first whether a take is being written, and an install holds the roles and reads them again.
     assert [what for what, _ in host.asked][6:] == [
         "calibration_dir",
+        "take_in_progress",
         "calibration_dir",
+        "take_in_progress",
+        "roles_held",
+        "refresh_roles",
+        "camera_for",
         "calibration_dir",
         "after_install",
     ]
@@ -945,17 +983,154 @@ def test_the_head_camera_is_the_one_the_roles_name_when_the_session_is_asked_for
     assert _refusal(_create(client)) == (409, "The station in use has no head camera assigned.")
 
 
-def test_a_take_is_looked_for_only_after_the_recorder_and_the_station_allow_a_session(tmp_path, recorded):
+def test_a_take_is_looked_for_only_once_the_recorder_allows_a_session(tmp_path, recorded):
     client, host = _app(tmp_path, recorded)
-    host.camera = None
-    assert _create(client, take="session_a/episode_9").status_code == 409
+    host.writing = "finish the take being recorded first"
+    assert _refusal(_create(client, take="session_a/episode_9")) == (409, host.writing)
     assert "resolve_take" not in [what for what, _ in host.asked]
+    host.writing = None
+    # A station with no head camera does not stop the lookup: the take's own session may say which it was.
+    host.camera = None
+    assert _refusal(_create(client)) == (409, "The station in use has no head camera assigned.")
+    assert "resolve_take" in [what for what, _ in host.asked]
     host.camera = CAMERA
     # A refusal raised in the worker is the service's own answer, with its status.
     host.last_take = None
     assert _refusal(_create(client)) == (409, "record a glove take first")
     assert _refusal(_create(client, take="session_a/episode_9")) == (400, "that take is not a recorded episode")
     assert _refusal(client.get(SESSION, headers=AUTH)) == (404, NO_SESSION)
+
+
+def _state_roles(output: Path, **roles: str | None) -> None:
+    """Have the take's session state the camera roles it was recorded with, as the recorder's copy does."""
+    record = {"version": 1, "camera_roles": {"ego": None, "wrist_left": None, "wrist_right": None, **roles}}
+    (output / TAKE).parent.joinpath("camera_roles.json").write_text(json.dumps(record))
+
+
+def test_the_head_camera_is_the_one_the_takes_session_recorded_before_the_one_the_station_assigns_now(tmp_path):
+    output = tmp_path / "recordings"
+    write_take(output / TAKE)
+    client, host = _app(tmp_path, output)
+    # The head camera role went to another camera after the take was recorded.
+    host.camera = "bench_cam"
+    # A session that states no roles leaves the station's to stand, and the take holds no such video.
+    assert _refusal(_create(client))[1].startswith("The take holds no video of the head camera (bench_cam).")
+    # The take's own record says which camera its head camera was: its video is the one labelled.
+    _state_roles(output, ego=CAMERA, wrist_left="bench_cam")
+    created = _create(client)
+    assert created.status_code == 200 and client.app.state.glove_session.camera == CAMERA
+    assert client.get(f"{SESSION}/samples/0/frame", headers=AUTH).status_code == 200
+    # Nor is a station that assigns none needed to label a take that says its own.
+    host.camera = None
+    assert _create(client).status_code == 200
+    # A record that names no head camera is no statement, and the station's stands again.
+    _state_roles(output, wrist_left=CAMERA)
+    assert _refusal(_create(client)) == (409, "The station in use has no head camera assigned.")
+
+
+ROLE_CHANGED = (
+    "These offsets were fitted through camera 'head_cam', and the head role {holder} now; nothing was installed. "
+    "Prepare the frames of a take of the camera now in the role, or give the role back to 'head_cam'."
+)
+
+
+def test_offsets_are_not_installed_once_the_head_camera_role_changed_hands(tmp_path, recorded, monkeypatch):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    client, host = _app(tmp_path, recorded)
+    install_wrist_offsets(host.calibration, near_truth())
+    _create(client)
+    _fit_a_hand(client)
+    before = (host.calibration / WRIST_OFFSETS).read_bytes()
+    # The calibration files name no camera, so they stayed where they were when the role changed hands: the
+    # session's sources read as they did, and only the roles say the fit is of another camera's place.
+    for now, holder in (("bench_cam", "is filled by 'bench_cam'"), (None, "has no camera")):
+        host.unread_roles = [now]
+        refused = _refusal(_post(client, "install", operator="alex"))
+        assert refused == (409, ROLE_CHANGED.format(holder=holder))
+    # A move of lens files that is not ended holds every install, in the station service's sentence.
+    host.camera, host.half_done = CAMERA, "A change of the camera roles is not finished; restart the backend."
+    assert _refusal(_post(client, "install", operator="alex")) == (409, host.half_done)
+    assert (host.calibration / WRIST_OFFSETS).read_bytes() == before and host.told_of_installs == []
+    assert client.get(SESSION, headers=AUTH).json()["installed"] is False
+    # The role back with the camera the hands were labelled in: installed, with the roles held while the file
+    # is written, so no change of them falls between the check and the write.
+    host.half_done = None
+    store = glove_offset_session.station_store
+    held: list[bool] = []
+    real = store.install
+
+    def noting(*arguments, **options):
+        held.append(host.roles_are_held)
+        return real(*arguments, **options)
+
+    monkeypatch.setattr(store, "install", noting)
+    assert _post(client, "install", operator="alex").json()["installed"] is True
+    assert held == [True] and host.roles_are_held is False
+    assert (host.calibration / WRIST_OFFSETS).read_bytes() != before
+
+
+def test_a_session_and_a_fit_are_refused_while_a_take_is_asked_for_or_being_written(
+    tmp_path, recorded, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    client, host = _app(tmp_path, recorded)
+    # Asked for and not yet under way: the recorder has no sentence for it, and the take is not looked for.
+    host.take_asked = True
+    assert _refusal(_create(client)) == (409, BUILD_STOOD_ASIDE)
+    assert "resolve_take" not in [what for what, _ in host.asked]
+    host.take_asked = False
+    assert _create(client).status_code == 200
+    clicks = some_clicks("left", PINNING)
+    host.take_asked = True
+    assert _refusal(_fit(client, clicks)) == (409, FIT_STOOD_ASIDE)
+    # Being written: in the recorder's own sentence, as a session is refused.
+    host.take_asked, host.writing = False, "finish the take being recorded first"
+    assert _refusal(_fit(client, clicks)) == (409, host.writing)
+    assert fits.calls == [] and client.get(SESSION, headers=AUTH).json()["fits"] == {"left": None, "right": None}
+    # With the recorder idle again both are there as before.
+    host.writing = None
+    assert _fit(client, clicks).status_code == 200 and _create(client).status_code == 200
+    assert glove_offset_routes._WORKING == set()
+
+
+def test_a_take_announced_while_a_session_is_prepared_or_fitted_stops_the_work_at_its_next_step(
+    tmp_path, recorded, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    client, host = _app(tmp_path, recorded)
+    assert _create(client).status_code == 200
+    first = client.app.state.glove_session.id
+    lookup = host.resolve_take
+
+    def announced_during_the_lookup(take, tool):
+        # The recorder's word that a take is about to start, as the application passes it on.
+        glove_offset_routes.hold_for_a_take()
+        return lookup(take, tool)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(host, "resolve_take", announced_during_the_lookup)
+        patched.setattr(glove_offset_session, "_jpeg_bytes", lambda frame: pytest.fail("a frame was decoded"))
+        assert _refusal(_create(client)) == (409, BUILD_STOOD_ASIDE)
+    # The session there was is still the one being labelled.
+    assert client.app.state.glove_session.id == first
+
+    def announced_during_the_left_hand(*arguments, **options):
+        glove_offset_routes.hold_for_a_take()
+        return fits(*arguments, **options)
+
+    both = some_clicks("left", PINNING) + some_clicks("right", PINNING)
+    with monkeypatch.context() as patched:
+        patched.setattr(glove_offset_session, "optimize", announced_during_the_left_hand)
+        assert _refusal(_fit(client, both)) == (409, FIT_STOOD_ASIDE)
+    # The right hand was not begun and the left one's fit was not kept.
+    assert {call["side"] for call in fits.calls} == {"left"}
+    assert client.get(SESSION, headers=AUTH).json()["fits"] == {"left": None, "right": None}
+    # Nothing is resumed and nothing stays held: asked again once the take has ended, both run whole.
+    assert glove_offset_routes._WORKING == set()
+    assert _fit(client, both).json()["install"] == {"allowed": True, "reason": None}
+    assert _create(client).status_code == 200
 
 
 def test_a_lookup_that_breaks_is_logged_and_answered_with_a_fixed_sentence(

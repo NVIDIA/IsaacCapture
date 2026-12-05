@@ -38,11 +38,10 @@ from egocap.calibration.files import (
     HEAD_INTRINSICS,
     CalibrationFileError,
     Intrinsics,
-    load_headset_extrinsics,
+    load_headset_extrinsics_with_record,
     load_intrinsics,
     other_camera_problem,
     pose_source_problem,
-    read_json_object,
 )
 from egocap.calibration.live_check import LiveCheck
 from egocap.calibration.rectification_files import StreamsState
@@ -276,9 +275,8 @@ class LiveCheckService:
         directory = Path(self._calibration_dir())
         try:
             lens = load_intrinsics(directory / HEAD_INTRINSICS)
-            headset_camera = load_headset_extrinsics(directory / HEAD_EXTRINSICS)
-            # Read once more for its stamps and its lag: the loader gives the pose alone.
-            position = read_json_object(directory / HEAD_EXTRINSICS)
+            # One read: the stamps and the lag are those of the file the pose came from.
+            headset_camera, position = load_headset_extrinsics_with_record(directory / HEAD_EXTRINSICS)
         except CalibrationFileError as exc:
             raise CalibrationRefusal(409, bounded(f"{CALIBRATE_HEADSET_FIRST}: {exc}")) from None
         stamps = (
