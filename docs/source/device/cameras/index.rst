@@ -72,8 +72,9 @@ see :doc:`add_camera`.
 Quick start
 -----------
 
-These four steps run on any Linux machine. With a real camera, only the plugin's name and
-the camera's options differ.
+These four steps run on any Linux machine. With a real camera, the plugin's name and the
+camera's options differ, and a camera that publishes on a GPU, as a ZED camera does by
+default, is read as :ref:`Frames on a GPU <cameras-frames-on-a-gpu>` shows.
 
 **1. Name the camera.** One file names the cameras of every camera plugin of a user: an id,
 the ``backend`` that serves it, and that backend's options.
@@ -98,7 +99,9 @@ the ``backend`` that serves it, and that backend's options.
          from isaaccapture.teleop_session_manager import BUNDLED_PLUGINS_DIR
 
          manager = PluginManager([str(BUNDLED_PLUGINS_DIR)])
-         plugin = manager.start("camera_synthetic", "camera")   # stop() ends it
+         plugin = manager.start("camera_synthetic", "camera")
+         input("The plugin runs. Press Enter to stop it.\n")
+         plugin.stop()
 
    .. tab-item:: By hand
 
@@ -204,7 +207,7 @@ one camera.
          except CameraGroupNotPublished:
              ...   # no running plugin publishes "head" yet: open again later
 
-         recorder = CameraReader.open("head", order="in_order", window=4)
+         recorder = CameraReader.open("head", order="in_order", window=3)
          one_plugin = CameraReader.open("head", instance="zed")
 
    .. tab-item:: C++
@@ -215,7 +218,7 @@ one camera.
 
          ReaderOptions every_frame;
          every_frame.order = DeliveryOrder::IN_ORDER;
-         every_frame.window = 4;
+         every_frame.window = 3;
          CameraReader recorder = CameraReader::open("head", every_frame);
 
 .. list-table::
@@ -255,8 +258,10 @@ Choose the order
        never gets an old frame, and ``skipped`` says how many it passed over.
    * - ``in_order``
      - A recorder
-     - Every frame set, in sequence. Give it a **window**, the number of frame sets it holds
-       at once, large enough for its slowest step.
+     - Every frame set, in sequence, for as long as it keeps up. Give it a **window**, the
+       number of frame sets it holds at once, large enough for its slowest step. A reader
+       that falls further behind than that sees it in ``skipped``. The pool has to hold
+       twice the window: see "How many slots a camera needs" below.
 
 Hold a frame set only while you use it
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -308,14 +313,17 @@ Every frame set carries a ``timeline`` on the host's monotonic clock.
    * - Time
      - When
    * - ``capture_ns``
-     - The sensor captured the frame. The stream's ``capture_moment`` says which moment of
-       the exposure that is.
+     - The frame's capture time. The stream's ``capture_moment`` says which moment of the
+       exposure it marks, and is unknown where the camera's SDK does not say, as for a ZED
+       camera.
    * - ``sdk_ready_ns``
      - The SDK or framework handed the image to the plugin.
    * - ``published_ns``
      - The plugin published the frame set.
    * - ``sent_ns``
      - The frame set was sent to this reader.
+
+.. _cameras-frames-on-a-gpu:
 
 Frames on a GPU
 ~~~~~~~~~~~~~~~
@@ -475,10 +483,12 @@ Arguments
 .. dropdown:: How many slots a camera needs
 
    A stream's pool holds the newest frame set, what the camera's SDK or framework needs in
-   hand to go on capturing, and the windows of all its readers. A reader that does not fit is refused
-   when it opens the camera, with the numbers. When readers want every frame in order, the
-   frame sets waiting for them are kept in place of the newest one: as many as the largest
-   of their windows. Raise ``--slots`` for readers that hold more.
+   hand to go on capturing, and the windows of all its readers. A reader that does not fit
+   is refused when it opens the camera, with the numbers. When readers want every frame in
+   order, the frame sets waiting for them are kept in place of the newest one: as many as
+   the largest of their windows. An in-order reader with a window of three therefore needs
+   six slots, and what the SDK or framework keeps in hand. Raise ``--slots`` for readers
+   that hold more.
 
 Let an agent do it
 ------------------

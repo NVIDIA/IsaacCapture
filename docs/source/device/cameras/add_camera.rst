@@ -46,8 +46,8 @@ Step 1: Create the plugin from the template
 -------------------------------------------
 
 Copy :code-dir:`src/plugins/camera_synthetic` to ``src/plugins/camera_<name>``, without
-``tools/`` and without the block in ``app/CMakeLists.txt`` that bundles the plugin into the
-Python package. The plugin's ``main`` hands the backend to the library and does nothing
+``tools/`` and its ``add_subdirectory(tools)`` line in the plugin's ``CMakeLists.txt``, and
+without the block in ``app/CMakeLists.txt`` that bundles the plugin into the Python package. The plugin's ``main`` hands the backend to the library and does nothing
 else, so the arguments, the configuration file and the exit codes are the same for every
 camera plugin.
 
