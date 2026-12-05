@@ -7,7 +7,7 @@ class SoftwareEncoder final : public Encoder
 public:
     SoftwareEncoder(std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate);
     ~SoftwareEncoder() override;
-    void copy_input(const core::camera::ImageView&) override;
+    void prepare_input(const core::camera::ImageView&) override;
     std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) override;
     void set_bitrate(std::uint32_t bitrate) override;
 

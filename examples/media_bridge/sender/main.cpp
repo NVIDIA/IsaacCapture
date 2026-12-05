@@ -224,7 +224,9 @@ int main(int argc, char** argv)
                 const auto& stream = input->reader.group().streams[track.index];
                 if (track_count == 1)
                     track.name = track_name;
-                track.encoder = make_encoder(encoder_backend, stream.width, stream.height, track.fps, bitrate);
+                track.encoder = make_encoder(encoder_backend, stream.width, stream.height, track.fps, bitrate,
+                                             stream.memory == core::camera::MemoryKind::DMABUF &&
+                                                 stream.pixel_format == core::camera::PixelFormat::NV12);
                 if (plugin)
                     track.source =
                         plugin->publisher(connection, { track.name, stream.width, stream.height, track.fps, bitrate });
@@ -251,6 +253,7 @@ int main(int argc, char** argv)
             const auto begin = now_ns();
             operation();
             const auto elapsed = now_ns() - begin;
+            logger->debug("Sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
             if (elapsed > 250000000ULL)
                 logger->warn("Slow sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
         };
@@ -304,10 +307,9 @@ int main(int argc, char** argv)
                     throw std::runtime_error("Invalid camera SDK-ready clock");
                 const auto stamp = timeline.sdk_ready_ns / 1000;
                 const auto frame_id = static_cast<std::uint32_t>(frames->sequence());
-                // Copy every selected eye from the same lease before releasing camera memory.
+                // Keep both eyes leased until the encoders finish reading their DMA-BUFs.
                 for (auto& track : input->tracks)
-                    timed("copy_input", track.name, [&] { track.encoder->copy_input(frames->image(track.index)); });
-                timed("release", input->reader.group().id, [&] { frames->release(); });
+                    timed("prepare_input", track.name, [&] { track.encoder->prepare_input(frames->image(track.index)); });
                 for (auto& track : input->tracks)
                 {
                     bool key = force || input->count % track.fps == 0;
@@ -337,6 +339,7 @@ int main(int argc, char** argv)
                             throw std::runtime_error("Transport rejected encoded frame: " + track.name);
                     }
                 }
+                timed("release", input->reader.group().id, [&] { frames->release(); });
                 input->completed = now_ns();
                 ++input->count;
             }

@@ -15,6 +15,8 @@ SPDX-License-Identifier: Apache-2.0
   reception, playout controls, and timing extensions as separate capability decisions.
 - Preserve comparison builds outside the clean native review stack. Do not claim
   latency equivalence from successful frame delivery alone.
+- Gate hardware trials on a successful build and identify the executed artifact;
+  a stale executable must not be attributed to the source variant being tested.
 
 - Make the stock native test the primary documentation entry point. Label patched
   reference paths explicitly and record the actual receiver and SDK used in trials.

@@ -9,4 +9,4 @@ cameras:
     # Mode numbering depends on the driver; verify 2560x1984 with sender --list.
     mode: 0
     fps: 30
-    layout: rows
+    layout: blocks

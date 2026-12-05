@@ -8,15 +8,20 @@
 #include <string>
 #include <vector>
 
-// copy_input finishes all reads before the camera lease can be released.
+// Hold the camera lease through encode; DMA-BUF input is borrowed, other input is copied.
+// encode must finish or cancel device reads before returning or throwing.
 // encode returns one Annex-B access unit; bitrate changes take effect on subsequent input.
 class Encoder
 {
 public:
     virtual ~Encoder() = default;
-    virtual void copy_input(const core::camera::ImageView&) = 0;
+    virtual void prepare_input(const core::camera::ImageView&) = 0;
     virtual std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) = 0;
     virtual void set_bitrate(std::uint32_t bitrate) = 0;
 };
-std::unique_ptr<Encoder> make_encoder(
-    const std::string& backend, std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate);
+std::unique_ptr<Encoder> make_encoder(const std::string& backend,
+                                      std::uint32_t width,
+                                      std::uint32_t height,
+                                      std::uint32_t fps,
+                                      std::uint32_t bitrate,
+                                      bool dmabuf = false);

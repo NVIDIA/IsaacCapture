@@ -119,11 +119,13 @@ if needed. Verify the physical left/right order too; Argus indices are not
 `/dev/video` indices. Other sensors/modes need their own configuration, not
 changes to the transport.
 
-Keep `layout: rows`: CameraReader maps the plugin's DMA-BUF as CUDA planes, and
-the sender copies both eyes into its own encoder input before releasing the
-camera frame set. This is not a direct DMA-BUF-to-NVENC path; `layout: blocks`
-is not supported by this sender. Use the V4L2/CUDA sender, not the host-memory
-software encoder. CameraReader retains the plugin's capture timeline; the stock
+Use `layout: blocks` for Argus NV12 video: CameraReader exposes its DMA-BUFs
+directly to V4L2/NVENC, avoiding a conversion from row layout. The sender keeps
+the camera frame set leased until both encoders finish. On failure it stops encoder reads before
+releasing that lease. Row-layout DMA-BUF input also works, but was slower in our
+Orin test. Host/CUDA pixel inputs retain the copy/conversion path. Use the
+V4L2 sender for DMA-BUF input, not the host-memory software encoder.
+CameraReader retains the plugin's capture timeline; the stock
 transport currently stamps frames with `sdk_ready_ns`, not sensor exposure time,
 and does not provide clock-qualified partial-P2P measurements.
 
