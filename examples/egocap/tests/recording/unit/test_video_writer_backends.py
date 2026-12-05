@@ -843,6 +843,10 @@ def test_release_raises_when_ffmpeg_does_not_exit_after_stdin_closes(
     fake_ffmpeg.set_mode("drain_then_hang")
     writer = FFmpegH264Backend(str(tmp_path / "out.mp4"), width=64, height=48, fps=10.0, preset="ultrafast")
     try:
+        # Ready is published only after the SIGTERM handler is installed. Without this wait the release below
+        # can send its terminate, 0.2 s after the start, to a stand-in that is not running yet: the first run of
+        # a script just written can take longer than that to begin, and the terminate then ends it.
+        fake_ffmpeg.wait_until_ready()
         writer.write(_frame(64, 48))
         with pytest.raises(VideoEncodingFailed, match="did not exit"):
             writer.release()

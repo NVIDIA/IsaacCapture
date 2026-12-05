@@ -42,6 +42,7 @@ void check_slot_count(std::uint32_t slot_count)
 #    define CAMERA_NVBUFSURFACE_FUNCTIONS(X)                                                                           \
         X(NvBufSurfaceAllocate)                                                                                        \
         X(NvBufSurfaceDestroy)                                                                                         \
+        X(NvBufSurfaceFromFd)                                                                                          \
         X(NvBufSurfaceImport)                                                                                          \
         X(NvBufSurfaceGetMapParams)                                                                                    \
         X(NvBufSurfaceMapEglImage)                                                                                     \
@@ -183,6 +184,18 @@ std::string name_of(const StreamDescription& stream)
            (stream.dmabuf_layout == DmabufLayout::BLOCKS ? "blocks" : "rows");
 }
 
+// What the board says of a buffer: its planes, its size and the heights of its blocks.
+NvBufSurfaceMapParams map_params_of(const NvBufSurface* surface)
+{
+    NvBufSurfaceMapParams found;
+    std::memset(&found, 0, sizeof(found));
+    if (board().NvBufSurfaceGetMapParams(surface, 0, &found) != 0)
+    {
+        throw std::runtime_error("the board does not say how a buffer is laid out");
+    }
+    return found;
+}
+
 // One buffer in this process: allocated here, or imported from another process's descriptor.
 // An EGL image of it is what CUDA and a camera SDK take; the board keeps one per buffer, so a
 // buffer whose camera maps it for its SDK is not also given to CUDA here.
@@ -269,13 +282,7 @@ public:
     // What the allocator says of the buffer.
     NvBufSurfaceMapParams layout() const
     {
-        NvBufSurfaceMapParams found;
-        std::memset(&found, 0, sizeof(found));
-        if (board().NvBufSurfaceGetMapParams(m_surface, 0, &found) != 0)
-        {
-            throw std::runtime_error("the board does not say how a buffer is laid out");
-        }
-        return found;
+        return map_params_of(m_surface);
     }
 
     // Gives the buffer to CUDA, which then has an address for each plane.
@@ -374,11 +381,10 @@ namespace
 {
 
 // Writes into a stream what the allocator decided for a buffer of it.
-void take_layout(const Buffer& buffer, StreamDescription& stream)
+void take_layout(const NvBufSurfaceMapParams& found, StreamDescription& stream)
 {
     stream.memory = MemoryKind::DMABUF;
     stream.plane_count = plane_count_of(stream.pixel_format);
-    const NvBufSurfaceMapParams found = buffer.layout();
     if (found.num_planes != stream.plane_count)
     {
         throw std::runtime_error("the board's buffer of " + name_of(stream) + " has " +
@@ -406,7 +412,28 @@ std::string dmabuf_unavailable()
 
 void describe_dmabuf_stream(StreamDescription& stream)
 {
-    take_layout(Buffer(stream), stream);
+    take_layout(Buffer(stream).layout(), stream);
+}
+
+void describe_dmabuf_stream(StreamDescription& stream, int descriptor)
+{
+    // The board knows a buffer of this process by the descriptor it gave it.
+    NvBufSurface* surface = nullptr;
+    if (usable_board().NvBufSurfaceFromFd(descriptor, reinterpret_cast<void**>(&surface)) != 0 || surface == nullptr ||
+        surface->surfaceList == nullptr)
+    {
+        throw std::runtime_error("the descriptor a camera brought for stream '" + stream.id +
+                                 "' is not a buffer of the board's in this process");
+    }
+    const NvBufSurfaceParams& image = surface->surfaceList[0];
+    if (image.width != stream.width || image.height != stream.height)
+    {
+        throw std::invalid_argument("the buffer a camera brought for stream '" + stream.id + "' is an image of " +
+                                    std::to_string(image.width) + "x" + std::to_string(image.height) + ", not of " +
+                                    std::to_string(stream.width) + "x" + std::to_string(stream.height));
+    }
+    stream.dmabuf_layout = image.layout == NVBUF_LAYOUT_BLOCK_LINEAR ? DmabufLayout::BLOCKS : DmabufLayout::ROWS;
+    take_layout(map_params_of(surface), stream);
 }
 
 void* dmabuf_display()
@@ -416,7 +443,8 @@ void* dmabuf_display()
 
 struct DmabufPool::Impl
 {
-    Buffers buffers;
+    Buffers buffers; // allocated here; without slots in a pool of buffers a camera brought
+    std::vector<UniqueFd> brought; // a camera's own buffers, one per slot
     std::mutex cuda_mutex;
     bool given_to_cuda = false;
 };
@@ -432,7 +460,7 @@ DmabufPool::DmabufPool(const StreamDescription& stream)
     }
     // Readers are told the stream's description, so the buffers have to be as it says.
     StreamDescription allocators = stream;
-    take_layout(m_impl->buffers.at(0), allocators);
+    take_layout(m_impl->buffers.at(0).layout(), allocators);
     bool same = allocators.slot_bytes == stream.slot_bytes && allocators.plane_count == stream.plane_count &&
                 allocators.block_height_log2 == stream.block_height_log2;
     for (std::uint32_t plane = 0; same && plane < stream.plane_count; ++plane)
@@ -448,20 +476,58 @@ DmabufPool::DmabufPool(const StreamDescription& stream)
     }
 }
 
+DmabufPool::DmabufPool(const StreamDescription& stream, std::vector<UniqueFd> descriptors)
+{
+    check_slot_count(stream.slot_count);
+    usable_board();
+    if (descriptors.size() != stream.slot_count)
+    {
+        throw std::invalid_argument("stream '" + stream.id + "' has " + std::to_string(stream.slot_count) +
+                                    " slots and its camera brought " + std::to_string(descriptors.size()) + " buffers");
+    }
+    for (const UniqueFd& descriptor : descriptors)
+    {
+        // The size of what the descriptor holds is the kernel's to say, as for a reader.
+        const off_t held = ::lseek(descriptor.get(), 0, SEEK_END);
+        if (held < 0 || static_cast<std::uint64_t>(held) < stream.slot_bytes)
+        {
+            throw std::invalid_argument("a buffer the camera brought for stream '" + stream.id +
+                                        "' does not hold a slot of " + std::to_string(stream.slot_bytes) + " bytes");
+        }
+    }
+    m_impl = std::make_unique<Impl>();
+    m_impl->buffers.stream = stream;
+    m_impl->brought = std::move(descriptors);
+}
+
 DmabufPool::~DmabufPool() = default;
 
 std::uint32_t DmabufPool::slot_count() const
 {
-    return static_cast<std::uint32_t>(m_impl->buffers.slots.size());
+    return static_cast<std::uint32_t>(m_impl->brought.empty() ? m_impl->buffers.slots.size() : m_impl->brought.size());
 }
 
 int DmabufPool::descriptor(std::uint32_t slot) const
 {
+    if (!m_impl->brought.empty())
+    {
+        if (slot >= m_impl->brought.size())
+        {
+            throw std::out_of_range("slot " + std::to_string(slot) + " of a dmabuf pool with " +
+                                    std::to_string(m_impl->brought.size()) + " slots");
+        }
+        return m_impl->brought[slot].get();
+    }
     return m_impl->buffers.at(slot).descriptor();
 }
 
 CudaAddress DmabufPool::cuda_plane(std::uint32_t slot, std::uint32_t plane)
 {
+    if (!m_impl->brought.empty())
+    {
+        throw std::logic_error("stream '" + m_impl->buffers.stream.id +
+                               "' is in buffers its camera brought, which the camera's SDK fills");
+    }
     m_impl->buffers.refuse_blocks();
     {
         const std::lock_guard<std::mutex> lock(m_impl->cuda_mutex);
@@ -541,6 +607,11 @@ void describe_dmabuf_stream(StreamDescription&)
     not_built();
 }
 
+void describe_dmabuf_stream(StreamDescription&, int)
+{
+    not_built();
+}
+
 void* dmabuf_display()
 {
     not_built();
@@ -551,6 +622,12 @@ struct DmabufPool::Impl
 };
 
 DmabufPool::DmabufPool(const StreamDescription& stream)
+{
+    check_slot_count(stream.slot_count);
+    not_built();
+}
+
+DmabufPool::DmabufPool(const StreamDescription& stream, std::vector<UniqueFd>)
 {
     check_slot_count(stream.slot_count);
     not_built();

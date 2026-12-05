@@ -4,7 +4,7 @@
 
 /**
  * The Stations card of the Settings dialog: the stations this site records at, the one in use, and each
- * station's name, camera type and cameras, edited in place.
+ * station's name, camera type, cameras and required tracking devices, edited in place.
  *
  * The station in use names every recording and its activity log. It cannot change while a take is being
  * recorded; the backend says so in `locked_reason` and refuses the change either way. A station that is not in
@@ -15,7 +15,7 @@ import { Card, TokenHint, useAction } from "./settingsParts";
 import { CAMERA_TYPE_LABELS, ROLE_LABELS } from "./settingsApi";
 import { sentence } from "./sentence";
 import type { HeadsetLink } from "./setupApi";
-import type { StationChange, StationListing, StationRecord } from "./stationsApi";
+import type { StationChange, StationListing, StationRecord, TrackingDevice } from "./stationsApi";
 
 /** The registry calls the card makes; the dialog passes the real ones and tests pass fakes. */
 export interface StationsBackend {
@@ -36,6 +36,51 @@ const MAX_NAME_CHARS = 64;
 function roleSummary(station: StationRecord, roles: readonly string[]): string {
   return roles.map((role) => `${ROLE_LABELS[role] ?? role}: ${station.camera_roles[role] ?? "—"}`).join(" · ");
 }
+
+/** A required device by the name the operator reads; one the backend does not know keeps the name it was written with. */
+function deviceName(id: string, devices: readonly TrackingDevice[]): string {
+  return devices.find((device) => device.id === id)?.name ?? id;
+}
+
+/** The requirements among `required` that name no device the backend lists: read from its file, and never met here.
+ * A backend that lists no device at all says nothing of requirements, so none is called unknown. */
+function unknownRequirements(required: readonly string[], devices: readonly TrackingDevice[]): string[] {
+  return devices.length === 0 ? [] : required.filter((id) => !devices.some((device) => device.id === id));
+}
+
+/** The tracking devices a station requires, by the names the operator reads, in the order they are listed; null when it requires none. */
+function requiredSummary(station: StationRecord, devices: readonly TrackingDevice[]): string | null {
+  const required = station.required_devices ?? [];
+  const named = [...devices.filter((device) => required.includes(device.id)).map((device) => device.name), ...unknownRequirements(required, devices)];
+  return named.length === 0 ? null : `Requires: ${named.join(" · ")}`;
+}
+
+/** Several names as they are read in a sentence: "A", "A and B", "A, B and C". */
+function listed(names: readonly string[]): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Why a station that requires its devices cannot record here whatever is switched on, said on the Station tab before
+ * anybody presses Record: a required device the capture session here does not report, and a requirement that names
+ * no device this software knows. Empty when there is nothing of the kind to say.
+ */
+export function requirementWarnings(station: StationRecord, devices: readonly TrackingDevice[]): string[] {
+  const unknown = unknownRequirements(station.required_devices ?? [], devices);
+  const unreported = (station.unreported_devices ?? []).filter((id) => !unknown.includes(id)).map((id) => deviceName(id, devices));
+  const warnings: string[] = [];
+  if (unreported.length > 0) {
+    warnings.push(`${listed(unreported)} ${unreported.length === 1 ? "is" : "are"} not reported by the capture session here: recording is held until ${unreported.length === 1 ? "it is" : "they are"}, or until the requirement is unticked.`);
+  }
+  if (unknown.length > 0) {
+    warnings.push(`${listed(unknown)} ${unknown.length === 1 ? "is" : "are"} not a tracking device this software knows: recording is held until the requirement is unticked.`);
+  }
+  return warnings;
+}
+
+/** What a tick under *Required tracking devices* does: the device must be delivering its data, and what that excludes. */
+export const REQUIRED_HELP =
+  "Recording is held while a ticked device is not delivering its data: switched off, not found, not started yet, switched off in the capture configuration, or connected with nothing to send. One that still delivers with a problem of its own, such as a rejected calibration file, only shows a warning, as a device that is not ticked does.";
 
 /** What to tell the operator when the headset still holds an address this host no longer has; null otherwise. */
 function headsetWarning(headset: HeadsetLink | null): string | null {
@@ -202,6 +247,7 @@ function StationRow({
   const frozen = inUse && locked;
   const editable = canChange && !frozen;
   const warning = headsetWarning(headset);
+  const required = requiredSummary(station, listing.tracking_devices ?? []);
   // The row's actions give way to the editor or the delete confirmation and come back as new elements. When
   // that leaves keyboard focus on nothing, it returns to Edit; focus that already moved elsewhere is left alone.
   const editButton = useRef<HTMLButtonElement>(null);
@@ -220,6 +266,12 @@ function StationRow({
           {inUse && <span className="settings-badge settings-badge--on">in use</span>}
         </label>
         <span className="settings-note">{roleSummary(station, listing.roles)}</span>
+        {required !== null && <span className="settings-note">{required}</span>}
+        {requirementWarnings(station, listing.tracking_devices ?? []).map((warning) => (
+          <span key={warning} className="settings-note tone-warning">
+            {warning}
+          </span>
+        ))}
         {station.problems.length > 0 && <span className="settings-note tone-warning">Cannot record yet: {station.problems.join("; ")}.</span>}
         {/* The open editor says the same beside the address, so it is not repeated here. */}
         {warning !== null && !editing && <span className="settings-note tone-warning">{warning}</span>}
@@ -273,6 +325,8 @@ export interface CameraDraft {
 /** The editor's working copy of a station. */
 interface StationDraft extends CameraDraft {
   name: string;
+  /** The tracking devices the station requires, by id. */
+  required: string[];
 }
 
 /** A working copy of a saved camera setup. */
@@ -294,6 +348,9 @@ export function cameraChangesOf(original: CameraSetup, roles: readonly string[],
 function changesOf(original: StationRecord, roles: readonly string[], draft: StationDraft): StationChange {
   const changes: StationChange = cameraChangesOf(original, roles, draft);
   if (draft.name.trim() !== original.name) changes.name = draft.name.trim();
+  // Compared as sets: the backend keeps its own order, so the order the boxes were ticked in is no change.
+  const before = original.required_devices ?? [];
+  if (draft.required.length !== before.length || draft.required.some((device) => !before.includes(device))) changes.required_devices = draft.required;
   return changes;
 }
 
@@ -398,7 +455,7 @@ function StationEditor({
   // The station as the editor opened on it. The listing can bring another browser's change while the editor is
   // open; what this editor changed is judged against what the operator started from, never against that.
   const [original] = useState(station);
-  const [draft, setDraft] = useState<StationDraft>({ name: station.name, ...cameraDraftOf(station) });
+  const [draft, setDraft] = useState<StationDraft>({ name: station.name, required: station.required_devices ?? [], ...cameraDraftOf(station) });
   const [{ busy, failure }, run] = useAction();
   const { roles } = listing;
   const changes = changesOf(original, roles, draft);
@@ -443,6 +500,12 @@ function StationEditor({
         <CameraFields idPrefix={fieldId} draft={draft} onDraft={setDraft} saved={station.camera_roles} roles={roles} cameraTypes={listing.camera_types} cameraSources={cameraSources} disabled={busy} />
       </div>
       {selectableCameras(cameraSources, station.camera_roles).length === 0 && <p className="settings-note">{NO_CAMERAS_NOTE}</p>}
+      <RequiredDevices
+        devices={listing.tracking_devices ?? []}
+        required={draft.required}
+        disabled={busy}
+        onChange={(device, on) => setDraft((current) => ({ ...current, required: on ? [...current.required, device] : current.required.filter((other) => other !== device) }))}
+      />
       <div className="settings-actions">
         {/* Not disabled while saving, for the same reason as the name field; `save` ignores a second press. */}
         <button type="button" className="settings-primary" disabled={!canSave || !dirty || !named} aria-busy={busy} onClick={save}>
@@ -459,6 +522,55 @@ function StationEditor({
       {headset !== null && headset.address !== null && <p className="settings-note">Headset connects to {headset.address}</p>}
       {warning !== null && <p className="settings-note tone-warning">{warning}</p>}
     </div>
+  );
+}
+
+/** The tracking devices a station can require, each with a box: recording is held while a ticked one is not delivering its data. */
+function RequiredDevices({
+  devices,
+  required,
+  disabled,
+  onChange,
+}: {
+  /** Every device a station can require; with none, nothing is shown. */
+  devices: readonly TrackingDevice[];
+  /** The ticked devices, by id. */
+  required: readonly string[];
+  disabled: boolean;
+  onChange: (device: string, on: boolean) => void;
+}) {
+  const helpId = useId();
+  if (devices.length === 0) return null;
+  // A requirement the backend read from its file and does not know stays ticked until the operator unticks it; once
+  // unticked its box is gone, since nothing this software knows could be ticked in its place.
+  const unknown = unknownRequirements(required, devices);
+  return (
+    <fieldset className="station-required" aria-describedby={helpId}>
+      <legend>Required tracking devices</legend>
+      <div className="station-required-boxes">
+        {devices.map((device) => (
+          <label key={device.id} className="settings-check">
+            <input type="checkbox" checked={required.includes(device.id)} disabled={disabled} onChange={(e) => onChange(device.id, e.target.checked)} />
+            {device.name}
+          </label>
+        ))}
+        {unknown.map((id) => (
+          <label key={id} className="settings-check">
+            <input type="checkbox" checked disabled={disabled} onChange={() => onChange(id, false)} />
+            {id} (not known to this software)
+          </label>
+        ))}
+      </div>
+      {unknown.length > 0 && (
+        // The backend refuses a save that names a device it does not know, so any other tick would be refused with it.
+        <p className="settings-note tone-warning">
+          Untick {listed(unknown)} first: while {unknown.length === 1 ? "it is" : "they are"} ticked, no other change to the required devices can be saved.
+        </p>
+      )}
+      <p className="settings-note" id={helpId}>
+        {REQUIRED_HELP}
+      </p>
+    </fieldset>
   );
 }
 

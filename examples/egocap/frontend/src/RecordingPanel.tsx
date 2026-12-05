@@ -19,23 +19,36 @@
  * once by `computeEligibility` and used by both a control's disabled state
  * and its handler, so a stale click or shortcut can never slip past a
  * guard the button was showing.
+ *
+ * What became of the last take, and Recover and Discard for a take that is
+ * waiting, are drawn by this component too, so they run through the same
+ * state machine as every other command. On the page they are drawn above
+ * the cameras (`outcomeSlot`), not in the dock.
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { computeEligibility } from "./recordingEligibility";
+import { createPortal } from "react-dom";
+import { DiscardTakeDialog } from "./DiscardTakeDialog";
+import { formatElapsed } from "./formatElapsed";
+import { NO_CONTROL_TOKEN_REASON, NO_OPERATOR_REASON, computeEligibility, withOperatorGate } from "./recordingEligibility";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import { useVoiceRecognition, type VoiceRecognitionStatus } from "./useVoiceRecognition";
 import { parseVoicePhrase } from "./voiceCommands";
 import { loadTaskCatalog as defaultLoadTaskCatalog, useTaskCatalog, type LoadTaskCatalog, type TaskCatalog } from "./taskCatalog";
+import { TakeOutcomeArea } from "./TakeOutcomeBanner";
 import type {
+  PendingTake,
   RecordingActions,
   RecordingBatchIdentity,
   RecordingCommandResult,
   RecordingEpisodeIdentity,
   RecordingSnapshot,
 } from "./recordingTypes";
+
+// Kept importable from here: the status bar and the day's summary read it from this module.
+export { formatElapsed };
 
 export interface RecordingPanelProps {
   /** Authoritative recording facts; null until the backend's first push arrives. */
@@ -58,8 +71,8 @@ export interface RecordingPanelProps {
   clearOperatorToken: () => void;
   /** The control token attached to every outgoing recording command, or
    * null before one has been entered this tab -- the real credential (see
-   * app.py's lifespan); without it the backend rejects all five mutating
-   * actions outright. Kept in sessionStorage for this tab's session only
+   * app.py's lifespan); without it the backend rejects every mutating
+   * action outright. Kept in sessionStorage for this tab's session only
    * (see useCaptureSession.ts), never localStorage. */
   controlToken: string | null;
   setControlToken: (token: string) => void;
@@ -73,9 +86,14 @@ export interface RecordingPanelProps {
   loadTaskCatalog?: LoadTaskCatalog;
   /** Settings owns keyboard and voice commands while its modal is open. */
   interactionBlocked?: boolean;
+  /** Where the last take's outcome and the pending take's buttons are drawn: an element of the page above the
+   * cameras. Null while that element is not mounted yet (nothing is drawn); left out, they are drawn in the panel. */
+  outcomeSlot?: HTMLElement | null;
+  /** Told when the question before a discard opens and closes, so the page can make everything behind it inert. */
+  onModalChange?: (open: boolean) => void;
+  /** Opens the day's summary, where every take that waits is listed. */
+  onReviewEarlier?: () => void;
 }
-
-const NO_CONTROL_TOKEN_REASON = "Enter the recording control token before using recording controls";
 
 const PHASE_LABEL: Record<RecordingPhase, string> = {
   idle: "Idle",
@@ -86,6 +104,8 @@ const PHASE_LABEL: Record<RecordingPhase, string> = {
   editingTask: "Editing task",
   savingTask: "Saving task…",
   restarting: "Restarting…",
+  recovering: "Recovering…",
+  discardingPending: "Discarding…",
   uncertain: "Outcome unknown…",
 };
 
@@ -109,22 +129,14 @@ const PHASE_BADGE_VARIANT: Record<RecordingPhase, "idle" | "recording" | "busy" 
   editingTask: "idle",
   savingTask: "busy",
   restarting: "busy",
+  recovering: "busy",
+  discardingPending: "busy",
   uncertain: "warning",
 };
-
-/** Formats a millisecond duration as `m:ss` for the elapsed-time display. */
-export function formatElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
 
 /** The Ego Capture UI live recording strip. Does not render or own the generic
  * capture tree/camera display -- `App` mounts that once, as a permanent
  * sibling. */
-const NO_OPERATOR_REASON = "Enter an operator name before using recording controls";
-
 export function RecordingPanel({
   recordingSnapshot,
   recordingSnapshotReceivedAtMonotonic = null,
@@ -137,12 +149,39 @@ export function RecordingPanel({
   clearControlToken,
   onPhaseChange,
   loadTaskCatalog = defaultLoadTaskCatalog,
-  interactionBlocked = false,
+  interactionBlocked: blockedByPage = false,
+  outcomeSlot,
+  onModalChange,
+  onReviewEarlier,
 }: RecordingPanelProps) {
   const [ui, dispatch] = useReducer(recordingUiReducer, INITIAL_RECORDING_UI_STATE);
   useEffect(() => {
     onPhaseChange?.(ui.phase);
   }, [ui.phase, onPhaseChange]);
+  // The pending take the operator asked to discard and has not answered the question about yet.
+  const [discardQuestion, setDiscardQuestionState] = useState<PendingTake | null>(null);
+  /** Open the question about `take`, or close it with null. The page is told in the same update, not from an
+   * effect afterwards: when the question closes, the page behind must already take input again, or focus could
+   * not go back to the button that asked. */
+  const setDiscardQuestion = useCallback(
+    (take: PendingTake | null) => {
+      setDiscardQuestionState(take);
+      onModalChange?.(take !== null);
+    },
+    [onModalChange],
+  );
+  // A panel that goes away with its question open must not leave the page inert. Only on unmount: the latest
+  // callback is read through a ref, so a new callback from the page is never told "closed" for an open question.
+  const onModalChangeRef = useRef(onModalChange);
+  useEffect(() => {
+    onModalChangeRef.current = onModalChange;
+  }, [onModalChange]);
+  useEffect(() => () => onModalChangeRef.current?.(false), []);
+  // The question is a dialog of this panel's own: it suspends the shortcuts and voice commands at once, without
+  // waiting for the page to hear of it.
+  const interactionBlocked = blockedByPage || discardQuestion !== null;
+  // The pending take the last Recover or Discard was sent for, so the backend's answer is shown beside that take.
+  const [commandTake, setCommandTake] = useState<string | null>(null);
   const [operatorDraft, setOperatorDraft] = useState(operatorToken ?? "");
   const [controlDraft, setControlDraft] = useState(controlToken ?? "");
   // controlToken can become null from outside a local Clear click too (a
@@ -171,24 +210,7 @@ export function RecordingPanel({
   // site, is what makes "including keyboard shortcuts" automatic. The
   // backend enforces this independently and is the real authority; this
   // is just not sending a command it already knows will be rejected.
-  const eligibility =
-    operatorToken === null
-      ? {
-          startEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          stopEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          discardEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          taskEdit: { allowed: false, reason: NO_OPERATOR_REASON },
-          newBatch: { allowed: false, reason: NO_OPERATOR_REASON },
-        }
-      : controlToken === null
-        ? {
-            startEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            stopEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            discardEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            taskEdit: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            newBatch: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-          }
-        : baseEligibility;
+  const eligibility = withOperatorGate(baseEligibility, operatorToken, controlToken);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -240,8 +262,9 @@ export function RecordingPanel({
    * command only ever has one outstanding instance (eligibility blocks
    * re-entry), so a resolved promise is always the correlated reply for
    * this exact call; no post-hoc identity re-check is needed or
-   * performed. */
-  const runCommand = useCallback(async (phase: CommandPhase, run: () => Promise<RecordingCommandResult> | undefined) => {
+   * performed. `take` names the pending take a Recover or Discard is for. */
+  const runCommand = useCallback(async (phase: CommandPhase, run: () => Promise<RecordingCommandResult> | undefined, take: string | null = null) => {
+    setCommandTake(take);
     dispatch({ type: "COMMAND_STARTED", phase });
     let result: RecordingCommandResult | undefined;
     let error: unknown;
@@ -304,6 +327,40 @@ export function RecordingPanel({
     const target: RecordingBatchIdentity = { batchId };
     void runCommand("restarting", () => actions.onNewBatch?.(target));
   }, [eligibility, batchId, actions, runCommand]);
+
+  // Recover and Discard of a pending take, of the open session or of an earlier one. "ok" only says the step
+  // ran: what became of the take arrives in the snapshot and is shown as the last result.
+  const handleRecoverPending = useCallback(
+    (take: PendingTake) => {
+      if (!eligibility.resolvePending.allowed || batchId === null || !take.recoverable) return;
+      const target: RecordingEpisodeIdentity = { batchId, episodeId: take.episodeId };
+      void runCommand("recovering", () => actions.onRecoverPending?.(target), take.episodeId);
+    },
+    [eligibility, batchId, actions, runCommand],
+  );
+
+  // Discard removes recorded media for good, so the button only asks; the answer sends the command.
+  const askDiscardPending = useCallback(
+    (take: PendingTake) => {
+      if (eligibility.resolvePending.allowed && take.discardable) setDiscardQuestion(take);
+    },
+    [eligibility, setDiscardQuestion],
+  );
+
+  const confirmDiscardPending = useCallback(() => {
+    const take = discardQuestion;
+    setDiscardQuestion(null);
+    if (take === null || !eligibility.resolvePending.allowed || batchId === null) return;
+    const target: RecordingEpisodeIdentity = { batchId, episodeId: take.episodeId };
+    void runCommand("discardingPending", () => actions.onDiscardPending?.(target), take.episodeId);
+  }, [discardQuestion, setDiscardQuestion, eligibility, batchId, actions, runCommand]);
+
+  // Another viewer can resolve the take while the question is open: there is then nothing left to ask about.
+  useEffect(() => {
+    if (discardQuestion !== null && recordingSnapshot?.pendingTakes.some((take) => take.episodeId === discardQuestion.episodeId) !== true) {
+      setDiscardQuestion(null);
+    }
+  }, [discardQuestion, setDiscardQuestion, recordingSnapshot]);
 
   const beginTaskEdit = useCallback(() => {
     if (!eligibility.taskEdit.allowed) return;
@@ -641,16 +698,38 @@ export function RecordingPanel({
   // has no RECOVERY_REQUIRED value of its own -- with no command in
   // flight it reads "idle" even while the backend has a genuinely
   // interrupted take retained and blocking Record. Without this, the
-  // panel showed "Idle" with no persistent indication that New batch is
-  // needed, only a one-shot feedback message from whatever command last
-  // happened to be rejected.
+  // panel showed "Idle" with no persistent indication that a take waits.
   const statusLabel =
     ui.phase === "idle" && recordingSnapshot?.episodePhase === "RECOVERY_REQUIRED"
       ? "Recovery required"
       : PHASE_LABEL[ui.phase];
 
+  // The backend's answer to a refused Recover or Discard belongs beside the take it was for, where the operator
+  // pressed the button; when that take is no longer shown, it falls back to the panel's own feedback line.
+  const takeShown = commandTake !== null && recordingSnapshot?.pendingTakes.some((take) => take.episodeId === commandTake) === true;
+  const outcomeArea = (
+    <TakeOutcomeArea
+      snapshot={recordingSnapshot}
+      commands={{
+        blockedReason: eligibility.resolvePending.reason,
+        busy:
+          commandTake !== null && (ui.phase === "recovering" || ui.phase === "discardingPending")
+            ? { episodeId: commandTake, action: ui.phase === "recovering" ? "recover" : "discard" }
+            : null,
+        feedback: takeShown && ui.feedback !== null ? { episodeId: commandTake, text: ui.feedback } : null,
+        onRecover: handleRecoverPending,
+        onDiscard: askDiscardPending,
+      }}
+      onReviewEarlier={onReviewEarlier}
+    />
+  );
+
   return (
     <section className="recording-panel" aria-label="Ego Capture UI episode recording">
+      {outcomeSlot === undefined ? outcomeArea : outcomeSlot !== null && createPortal(outcomeArea, outcomeSlot)}
+      {/* Outside the page's own tree: everything in that tree is inert while the question is open. */}
+      {discardQuestion !== null &&
+        createPortal(<DiscardTakeDialog take={discardQuestion} onDiscard={confirmDiscardPending} onKeep={() => setDiscardQuestion(null)} />, document.body)}
       <div className="recording-panel-header">
         <h2 className="recording-panel-title">Recording</h2>
         <span className={`recording-phase-badge recording-phase-badge--${PHASE_BADGE_VARIANT[ui.phase]}`}>
@@ -852,15 +931,9 @@ export function RecordingPanel({
             New batch (<kbd>r</kbd>)
           </button>
         </div>
-        {ui.feedback !== null && (
+        {ui.feedback !== null && !takeShown && (
           <p className="recording-feedback" role="status">
             {ui.feedback}
-          </p>
-        )}
-        {recordingSnapshot?.lastResult != null && (
-          <p className="recording-last-result">
-            Last: {recordingSnapshot.lastResult.disposition}
-            {recordingSnapshot.lastResult.issues.length > 0 ? ` -- ${recordingSnapshot.lastResult.issues.join("; ")}` : ""}
           </p>
         )}
       </div>

@@ -70,6 +70,7 @@ def _dispositions(report: dict) -> dict[str, int]:
         ("FINALIZED", {}, "kept"),
         ("FINALIZED", {"qc_decision": "PASSED"}, "kept"),
         ("FINALIZED", {"qc_decision": "FLAGGED_BAD"}, "flagged"),
+        ("QUARANTINED", {"qc_decision": "FLAGGED_BAD", "finalization": "QUARANTINE"}, "quarantined"),
         ("REJECTED", {"qc_decision": "REJECTED_CAMERA"}, "rejected"),
         ("DISCARDED", {}, "discarded"),
         ("WRITING", {}, "pending"),
@@ -119,13 +120,157 @@ def test_totals_come_from_the_manifests_with_each_takes_real_disposition(tmp_pat
         "disposition": "flagged",
         "duration_seconds": 8.0,
         "task": "Pour water.",
+        # A recording that was never given a studio has none to report.
+        "studio": None,
         "task_details": "",
         "operator": "alex",
         "issues": ["sustained_freeze"],
         "qc_decision": "FLAGGED_BAD",
+        "reasons": [],
+        "warnings": [],
         "location": f"{SESSION}/episode_1",
     }
     assert recorded_seconds(report) == (29.0, 12.5)
+
+
+def _capture_report(*results, warnings=()):
+    """A stored capture report: (name, outcome, issues) per check."""
+    failed = [issue for _name, outcome, issues in results if outcome != "PASSED" for issue in issues]
+    return {
+        "outcome": "FAILED" if failed else "PASSED",
+        "issues": failed,
+        "warnings": list(warnings),
+        "check_results": [{"name": n, "outcome": o, "issues": list(i)} for n, o, i in results],
+    }
+
+
+def test_quarantined_takes_are_counted_apart_from_kept_flagged_and_rejected_ones(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED", duration=10.0, qc_decision="PASSED"))
+    _take(session, _manifest(1, "FINALIZED", duration=6.0, qc_decision="FLAGGED_BAD"))
+    _take(session, _manifest(2, "QUARANTINED", duration=7.0, qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    _take(session, _manifest(3, "QUARANTINED", duration=5.0, qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    _take(session, _manifest(4, "REJECTED", duration=3.0, qc_decision="REJECTED_CAMERA", finalization="REMOVE"))
+    report = build_day_report(tmp_path, DAY)
+    assert _dispositions(report) == {"kept": 1, "flagged": 1, "quarantined": 2, "rejected": 1}
+    assert report["totals"]["by_disposition"]["quarantined"] == {"count": 2, "seconds": 12.0}
+    assert list(report["totals"]["by_disposition"]) == [
+        "kept",
+        "flagged",
+        "quarantined",
+        "rejected",
+        "discarded",
+        "pending",
+        "recording",
+    ]
+    # Only kept and unflagged time is valid data: a quarantined take's time is never part of it.
+    assert recorded_seconds(report) == (31.0, 10.0)
+
+
+def test_a_quarantined_take_is_located_in_the_quarantine_folder_and_dated_from_its_episode(tmp_path):
+    session = _session(tmp_path)
+    _take(
+        session,
+        _manifest(2, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"),
+        day="2026-03-10",
+    )
+    folder = tmp_path / "_quarantine" / SESSION
+    (folder / "episode_2").mkdir(parents=True)
+    (folder / "zarr.json").write_text(
+        json.dumps({"attributes": {ROUTE_ATTR: route_id(SESSION, f"_quarantine/{SESSION}")}})
+    )
+    (folder / "episode_2" / "zarr.json").write_text(
+        json.dumps({"attributes": {"recorded_at": f"{DAY}; 09-00-00"}})
+    )
+    (take,) = build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]
+    assert take["disposition"] == "quarantined" and take["location"] == f"_quarantine/{SESSION}/episode_2"
+
+
+def test_the_quarantine_folder_is_not_read_as_a_session(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    (tmp_path / "_quarantine" / SESSION / "episode_0").mkdir(parents=True)
+    assert [s["session_id"] for s in build_day_report(tmp_path, DAY)["sessions"]] == [SESSION]
+
+
+def test_each_take_carries_the_findings_that_decided_its_outcome_and_its_warnings(tmp_path):
+    session = _session(tmp_path)
+    frozen = ("sustained_freeze:glove/left", "FAILED", ["glove/left: no motion for 1.80s (limit 1.0s, eps 1e-06)"])
+    slow = ("camera_min_fps:cam", "FAILED", ["cam: 30.00 fps average is below 0.86 x 60.0 = 51.60"])
+    healthy = ("camera_min_fps:cam", "PASSED", [])
+    unread = ("sustained_freeze:glove/right", "ERROR", ["sustained_freeze:glove/right could not run"])
+    _take(
+        session,
+        _manifest(
+            0,
+            "QUARANTINED",
+            qc_decision="FLAGGED_BAD",
+            finalization="QUARANTINE",
+            quality={"outcome": "PASSED", "issues": []},
+            capture_quality=_capture_report(
+                healthy, frozen, unread, warnings=["cam: 9 dropped frames in 2s (> 6)"]
+            ),
+        ),
+    )
+    _take(
+        session,
+        _manifest(
+            1,
+            "REJECTED",
+            qc_decision="REJECTED_CAMERA",
+            finalization="REMOVE",
+            quality={"outcome": "PASSED", "issues": []},
+            capture_quality=_capture_report(slow, frozen),
+        ),
+    )
+    _take(
+        session,
+        _manifest(
+            2,
+            "REJECTED",
+            finalization="RETAIN",
+            quality={"outcome": "FAILED", "issues": ["cam: mp4 missing"]},
+        ),
+    )
+    _take(
+        session,
+        _manifest(
+            3,
+            "FINALIZED",
+            qc_decision="PASSED",
+            finalization="KEEP",
+            quality={"outcome": "PASSED", "issues": []},
+            capture_quality=_capture_report(healthy, warnings=["the take lasted 0.50s, outside 1.0s to 600.0s"]),
+        ),
+    )
+    _take(session, _manifest(4, "WRITING"))
+    _take(session, _manifest(5, "FINALIZED", quality={"outcome": "PASSED", "issues": []}, finalization="KEEP"))
+    takes = build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]
+    assert [(t["reasons"], t["warnings"]) for t in takes] == [
+        # Only the failed gate decided; the one that could not run did not.
+        (["glove/left: no motion for 1.80s (limit 1.0s, eps 1e-06)"], ["cam: 9 dropped frames in 2s (> 6)"]),
+        # The camera failure decided; the freeze measured beside it did not.
+        (["cam: 30.00 fps average is below 0.86 x 60.0 = 51.60"], []),
+        (["cam: mp4 missing"], []),
+        ([], ["the take lasted 0.50s, outside 1.0s to 600.0s"]),
+        ([], []),
+        ([], []),
+    ]
+
+
+def test_an_application_can_word_each_takes_record_from_its_manifest(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED", qc_decision="PASSED"))
+    seen = []
+
+    def describe(manifest):
+        seen.append(manifest.episode_id)
+        return {"reasons": ["worded by the application"], "outcome": "kept"}
+
+    (take,) = build_day_report(tmp_path, DAY, describe=describe)["sessions"][0]["episodes"]
+    assert seen == [f"{SESSION}/episode_0"]
+    assert take["reasons"] == ["worded by the application"] and take["outcome"] == "kept"
+    assert take["warnings"] == [] and take["disposition"] == "kept"
 
 
 def test_a_take_belongs_to_the_day_it_was_recorded_not_the_day_its_session_opened(tmp_path):
@@ -148,6 +293,87 @@ def test_a_task_corrected_after_recording_is_the_one_reported(tmp_path):
     (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
     tasks = [e["task"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
     assert tasks == ["Pour water.", "Place the cup on the shelf."]
+
+
+def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_and_for_a_routed_group(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"), recorded_at=f"{DAY}; 08-20-00")
+    _take(session, _manifest(1, "FINALIZED"), recorded_at=f"{DAY}; 08-21-00")
+    _take(session, _manifest(2, "SEALED"))
+
+    def studios() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
+
+    assert studios() == [None, None, None]
+    # The session's own label speaks for every take of it, the ones with no finalized episode included.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Pantry\n")
+    assert studios() == ["Pantry", "Pantry", "Pantry"]
+    # A take's own label is the take's.
+    attributes = {"recorded_at": f"{DAY}; 08-21-00", "studio": "Larder"}
+    (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
+    assert studios() == ["Pantry", "Larder", "Pantry"]
+    # Two labels in one folder is what a correction stopped part-way leaves, so the session says so.
+    assert build_day_report(tmp_path, DAY)["sessions"][0]["notes"] == [
+        f"The takes in {SESSION} carry more than one studio (Larder, Pantry). If a studio correction was "
+        "interrupted, correct the studio again."
+    ]
+    for unusable in ("", "  ", 7):
+        (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": {"studio": unusable}}))
+        assert studios()[1] == "Pantry"
+
+    # A routed take lies in a folder named after the studio it was recorded under. The group's own label is
+    # what is reported once it differs; the folder's studio only while the group states none.
+    other = "session_20260309-091500_def456"
+    routed_session = _session(tmp_path, other)
+    group = "Kitchen/2026-03-09-09-15-00"
+    assigned = {"group": group, "slot": 0}
+    _take(routed_session, _manifest(0, "FINALIZED", session=other, studio="Kitchen", assignment=assigned))
+    _take(routed_session, _manifest(1, "CHECKED", session=other, studio="Kitchen"))
+    (tmp_path / group / "episode_0").mkdir(parents=True)
+    stamp = {ROUTE_ATTR: route_id(other, group)}
+    (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": stamp}))
+    (tmp_path / group / "episode_0" / "zarr.json").write_text(
+        json.dumps({"attributes": {"recorded_at": f"{DAY}; 09-20-00"}})
+    )
+
+    def routed() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][1]["episodes"]]
+
+    assert routed() == ["Kitchen", "Kitchen"]
+    (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": {**stamp, "studio": "Pantry"}}))
+    # The take still to be routed keeps the studio it was recorded under, which is where it will be filed.
+    assert routed() == ["Pantry", "Kitchen"]
+    # Different folders, different labels: nothing was interrupted.
+    assert build_day_report(tmp_path, DAY)["sessions"][1]["notes"] == []
+    assert build_day_report(tmp_path, DAY)["sessions"][1]["episodes"][0]["location"] == f"{group}/episode_0"
+
+
+def test_a_quarantined_take_reports_the_studio_of_the_folder_it_was_set_apart_in(tmp_path):
+    session = _session(tmp_path)
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Kitchen\n")
+    _take(session, _manifest(0, "FINALIZED"), recorded_at=f"{DAY}; 08-20-00")
+    _take(session, _manifest(1, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    # Checked and marked for quarantine, and interrupted before it was moved there: still in its session.
+    _take(session, _manifest(2, "CHECKED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    folder = tmp_path / "_quarantine" / SESSION
+    (folder / "episode_1").mkdir(parents=True)
+    (folder / "zarr.json").write_text(
+        json.dumps({"attributes": {ROUTE_ATTR: route_id(SESSION, f"_quarantine/{SESSION}")}})
+    )
+    (folder / "episode_1" / "zarr.json").write_text(
+        json.dumps({"attributes": {"recorded_at": f"{DAY}; 08-21-00"}})
+    )
+    # The folder carries the copy of the session's settings the recorder gave it when the take was set apart.
+    (folder / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Kitchen\n")
+
+    def studios() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
+
+    assert studios() == ["Kitchen", "Kitchen", "Kitchen"]
+    # A correction of the session relabels the session where it lies. The quarantine folder is another folder,
+    # and the take in it goes on saying what that folder says; the one still waiting is the session's.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Pantry\n")
+    assert studios() == ["Pantry", "Kitchen", "Pantry"]
 
 
 def test_an_unusable_recorded_at_falls_back_to_the_checkpoint_time(tmp_path):
@@ -295,3 +521,80 @@ def test_a_session_opened_after_the_day_is_passed_over_without_being_read(tmp_pa
     # No take of the day can be in a session opened on a later day, so that one is never opened.
     assert later not in opened and set(opened) == {"legacy_session", earlier.name, SESSION}
     assert [s["session_id"] for s in build_day_report(tmp_path, "2026-03-10")["sessions"]] == [later]
+
+
+def test_a_problem_names_the_file_and_never_a_directory(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"))
+    good = json.loads(manifest_path(session, 0).read_text())
+    (session / ".recording" / "episode_1.json").write_text(json.dumps({**good, "schema_version": 99}))
+    (only,) = build_day_report(tmp_path, DAY)["sessions"]
+    assert only["problems"] == ["episode_1.json: unsupported manifest schema_version 99"]
+    assert str(tmp_path) not in json.dumps(only)
+
+
+def test_a_file_that_is_no_take_record_is_called_that_without_the_interpreters_words_or_a_class_name(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"))
+    good = json.loads(manifest_path(session, 0).read_text())
+    sidecar = session / ".recording"
+    # A field nobody declared, text that is not JSON, and a list where an object belongs.
+    (sidecar / "episode_1.json").write_text(json.dumps({**good, "surprise_field": 1}))
+    (sidecar / "episode_2.json").write_text('{"schema_version": 5, "episode_index": ')
+    (sidecar / "episode_3.json").write_text("[1, 2, 3]")
+    (only,) = build_day_report(tmp_path, DAY)["sessions"]
+    assert only["problems"] == [
+        "episode_1.json: not a take record",
+        "episode_2.json: not a take record",
+        "episode_3.json: not a take record",
+    ]
+    assert [e["index"] for e in only["episodes"]] == [0]
+
+
+def test_a_copied_session_directory_reports_its_records_as_problems_and_counts_no_take_twice(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"))
+    copy = _session(tmp_path, "session_20260309-081500_copy00")
+    (copy / ".recording" / "episode_0.json").write_bytes(manifest_path(session, 0).read_bytes())
+    report = build_day_report(tmp_path, DAY)
+    assert report["totals"]["episodes"] == 1
+    by_session = {s["session_id"]: s for s in report["sessions"]}
+    assert [e["episode_id"] for e in by_session[SESSION]["episodes"]] == [f"{SESSION}/episode_0"]
+    assert by_session["session_20260309-081500_copy00"]["episodes"] == []
+    assert by_session["session_20260309-081500_copy00"]["problems"] == [
+        "episode_0.json: written for another session; this session directory was copied or renamed"
+    ]
+
+
+def test_an_entry_of_the_output_that_cannot_be_looked_into_does_not_cost_the_day_its_report(tmp_path, monkeypatch):
+    """A file system's own folder, or another account's: asking whether it holds a session is refused."""
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"))
+    (tmp_path / "lost+found").mkdir()
+    real_is_dir = Path.is_dir
+
+    def is_dir(self):
+        if "lost+found" in self.parts:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    report = build_day_report(tmp_path, DAY)
+    assert [s["session_id"] for s in report["sessions"]] == [SESSION] and report["totals"]["episodes"] == 1
+
+
+def test_a_session_whose_records_cannot_be_listed_is_passed_over_and_the_rest_is_reported(tmp_path, monkeypatch):
+    readable = _session(tmp_path)
+    _take(readable, _manifest(0, "FINALIZED"))
+    locked = _session(tmp_path, "session_20260309-090000_locked")
+    real_scan = day_report.scan_manifests
+
+    def scan(session_path):
+        if session_path == locked:
+            raise PermissionError(13, "Permission denied", str(session_path))
+        return real_scan(session_path)
+
+    monkeypatch.setattr(day_report, "scan_manifests", scan)
+    report = build_day_report(tmp_path, DAY)
+    assert [s["session_id"] for s in report["sessions"]] == [SESSION]
+    assert str(tmp_path) not in json.dumps(report)

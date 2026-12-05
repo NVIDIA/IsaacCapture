@@ -21,6 +21,7 @@ import zarr
 from real import CAMERA, make_config, needs_real_episode, samples, submit_all
 
 import recording_service.recording_service as impl
+from egocap.recording import capture_qc
 from egocap.recording.episode_layout import MANIFEST_SCHEMA_VERSION, read_manifest
 from recording_service import (
     CaptureQcConfig,
@@ -334,10 +335,10 @@ async def test_removal_interrupted_after_the_stamp_was_deleted_leaves_only_an_em
     assert recovered.disposition is Disposition.REJECTED and not pending.pending_path.exists()
 
 
-async def test_the_capture_policy_is_frozen_when_the_take_is_created_and_a_changed_algorithm_blocks_resuming(
+async def test_a_take_sealed_under_one_algorithm_is_judged_and_recorded_under_the_one_that_finishes_it(
     tmp_path, monkeypatch, own
 ):
-    """The policy is in the manifest from the start; resuming under another algorithm is refused."""
+    """The policy is in the manifest from the start; a take finished under another algorithm names that one."""
     config = _config(tmp_path)
 
     def failing(*args):
@@ -355,11 +356,21 @@ async def test_the_capture_policy_is_frozen_when_the_take_is_created_and_a_chang
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     await service.close()
     monkeypatch.undo()
-    monkeypatch.setattr(impl, "ALGORITHM_VERSION", impl.ALGORITHM_VERSION + 1)  # a different algorithm
+    newer = impl.ALGORITHM_VERSION + 1  # a different algorithm, as after a software upgrade
+    monkeypatch.setattr(impl, "ALGORITHM_VERSION", newer)
+    monkeypatch.setattr(capture_qc, "ALGORITHM_VERSION", newer)
     again = own(RecordingService(config))
     await again.open_session(session.session_id)
     (pending,) = again.pending_episodes()
-    assert not pending.recoverable and "different configuration" in " ".join(pending.issues)
+    assert pending.recoverable and pending.settings_changed and pending.issues == ()
+    recovered = await again.recover_episode(pending.episode_id)
+    assert recovered.disposition is not Disposition.RECOVERY_REQUIRED
+    finished = read_manifest(next((session.session_path / ".recording").glob("episode_*.json")))
+    # The record names the rules that judged the take: the algorithm and the configuration in force at recovery.
+    assert finished.capture_policy["algorithm_version"] == newer == started.capture_policy["algorithm_version"] + 1
+    assert finished.config_digest == impl._digest(again._config) != started.config_digest
+    assert finished.layout_digest == started.layout_digest
+    assert finished.issues.count(impl.JUDGED_LATER_NOTE) == 1
 
 
 async def test_older_manifests_decode_onto_the_current_fields_in_memory(tmp_path, own):

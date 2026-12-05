@@ -4,6 +4,7 @@
 #pragma once
 
 #include "types.hpp"
+#include "unique_fd.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -141,7 +142,8 @@ public:
      * @brief What the camera publishes: the group, its streams and the size of a slot. A
      * stream's slot_count may be left 0 to take the plugin's pool size. A stream in CUDA
      * memory names its device (cuda_device_uuid() in cuda_pool.hpp); one in dmabuf memory is
-     * laid out by the board's allocator (describe_dmabuf_stream() in dmabuf_pool.hpp). A stream says what the
+     * laid out by the board's allocator (describe_dmabuf_stream() in dmabuf_pool.hpp), or by
+     * the camera's own buffers where it brings them (own_dmabufs()). A stream says what the
      * camera knows of its lens and of where the sensor is, and the group says whether the
      * camera has an inertial sensor, whose samples then go to add_imu().
      */
@@ -155,6 +157,22 @@ public:
     virtual std::uint32_t backend_reserve() const
     {
         return 1;
+    }
+
+    /**
+     * @brief The buffers of a stream in dmabuf memory, from a camera whose SDK fills only
+     * buffers it allocated itself: one DMA-BUF for each of the stream's `slot_count` slots, in
+     * slot order, each a copy (dup) for the library to keep. Such a camera describes the
+     * stream from one of its buffers (describe_dmabuf_stream() with a descriptor). Asked when
+     * the camera is first published. A camera that comes back is not asked: its readers
+     * still read the buffers it left with, so it captures into those.
+     * @return Nothing, which is the default, for a stream whose buffers the library allocates.
+     */
+    virtual std::vector<UniqueFd> own_dmabufs(std::size_t stream, std::uint32_t slot_count)
+    {
+        static_cast<void>(stream);
+        static_cast<void>(slot_count);
+        return {};
     }
 
     // Start capturing into `output`, on a thread of the source's own.
