@@ -230,6 +230,36 @@ def test_a_commit_whose_changes_could_not_be_read_states_the_commit_and_no_more(
     assert source_revision(tmp_path / "module.py") == {"revision": commit, "modified": None}
 
 
+@pytest.mark.parametrize("head_after", ["cd" * 20 + "\n", None])
+def test_a_checkout_that_moved_while_it_was_asked_states_the_first_commit_and_no_word_on_changes(
+    tmp_path: Path, monkeypatch, head_after
+):
+    commit = "ab" * 20
+    # The clean answer is about the commit that landed in between, not about the one read first.
+    heads = iter([commit + "\n", head_after])
+    answers = {"ls-files": lambda: "module.py\n", "rev-parse": lambda: next(heads), "status": lambda: ""}
+    monkeypatch.setattr(module, "_git", lambda _directory, _deadline, *arguments: answers[arguments[0]]())
+    assert source_revision(tmp_path / "module.py") == {"revision": commit, "modified": None}
+
+
+@needs_git
+def test_a_commit_landing_between_the_questions_is_not_reported_as_an_unchanged_first_commit(
+    checkout: Path, monkeypatch
+):
+    first = _run_git(checkout.parent, "rev-parse", "HEAD")
+    real = module._git
+
+    def commit_lands_before_status(directory, deadline, *arguments):
+        if arguments[0] == "status":
+            checkout.write_text("VALUE = 2\n")
+            _run_git(checkout.parent, "commit", "--quiet", "-am", "second")
+        return real(directory, deadline, *arguments)
+
+    monkeypatch.setattr(module, "_git", commit_lands_before_status)
+    assert source_revision(checkout) == {"revision": first, "modified": None}
+    assert _run_git(checkout.parent, "rev-parse", "HEAD") != first
+
+
 def test_the_record_states_the_installed_version_and_asks_git_once_in_a_process(monkeypatch):
     asked = []
 

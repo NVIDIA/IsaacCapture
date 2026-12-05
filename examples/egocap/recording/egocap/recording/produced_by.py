@@ -84,7 +84,8 @@ def source_revision(source_file: Path, budget_s: float = GIT_BUDGET_S) -> dict[s
     software, an ignored environment inside some other checkout) or git is missing, refuses (a checkout owned
     by another user, for one) or could not say in time. ``modified`` is
     True when a tracked file of the checkout differs from that commit, False when none does, and None when
-    there is no revision or git could not say. Files git does not track are not looked at.
+    there is no revision, git could not say, or the checkout moved to another commit while it was asked.
+    Files git does not track are not looked at.
     """
     absent: dict[str, Any] = {"revision": None, "modified": None}
     deadline = time.monotonic() + budget_s
@@ -92,11 +93,16 @@ def source_revision(source_file: Path, budget_s: float = GIT_BUDGET_S) -> dict[s
     # A file git does not track belongs to no commit, whatever checkout its directory happens to lie in.
     if _git(directory, deadline, "ls-files", "--error-unmatch", "--", source_file.name) is None:
         return absent
-    commit = (_git(directory, deadline, "rev-parse", "--verify", "HEAD") or "").strip()
+    head = ("rev-parse", "--verify", "HEAD")
+    commit = (_git(directory, deadline, *head) or "").strip()
     if not _COMMIT.fullmatch(commit):
         return absent
     changed = _git(directory, deadline, "status", "--porcelain", "--untracked-files=no")
-    return {"revision": commit, "modified": None if changed is None else bool(changed.strip())}
+    # The changes were read against whatever commit was checked out by then: they are this commit's only
+    # when it still is, and a clean answer about another commit says nothing of this one.
+    if changed is None or (_git(directory, deadline, *head) or "").strip() != commit:
+        return {"revision": commit, "modified": None}
+    return {"revision": commit, "modified": bool(changed.strip())}
 
 
 def produced_by() -> dict[str, Any]:

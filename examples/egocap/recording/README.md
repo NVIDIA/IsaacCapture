@@ -325,7 +325,8 @@ produced_by:
   - git did not answer within a few seconds;
   - the session was opened before git had answered (see below).
 - `modified` looks at tracked files only; a file git does not track is not seen. It is `null` with no
-  revision, and when git gave the commit and could not say the rest in time.
+  revision, when git gave the commit and could not say the rest in time, and when the checkout moved to
+  another commit while git was being asked: the changes read then are not this commit's.
 - git is asked once in the life of a process, on a thread of its own that starts when the first recording
   service is made, never per take. Opening a session only reads that answer and never waits for it: a
   session opened before git has answered states the software and its version with `revision: null`, and
