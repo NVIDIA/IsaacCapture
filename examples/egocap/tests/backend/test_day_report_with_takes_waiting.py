@@ -302,12 +302,13 @@ async def test_a_session_another_recorder_has_open_is_not_corrected_and_its_beat
 async def test_where_the_lock_does_not_reach_a_session_that_beats_is_not_corrected(tmp_path, closing, monkeypatch):
     monkeypatch.setattr(episode_layout, "BEAT_SECONDS", BEAT)
     root = tmp_path / "out"
+    # This backend is running before the other machine opens its session, so it has not looked at it yet.
+    ours = await _station(root)
+    closing(ours)
     theirs = await _station(root)  # on another machine that shares the recordings
     closing(theirs)
     kept = await _take(theirs)
     session = kept["last_result"]["location"].split("/")[0]
-    ours = await _station(root)
-    closing(ours)
     client = _page(root, ours)
     labels = _labels(root / session / "episode_0")
     with monkeypatch.context() as shared_disk:
@@ -323,7 +324,7 @@ async def test_where_the_lock_does_not_reach_a_session_that_beats_is_not_correct
 
 
 async def test_the_first_correction_of_a_session_this_backend_has_not_watched_waits_for_its_second_look(
-    tmp_path, closing
+    tmp_path, closing, monkeypatch
 ):
     root = tmp_path / "out"
     recorded = await _station(root, watch=0.0)
@@ -331,18 +332,25 @@ async def test_the_first_correction_of_a_session_this_backend_has_not_watched_wa
     kept = await _take(recorded)
     session = kept["last_result"]["location"].split("/")[0]
     await recorded.coordinator.close(final=True)
-    # A backend started later knows nothing of the session yet.
+    # A backend started later looks at the session for the first time as it starts.
+    loop = asyncio.get_running_loop()
+    first_look = loop.time()
     ours = await _station(root)
     closing(ours)
     client = _page(root, ours)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
+    # What each look at the session answered: whether it is at rest, and how long until a look can tell.
+    looks: list[tuple[bool | None, float]] = []
+    scan = ours.coordinator._output_scan
+    judge = scan.judge
+    monkeypatch.setattr(scan, "judge", lambda path: looks.append(judge(path)) or looks[-1])
     assert _studio(client, session=session, studio="Pantry").status_code == 200
-    first = loop.time() - started
-    started = loop.time()
+    # The correction was made on a second look, a watch time after the first or later.
+    (asked, wait), second = looks
+    assert asked is None and 0 < wait <= WATCH and second == (True, 0.0)
+    assert loop.time() - first_look >= WATCH
     assert _task(client, session=session, episodes="0", task="Wash the cup.").status_code == 200
-    # Watched and at rest from then on, the next correction waits for nothing.
-    assert first >= WATCH > loop.time() - started
+    # Watched and at rest from then on, the next correction waits for nothing: one look answers.
+    assert looks[2:] == [(True, 0.0)]
 
 
 # --- where each take ends ------------------------------------------------------------------------------------

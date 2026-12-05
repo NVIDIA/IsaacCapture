@@ -19,7 +19,7 @@ from egocap_web.app import app as real_app
 from egocap_web.host_addresses import HostAddress
 from egocap_web.livekit_sightings import LiveKitSightings
 from egocap_web.recording_command import handle_recording_command, parse_recording_command
-from egocap_web.setup_checks import CameraFact, CaptureFacts, DeviceFact
+from egocap_web.setup_checks import GLOVE_ITEM, CameraFact, CaptureFacts, DeviceFact, GloveFact
 from egocap_web.setup_service import SetupService
 from egocap_web.station_routes import router as station_router
 from egocap_web.station_service import StationService, session_adapter
@@ -39,12 +39,18 @@ class _Context:
 
 
 class _World:
-    """What a test can change between requests: whether the headset is connected and tracking arrives."""
+    """What a test can change between requests: whether the headset is connected and tracking arrives, and how
+    the gloves stand at a station with gloves."""
 
     headset_connected = True
     tracking_fresh = True
     #: The cameras the session offers over LiveKit, by name.
     livekit_cameras: frozenset[str] = frozenset()
+    #: What the glove service says for the checklist, which is read without a token; None without gloves.
+    glove_fact: GloveFact | None = None
+    #: What it says to a request that holds the token, and how often it was asked.
+    named_detail: str | None = None
+    named_asked = 0
 
     def __init__(self) -> None:
         self.sightings = LiveKitSightings()
@@ -93,7 +99,16 @@ def _client(tmp_path, world: _World | None = None, ready: bool = True) -> TestCl
         calibration_dir=lambda: tmp_path / "calibration",
         output_root=tmp_path,
         free_bytes=lambda path: 50 * 1024**3,
+        gloves=lambda: world.glove_fact,
     )
+
+    def named_detail() -> str | None:
+        world.named_asked += 1
+        return world.named_detail
+
+    # A station with gloves has a glove service; the route asks it only for what a token holder may read.
+    if world.glove_fact is not None:
+        small.state.gloves = SimpleNamespace(named_detail=named_detail)
     small.state.recording_context = _Context(control_token=TOKEN)
     small.state.settings = SimpleNamespace(capture=SimpleNamespace(capture_server_url="ws://127.0.0.1:8082"))
     small.state.livekit_sightings = world.sightings
@@ -281,6 +296,50 @@ def test_the_headset_address_is_returned_only_with_the_token(tmp_path, monkeypat
         "changed": False,
     }
     assert set(asked) == {"ws://127.0.0.1:8082"}
+
+
+def test_the_glove_check_names_the_operator_and_the_files_only_to_a_request_that_holds_the_token(
+    tmp_path, monkeypatch
+):
+    _host(monkeypatch, "10.0.0.42")
+    world = _World()
+    world.glove_fact = GloveFact(None, "the operator's glove calibration is loaded")
+    world.named_detail = "for Alex: Alex_left.mcal and Alex_right.mcal"
+    client = _client(tmp_path, world)
+    _use_bench(client)
+
+    def checks(headers=None) -> dict[str, dict]:
+        return {item["id"]: item for item in client.get("/api/setup", headers=headers or {}).json()["checks"]}
+
+    # Read openly, or with a wrong token: that a pair is loaded, not whose it is or what the files are called.
+    for headers in (None, {"X-Control-Token": "wrong"}):
+        glove = checks(headers)[GLOVE_ITEM]
+        assert (glove["status"], glove["detail"]) == ("pass", "the operator's glove calibration is loaded")
+    assert world.named_asked == 0
+    # With the token the same item says who and which files; nothing else of the checklist changes.
+    public, named = checks(), checks(AUTH)
+    assert named[GLOVE_ITEM] == {**public[GLOVE_ITEM], "detail": "for Alex: Alex_left.mcal and Alex_right.mcal"}
+    assert {key: item for key, item in named.items() if key != GLOVE_ITEM} == {
+        key: item for key, item in public.items() if key != GLOVE_ITEM
+    }
+    assert world.named_asked == 1
+    # A problem is named in full to the token holder and in general to everybody else, with one status.
+    world.glove_fact = GloveFact("the operator in use has no glove calibration that can be used")
+    world.named_detail = "there is no glove calibration for Sam"
+    assert (checks()[GLOVE_ITEM]["status"], checks()[GLOVE_ITEM]["detail"]) == (
+        "warn",
+        "the operator in use has no glove calibration that can be used",
+    )
+    assert (checks(AUTH)[GLOVE_ITEM]["status"], checks(AUTH)[GLOVE_ITEM]["detail"]) == (
+        "warn",
+        "there is no glove calibration for Sam",
+    )
+    # With nothing to name, the token holder reads what everybody reads.
+    world.named_detail = None
+    assert checks(AUTH)[GLOVE_ITEM] == checks()[GLOVE_ITEM]
+    # The address a token holder is given is unaffected by any of it.
+    assert client.get("/api/setup", headers=AUTH).json()["headset"]["address"] == "10.0.0.42"
+    assert client.get("/api/setup").json()["headset"] is None
 
 
 def test_a_remembered_address_the_host_no_longer_has_needs_attention_unless_the_headset_is_connected(

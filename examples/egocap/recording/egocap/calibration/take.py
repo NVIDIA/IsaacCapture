@@ -72,8 +72,14 @@ class CalibrationTake:
         except OSError:
             # A directory that may be entered and not listed opens, and would read as one without a camera.
             raise TakeError(_UNREADABLE) from None
+        # A recorder never writes a link, so a video that is one is no camera of the take: followed, it would
+        # show whatever it leads to, from outside the recording too.
         videos = sorted(
-            Path(name).stem for name in names if name.endswith(".mp4") and os.path.isfile(self._path / name)
+            Path(name).stem
+            for name in names
+            if name.endswith(".mp4")
+            and os.path.isfile(self._path / name)
+            and not os.path.islink(self._path / name)
         )
         self._cameras = tuple(camera for camera in videos if self._array(camera, "capture_time") is not None)
 
@@ -137,6 +143,18 @@ class CalibrationTake:
         # whole numbers no float can hold.
         believed = type(stated) in (int, float) and 0.0 <= stated <= MAX_TRACKING_LATENCY_S
         return float(stated) if believed else None
+
+    def camera_time_span(self, camera: str) -> tuple[float, float] | None:
+        """When a camera's first and last frame were captured, as recorded; None for a camera without a frame.
+
+        Only the two ends are read. Whoever wants a take's length alone asks here: the rows between them
+        are as many as the take's files claim, and reading them all is what ``camera_times`` is for.
+        """
+        self._require_camera(camera)
+        times = self._array(camera, "capture_time")
+        if times.shape[0] == 0:
+            return None
+        return float(times[0]), float(times[-1])
 
     def camera_times(self, camera: str, latency_s: float = 0.0) -> np.ndarray:
         """When each frame was exposed: its recorded capture time less the camera's latency."""

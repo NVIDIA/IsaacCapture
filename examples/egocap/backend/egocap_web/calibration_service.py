@@ -77,7 +77,9 @@ from .calibration_common import (
     EPISODE_DIR,
     HEAD_ROLE,
     INSTALLED_UNLOGGED,
+    NOT_A_TAKE,
     ROLE_PHRASES,
+    TAKE_NOT_FINISHED,
     CalibrationRefusal,
     bounded,
     decoded_jpeg,
@@ -152,8 +154,6 @@ INTERRUPTED_TAKE_WAITS = "an interrupted take is waiting; recover or discard it 
 CALIBRATE_HEADSET_FIRST = "calibrate the headset first"
 INTRINSICS_FIRST = "the head camera's intrinsics must be installed before its position is solved alone"
 RECORD_A_TAKE_FIRST = "record a calibration take first"
-NOT_A_TAKE = "that is not a recorded take"
-TAKE_NOT_FINISHED = "that take was never finished; choose a take that was kept"
 TAKE_DAMAGED = "the take could not be opened: its recorded data is damaged"
 CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (
@@ -950,8 +950,9 @@ class CalibrationService:
         if base not in target.parents:
             raise CalibrationRefusal(400, "the take is outside the recording output")
         parts = target.relative_to(base).parts
-        # A copy made from a recording has other times or other pixels than the cameras delivered.
-        if any(part.endswith(DERIVED_SUFFIXES) for part in parts):
+        # A copy made from a recording has other times or other pixels than the cameras delivered. Compared
+        # without regard to case: on a disk that ignores it, another spelling names the same folder of copies.
+        if any(part.casefold().endswith(DERIVED_SUFFIXES) for part in parts):
             raise CalibrationRefusal(400, "choose the take as recorded, not an aligned or rectified copy of it")
         if _PENDING_DIR.fullmatch(target.name):
             raise CalibrationRefusal(409, TAKE_NOT_FINISHED)
@@ -1084,8 +1085,8 @@ class CalibrationService:
         """Put the calibration task text in place and start the take, exempt from the capture checks; the
         operator's text goes back if the start is refused."""
         coordinator = self._context.coordinator
-        # Asked as Record on the recording page asks it: the reason is the backend's own sentence for the
-        # operator, where the coordinator's refusal of a start it is not ready for is worded for the log.
+        # Asked before the task text is changed, so a recorder that is not ready leaves it alone. The
+        # coordinator asks again once it has told whose take this is, and refuses in the same sentence.
         ready, reason = coordinator.readiness()
         if not ready:
             raise CalibrationRefusal(409, bounded(reason or SOURCES_NOT_READY))
@@ -1101,7 +1102,10 @@ class CalibrationService:
         try:
             # Exempt, for every take a tool starts: a board waved at one camera is what the capture checks
             # reject or set aside. The flag is this code's own: no request names it.
-            episode = await coordinator.start_episode(request.operator, exempt_from_capture_checks=True)
+            # It is held only by what its tool records with: said with the take, for whoever gates it.
+            episode = await coordinator.start_episode(
+                request.operator, exempt_from_capture_checks=True, devices=TOOL_DEVICES[request.tool]
+            )
         except Exception as exc:  # noqa: BLE001 -- a refusal or a full disk: the task text must go back
             self._restore_task()
             raise CalibrationRefusal(409, self._recorder_refusal(exc, "started", TAKE_NOT_STARTED)) from None

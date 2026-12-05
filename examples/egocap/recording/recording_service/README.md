@@ -325,7 +325,9 @@ ServiceConfig(
 - `config.yaml` (station identity only -- `{"meta": {"egocap_station_name": ...}}`, NOT a full source
   description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see
-  `_seed_group_assets` in `recording_service.py`. Because this snapshot carries no `video_sources`/`numeric_sources`/
+  `_seed_group_assets` in `recording_service.py`. A group, and a session's quarantine folder, is given every such
+  file or none: a copy that fails takes back what that call had placed, so files that belong together are never
+  left there by halves, and the take is retained until finishing it copies them again. Because this snapshot carries no `video_sources`/`numeric_sources`/
   `recording` block, the data-loading pipeline's source-config/alignment reader (see `../README.md`'s data layout
   and format section) cannot run against a session's or routed group's `config.yaml`; that reader needs its source
   configuration supplied separately, never read from the recorded output.

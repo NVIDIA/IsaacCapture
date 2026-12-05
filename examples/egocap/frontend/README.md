@@ -63,10 +63,11 @@ web presentation metadata.
 | `revision` | Advances only on a meaningful lifecycle/status/descriptor change -- heartbeats and sample arrival never advance it. |
 | `station_label`, `profile_label` | Operator-facing labels from `CaptureStatusConfig`, not inferred from hardware. |
 | `capture.connecting` | True only during the pre-acceptance connection attempt. |
-| `capture.started` | Accepted session ID/mode/stream descriptors once `CaptureStarted` has fired, else `null`. |
+| `capture.error_message` | Why capture is not running: a failure before a session was accepted, or the backend's own account of what it is doing about capture (restarting it to load the glove calibration of an operator whose take was asked for or files that changed in the folder, holding it back while the gloves are calibrated, bringing it back afterwards, or asking again for a session that had come to run and ended: *capture ended and is being asked for again*), with the reason while a start it asked for is being asked for again. That account names no operator and no file. |
+| `capture.started` | Accepted session ID/mode/stream descriptors once `CaptureStarted` has fired, else `null`. A viewer needs no token, so its `effective_config` names no glove calibration file: the glove plugin's `left_calibration` and `right_calibration` are `true` for a glove that has a file loaded and absent for one that has none. Wherever CaptureServer's own words in a snapshot (an error message, a status message, a device's error) name such a file, they read *(a glove calibration file)* in its place; `GET /api/capture-status` words them the same way. |
 | `capture.status` | Latest `CaptureStatus` projection (startup stage/message/`StatusSnapshot`), else `null`. |
 | `capture.stopped` | Reason/diagnostic once the attempt has ended, else `null`. |
-| `capture.binary_generation` | Nonzero once this connection's descriptors are installed; `null` before acceptance and after terminal completion. |
+| `capture.binary_generation` | Nonzero once this connection's descriptors are installed; `null` before acceptance and after terminal completion. It counts the capture sessions the backend had accepted, so it changes when the backend starts another one. |
 | `samples.tracking`, `samples.cameras` | Latest sequence (decimal string) and backend-local `age_ms` per advertised stream; `samples.cameras[].url` is the `GET /stream{id}` URL for that camera. |
 | `visualization` | Optional web-presentation member, not a capture fact: the 3D view's `status` (`disabled`, `ready`, `unavailable`), the `url` to embed and a short `diagnostic`. Absent from a backend without the 3D view; the page treats absence as no 3D view. |
 
@@ -177,6 +178,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
     followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
     own dialog (see "Calibration tools" below).
+  - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)) and the side
+    panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
   - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
     judged by: whether a take marked bad is quarantined or flagged, the camera minimum rate, the frozen-stream limit,
     the defaults file's name and SHA-256, and what the station file changed. They are set in files, never from the page.
@@ -231,6 +234,30 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
     a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
     under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.
+  - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration
+    for the operator. Every call names the page's operator, and each reply is the state as it stands for that
+    operator. Opening the tool has the operator's files looked for (`POST /api/gloves/operator`) and changes
+    nothing about capture, which runs with the files of the operator whose take was last asked for. Before a
+    calibration the tool shows the operator by name, never in the form the name is written into file names; the
+    operator's two files as the backend names them, and whether there is a pair to load (*found*, or *none to
+    load*); the two in use and the operator they are in use for; and the backend's sentence for whatever stands
+    in the way, for files that stay loaded although the capture server could not say what it has or that changed
+    in the folder since capture loaded them (`note`), and for what the backend is doing about capture. While
+    capture runs for another operator the tool says so and, where this operator's pair was found, when it is
+    loaded: *Capture runs with Sam's glove calibration. Alex's is loaded when Alex next records; the cameras and
+    tracking restart for it.* While a calibration runs, the step in hand
+    is the one large line, in the glove software's own words (`step.instruction`), with the glove, the step's
+    number and name; Ready sends that step's `token`, and nothing starts by itself. A timed step shows the
+    seconds left and a meter. Both gloves' steps are listed as far as the software has offered them; a step still
+    to come is counted, not named. Once a calibration has ended the tool leads with the backend's sentence for
+    how it ended, and says *The cameras and tracking are back.* only while a capture session runs
+    (`capture_running`). Until then it shows the backend's account of capture (`capture`), which carries the
+    reason while a start is asked for again, or *The cameras and tracking are not running; the page's status line
+    says why.* when the backend gives none. The dialog reads the state about twice a second with the
+    calibration's id, which is what keeps the calibration going on the backend. It asks before it closes over a
+    calibration it started, then cancels it, and cancels it too when the page itself goes away (`pagehide`, with
+    `keepalive`). Focus is handed to Ready when a step waits and focus rests on the dialog, never to Start or
+    Cancel.
   - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
     shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report
     that could not be read, a run started with rectification switched off, a backend with no report of the camera
@@ -258,6 +285,34 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     (`restart_needed` on each camera), naming them, and never for a camera the bridge does not carry. Recordings
     then hold the corrected picture and say so. Closing over unsaved choices asks "Discard unsaved changes?"
     first.
+    Above the cameras' cards the tool has a *Recorded takes* card (`TakeTools.tsx`): the backend's corrected copy
+    in a line, while there is or has been one, and *Choose a take*, which walks the folders of the recording
+    output newest first and opens a take: a kept one, or one the capture checks marked bad, which the list
+    names as flagged or quarantined (the listing's `outcome`), which can be looked through, and whose copy
+    the backend refuses in a sentence the screen shows beside the button. A
+    take that still waits to be recovered or discarded is listed as a folder that cannot be opened. On a
+    station that left the recordings browser switched off
+    (`EGOCAP_RECORDINGS_ENABLED`) the copy's state carries the backend's sentence for it (`browsing_off`), and
+    the card shows that sentence in place of *Choose a take* and lists nothing; until the backend has said
+    which it is, the card offers no list. An open take's screen (`TakeInspection.tsx`) takes the place of the
+    cards, which stay mounted and keep their controls; *Back to the cameras* and Escape return to them, with
+    focus back on the control that led there. The screen shows one line on what is shown (the backend's
+    `headline`), the camera and which of the station's cameras its video is from, and up to three views of one
+    frame, named in words: as recorded, undistorted to the lens's whole view with the stored part outlined, and
+    in the stored framing. A view the backend cannot make shows the backend's sentence where its picture would
+    be. A slider steps through the frames (the arrow keys one frame, Shift with an arrow ten, Page Up and Page
+    Down one second, Home and End the ends), with the frame's number and time beside it and the views' figures
+    with units under it. One frame request is on its way at a time, and only the newest frame asked for waits,
+    so dragging the slider queues nothing. For a take recorded as received the screen holds the stored framing's
+    controls, which the views follow, and the *Corrected copy* card: the videos to correct with their roles, the
+    encoder and its quality, and *Write a corrected copy*, held with the reason beside it for what the backend
+    would refuse. Among those reasons are the backend's own sentences: why an encoder cannot run on the backend's
+    computer, and why a take's copy has no place (`copy.problem` of the take's description, for a take that lies
+    in no session folder or whose copy's folder is a link). The quality is a text field read as it is written:
+    only a whole number in plain digits within the encoder's range is sent, so a sign, a space, a leading zero or
+    an exponent holds the button. The copy is the backend's job: the dialog reads it when it opens and every
+    second while it is being written (`useCopyJob`), and shows its message, a bar, *Cancel the copy*, and how it
+    ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
   the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
@@ -310,8 +365,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
-- **Side panel (right).** Always showing: the 3D tracking view on top and the raw tracking tables and session details beneath
-  it (Details scrolls inside itself, so neither is pushed off the screen). **Drag the divider** between it and the main column
+- **Side panel (right).** Always showing: the hand view on top while it is switched on, then the 3D tracking view, then
+  the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D view are never pushed
+  off the screen; with the hand view above them a short window has no room for all three, and the side panel scrolls
+  to Details instead). **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
   round. The divider also works from the keyboard (focus it, then Left / Right arrows, Shift for bigger steps, Home / End for
   the limits) and double-click resets it. The width is clamped between 400 px and 1000 px and never leaves the main column
@@ -342,6 +399,11 @@ server only:
   page. No real camera, board or headset was used. For a camera in the video room, the card's sentence and the
   lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
 - The *Picture size changed* note, against the mock's one picture size.
+- **The Rectification tool's take screens** were driven in a browser against the backend over the mock
+  CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station
+  recorded was looked through or copied from the page, so how the three views read on real pictures, and how a
+  step of the slider feels on a station's long takes, is not known. See
+  [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".
 
 ## Status presentation
 
@@ -353,6 +415,41 @@ polling deadline is shown as delayed/stale rather than trusted, and a
 `terminal` response always renders its stop/error state rather than
 whatever `running`/`status` happened to hold last.
 
+While the backend itself keeps capture from running, the status line says so in the backend's words, which name
+no operator: *Connecting to capture server — capture is restarting to load the operator's glove calibration*
+while it restarts capture for a take of an operator whose glove calibration is not the one loaded, and *Capture
+unavailable — the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is
+finished or cancelled* while a glove calibration runs. While capture the backend asked for is being asked for
+again, the reason follows: *capture is restarting to load the operator's glove calibration; the capture server
+cannot be reached; trying again*. Once the session of a restart has come to run, a later loss of capture is not
+shown as that restart: *capture ended and is being asked for again; …; trying again*, with the reason. Capture
+lost before the backend has asked for any (the attempt it makes at startup) is not asked for again, and the
+status line stays on its ended state. Entering an operator's name changes nothing about capture: a take that is
+asked for is what makes its operator the one capture runs for, and Record, refused while capture restarts, is
+pressed again. Another operator's Record is refused meanwhile, and until capture has run for 3 seconds, with the
+backend's sentence (*capture has only just come back; record again in a moment*). The operator refused first is
+then served first, and others are told so for 5 seconds at most (*a take that was asked for before this one is
+served first; record again in a moment*).
+
+Not yet verified on hardware, for the gloves on this page:
+
+- The Glove calibration tool was run against CaptureServer's mock acquisition and a scripted stand-in for the
+  glove maker's calibration program. The steps it showed were the stand-in's; the glove software's own steps,
+  their wording and how long they take were never seen.
+- A glove that refused its file was shown from stood-in replies only: the mock cannot produce one.
+- How long the status line reads *Connecting to capture server* when capture restarts for a take of an operator
+  whose glove calibration is not the one loaded, and whether the headset joins the next capture session by
+  itself, was seen on the mock only, where a restart takes about 10 ms, or about a second to stop and a second
+  to start with the mock slowed down. The first Record of such an operator is refused meanwhile, and the batch
+  ends.
+- How long an operator's Record is refused while others record at the same station has no fixed bound, and
+  Record waits for the calibration folder, 5 seconds at most; both were seen with the mock and stand-ins only
+  (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#not-yet-verified-on-hardware)).
+- A capture session that does not come up again at once, or that ends after it was accepted, which the status
+  line and the tool then show with the reason and *trying again*, was produced only with the mock's faults.
+- A status line that stays on an ended capture because the run's first capture attempt ended, which is not asked
+  for again while every later one is, was seen with the mock only.
+
 ## Setup
 
 ```bash
@@ -363,9 +460,15 @@ npm install
 
 A CaptureServer must already be listening before the backend starts --
 either the real one or `uv run python -m capture_server --mock` (run from
-`egocap/`). The backend owns exactly one connection attempt to it, made
-once at backend startup; this page never starts, stops, or restarts that
-attempt, including via its own Refresh button.
+`egocap/`). The backend owns the connection to it and makes one attempt at
+backend startup; this page's Refresh button never starts, stops, or restarts
+it. At a station with gloves the backend starts another capture session when
+a take is asked for by an operator whose glove calibration is not the one
+loaded, when the calibration of the operator in use is found changed, and
+when a glove calibration ends, and asks again for a session it asked for
+that way when that session does not come up or ends by itself; the attempt
+made at startup is not asked for again (see
+[`../backend/README.md`](../backend/README.md#gloves)).
 
 ```bash
 # From egocap/ -- starts the backend against EGOCAP_CAPTURE_SERVER_URL
@@ -452,6 +555,69 @@ EGOCAP_VISER_ENABLED=0 uv run uvicorn egocap_web.app:app --app-dir backend --por
   anywhere outside it first.
 - A failed or slow start of the view never stops capture or the page; the page shows the 3D view as unavailable with the
   reason.
+
+## Hand view
+
+The side panel leads with a drawing of both hands as the gloves report them (`HandView.tsx`), the left hand on the
+left. It is there to see at a glance that both gloves are tracking and that the drawing follows the fingers. It is a
+panel of its own, never drawn over a camera picture, and it changes nothing in what is recorded.
+
+- Each hand is drawn flat, seen from the back, wrist at the bottom and fingers up, at a size taken from the hand
+  itself. It shows how the fingers are bent, not where the hand is in the room: there is no floor and there are no
+  axes, and a hand that is moved, turned or flipped over without bending a finger is drawn exactly as before. A fist
+  is drawn at the open hand's scale, so closing the hand does not zoom in.
+- The hands differ in colour and in the shape of their joints (discs on the left hand, diamonds on the right), and
+  each half is named under the drawing. A glove that sends nothing leaves a dashed outline and the words "No data
+  from the left glove" (or right). While there is no current tracking sample at all (none yet, the feed not live,
+  or the last one stale) both halves say "No current tracking data" and name no glove. "Not enough valid joints from the left glove" means it reports, but not the wrist and
+  knuckles a drawing is built on. "Left hand, some joints missing" means the hand is drawn without the joints
+  flagged invalid: a dashed line bridges a gap, and nothing is drawn past the last valid joint of a finger. The
+  drawing's text alternative says the same for both hands.
+- **Show the hand view** in Settings, Display, switches it on and off, and *Hide* on the panel flips the same
+  setting. The choice is remembered in this browser (`localStorage`) and is on until someone switches it off. Off,
+  the panel is gone and the side panel is the 3D view above Details, as without it.
+- It draws from the tracking samples the Details tables list (`hand_left.*` and `hand_right.*`: the 26 OpenXR
+  joints of each hand, as positions in metres in the stream's reference space with a validity flag per joint), and
+  like them it shows nothing from a sample older than two seconds or from a feed that is not live.
+
+How a hand is laid flat (`handProjection.ts`):
+
+- The frame comes from three positions: the wrist and the index and little-finger knuckles. "Up" runs from the
+  wrist to the midpoint of the two knuckles, "across" is the line between them with its "up" part removed, and
+  every joint is projected onto those two. Joint orientations are not used: a glove passes its maker's bone
+  rotations through, and their axes are not the ones OpenXR gives a tracked hand.
+- Only differences and dot products of positions go into it, so the result does not depend on the tracking space's
+  axes or origin. The price is that three positions cannot tell a hand from its mirror image: the side the stream
+  names decides the mirroring, so `hand_left` is always drawn as a left hand.
+- The size is the longest wrist-to-fingertip chain measured along its bones, eased from sample to sample. Bone
+  lengths do not change as fingers bend. The scale is only ever reduced from that, and only to keep a joint from
+  leaving its half of the drawing.
+
+### What has not been checked on real gloves
+
+The finger chains (`HAND_FINGER_CHAINS` and `HAND_KNUCKLE_ROW` in `handJoints.ts`) are the OpenXR joint order taken
+at its word, and `handJoints.test.ts` holds them to a synthetic hand, not to a glove. With gloves on, each of
+these takes under a minute:
+
+- **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
+  tip, the joints in order along it with the gaps shrinking toward the tip, and no bone crossing to another
+  finger. Then bend one finger at a time, thumb to little finger: only that finger's line may shorten, in that
+  order across the drawing. Crossed bones or the
+  wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
+  converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
+  mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton
+  enters the stream. Do not change the tables in `handJoints.ts` to make the drawing look right. They restate the
+  recorded order and change only together with the recorder's; changed alone, they would hide the fault here while
+  the takes and the 3D view, which has its own table (`viser_scene.py`), keep it.
+- **Which hand is which.** Keep the right hand still and wiggle the left fingers: only the left half, the one drawn
+  in discs, may move. Then the other hand.
+- **Thumb side.** With both hands open, both thumbs are drawn pointing toward the middle of the panel. A thumb
+  pointing outward means the index and little-finger knuckles do not arrive where the declared order puts them:
+  a fault of the stream like the one above, to be checked at the source and not answered in `HAND_KNUCKLE_ROW`.
+- **Axes.** Turn an open hand palm up, then palm down, then point the fingers at the floor: the drawing must stay
+  as it is. If it leans or flattens as the hand turns, a joint the frame is built from (the wrist or a knuckle)
+  does not arrive where the declared order puts it: the same fault of the stream, checked at the source.
+- **Size.** Make a fist and open it: the palm must keep its size while the fingers fold toward it.
 
 ## Voice commands (optional)
 

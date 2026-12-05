@@ -17,6 +17,7 @@ import pytest
 
 from egocap_web.livekit_recording import own_start_refusal
 from egocap_web.recording_command import (
+    _REFUSED,
     RECORDER_REFUSALS,
     RecordingContext,
     _public_refusal,
@@ -24,7 +25,7 @@ from egocap_web.recording_command import (
     parse_recording_command,
     refusal_sentence,
 )
-from egocap_web.recording_session import CoordinatorBusyError
+from egocap_web.recording_session import CoordinatorBusyError, TakeHeld
 from recording_service import ConfigurationError, StateError
 from tests.backend.qc_takes import make_coordinator
 
@@ -248,6 +249,19 @@ async def test_a_start_while_capture_is_not_ready_is_answered_with_the_readiness
     assert reply["snapshot"]["not_ready_reason"] == "capture is not running"
     assert not (tmp_path / "out").exists()  # refused before any storage was opened
     await coordinator.close()
+
+
+async def test_a_take_held_before_anything_was_opened_is_refused_in_the_sentence_it_was_held_with(tmp_path):
+    coordinator = make_coordinator(tmp_path / "out")
+    try:
+        looked_up = "the glove calibration for Alex is being looked up; record again in a moment"
+        # Held by readiness or by the operator's gate, a take is refused in a sentence written for the operator.
+        assert _public_refusal(TakeHeld(looked_up)) == looked_up
+        assert refusal_sentence(coordinator, TakeHeld(looked_up), "the take could not be started") == looked_up
+        # The same words raised as any other refusal are the recorder's own text, and stay in the log.
+        assert _public_refusal(CoordinatorBusyError(looked_up)) == _REFUSED
+    finally:
+        await coordinator.close(final=True)
 
 
 async def test_a_start_refused_without_a_reason_still_gets_a_sentence(tmp_path):

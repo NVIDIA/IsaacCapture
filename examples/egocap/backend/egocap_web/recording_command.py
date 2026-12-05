@@ -55,6 +55,7 @@ from .recording_session import (
     PendingTake,
     RecordingSessionCoordinator,
     SessionStatus,
+    TakeHeld,
 )
 from .take_outcome import (
     FLAGGED,
@@ -183,6 +184,9 @@ _LIVEKIT_NOT_READY = "LiveKit video is not ready"
 def _public_refusal(exc: Exception) -> str:
     """The sentence an operator reads for a refused recording command; what was raised stays in the log."""
     text = str(exc)
+    # A take held by readiness or by the operator's gate is refused in a sentence written for the operator.
+    if isinstance(exc, TakeHeld):
+        return text
     if text.startswith(_LIVEKIT_NOT_READY):
         # The reason is passed on when the LiveKit recording code wrote it, and only as far as it wrote it:
         # what a room connection raised is not for the page.
@@ -701,10 +705,9 @@ class RecordingContext:
                 blocked = self.setup_block()
                 if blocked is not None:
                     return "rejected", blocked
-                # The readiness reason is the backend's own sentence, the one the snapshot already publishes.
-                ready, reason = self.coordinator.readiness()
-                if not ready:
-                    return "rejected", reason or "required sources are not ready"
+                # The coordinator asks readiness itself, once it has told whose take this is: what that changes
+                # (capture restarting with the operator's glove calibration) is then the reason given. It
+                # refuses in the readiness sentence, the one the snapshot publishes (``TakeHeld``).
                 await self.coordinator.start_episode(operator)
                 return "ok", None
             if command.action == "stop_episode":

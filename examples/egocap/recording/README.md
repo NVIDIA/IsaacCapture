@@ -332,6 +332,11 @@ count starts at zero when the take begins, so items offered before it are in no 
 - `status`: `complete`, `partial` (a stage's counters or the LiveKit timing could not be read, or the take was interrupted) or
   `unavailable`; `unavailable` lists the stages that could not be read and `interrupted` gives the reason.
 
+The attributes of a take the capture checks marked bad carry the same facts, whether it was set apart in
+quarantine or kept and flagged. The configuration is CaptureServer's own form, so it names the glove
+calibration files the session was started with (a file is named after its operator, whom the take names
+already); a viewer of the page is told only that a file is loaded.
+
 An interrupted take keeps the same evidence in its manifest, with the row counts so far. It stays `WRITING`
 and recovery does not accept it, so that evidence is read from the manifest. A take left pending at `SEALED`
 or `CHECKED` and recovered from its manifest writes the evidence flagged `restored_from_manifest`. Reading or writing diagnostics never blocks a

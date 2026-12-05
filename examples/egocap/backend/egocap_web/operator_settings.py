@@ -13,8 +13,9 @@ restart. A change needs the run's control token, the same credential that admits
 page cannot relabel a station.
 
 The tools list is a registry only: the names and descriptions the page lists, and whether this build can launch
-each. The tools themselves are the calibration routes (calibration_routes.py). One that could not be launched
-would be listed disabled with its reason, never hidden.
+each. The tools themselves are the calibration routes (calibration_routes.py) and, for the glove maker's own
+calibration, the glove routes (glove_routes.py). One that could not be launched would be listed disabled with
+its reason, never hidden.
 """
 
 from __future__ import annotations
@@ -66,11 +67,24 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "unavailable_reason": None,
     },
     {
+        "id": "glove_calibration",
+        "name": "Glove calibration",
+        "description": (
+            "Calibrate the gloves to the operator's hands with the glove maker's own steps, each started on the "
+            "operator's word, and save the result under the operator's name; the cameras and tracking pause while "
+            "it runs."
+        ),
+        "applies_to": None,
+        "available": True,
+        "unavailable_reason": None,
+    },
+    {
         "id": "rectification",
         "name": "Rectification",
         "description": (
             "Choose, preview and save how each camera's picture is corrected into an ideal pinhole picture; the "
-            "capture stack applies what is saved the next time it starts."
+            "capture stack applies what is saved the next time it starts; also look through a kept take frame by "
+            "frame and write a corrected copy of it."
         ),
         "applies_to": None,
         "available": True,

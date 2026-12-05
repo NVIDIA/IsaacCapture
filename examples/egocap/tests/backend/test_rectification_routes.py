@@ -151,6 +151,24 @@ def test_the_listing_the_preview_and_the_save_as_the_page_sends_and_reads_them(t
     assert client.get(ROOT, headers=AUTH).json() == saved.json()
 
 
+@pytest.mark.parametrize("switch", [None, "0", "1"])
+def test_the_one_frame_preview_on_a_recorded_take_does_not_ask_the_recordings_browsers_switch(
+    tmp_path, monkeypatch, switch
+):
+    # The take screens are held to that switch; the preview that was here before them is as it was.
+    if switch is None:
+        monkeypatch.delenv("EGOCAP_RECORDINGS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("EGOCAP_RECORDINGS_ENABLED", switch)
+    client, host = station(tmp_path, streams(head_stream()))
+    install(host.directory, HEAD_FILE, head_record())
+    write_take(tmp_path / "recordings" / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
+    assert client.get(ROOT, headers=AUTH).json()["cameras"][0]["preview_source"] == "take"
+    preview = client.post(f"{ROOT}/preview", json={"role": "ego", **HEAD_CHOICE}, headers=AUTH)
+    assert preview.status_code == 200 and preview.json()["source"] == "take"
+    assert image_of(preview.json()["tiles"]["received"]).shape == (992, 1280, 3)
+
+
 def test_a_run_that_applies_what_is_saved_says_so_and_asks_for_no_restart(tmp_path):
     applied = launcher_applied(head_record(), SOURCE, HEAD_CHOICE)
     client, host = station(tmp_path, streams(head_stream(applied)))

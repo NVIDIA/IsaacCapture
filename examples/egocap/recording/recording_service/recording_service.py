@@ -22,6 +22,7 @@ Ownership rules (all work that touches files runs on one storage thread per epis
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import datetime
 import errno
@@ -1044,6 +1045,7 @@ class RecordingService:
         """Copy the session's frozen config.yaml and preserved calibration assets into a routed group.
 
         Idempotent: a later take routed into the same group re-checks every file but copies nothing new.
+        All or nothing: a call that fails takes away the files it had placed.
         A group's existing config.yaml must come from the same station as this session, or this
         assignment is refused outright rather than finalizing under conflicting station metadata.
         Compares only the station key, not the whole structure: a correction
@@ -1071,23 +1073,35 @@ class RecordingService:
                 write_yaml_atomic(group_config, session_data)
         record_path = session_path / MANIFEST_DIR / CALIBRATION_RECORD
         record: dict[str, str | None] = json.loads(record_path.read_text()) if record_path.is_file() else {}
-        for asset in self._config.calibration_assets:
-            recorded_hash = record.get(asset.name)
-            if recorded_hash is None:
-                continue  # recorded absent (or optional and not yet seen) -- never required at the group either
-            session_copy = session_path / asset.name
-            if not session_copy.is_file() or _sha256(session_copy) != recorded_hash:
-                raise ConfigurationError(
-                    f"session calibration asset {asset.name!r} was preserved but is now missing or changed"
-                )
-            group_copy = group_dir / asset.name
-            if group_copy.is_file():
-                if _sha256(group_copy) != recorded_hash:
+        placed: list[Path] = []
+        try:
+            for asset in self._config.calibration_assets:
+                recorded_hash = record.get(asset.name)
+                if recorded_hash is None:
+                    # Recorded absent (or optional and not yet seen): never required at the group either.
+                    continue
+                session_copy = session_path / asset.name
+                if not session_copy.is_file() or _sha256(session_copy) != recorded_hash:
                     raise ConfigurationError(
-                        f"group {group!r}: existing {asset.name!r} does not match this session's"
+                        f"session calibration asset {asset.name!r} was preserved but is now missing or changed"
                     )
-                continue
-            _copy_file_atomic(session_copy, group_copy)
+                group_copy = group_dir / asset.name
+                if group_copy.is_file():
+                    if _sha256(group_copy) != recorded_hash:
+                        raise ConfigurationError(
+                            f"group {group!r}: existing {asset.name!r} does not match this session's"
+                        )
+                    continue
+                _copy_file_atomic(session_copy, group_copy)
+                placed.append(group_copy)
+        except BaseException:
+            # A group is given every file its session kept or none of this call's: files that belong together,
+            # as the two of a glove calibration do, are never left there by halves. The take is retained, and
+            # finishing it seeds the group again; a take that is discarded instead leaves no half behind.
+            for seeded in placed:
+                with contextlib.suppress(OSError):
+                    seeded.unlink()
+            raise
 
     def _required_sources(self, manifest: EpisodeManifest) -> tuple[str, ...]:
         """The sources this take must hold rows of: every required one, less those an exempt take is let off."""

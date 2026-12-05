@@ -53,6 +53,13 @@ RECORD_VERSION = 1
 RECORD_UNREADABLE = (
     f"{RECORD_NAME} of this take cannot be read, so whether its video was recorded corrected is unknown"
 )
+#: Why a record that stands there as a link, a pipe or anything else a recorder does not write is not followed
+#: or opened: a link may lead out of the recording, and a pipe would hold its reader for ever. Never read as
+#: "there is no record", which would pass the take for recorded as received.
+RECORD_NOT_READ = (
+    f"{RECORD_NAME} of this take is not a file a recorder wrote (it is a link, or no regular file), so it is not "
+    "read and whether its video was recorded corrected is unknown"
+)
 #: Why a lens is not solved from a take recorded corrected, whichever program is asked to.
 TAKE_RECORDED_CORRECTED = (
     "this take's video was recorded already corrected, so the lens cannot be calibrated from it; record a take "
@@ -313,6 +320,22 @@ def read_streams_state(path: Path) -> StreamsState:
 # --- what a take says was done to its video --------------------------------------------------------------------
 
 
+def unread_reason(path: Path) -> str | None:
+    """Why a file of a take or of its session is not read: it stands there as a link, or as something that is
+    no regular file, such as a named pipe. None for a regular file, for nothing at all, and for a directory,
+    which its reader fails on by name.
+
+    A recorder writes plain files. A link under one of their names may lead anywhere, out of the recording
+    too, and a pipe would hold whoever opens it for ever. Told from the name alone: nothing is opened.
+    """
+    path = Path(path)
+    # Asked of the name itself first: every other question below follows a link to where it leads.
+    special = os.path.lexists(path) and not os.path.isfile(path) and not os.path.isdir(path)
+    if os.path.islink(path) or special:
+        return f"{path.name} is not a file a recorder wrote (it is a link, or no regular file), so it is not read"
+    return None
+
+
 def _marked(directory: Path) -> bool:
     """Whether a directory carries the marks the recorder leaves in a session it wrote."""
     # os.path answers False for what it cannot look at, where Path can raise: unmarked is the careful reading.
@@ -372,8 +395,11 @@ def recorded_rectification(episode_dir: Path, camera: str) -> dict[str, Any] | N
     applied: dict[str, Any] | None = None
     for holder in _record_holders(episode_dir):
         record = holder / RECORD_NAME
-        # Only a record that is not there says nothing. A directory, a link that leads nowhere or a file out of
-        # reach is a record that cannot be read: the read below fails on it.
+        # A link or a pipe under the record's name is not followed or opened, and what it would say is unknown.
+        if unread_reason(record) is not None:
+            raise TakeRecordError(RECORD_NOT_READ)
+        # Only a record that is not there says nothing. A directory or a file out of reach is a record that
+        # cannot be read: the read below fails on it.
         if absent(record):
             # A run leaves a lens file under its lens name only where it corrected that camera's video, and
             # then leaves the record too. One without the other is a session that lost its record.
@@ -408,6 +434,20 @@ class TakeCamera:
     rectified: bool
 
 
+def record_size_problem(seen: TakeCamera, video_size_wh: tuple[int, int]) -> str | None:
+    """Why a take recorded corrected cannot be looked through the camera its record describes: the record
+    states another picture size than the take's video has. None when they agree, and for a take recorded as
+    received, whose lens file each tool holds to the video itself. The sentence is about the record: nothing
+    installed is at fault, and calibrating again would not cure it."""
+    stated = seen.intrinsics.image_size_wh
+    if not seen.rectified or stated == tuple(video_size_wh):
+        return None
+    return (
+        f"this take's {RECORD_NAME} says its corrected picture is {stated[0]}x{stated[1]}, and its video is "
+        f"{video_size_wh[0]}x{video_size_wh[1]}: the record is not of this video"
+    )
+
+
 def lens_file_in(directory: Path, role: str) -> Path | None:
     """The file that holds a role's lens calibration in a session or in a station's calibration directory;
     None when the directory holds none.
@@ -423,6 +463,31 @@ def lens_file_in(directory: Path, role: str) -> Path | None:
     if os.path.lexists(lens):
         return lens
     return None if absent(own) else own
+
+
+def take_lens_file(sessions: Iterable[Path], role: str) -> Path | None:
+    """The file that holds a role's lens calibration as a take's own session froze it, looked for in the
+    take's session directories (``take_sessions``) in their order; None when none of them holds one. Never
+    the station's: what it holds now may have been solved after the take."""
+    for session in sessions:
+        held = lens_file_in(session, role)
+        if held is not None:
+            return held
+    return None
+
+
+def take_lens(sessions: Iterable[Path], role: str) -> tuple[Path | None, str | None]:
+    """The file to read a role's lens from as a take's own session froze it, and why the session's file is
+    not read when it is no file a recorder wrote (``unread_reason``): the file and None, or None and the
+    sentence, or None twice for a session that holds none.
+
+    A file that is not read counts as not held, and its sentence is for whoever is then shown less. Nothing
+    else of the session is taken in its place: the role's own file beside a lens file describes the
+    corrected picture, not the lens.
+    """
+    held = take_lens_file(sessions, role)
+    unread = None if held is None else unread_reason(held)
+    return (held, None) if unread is None else (None, unread)
 
 
 def _lens_beside(lens_file: Path) -> Path:

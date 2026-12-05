@@ -28,7 +28,7 @@ from egocap_web.recording_command import (
     handle_recording_command,
     parse_recording_command,
 )
-from egocap_web.recording_session import OperationKind, RecordingSessionCoordinator
+from egocap_web.recording_session import CoordinatorBusyError, OperationKind, RecordingSessionCoordinator
 from recording_service import FieldSpec, NumericSourceSpec, ServiceConfig
 
 NUMERIC = NumericSourceSpec("s", (FieldSpec("v", "float64"),))
@@ -768,6 +768,135 @@ async def test_a_capture_reason_is_published_when_station_setup_allows_a_take(tm
     # Station setup outranks the capture reason: it is the earlier step.
     context.setup_gate = lambda: "select a station before recording"
     assert context.snapshot()["not_ready_reason"] == "select a station before recording"
+
+
+async def test_only_a_take_that_is_asked_for_says_who_its_operator_is_and_before_anything_about_it_is_checked(
+    tmp_path: Path,
+):
+    asked: list[object] = []
+    ready: list[tuple[bool, str | None]] = [(True, None)]
+
+    def factory() -> ServiceConfig:
+        return ServiceConfig(output_root=tmp_path / "out", numeric_sources=(NUMERIC,), video_sources=())
+
+    def readiness() -> tuple[bool, str | None]:
+        asked.append("readiness")
+        return ready[0]
+
+    named: list[object] = []
+
+    async def before_take(operator: str, devices: object) -> None:
+        named.append(devices)
+        asked.append(("before_take", operator))
+
+    def gate(operator: str, devices: object) -> str | None:
+        named.append(devices)
+        asked.append(("gate", operator))
+        return None
+
+    coordinator = RecordingSessionCoordinator(factory, queue_capacity=8, readiness_check=readiness)
+    coordinator.set_task("Pour water.")
+    coordinator.before_take, coordinator.operator_gate = before_take, gate
+    context = RecordingContext(coordinator=coordinator, control_token=TEST_CONTROL_TOKEN)
+
+    def told() -> list[object]:
+        return [entry for entry in asked if isinstance(entry, tuple) and entry[0] == "before_take"]
+
+    # A page under another name edits the task: that says nothing of who the operator in use is.
+    edited = await handle_recording_command(
+        _command("set_task", {"batch_id": context.batch_id, "task": "Pour."}, operator_token="Sam"), context
+    )
+    assert edited["outcome"] == "ok" and told() == []
+    # A take asked for from the page: its operator, as takes carry the name, is said first, before readiness
+    # and the operator's gate are asked.
+    asked.clear()
+    started = await handle_recording_command(
+        _command("start_episode", {"batch_id": context.batch_id}, operator_token="  Alex   Kim "), context
+    )
+    assert started["outcome"] == "ok"
+    assert asked[:3] == [("before_take", "Alex_Kim"), "readiness", ("gate", "Alex_Kim")]
+    # A take from the page names no devices of its own: it records with all the station has.
+    assert named == [None, None]
+    episode = started["snapshot"]["current_episode_id"]
+    # Stopping it from a page under another name, and what that page does next, says nothing again.
+    stopped = await handle_recording_command(
+        _command("stop_episode", {"batch_id": context.batch_id, "episode_id": episode}, operator_token="Sam"),
+        context,
+    )
+    assert stopped["outcome"] == "ok" and told() == [("before_take", "Alex_Kim")]
+    # A take a tool starts through the coordinator itself says its operator in the same place.
+    asked.clear()
+    direct = await coordinator.start_episode("Blake")
+    assert asked[:3] == [("before_take", "Blake"), "readiness", ("gate", "Blake")]
+    discarded = await handle_recording_command(
+        _command(
+            "discard_episode",
+            {"batch_id": context.batch_id, "episode_id": direct.episode_id},
+            operator_token="Sam",
+        ),
+        context,
+    )
+    rotated = await handle_recording_command(
+        _command("new_batch", {"batch_id": context.batch_id}, operator_token="Sam"), context
+    )
+    assert (discarded["outcome"], rotated["outcome"]) == ("ok", "ok") and told() == [("before_take", "Blake")]
+    # It is said even of a take that is then refused for what holds every operator: the refusal is of the
+    # station as it stands for that operator.
+    asked.clear()
+    ready[0] = (False, "capture is not running")
+    refused = await handle_recording_command(
+        _command("start_episode", {"batch_id": context.batch_id}, operator_token="Sam"), context
+    )
+    assert (refused["outcome"], refused["reason"]) == ("rejected", "capture is not running")
+    assert asked[:2] == [("before_take", "Sam"), "readiness"] and ("gate", "Sam") not in asked
+    # A command that is not admitted says nothing: a wrong token, another batch, no name.
+    asked.clear()
+    for unadmitted in (
+        _command("start_episode", {"batch_id": context.batch_id}, control_token="wrong"),
+        _command("start_episode", {"batch_id": "another-batch"}),
+        _command("start_episode", {"batch_id": context.batch_id}, operator_token="   "),
+    ):
+        assert (await handle_recording_command(unadmitted, context))["outcome"] == "rejected"
+    assert told() == []
+    await coordinator.close()
+
+
+async def test_the_operator_gate_holds_a_take_of_any_caller_with_its_reason_after_readiness(tmp_path: Path):
+    ready: list[tuple[bool, str | None]] = [(True, None)]
+
+    def factory() -> ServiceConfig:
+        return ServiceConfig(output_root=tmp_path / "out", numeric_sources=(NUMERIC,), video_sources=())
+
+    coordinator = RecordingSessionCoordinator(factory, queue_capacity=8, readiness_check=lambda: ready[0])
+    coordinator.set_task("Pour water.")
+    context = RecordingContext(coordinator=coordinator, control_token=TEST_CONTROL_TOKEN)
+    asked: list[str] = []
+    held: list[str | None] = ["the glove calibration for Alex is being looked up; record again in a moment"]
+
+    def gate(operator: str, devices: object) -> str | None:
+        asked.append(operator)
+        return held[0]
+
+    coordinator.operator_gate = gate
+    reply = await handle_recording_command(
+        _command("start_episode", {"batch_id": context.batch_id}, operator_token="Alex"), context
+    )
+    assert (reply["outcome"], reply["reason"]) == ("rejected", held[0])
+    assert asked == ["Alex"] and reply["snapshot"]["episode_phase"] == "IDLE"
+    # A tool that starts its take through the coordinator itself is held the same way.
+    with pytest.raises(CoordinatorBusyError, match="is being looked up"):
+        await coordinator.start_episode("Alex")
+    # What holds every operator is said first, and the operator's gate is not asked then.
+    ready[0] = (False, "capture is not running")
+    with pytest.raises(CoordinatorBusyError, match="capture is not running"):
+        await coordinator.start_episode("Alex")
+    assert asked == ["Alex", "Alex"]
+    ready[0], held[0] = (True, None), None
+    started = await handle_recording_command(
+        _command("start_episode", {"batch_id": context.batch_id}, operator_token="Alex"), context
+    )
+    assert started["outcome"] == "ok" and asked[-1] == "Alex"
+    await coordinator.close()
 
 
 def test_the_operator_name_is_normalized_under_one_name_in_the_module():

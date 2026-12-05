@@ -113,6 +113,53 @@ def test_a_file_with_a_name_that_is_not_valid_utf8_does_not_break_the_listing(mo
     assert [e["name"] for e in response.json()["entries"]] == ["ok.mp4"]
 
 
+def test_a_folder_that_goes_away_while_it_is_listed_is_not_found_and_an_entry_that_does_is_left_out(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "kept.mp4").write_bytes(b"x")
+    (tmp_path / "going.mp4").write_bytes(b"y")
+    module = _reload(monkeypatch, enabled=True)
+    original_stat, original_iterdir = Path.stat, Path.iterdir
+
+    def stat(path, **options):
+        if path.name == "going.mp4":
+            raise FileNotFoundError(path)
+        return original_stat(path, **options)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    listing = module.directory_listing(tmp_path.resolve(), "")
+    assert [entry["name"] for entry in listing["entries"]] == ["kept.mp4"]
+
+    def iterdir(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    assert module.directory_listing(tmp_path.resolve(), "") is None
+    monkeypatch.setattr(Path, "iterdir", original_iterdir)
+    # A request with the token in its header is admitted as the routes admit one, without the page's cookie.
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(recording_context=SimpleNamespace(control_token=TOKEN))),
+        headers={"x-control-token": TOKEN},
+        cookies={module.SESSION_COOKIE: "anything"},
+    )
+    assert module.header_refusal(request) is None
+    request.headers = {}
+    assert module.header_refusal(request).status_code == 401
+
+
+@pytest.mark.parametrize(("switch", "on"), [(None, False), ("", False), ("0", False), ("1", True), ("True", True)])
+def test_why_recordings_may_not_be_browsed_is_one_sentence_that_follows_the_switch(monkeypatch, switch, on):
+    if switch is None:
+        monkeypatch.delenv("EGOCAP_RECORDINGS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("EGOCAP_RECORDINGS_ENABLED", switch)
+    module = importlib.reload(recordings_module)
+    assert module.enabled() is on
+    # The sentence names the setting and who changes it, and no place on disk.
+    assert module.browsing_refusal() == (None if on else module.BROWSING_OFF)
+    assert "EGOCAP_RECORDINGS_ENABLED=1" in module.BROWSING_OFF and "/" not in module.BROWSING_OFF
+
+
 def test_the_requested_path_itself_being_hidden_404s_the_listing(monkeypatch, tmp_path):
     (tmp_path / "session").mkdir()
     (tmp_path / "session" / ".recording").mkdir()
@@ -354,3 +401,14 @@ def test_the_routes_refuse_everything_until_the_application_has_a_token(monkeypa
         client.post("/recordings/api/session"),
     ):
         assert (response.status_code, response.json()["detail"]) == (503, "recordings are not available yet")
+
+
+@pytest.mark.parametrize("name", ["episode_1.pending", "EPISODE_1.PENDING", "episode_1.Pending", ".recording"])
+def test_a_take_being_written_is_hidden_however_its_name_is_cased(name):
+    # On a disk that ignores case another spelling names the same folder, and its growing files with it.
+    assert recordings_module._hidden(name)
+
+
+@pytest.mark.parametrize("name", ["episode_1", "session_a", "pending", "notes.pending.txt"])
+def test_a_finished_take_and_an_ordinary_name_are_not_hidden(name):
+    assert not recordings_module._hidden(name)

@@ -2456,11 +2456,136 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* --- Hand view ----------------------------------------------------------- */
+
+/* The two hands are an identity, not a state, so they take colours no state uses. Checked against --surface with
+   a palette validator: each is over 3:1 against it, and the pair stays apart under red-green colour-blindness.
+   The outline that stands in for a silent glove is a neutral that still reaches 3:1. */
+:root {
+  --hand-left: #0891b2;
+  --hand-right: #d946ef;
+  --hand-outline: #5a6e8a;
+}
+
+.hand-view {
+  /* Each hand's height follows the window's, as the 3D view under it does, so a short window keeps both. */
+  --hand-view-height: clamp(120px, 17vh, 190px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+}
+
+.hand-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.hand-view-header h3 {
+  margin: 0;
+}
+
+.hand-view-hide {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hand-view-hide:hover {
+  background: var(--surface-raised);
+  color: var(--text-main);
+}
+
+.hand-view-hide:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The drawing keeps its shape, so in a wide side panel it stays its own width with its captions under the hands. */
+.hand-view-figure {
+  width: min(100%, calc(var(--hand-view-height) * 320 / 158));
+  margin: var(--space-2) auto 0;
+}
+
+.hand-view-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 158;
+}
+
+.hand-view-hand--left {
+  color: var(--hand-left);
+}
+
+.hand-view-hand--right {
+  color: var(--hand-right);
+}
+
+.hand-view-bones {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+/* A line across a joint that is missing: thinner and dashed, so it does not read as a bone that was measured. */
+.hand-view-bones--bridged {
+  stroke-width: 2;
+  stroke-dasharray: 3 5;
+}
+
+/* A ring of the panel's own surface keeps joints apart where a bent finger stacks them. */
+.hand-view-joints {
+  fill: currentColor;
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.hand-view-outline {
+  fill: none;
+  stroke: var(--hand-outline);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 4 6;
+}
+
+/* Room for two lines whatever the captions say: a glove dropping out must not push the 3D view down a line. */
+.hand-view-captions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  min-height: 3em;
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* A caption that reports a problem is the message, so it is in the main text colour; the mark carries the tone. */
+.hand-view-caption--problem {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.hand-view-caption-mark {
+  margin-right: 6px;
+}
+
 /* ==========================================================================
  * Operator layout: the cameras are the page.
  *
- * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the 3D
- * view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
+ * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the hand
+ * view, the 3D view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
  * ========================================================================== */
 
 :root {
@@ -3136,26 +3261,7 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.op-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-}
-
-/* The 3D view keeps its own height; Details takes what is left and scrolls inside itself, so opening both never
-   pushes either off the screen. */
-.op-panel--3d {
-  flex: none;
-}
-
-.op-panel--details {
-  flex: 1 1 260px;
-  overflow-y: auto;
-  padding-right: var(--space-1);
-}
-
-/* --- Side panel: always showing, 3D view above Details, width chosen by dragging the divider ------------------ */
+/* --- Side panel: always showing, hand view (when on) then 3D view above Details, width chosen by the divider --- */
 
 .op-body {
   flex: 1 1 auto;
@@ -3224,10 +3330,24 @@ below for the narrow/stacked layout). */
   min-height: 0;
 }
 
-/* The 3D view keeps its own height (a little taller in a wider panel); Details takes what is left and scrolls inside
-   itself, so neither is ever pushed off the screen. */
-.op-panel--3d {
+/* The hand view and the 3D view keep their own height (the 3D view a little taller in a wider panel); Details takes
+   what is left and scrolls inside itself, so without the hand view neither it nor the 3D view is pushed off the
+   screen. */
+.op-panel--3d,
+.op-panel--hands {
   flex: none;
+}
+
+/* The hand view takes its height from Details, which a short window would squeeze to nothing. Under the hand view
+   Details keeps a floor instead, and the side panel scrolls to it. */
+.op-panel--hands ~ .op-panel--details {
+  min-height: 200px;
+}
+
+/* Focus lands here when the hand view is hidden from its own button, which goes with it. */
+.op-sidebar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .op-sidebar .pose-viser-viewport--normal {
@@ -3979,6 +4099,448 @@ view count as in view and are fetched. */
 @media (max-width: 720px) {
   .calib-live-columns,
   .calib-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The rectification tool's kept takes: the list a take is chosen from, the screen that looks through one frame
+   by frame, and the corrected copy. An open take takes the place of the camera cards, which are hidden, not
+   removed, so they keep what they hold. */
+.settings-content-body[hidden] {
+  display: none;
+}
+
+.take-card .settings-lead {
+  margin-bottom: 0;
+}
+
+.take-chooser {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-chooser .settings-note,
+.take-chooser .settings-actions {
+  margin-top: 0;
+}
+
+.take-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* The folder being listed is marked in words to a screen reader and by weight to the eye. */
+.take-crumbs [aria-current="page"] {
+  font-weight: 600;
+  border-color: var(--accent);
+}
+
+.take-chooser-where:focus-visible,
+.take-screen:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.take-list,
+.take-copy-choice,
+.take-copy-cameras,
+.take-copy-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.take-list li,
+.take-copy-choice li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+
+.take-list .settings-note,
+.take-copy-choice .settings-note {
+  margin: 0;
+}
+
+.take-list-name {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.take-copy-status {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-copy-status .settings-note,
+.take-copy-status .settings-actions {
+  margin-top: 0;
+}
+
+.take-copy-bar {
+  flex: 1 1 240px;
+  max-width: 420px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.take-copy-cameras,
+.take-copy-notes {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-copy-notes {
+  margin-top: var(--space-1);
+  padding-left: var(--space-4);
+}
+
+/* A camera's name or an encoder's is longer than a size or a scale: the narrow field of the cards cuts it off. */
+.settings-input.take-wide-input,
+.calib-rect-fields .settings-input.take-wide-input {
+  width: 260px;
+  max-width: 100%;
+}
+
+/* The take's screen: where it is, one line on what is shown, the views, the slider, the figures, the framing. */
+.take-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.take-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.take-mode {
+  align-items: center;
+}
+
+/* Which camera, and which of the station's cameras it is, on one line where there is room. */
+.take-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-screen > .settings-note {
+  margin: 0;
+}
+
+/* The figures beside the framing that shapes them; one under the other in a narrow window. */
+.take-below {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.take-below-figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-below-figures .settings-note,
+.take-below-figures .calib-reasons {
+  margin-top: 0;
+}
+
+.take-below .calib-rect-fields {
+  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+}
+
+.take-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.take-views--alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* One view alone is held to the height of the window, so the slider under it stays in sight. */
+.take-views--alone .take-view img {
+  max-height: 56vh;
+  width: auto;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+/* Why a view cannot be shown stands where its picture would, at a picture's shape, so the views keep their places. */
+.take-view-none {
+  margin: 0;
+  padding: var(--space-3);
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* A view that only repeats the one beside it is no warning. */
+.take-view-none--plain {
+  color: var(--text-secondary);
+}
+
+.take-scrub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.take-scrub-slider {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.take-scrub-slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.take-scrub-where {
+  flex: 1 1 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.take-figures {
+  max-width: 720px;
+}
+
+.take-framing {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-framing legend {
+  padding: 0 var(--space-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.take-framing .settings-note {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .take-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .take-views {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Glove calibration (the guided calibration dialog) --- */
+
+/* The guided calibration: the step in hand as one loud line, then both gloves' steps and what to expect. */
+.glovecal-modal {
+  width: min(1080px, 96vw);
+  height: min(760px, 94vh);
+}
+
+/* The state line: the glove software's own instruction, read from across the room, with its one button. */
+.glovecal-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+
+.glovecal-line--saved {
+  border-left-color: var(--positive);
+}
+
+.glovecal-line--ended {
+  border-left-color: var(--warning);
+}
+
+.glovecal-line-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glovecal-instruction {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.glovecal-where {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+}
+
+.glovecal-actions {
+  margin-top: 0;
+}
+
+/* Ready is pressed with a gloved hand, so it is the largest target of the dialog. */
+.settings-primary.glovecal-ready {
+  height: 48px;
+  min-width: 140px;
+  font-size: 18px;
+}
+
+.glovecal-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.glovecal-progress progress {
+  flex: 1 1 240px;
+  max-width: 420px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.glovecal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(240px, 320px);
+  align-items: start;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.glovecal-hand-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+  font-size: 15px;
+}
+
+.glovecal-hand-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.glovecal-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.glovecal-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.glovecal-step:first-child {
+  border-top: 0;
+}
+
+.glovecal-step-name {
+  overflow-wrap: anywhere;
+}
+
+.glovecal-step-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The step in hand is marked by weight, an outline and its word; the colour only repeats them. */
+.glovecal-step--now {
+  border-radius: var(--radius-chip);
+  outline: 1px solid var(--accent);
+  font-weight: 700;
+}
+
+.glovecal-step--now .glovecal-step-mark {
+  color: var(--accent);
+}
+
+.glovecal-step--done .glovecal-step-mark {
+  color: var(--positive);
+}
+
+.glovecal-notes {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 13px;
+}
+
+/* Under a card's title the first note needs the room a lead paragraph would have had. */
+.settings-card > .glovecal-notes {
+  margin-top: var(--space-3);
+}
+
+.glovecal-notes dt {
+  font-weight: 600;
+}
+
+.glovecal-notes dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.glovecal-files dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .glovecal-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

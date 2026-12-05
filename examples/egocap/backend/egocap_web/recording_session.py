@@ -70,7 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Collection, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
@@ -151,6 +151,12 @@ class CoordinatorBusyError(Exception):
     a bug."""
 
 
+class TakeHeld(CoordinatorBusyError):
+    """A take refused before anything was opened, in a sentence that is already written for the operator:
+    the readiness check's reason, which the recording snapshot publishes too, or what the operator's gate
+    said. A caller that words refusals for the page shows this one as it is."""
+
+
 @dataclass(frozen=True)
 class TaskContext:
     """The committed next-task context, validated/stored outside
@@ -227,8 +233,8 @@ class CoordinatorSnapshot:
 
 #: Returns (ready, reason-if-not) from real, backend-local capture facts --
 #: injected rather than owned here, since this coordinator must not import
-#: CaptureStatusMonitor/CaptureClient: the backend owns exactly one
-#: CaptureClient connection, made once at startup, and this coordinator
+#: CaptureStatusMonitor/CaptureClient: the backend holds one capture
+#: connection at a time, kept by the monitor, and this coordinator
 #: must not open a second one. REQUIRED (no default): an always-ready fallback
 #: is a genuinely dangerous production default, not a convenience worth
 #: keeping -- callers (including tests) must supply a real decision.
@@ -319,6 +325,10 @@ class RecordingSessionCoordinator:
         # reset whenever a fresh RecordingService instance is opened.
         self._tracking_descriptor_checked = False
         self._tracking_supported = False
+        # The descriptor that was checked last. A recording session can outlive the capture session it began
+        # with (capture is restarted for another glove pair check, or after it stopped), and each capture
+        # session brings a descriptor of its own.
+        self._checked_descriptor: Any = None
         # Registered synchronously at the top of close(), before any await
         # -- blocks further admission (open/set_task/start/.../new_batch)
         # immediately, and lets a second concurrent close() call join the
@@ -344,6 +354,15 @@ class RecordingSessionCoordinator:
         # automatic mid-recording interruption path through one mechanism,
         # since both already run through _run_operation/these same impl
         # methods. None (the default) means no one is listening yet.
+        #: Called as a take is about to start, so that work which would compete with the take for the
+        #: processor can stand aside first: before ``before_take``, the one thing a start waits for that can
+        #: take a while, and otherwise before the recorder opens anything. For every take, a calibration
+        #: tool's too. A take that is refused or held after ``before_take`` was announced all the same;
+        #: ``take_asked_for`` says when its start has been answered. A start refused before anything was
+        #: waited for is not announced.
+        self.on_episode_starting: Callable[[], None] | None = None
+        # The starts that were asked for and have not been answered yet.
+        self._takes_asked = 0
         self.on_episode_started: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
@@ -352,6 +371,18 @@ class RecordingSessionCoordinator:
         #: on the event loop. It must not raise; what it finds is its owner's to report.
         self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
+        #: Awaited when a take is asked for, with the take's operator and the tracking devices the take
+        #: records with (None for all of them), before anything about the take is checked: what belongs to
+        #: that operator is brought in line then (the glove service looks the operator's calibration files up
+        #: and has capture load them, for a take that records with the gloves). Only a take asked for does
+        #: this; no other command says who the operator in use is. Every wait in it is bounded and it never
+        #: raises: what it could not do, ``operator_gate`` says next.
+        self.before_take: Callable[[str, Collection[str] | None], Awaitable[None]] | None = None
+        #: Asked as a take is admitted, with the same two: why what belongs to that operator is not in place
+        #: (the operator's glove calibration, loaded by capture), or None. Every take passes here, the
+        #: calibration tools' own too; what a take does not record with holds it only where the session it
+        #: is recorded into is concerned. It answers from memory, on the event loop.
+        self.operator_gate: Callable[[str, Collection[str] | None], str | None] | None = None
 
     @property
     def status(self) -> SessionStatus:
@@ -498,7 +529,13 @@ class RecordingSessionCoordinator:
                 raise CoordinatorBusyError("cannot edit task while recording")
         self._context = replace(self._context, task_text=task_text, task_details=task_details)
 
-    async def start_episode(self, operator: str = "", *, exempt_from_capture_checks: bool = False) -> EpisodeInfo:
+    async def start_episode(
+        self,
+        operator: str = "",
+        *,
+        exempt_from_capture_checks: bool = False,
+        devices: Collection[str] | None = None,
+    ) -> EpisodeInfo:
         """The one place real storage is opened: requires current
         readiness (so the schema it opens with reflects actually accepted
         sources, not a guess made too early) and a committed task, then
@@ -518,17 +555,68 @@ class RecordingSessionCoordinator:
         not judge. It is for backend code that records a calibration take
         through this method. The page's start command has no field for it
         and the command handler never passes it, so an operator's take is
-        always judged."""
+        always judged.
+
+        ``devices`` names the tracking devices the take records with, for
+        a calibration tool's take that does not use them all; None, as for
+        every take from the page, means all of them. It is handed to
+        ``before_take`` and ``operator_gate`` and changes nothing else."""
+        self._takes_asked += 1
+        try:
+            return await self._admitted_start(operator, exempt_from_capture_checks, devices)
+        finally:
+            # Answered: the take is being recorded, or was refused or held.
+            self._takes_asked -= 1
+
+    @property
+    def take_asked_for(self) -> bool:
+        """Whether a take was asked for and its start has not been answered yet: it is being checked, waits
+        for what ``before_take`` does, or is about to be registered as the operation under way. Until then
+        nothing else here says a take is coming."""
+        return self._takes_asked > 0
+
+    def _announce_take(self) -> None:
+        """Tell whoever stands aside for a take that one is coming. A listener that fails is logged and the take
+        starts all the same: standing aside is a courtesy to the take, never a condition of it."""
+        try:
+            assert self.on_episode_starting is not None
+            self.on_episode_starting()
+        except Exception:  # noqa: BLE001 -- a listener's fault must not refuse the take
+            logger.exception("on_episode_starting raised; the take starts all the same")
+
+    async def _admitted_start(
+        self, operator: str, exempt_from_capture_checks: bool, devices: Collection[str] | None
+    ) -> EpisodeInfo:
+        """The whole of ``start_episode``: what is done before the take, its checks in their order, and the
+        start itself as one retained operation. The take is announced (``on_episode_starting``) before the
+        first thing here that can take time."""
+        announce = self._announce_take if self.on_episode_starting is not None else None
+        # First, so that every check below is made of the station as it stands for this operator.
+        if self.before_take is not None:
+            # Announced before it: what is done before a take can last seconds, and nothing else says a take
+            # is coming until the start is under way.
+            if announce is not None:
+                announce()
+                announce = None
+            await self.before_take(operator, devices)
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._service is not None and self._status is SessionStatus.FAILED:
             raise CoordinatorBusyError("recording session failed; use New batch before recording again")
         ready, reason = self.readiness()
         if not ready:
-            raise CoordinatorBusyError(reason or "required sources are not ready")
+            raise TakeHeld(reason or "required sources are not ready")
+        # After readiness: what holds every operator comes first, and is said first.
+        held = self.operator_gate(operator, devices) if self.operator_gate is not None else None
+        if held is not None:
+            raise TakeHeld(held)
         frozen_context = replace(
             self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
         )
+        # Nothing above was waited for: announced now, before the recorder opens anything. A start refused
+        # above was refused at once, and no take was coming.
+        if announce is not None:
+            announce()
         return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:
@@ -1300,9 +1388,11 @@ class RecordingSessionCoordinator:
     def on_capture_frame(self, frame: CaptureFrame) -> None:
         """Offers one raw tracking frame to the currently-active take's
         ingress, if any -- never blocks, never converts/decodes here (see
-        ``RecordingIngress``). Validates the descriptor once per attempt;
-        a descriptor mismatch permanently disables recording tracking data
-        for this attempt (the primary gate is the injected
+        ``RecordingIngress``). Validates the descriptor once per recording
+        session and again whenever a frame brings another one, which is
+        what a new capture session does while the recording session stays
+        open; a descriptor mismatch disables recording tracking data
+        until then (the primary gate is the injected
         ``readiness_check`` at ``start_episode`` time, see
         ``_open_storage_if_needed``/``start_episode`` -- this is a
         defensive backstop for a descriptor that changes mid-attempt,
@@ -1317,8 +1407,12 @@ class RecordingSessionCoordinator:
         if self._current_ingress is None:
             return
         self._check_still_ready_while_recording()
-        if not self._tracking_descriptor_checked:
+        description = frame.description
+        # One capture session hands every frame the same object, so the comparison is made only when it changed.
+        changed = description is not self._checked_descriptor and description != self._checked_descriptor
+        if not self._tracking_descriptor_checked or changed:
             self._tracking_descriptor_checked = True
+            self._checked_descriptor = description
             try:
                 validate_tracking_descriptor(frame.description)
                 self._tracking_supported = True

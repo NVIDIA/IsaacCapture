@@ -32,6 +32,10 @@ from pathlib import Path
 
 from egocap.studio.session_studio import session_studio
 
+#: How the folders of copies made from a session are named beside it: the time-aligned copies, and the
+#: corrected copies of the rectify tool. Neither holds collected data of its own.
+_COPY_SUFFIXES = ("_aligned", "_rectified")
+
 
 def make_session_stats() -> dict:
     """Create a new session stats dict."""
@@ -181,9 +185,9 @@ def compute_station_data_breakdown(
             if not session_dir.is_dir():
                 continue
             # Skip sibling ``<timestamp>_aligned`` folders the background aligner (and its hidden staging folders)
-            # writes — they are processed copies of the raw session, not
-            # separately collected data (else each aligned episode double-counts).
-            if session_dir.name.endswith("_aligned") or session_dir.name.startswith("."):
+            # writes, and the ``<timestamp>_rectified`` folders of corrected copies — they are processed copies
+            # of the raw session, not separately collected data (else each copied episode double-counts).
+            if session_dir.name.endswith(_COPY_SUFFIXES) or session_dir.name.startswith("."):
                 continue
             if _read_session_station_name(session_dir) != station:
                 continue
@@ -242,9 +246,9 @@ def count_trajectories(
             if not session_dir.is_dir():
                 continue
             # Skip sibling ``<timestamp>_aligned`` folders the background aligner (and its hidden staging folders)
-            # writes — they are processed copies of the raw session, not new
-            # trajectories (else each aligned episode double-counts the raw one).
-            if session_dir.name.endswith("_aligned") or session_dir.name.startswith("."):
+            # writes, and the ``<timestamp>_rectified`` folders of corrected copies — they are processed copies
+            # of the raw session, not new trajectories (else each copied episode double-counts the raw one).
+            if session_dir.name.endswith(_COPY_SUFFIXES) or session_dir.name.startswith("."):
                 continue
 
             session_attrs = _read_zarr_json(session_dir / "zarr.json")

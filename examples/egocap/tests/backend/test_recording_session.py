@@ -34,6 +34,7 @@ from egocap_web.recording_session import (
     OperationKind,
     RecordingSessionCoordinator,
     SessionStatus,
+    TakeHeld,
 )
 from recording_service import (
     Disposition,
@@ -356,6 +357,32 @@ async def test_real_capture_callback_to_zarr_round_trip(tmp_path: Path):
     assert pico["capture_time"][0] == pytest.approx(5.0)
     manus = group["manus_glove"]
     assert manus["left_hand_pose"].shape == (1, 25, 4, 4)
+    await coordinator.close()
+
+
+async def test_a_new_capture_sessions_descriptor_is_checked_in_a_recording_session_that_stayed_open(tmp_path):
+    coordinator = make_coordinator(tmp_path, numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC))
+    await coordinator.open()
+    coordinator.set_task("t")
+    first = await coordinator.start_episode()
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=1.0, capture_time_ns=1_000_000_000))
+    assert (await coordinator.stop_episode(first.episode_id)).disposition is Disposition.KEPT
+    # Capture was restarted between the takes; the batch, and so the recording session, stayed as it was. The new
+    # capture session describes its tracking in a way the conversion does not support.
+    second = await coordinator.start_episode()
+    other = dataclasses.replace(_tracking_descriptor(), fields=_tracking_descriptor().fields[:-1])
+    unsupported = dataclasses.replace(
+        _fake_tracking_frame(head_x=2.0, capture_time_ns=2_000_000_000), description=other
+    )
+    coordinator.on_capture_frame(unsupported)
+    assert coordinator._tracking_supported is False
+    assert "tracking descriptor unsupported for recording" in coordinator._last_issue
+    # The descriptor it supports is accepted again when it comes back.
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=3.0, capture_time_ns=3_000_000_000))
+    assert coordinator._tracking_supported is True
+    result = await coordinator.stop_episode(second.episode_id)
+    group = zarr.open_group(str(result.final_path), mode="r")
+    assert list(group["pico_controller"]["head_pose"][:, 0, 3]) == [3.0]
     await coordinator.close()
 
 
@@ -1015,3 +1042,115 @@ async def test_a_recovery_whose_caller_is_cancelled_still_reaches_the_kept_hook_
     await coordinator._operation_task
     assert kept == [result]
     assert coordinator._operation is None
+
+
+# --- a take that is about to start is announced before anything is opened ---------------------------------------
+
+
+async def test_a_take_about_to_start_is_announced_once_before_the_recorder_opens_anything(tmp_path: Path):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+    seen = []
+
+    def announced() -> None:
+        # Nothing is under way yet and no storage is open; by the event loop's next turn a start is under way.
+        now = coordinator.snapshot()
+        seen.append((now.active_operation, now.service))
+        asyncio.get_running_loop().call_soon(lambda: seen.append(coordinator.snapshot().active_operation))
+
+    coordinator.on_episode_starting = announced
+    await coordinator.start_episode()
+    assert seen == [(None, None), OperationKind.STARTING]
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    await coordinator.close()
+
+
+@pytest.mark.parametrize("with_work_before", [False, True])
+async def test_a_listener_that_fails_when_a_take_is_announced_does_not_fail_the_take(
+    tmp_path: Path, caplog, with_work_before
+):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+
+    def broken() -> None:
+        raise RuntimeError("the copy could not be held")
+
+    async def before(_operator, _devices) -> None:
+        return None
+
+    coordinator.on_episode_starting = broken
+    if with_work_before:
+        coordinator.before_take = before
+    with caplog.at_level("ERROR"):
+        await coordinator.start_episode()
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    assert [r.getMessage() for r in caplog.records if "on_episode_starting" in r.getMessage()] == [
+        "on_episode_starting raised; the take starts all the same"
+    ]
+    await coordinator.close()
+
+
+async def test_a_start_that_is_refused_at_once_announces_no_take(tmp_path: Path):
+    coordinator = make_coordinator(tmp_path, readiness_check=lambda: (False, "camera not selected"))
+    seen = []
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    with pytest.raises(CoordinatorBusyError, match="camera not selected"):
+        await coordinator.start_episode()
+    assert seen == []
+    await coordinator.close()
+
+
+async def test_a_take_is_announced_before_what_is_done_before_it_and_its_start_is_asked_for_until_it_is_answered(
+    tmp_path: Path,
+):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+    seen = []
+    release = asyncio.Event()
+
+    async def before_take(operator, devices) -> None:
+        # What is done before a take can last seconds: nothing of the recorder says a take is coming meanwhile.
+        seen.append(("before the take", coordinator.take_asked_for, coordinator.snapshot().active_operation))
+        await release.wait()
+
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    coordinator.before_take = before_take
+    assert coordinator.take_asked_for is False
+    starting = asyncio.create_task(coordinator.start_episode("alex"))
+    await asyncio.sleep(0)
+    # Announced first, and once: before the first thing the start waits for.
+    assert seen == ["announced", ("before the take", True, None)]
+    assert coordinator.take_asked_for is True
+    release.set()
+    await starting
+    assert seen == ["announced", ("before the take", True, None)]
+    # Answered: the take is being recorded, and that is what says so from here on.
+    assert coordinator.take_asked_for is False
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    await coordinator.close()
+
+
+@pytest.mark.parametrize("held_by", ["readiness", "the operator's gate"])
+async def test_a_take_refused_after_what_is_done_before_it_was_announced_and_is_no_longer_asked_for(
+    tmp_path: Path, held_by: str
+):
+    ready = held_by != "readiness"
+    coordinator = make_coordinator(
+        tmp_path, readiness_check=lambda: (ready, None if ready else "camera not selected")
+    )
+    coordinator.set_task("t")
+    seen = []
+
+    async def before_take(operator, devices) -> None:
+        seen.append("before the take")
+
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    coordinator.before_take = before_take
+    coordinator.operator_gate = lambda operator, devices: "calibrate the gloves first"
+    said = "camera not selected" if held_by == "readiness" else "calibrate the gloves first"
+    with pytest.raises(TakeHeld, match=said):
+        await coordinator.start_episode("alex")
+    # The announcement stands, and the start is answered: whatever stood aside goes on at its next look.
+    assert seen == ["announced", "before the take"] and coordinator.take_asked_for is False
+    assert coordinator.snapshot().service is None
+    await coordinator.close()

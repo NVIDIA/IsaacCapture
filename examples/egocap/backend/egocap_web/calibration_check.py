@@ -82,6 +82,7 @@ NO_CHECK = "no check is running"
 ENDED_FOR_TAKE = "the check ended because a take started: the two never run together"
 ENDED_UNASKED = "the check ended because the page that started it stopped asking about it"
 ENDED_LONG = "the check ended after ten minutes, its longest: start it again to go on checking"
+ENDED_FOR_CAPTURE = "the check ended because capture was restarted: start it again once capture is back"
 #: Why a check is not started beside a take.
 TAKE_RUNNING = "a take is being recorded, and the check never runs beside one: finish or discard the take first"
 CHECK_FAILED = "the check could not read this picture; see the backend logs"
@@ -188,13 +189,16 @@ class LiveCheckService:
         monotonic: Callable[[], float] = time.monotonic,
         video_room: VideoRoom | None = None,
         take_running: Callable[[], bool] = lambda: False,
+        capture_away: Callable[[], str | None] = lambda: None,
         watch_seconds: float = _WATCH_SECONDS,
     ) -> None:
         """``monitor`` is the capture monitor, for the live picture and the tracking. ``calibration_dir``
         is read when a check starts. ``streams`` is what the launcher reported of this run's camera streams,
         and ``camera_for`` the camera the station assigns to a role. ``video_room`` reaches the cameras that
         arrive over LiveKit; without it none is known to. ``take_running`` says whether a take is being
-        recorded or a recording command is under way. ``watch_seconds`` is how often the lease is looked at."""
+        recorded or a recording command is under way. ``capture_away`` says what the backend itself is doing
+        about capture that keeps it from running (it restarts it, or has given it up while the gloves are
+        calibrated), or None. ``watch_seconds`` is how often the lease is looked at."""
         self._monitor = monitor
         self._calibration_dir = calibration_dir
         self._streams = streams if streams is not None else StreamsState()
@@ -202,6 +206,7 @@ class LiveCheckService:
         self._monotonic = monotonic
         self._room = video_room
         self._take_running = take_running
+        self._capture_away = capture_away
         self._watch_seconds = watch_seconds
         self._check: _Check | None = None
         # What became of the last check when it was not the page that stopped it, for a page that still asks.
@@ -254,9 +259,14 @@ class LiveCheckService:
             return self._status(check)
 
     def _refuse_beside_a_take(self) -> None:
-        """Refuse (409) while a take is being recorded or a recording command is under way."""
+        """Refuse (409) while a take is being recorded or a recording command is under way, and while the
+        backend itself keeps capture from running, in the words it says that with everywhere else."""
         if self._take_running():
             raise CalibrationRefusal(409, TAKE_RUNNING)
+        # Without capture there is no tracking to judge a picture by, and what picture there is may be stale.
+        away = self._capture_away()
+        if away is not None:
+            raise CalibrationRefusal(409, bounded(away))
 
     def _installed(self, camera: str) -> tuple[Intrinsics, np.ndarray, float, bool]:
         """The installed head-camera calibration as the check uses it: the camera this run's pictures show,
@@ -352,6 +362,10 @@ class LiveCheckService:
             # delivers holds nothing between two polls.
             elif check.pictures.leased and now - check.asked > LEASE_SECONDS:
                 reason = ENDED_UNASKED
+            # Capture that the backend restarts comes back as another session: the check does not carry what
+            # it gathered across it, and does not stay in the video room meanwhile.
+            elif self._capture_away() is not None:
+                reason = ENDED_FOR_CAPTURE
         async with self._changing:
             # Another check may have taken this one's place while the lock was waited for.
             if self._check is check:

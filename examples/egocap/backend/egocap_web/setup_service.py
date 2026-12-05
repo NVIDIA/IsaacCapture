@@ -33,11 +33,13 @@ from .config import CaptureStatusConfig
 from .livekit_recording import unrecordable_reason
 from .setup_checks import (
     FAIL,
+    HELD_AT_THE_TAKE,
     SYSTEM,
     CameraFact,
     CaptureFacts,
     CheckItem,
     DeviceFact,
+    GloveFact,
     checklist,
     first_failure,
     first_warning,
@@ -175,11 +177,15 @@ class SetupService:
         require_calibration: Callable[[], bool] = lambda: False,
         free_bytes: Callable[[Path], int] = lambda path: free_bytes_under(path, shutil.disk_usage),
         monotonic: Callable[[], float] = time.monotonic,
+        gloves: Callable[[], GloveFact | None] = lambda: None,
     ) -> None:
-        """``facts`` reads the capture session now, on the event loop. ``calibration_dir`` and
-        ``require_calibration`` are read at each evaluation, in its worker thread: the directory is an
-        environment setting a relaunch may change, and the requirement is a setting the page can change."""
+        """``facts`` reads the capture session now, on the event loop, and so does ``gloves``, which says how
+        the glove calibration of the operator in use stands (None at a station without gloves).
+        ``calibration_dir`` and ``require_calibration`` are read at each evaluation, in its worker thread: the
+        directory is an environment setting a relaunch may change, and the requirement is a setting the page
+        can change."""
         self._facts = facts
+        self._gloves = gloves
         self._stations = stations
         self._calibration_dir = calibration_dir
         self._output_root = output_root
@@ -228,7 +234,7 @@ class SetupService:
             try:
                 # The capture facts are plain memory and belong to the event loop; only the files leave it.
                 facts = self._facts()
-                items = await asyncio.to_thread(self._judged, facts, station)
+                items = await asyncio.to_thread(self._judged, facts, station, self._gloves())
                 self._last_failure = None
             except Exception as exc:  # noqa: BLE001 -- the gate must hold with a reason, never raise
                 facts = CaptureFacts()
@@ -245,7 +251,9 @@ class SetupService:
             self._finished += 1
             return self._latest
 
-    def _judged(self, facts: CaptureFacts, station: Station | None) -> list[CheckItem]:
+    def _judged(
+        self, facts: CaptureFacts, station: Station | None, gloves: GloveFact | None = None
+    ) -> list[CheckItem]:
         """The checklist of ``station`` for these facts; blocking file work, run in a worker thread."""
         return checklist(
             facts,
@@ -255,6 +263,7 @@ class SetupService:
             free_bytes=self._free_bytes,
             require_calibration=self._require_calibration(),
             required_devices=station.required_devices if station is not None else (),
+            gloves=gloves,
         )
 
     def _current(self) -> Evaluation | None:
@@ -292,8 +301,14 @@ class SetupService:
         # Held rather than guessed: a take admitted on no result could fill a disk nobody measured.
         if current is None:
             return CHECKS_PENDING
-        holding = [item for item in current.items if item.id not in ignore and item.device not in unused_devices]
-        return first_failure(holding)
+        # An item held at the take itself is not held here: this result is of a moment ago and of the
+        # operator in use, and the take's own gate knows the take's operator now.
+        held_here = [
+            item
+            for item in current.items
+            if item.id not in ignore | HELD_AT_THE_TAKE and item.device not in unused_devices
+        ]
+        return first_failure(held_here)
 
     def status(
         self, *, took_today: bool, saved_count: int, report_saved: bool, headset_address_changed: bool

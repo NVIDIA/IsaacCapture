@@ -23,6 +23,7 @@ from .host_addresses import address_changed, headset_addresses
 from .livekit_sightings import SightingError
 from .recording_command import control_token_valid
 from .request_body import read_authorized_json
+from .setup_checks import GLOVE_ITEM
 
 router = APIRouter()
 
@@ -96,6 +97,12 @@ async def read_setup(request: Request) -> JSONResponse:
         headset_address_changed=headset["changed"],
     )
     holds_token = control_token_valid(request.headers.get("x-control-token"), context.control_token)
+    gloves = getattr(request.app.state, "gloves", None)
+    # Who the operator is and what the files are called is for whoever holds the token, as the address is.
+    named = gloves.named_detail() if holds_token and gloves is not None else None
+    if named is not None:
+        checks = [{**check, "detail": named} if check["id"] == GLOVE_ITEM else check for check in body["checks"]]
+        body = {**body, "checks": checks}
     return _reply({**body, "headset": headset if holds_token else None})
 
 

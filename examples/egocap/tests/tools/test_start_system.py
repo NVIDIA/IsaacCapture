@@ -1409,6 +1409,40 @@ def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_
     assert state["cameras"] == {} and state["version"] == 1 and state["no_rectify"] is False
 
 
+def test_a_run_without_gloves_gives_neither_program_a_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, monkeypatch
+):
+    for plugins in (None, "", "other"):
+        recorded_main.children.clear()
+        if plugins is None:
+            monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+        else:
+            monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", plugins)
+        assert ss.main(["--mock"]) == 0
+        assert "--manus-calibration-dir" not in _child(recorded_main, "capture-server").command
+        assert ss.GLOVE_CALIBRATION_DIR_ENV not in _child(recorded_main, "backend").env
+
+
+def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", " Manus ")
+    assert ss.main(["--mock"]) == 0
+    capture = _child(recorded_main, "capture-server").command
+    default = str(station_calibration.resolve() / "gloves")
+    assert capture[capture.index("--manus-calibration-dir") + 1] == default
+    assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == default
+    recorded_main.children.clear()
+    # A folder named on the command line goes to both by its whole path: the two are started elsewhere. It is
+    # given as named, with or without the plugin.
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
+    named = tmp_path / "pairs"
+    assert ss.main(["--mock", "--glove-calibration-dir", str(named)]) == 0
+    capture = _child(recorded_main, "capture-server").command
+    assert capture[capture.index("--manus-calibration-dir") + 1] == str(named.resolve())
+    assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == str(named.resolve())
+
+
 def _refused(recorded, capsys, *argv) -> str:
     """Run a start that rectification must stop; returns what it said, having started nothing."""
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, *argv]) == 1
@@ -2113,6 +2147,31 @@ def test_the_streams_state_has_the_permissions_of_any_new_file_so_a_backend_unde
         os.umask(previous)
     state = recorded_main.workdir / ss.STREAMS_STATE_FILE
     assert stat.S_IMODE(state.stat().st_mode) == 0o644
+
+
+def test_the_launcher_gives_the_backend_no_word_on_whether_recordings_may_be_browsed(recorded_main):
+    # CALIBRATION_TOOLS.md says so where it describes the Recorded takes card, whose list waits on that switch.
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert "EGOCAP_RECORDINGS_ENABLED" not in _child(recorded_main, "backend").env
+
+
+@pytest.mark.parametrize("launchers_own", [None, "1"])
+def test_a_child_has_the_recordings_switch_only_when_the_launchers_own_environment_does(
+    tmp_path: Path, monkeypatch, launchers_own
+):
+    if launchers_own is None:
+        monkeypatch.delenv("EGOCAP_RECORDINGS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("EGOCAP_RECORDINGS_ENABLED", launchers_own)
+    stack = ss.Stack(tmp_path)
+    says = "import os; print(os.environ.get('EGOCAP_RECORDINGS_ENABLED'), os.environ['ADDED'])"
+    # What a child is started with is the environment the launcher was started in and what the launcher adds.
+    child = stack.start("child", [sys.executable, "-c", says], env={"ADDED": "by the launcher"})
+    try:
+        assert child.process.wait(timeout=60) == 0
+    finally:
+        stack.stop_all()
+    assert (tmp_path / "child.log").read_text().split(maxsplit=1) == [str(launchers_own), "by the launcher\n"]
 
 
 def test_the_launcher_reads_the_plan_the_page_saves_and_names_the_state_it_writes_to_the_backend(

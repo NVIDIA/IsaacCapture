@@ -90,6 +90,31 @@ def test_latest_status_and_stopped_are_included_when_present():
     json.dumps(facts)
 
 
+def test_a_takes_facts_name_the_glove_calibration_files_as_the_capture_server_does_where_a_viewer_is_told_less():
+    files = p.PluginRequest(
+        p.PluginType.MANUS, left_calibration="Alex_left.mcal", right_calibration="Alex_right.mcal"
+    )
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)), plugins=(files,))
+    started = _to_client_started(
+        p.session_init_event(session_id="s1", mode=p.CaptureMode.MOCK, begin=begin, streams=[])
+    )
+    # A viewer reads without the control token and is told only that each glove has a file loaded.
+    (told,) = _capture_started_to_json(started)["effective_config"]["plugins"]
+    assert (told["left_calibration"], told["right_calibration"]) == (True, True)
+    # The take's own record says which, in the capture server's own form: a name, as on a station without gloves
+    # the member is a name or absent, never a yes.
+    facts = capture_session_facts(NativeFacts(started=started))
+    assert facts["effective_config"] == started.effective_config.to_json()
+    (recorded,) = facts["effective_config"]["plugins"]
+    assert (recorded["left_calibration"], recorded["right_calibration"]) == ("Alex_left.mcal", "Alex_right.mcal")
+    # Everything else of the session is as the viewer's form states it.
+    rest = {key: value for key, value in facts.items() if key not in ("effective_config", "unavailable")}
+    assert rest == {
+        key: value for key, value in _capture_started_to_json(started).items() if key != "effective_config"
+    }
+    json.dumps(facts)
+
+
 def _coordinator(tmp_path: Path, capture_facts) -> RecordingSessionCoordinator:
     def factory() -> ServiceConfig:
         return ServiceConfig(output_root=tmp_path / "out", numeric_sources=(NUMERIC,), video_sources=())

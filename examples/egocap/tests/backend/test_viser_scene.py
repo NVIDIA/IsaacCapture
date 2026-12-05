@@ -698,6 +698,9 @@ class _FakeMonitor:
     async def start(self):
         self.started = True
 
+    def wind_down(self):
+        self.wound_down = True
+
     async def stop(self):
         self.stopped = True
 

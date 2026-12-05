@@ -86,6 +86,7 @@ from egocap_web.rectification_service import (
     STREAMS_UNREAD_NOTE,
     declared_divisor,
 )
+from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES
 from egocap_web.streams_state import (
     LENS_CHANGED,
     SESSION_FILE_MISSING,
@@ -224,6 +225,8 @@ class Recorder:
         self.not_ready: str | None = None
         #: Whether each take was started exempt from the capture checks, in the order they were started.
         self.exempt: list[bool] = []
+        #: The tracking devices each take was said to record with, in the same order.
+        self.devices: list[frozenset[str] | None] = []
         #: Set to make a stop or discard wait, as a take being finalized would.
         self.hold: asyncio.Event | None = None
         self.started = 0
@@ -249,9 +252,12 @@ class Recorder:
         # The recording service's own rule for what a failure says about the recordings disk.
         return storage_problem(exc, self.root)
 
-    async def start_episode(self, operator: str, *, exempt_from_capture_checks: bool = False) -> EpisodeInfo:
+    async def start_episode(
+        self, operator: str, *, exempt_from_capture_checks: bool = False, devices: frozenset[str] | None = None
+    ) -> EpisodeInfo:
         self.calls.append(("start", operator, self.context.task_text))
         self.exempt.append(exempt_from_capture_checks)
+        self.devices.append(devices)
         if self.start_error is not None:
             raise self.start_error
         self.started += 1
@@ -655,6 +661,15 @@ async def test_every_take_a_tool_starts_is_started_exempt_from_the_capture_check
     await world.service.stop_recording()
     await world.service.start_recording(request_body)
     assert world.recorder.exempt == [True, True]
+
+
+async def test_a_tools_take_says_which_tracking_devices_it_records_with(world):
+    await world.service.start_recording(CAMERA_TAKE)
+    await world.service.stop_recording()
+    headset_and_controllers = frozenset({"headset", "controller_left", "controller_right"})
+    # The headset calibration records with no glove, and what gates a take for the gloves is told so.
+    assert world.recorder.devices == [headset_and_controllers]
+    assert headset_and_controllers | GLOVE_DEVICES == set(TRACKING_DEVICES)
 
 
 async def test_a_take_kept_from_another_page_is_noticed_by_the_next_poll(world):
@@ -2067,6 +2082,10 @@ async def test_a_link_out_of_the_output_a_derived_copy_and_a_pending_take_are_re
 
     derived = (400, "choose the take as recorded, not an aligned or rectified copy of it")
     for copy in (f"{SESSION}_aligned/episode_1", f"{SESSION}_rectified/episode_1"):
+        world.episode(copy)
+        assert refusal_of(world.service, copy) == derived
+    # However the folder's name is cased: on a disk that ignores case, another spelling names the same folder.
+    for copy in ("OTHER_ALIGNED/episode_1", "Other_Rectified/episode_1"):
         world.episode(copy)
         assert refusal_of(world.service, copy) == derived
     world.episode(f"{SESSION}/episode_2.pending")

@@ -16,6 +16,10 @@
  * Every role's plan is saved in one request, so the choices are held here until then, and closing over unsaved
  * ones asks first. A role that is switched off is saved with its geometry, which keeps it for the day the role
  * is switched on.
+ *
+ * The tool also opens a kept take: to look through it frame by frame and to write its corrected copy
+ * (TakeTools.tsx, TakeInspection.tsx). An open take takes the place of the camera cards, which keep what they
+ * hold until the operator comes back to them.
  */
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type ClipboardEvent } from "react";
 import { RectificationRefusal, fetchCalibrationFiles, fetchRectification, jpegDataUrl, missingControlToken, previewRectification, reasonSentence, saveRectificationPlans, whenCalibrated } from "./calibrationApi";
@@ -35,6 +39,8 @@ import {
 import { sentence } from "./sentence";
 import { ROLE_LABELS, SettingsHttpError } from "./settingsApi";
 import { LoadState, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
+import { TakeScreen } from "./TakeInspection";
+import { REAL_TAKE_BACKEND, TakeToolsCard, useCopyJob, type TakeBackend } from "./TakeTools";
 
 /** The calls the dialog makes; the page uses the real ones and tests pass fakes. */
 export interface RectificationBackend {
@@ -55,6 +61,8 @@ export const REAL_RECTIFICATION_BACKEND: RectificationBackend = { list: fetchRec
 export interface RectificationDialogProps extends CalibrationDialogProps {
   /** The calls the dialog makes; the real routes unless a test passes fakes. */
   backend?: RectificationBackend;
+  /** The calls its take tools make; the real routes unless a test passes fakes. */
+  takeBackend?: TakeBackend;
 }
 
 /** How far one arrow key moves the balance: a hundredth is finer than the planner's result changes visibly. */
@@ -778,7 +786,7 @@ function savedWords(listing: RectificationListing): string {
 
 /** Choose, try and save how each camera's picture is corrected when the capture stack next starts. No call of
  * this tool carries the operator's name, so it asks for the control token alone. */
-export function RectificationDialog({ onClose, controlToken, backend = REAL_RECTIFICATION_BACKEND }: RectificationDialogProps) {
+export function RectificationDialog({ onClose, controlToken, backend = REAL_RECTIFICATION_BACKEND, takeBackend = REAL_TAKE_BACKEND }: RectificationDialogProps) {
   const dialogRef = useModalFocus(true);
   const id = useId();
   const missing = missingControlToken(controlToken);
@@ -795,6 +803,17 @@ export function RectificationDialog({ onClose, controlToken, backend = REAL_RECT
   const closeButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   const { list, files: loadFiles } = backend;
+  // The kept take being looked through, which takes the place of the camera cards; null while they are shown.
+  const [openTake, setOpenTake] = useState<string | null>(null);
+  // Whether a take was open just before: the control that led to it then takes keyboard focus back.
+  const [returnedFromTake, setReturnedFromTake] = useState(false);
+  // The backend's corrected copy, read here so it is known on the cards and on the take's screen alike.
+  const copyJob = useCopyJob(controlToken, takeBackend);
+  /** Go back from a take to the camera cards. */
+  const closeTake = useCallback(() => {
+    setOpenTake(null);
+    setReturnedFromTake(true);
+  }, []);
 
   const cameras = listing.kind === "loaded" ? listing.value.cameras : [];
   /** One role's controls; what is saved for it until the operator touches them. */
@@ -810,7 +829,8 @@ export function RectificationDialog({ onClose, controlToken, backend = REAL_RECT
   /** Answer the question with the choice that loses nothing. */
   const keepEditing = useCallback(() => setConfirming(false), []);
   // Escape asks to close like the button does; over the question it answers "keep editing", never "discard".
-  useEscapeToClose(true, confirming ? keepEditing : requestClose);
+  // From a take it goes back to the cameras: one step, as it was one step to get there.
+  useEscapeToClose(true, confirming ? keepEditing : openTake !== null ? closeTake : requestClose);
   // A save that lands while the question is up leaves it nothing to ask about.
   if (confirming && !dirty) setConfirming(false);
   useEffect(() => {
@@ -947,10 +967,26 @@ export function RectificationDialog({ onClose, controlToken, backend = REAL_RECT
               </button>
             )}
           </header>
-          <div className="settings-content-body">
+          {openTake !== null && controlToken !== null && (
+            <TakeScreen key={openTake} controlToken={controlToken} take={openTake} backend={takeBackend} copy={copyJob} plans={Object.fromEntries(cameras.map((camera) => [camera.role, camera.plan]))} onBack={closeTake} />
+          )}
+          {/* Hidden, not removed, while a take is open: the cards keep their controls and their previews. */}
+          <div className="settings-content-body" hidden={openTake !== null}>
             <p className="calib-notice">
               This tool chooses how each camera's picture is corrected. The correction is applied by the camera bridge when the capture stack starts; recordings then hold the corrected picture and say so.
             </p>
+            {controlToken !== null && (
+              <TakeToolsCard
+                controlToken={controlToken}
+                backend={takeBackend}
+                copy={copyJob}
+                returned={returnedFromTake}
+                onOpen={(take) => {
+                  setReturnedFromTake(false);
+                  setOpenTake(take);
+                }}
+              />
+            )}
             {controlToken === null ? (
               <p className="settings-note settings-note--hint">{missing}</p>
             ) : listing.kind !== "loaded" ? (
@@ -995,7 +1031,7 @@ export function RectificationDialog({ onClose, controlToken, backend = REAL_RECT
               </>
             )}
           </div>
-          {loaded && cameras.length > 0 && (
+          {loaded && cameras.length > 0 && openTake === null && (
             <footer className="calib-rect-save">
               {/* Marked held or busy, never disabled: the button keeps keyboard focus through a save and after it. */}
               <button type="button" className="settings-primary" aria-busy={saving} aria-disabled={saving || blocked !== undefined || nothingToSave} aria-describedby={`${id}-save`} onClick={saveNow}>

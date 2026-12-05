@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from egocap.core.data_root import calibration_dir
+from egocap.core.data_root import calibration_dir, glove_calibration_dir
 from egocap.recording.capture_qc_policy import (
     CaptureQcPolicy,
     CaptureQcPolicyError,
@@ -48,11 +48,19 @@ from .calibration_check import LiveCheckService
 from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
 from .calibration_routes import router as calibration_router
-from .calibration_service import CalibrationService, stored_camera_roles, stored_camera_type
+from .calibration_service import (
+    INTERRUPTED_TAKE_WAITS,
+    TAKE_BEING_WRITTEN,
+    CalibrationService,
+    stored_camera_roles,
+    stored_camera_type,
+)
 from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
+from .glove_routes import router as glove_router
+from .glove_service import GloveService
 from .host_addresses import headset_addresses
 from .livekit_preview import API_KEY_ENV, API_SECRET_ENV, subscriber_token
 from .livekit_preview import router as livekit_preview_router
@@ -64,7 +72,7 @@ from .livekit_recording import (
     unrecordable_reason,
 )
 from .livekit_sightings import LiveKitSightings
-from .operator_settings import OperatorSettingsStore, operator_settings_path
+from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
@@ -96,7 +104,7 @@ from .station_config import (
 from .station_routes import router as station_router
 from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
-from .stations import StationError, StationStore, station_store_path
+from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
 from .streams_state import (
     STREAMS_UNREAD_HOLDS_RECORDING,
     SessionFiles,
@@ -291,6 +299,31 @@ def _load_qc_policy(station: ResolvedStation | None) -> tuple[CaptureQcPolicy | 
         return None, QC_CONFIG_INVALID
 
 
+def _held_while_capture_changes(
+    note: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check while the backend itself keeps capture from running (it restarts with
+    another operator's glove calibration, or the gloves are being calibrated): no take is ready, and the
+    reason is what the backend is doing, not the missing tracking that follows from it."""
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while ``note`` says the backend is at it; from memory."""
+        doing = note()
+        return check() if doing is None else (False, doing)
+
+    return held
+
+
+def _capture_change_blocked(coordinator: RecordingSessionCoordinator) -> str | None:
+    """Why capture may not be restarted or given up now, in the calibration tools' own words: a take is being
+    recorded, a recording command is still running, or an interrupted take waits to be dealt with."""
+    snapshot = coordinator.snapshot()
+    if interrupted_take(snapshot.service):
+        return INTERRUPTED_TAKE_WAITS
+    writing = snapshot.service is not None and snapshot.service.episode is not None
+    return TAKE_BEING_WRITTEN if writing or snapshot.active_operation is not None else None
+
+
 def _recorder_livekit_token(room: str) -> str:
     """A viewer-capability token (subscribe and data messages, no media) for the recorder's LiveKit connection."""
     api_key, signing_key = os.environ.get(API_KEY_ENV, ""), os.environ.get(API_SECRET_ENV, "")
@@ -309,6 +342,7 @@ def _recording_config_factory(
     session_files: SessionFiles | None = None,
     qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
     opens_sessions: bool = True,
+    glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -328,7 +362,9 @@ def _recording_config_factory(
     changes the station in use carries the new station's name.
 
     ``session_files`` are the files a session carries because this run corrects a camera's video; see
-    ``_session_calibration_assets``.
+    ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
+    calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
+    same two names with nothing to copy.
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -400,7 +436,8 @@ def _recording_config_factory(
             qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
-            calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions),
+            calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
+            + (glove_assets() if glove_assets is not None else ()),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -541,13 +578,32 @@ _HEADSET_MEMORY_SECONDS = 30.0
 #: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
 #: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
 _PENDING_TAKES_SECONDS = 5.0
+#: How often the glove service carries out what was waiting: a change of calibration files a take held back,
+#: and the end of a guided calibration whose page went away.
+_GLOVE_SETTLE_SECONDS = 1.0
+
+
+#: The checklist items that say no more than that capture is away, or has only just come back: the capture
+#: session itself, which stands for every device and camera while there is none, and the tracking samples and
+#: each camera's frames, which take a moment to arrive once there is one again.
+_FOLLOWS_CAPTURE = frozenset({"capture", "tracking:samples", *(f"camera:{role}" for role in CAMERA_ROLES)})
 
 
 def _station_state(
-    coordinator: RecordingSessionCoordinator, context: RecordingContext, stations: StationService
+    coordinator: RecordingSessionCoordinator,
+    context: RecordingContext,
+    stations: StationService,
+    gloves: GloveService | None = None,
+    setup: SetupService | None = None,
 ) -> tuple[str, str, str | None]:
     """The station in use and whether it is recording, ready to record, or down and why. Down means a take
-    would be refused for a station, device or capture reason; a missing task or operator name is not downtime."""
+    would be refused for a station, device or capture reason; a missing task or operator name is not downtime,
+    and neither is capture that is away while the gloves are calibrated or another operator's glove
+    calibration is loaded: the station is in use for that, and counts as ready. What does not follow from
+    capture being away is logged all the same: ``setup`` is asked for the station's problems and for every
+    checklist item but the ones in ``_FOLLOWS_CAPTURE`` and the rows of the tracking devices, required or
+    not. A camera or a tracker cannot be seen while capture is away, so nothing is logged of them until it
+    is back."""
     station = stations.label()
     service = coordinator.snapshot().service
     # An interrupted take is still the service's episode, but nothing records until it is resolved.
@@ -555,6 +611,16 @@ def _station_state(
         return station, DOWN, INTERRUPTED_TAKE
     if service is not None and service.episode is not None:
         return station, RECORDING, None
+    if gloves is not None and gloves.pausing_capture():
+        # Capture is not asked: it is away, which here is no fault. A full disk or a station problem is one.
+        # A tracking device the station requires is like a camera here: it cannot deliver while capture is
+        # away and takes a moment once it is back, so its row is not asked either.
+        blocked = (
+            setup.block_reason(ignore=_FOLLOWS_CAPTURE, unused_devices=frozenset(TRACKING_DEVICES))
+            if setup is not None
+            else None
+        )
+        return (station, READY, None) if blocked is None else (station, DOWN, blocked)
     blocked = context.setup_block()
     if blocked is not None:
         return station, DOWN, blocked
@@ -760,6 +826,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             session_files=session_files,
             qc_policy=qc_policy,
             opens_sessions=opens_sessions,
+            # Read at each session open: the glove service below owns which files capture runs with. The
+            # configuration that only looks names the two files and takes no copy: asking for the copy is how
+            # the glove service knows which pair the open session holds.
+            glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
         )
 
     coordinator = RecordingSessionCoordinator(
@@ -777,8 +847,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             streams,
             _held_without_session_files(
                 session_files,
-                _recording_readiness_check(
-                    monitor, station_config_error, config.capture_server_url, qc_config_error
+                _held_while_capture_changes(
+                    lambda: gloves.capture_note(),
+                    _recording_readiness_check(
+                        monitor, station_config_error, config.capture_server_url, qc_config_error
+                    ),
                 ),
             ),
         ),
@@ -791,6 +864,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
     coordinator.before_session_opens = session_files.ensure
     monitor.set_recording(coordinator)
+    # Whose glove calibration files capture runs with, and the guided calibration; it restarts capture or gives
+    # it up, so it is told when a take forbids that.
+    gloves = GloveService(
+        monitor=monitor,
+        plugins=config.plugins,
+        capture_server_url=config.capture_server_url,
+        folder=glove_calibration_dir(),
+        required=app.state.operator_settings_store.calibration_required,
+        change_blocked=lambda: _capture_change_blocked(coordinator),
+        session_open=lambda: coordinator.snapshot().service is not None,
+        # The calibration service below ends a batch the way an installed calibration file does.
+        rotate_batch=lambda: calibration.after_install(),
+    )
+    app.state.gloves = gloves
+    # A take that is asked for makes its operator the one in use; the gate then says what holds the take.
+    coordinator.before_take = gloves.before_take
+    coordinator.operator_gate = gloves.take_gate
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
     station_service = StationService(
@@ -818,9 +908,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         calibration_dir=calibration_dir,
         output_root=recording_output_root,
         require_calibration=app.state.operator_settings_store.calibration_required,
+        gloves=gloves.fact,
     )
     app.state.setup_service = setup_service
-    await monitor.start()
+    # The first capture attempt, with the glove calibration of the operator the station file names, if any.
+    await gloves.start_capture(initial_context.operator if initial_context is not None else None)
     app.state.monitor = monitor
     # Generated once per backend process start (a restart is the only way
     # to issue a new one) and printed here -- this console line is the
@@ -863,11 +955,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             lambda camera: monitor.livekit_stream(camera), _recorder_livekit_token, config.capture_server_url
         ),
         take_running=lambda: _station_change_blocked(coordinator) is not None,
+        # A check does not run while the backend keeps capture from running: there is no tracking to judge by.
+        capture_away=lambda: gloves.capture_note(),
     )
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(
-        host=calibration, streams=streams, output_root=recording_output_root
+        host=calibration,
+        streams=streams,
+        output_root=recording_output_root,
+        # A take can wait on the gloves before the recorder calls it under way; a copy stays held meanwhile.
+        take_asked=lambda: coordinator.take_asked_for,
     )
+    # A corrected copy being written stands aside for any take before the first thing its start waits for:
+    # the gloves' look-up and their restart of capture, and then the recorder's own opening.
+    coordinator.on_episode_starting = app.state.rectification.copies.hold_for_a_take
     # A calibration take records under a task text of its own; the recording page has the operator's put back
     # before it publishes the task or starts a take.
     app.state.recording_context.settle_tools = calibration.settle
@@ -897,7 +998,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     async def sample_uptime() -> None:
         """Ask what the station is doing and log it; the file write stays off the event loop."""
-        observed = sampler.settle(*_station_state(coordinator, app.state.recording_context, station_service))
+        observed = sampler.settle(
+            *_station_state(coordinator, app.state.recording_context, station_service, gloves, setup_service)
+        )
         await asyncio.to_thread(station_uptime.observe, *observed)
 
     # Owned by the lifespan: all stop with the application.
@@ -917,6 +1020,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         asyncio.create_task(
             _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
         ),
+        asyncio.create_task(_every(_GLOVE_SETTLE_SECONDS, gloves.settle, "the glove calibration in use")),
     ]
     aligner_task: asyncio.Task[None] | None = None
     if aligner is not None:
@@ -940,6 +1044,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.exception("The live calibration check could not be closed")
         # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
         await calibration.aclose()
+        # So would a corrected copy of a take, which also removes what it had made so far. Whatever its stop
+        # does, the gloves and the recorder are still closed after it: a take being written must be finished.
+        try:
+            await app.state.rectification.aclose()
+        except Exception:  # noqa: BLE001 -- the take tools' stop must not cut the shutdown short
+            logger.exception("The take tools could not be closed")
+        # A guided glove calibration is cancelled on CaptureServer; capture is not asked for again.
+        await gloves.aclose()
         # Previews and listings still waiting for the planning worker are of no use to a page that is gone.
         release_planner()
         try:
@@ -981,6 +1093,7 @@ app.include_router(station_router)
 app.include_router(setup_router)
 app.include_router(day_report_router)
 app.include_router(calibration_router)
+app.include_router(glove_router)
 app.include_router(rectification_router)
 # PoC demo integration: browse/download recorded files, off unless
 # EGOCAP_RECORDINGS_ENABLED=1. Not part of the final system design -- see

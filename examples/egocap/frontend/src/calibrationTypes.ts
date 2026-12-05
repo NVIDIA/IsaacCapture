@@ -9,7 +9,7 @@
  */
 
 /** The calibration tools, by the id `GET /api/tools` lists each under and the page opens it by. */
-export const CALIBRATION_TOOL_IDS = ["headset_calibration", "rectification"] as const;
+export const CALIBRATION_TOOL_IDS = ["headset_calibration", "glove_calibration", "rectification"] as const;
 
 /** The id of one calibration tool. */
 export type CalibrationToolId = (typeof CALIBRATION_TOOL_IDS)[number];

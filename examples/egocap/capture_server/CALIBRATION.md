@@ -12,6 +12,14 @@ capture, and write the resulting MCAL files into the server's MCAL directory. Th
 
 This is vendor glove calibration only. It needs no camera, OpenXR session or capture session.
 
+Its clients in this tree are the command-line client (`scripts/calibrate.py`) and the Ego Capture page's Glove
+calibration tool, whose backend gives its capture session up for the calibration and saves the result under the
+operator's name. That backend takes only a result that names the two files of one attempt as the worker writes
+them (`cal-`, twelve hexadecimal digits, then `_left.mcal` and `_right.mcal`), and removes those two once the
+operator's pair is in place; see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#glove-calibration). Not yet
+verified on hardware: the page's tool, like this server's side (see [Status](#status)), has run only against the
+scripted stand-in for the worker, never with real gloves.
+
 ## Setup
 
 ```sh

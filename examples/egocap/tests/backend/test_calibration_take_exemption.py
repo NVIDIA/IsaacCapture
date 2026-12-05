@@ -372,3 +372,43 @@ async def test_a_calibration_take_the_recorder_refuses_or_fails_to_start_is_told
     await refused(world.service.poll_recording(), 404, "no calibration recording has been started")
     assert (await _calibration_take(world, CAMERA_TAKE, take_frames()))["phase"] == "saved"
     assert str(world.root) not in json.dumps(context.snapshot())
+
+
+async def test_a_tools_take_says_what_it_records_with_and_is_refused_in_the_gates_own_sentence(station):
+    world, context = station, station.context
+    coordinator = context.coordinator
+    asked: list[tuple[str, str, frozenset[str] | None]] = []
+    held: list[str | None] = ["capture is restarting to load the operator's glove calibration"]
+
+    async def before_take(operator: str, devices: frozenset[str] | None) -> None:
+        asked.append(("before_take", operator, devices))
+
+    def gate(operator: str, devices: frozenset[str] | None) -> str | None:
+        asked.append(("gate", operator, devices))
+        return held[0]
+
+    # As the application wires the gloves: every take says whose it is and what it records with, and is held by
+    # what the gate says of that.
+    coordinator.before_take, coordinator.operator_gate = before_take, gate
+    operator = CAMERA_TAKE["operator"]
+    without_gloves = frozenset({"headset", "controller_left", "controller_right"})
+    for request, devices in (
+        (CAMERA_TAKE, without_gloves),
+        ({**CAMERA_TAKE, "mode": "intrinsic"}, without_gloves),
+    ):
+        asked.clear()
+        said = await refused(world.service.start_recording(request), 409, held[0])
+        _no_recorder_text(said, world)
+        assert asked == [("before_take", operator, devices), ("gate", operator, devices)]
+    # Record names no devices: it records with all the station has. It is refused in the same sentence, and
+    # the tools' refused takes left the operator's task in place.
+    asked.clear()
+    record = await _send(context, "start_episode")
+    assert (record["outcome"], record["reason"]) == ("rejected", held[0])
+    assert asked == [("before_take", "alex", None), ("gate", "alex", None)]
+    assert context.snapshot()["task_text"] == "pour water"
+    # With nothing held, the tool's take starts, exempt from the capture checks as before.
+    held[0] = None
+    saved = await _calibration_take(world, CAMERA_TAKE, take_frames(**TOO_FEW_FRAMES))
+    assert saved["phase"] == "saved", saved
+    _exempt_and_unjudged(world, saved["take"])

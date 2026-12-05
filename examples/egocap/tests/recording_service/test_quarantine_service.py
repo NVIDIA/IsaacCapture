@@ -153,6 +153,43 @@ async def test_the_quarantine_folder_gets_the_sessions_preserved_calibration_fil
     assert (result.quarantine_path.parent / asset.name).read_text() == '{"fx": 1.0}'
 
 
+async def test_the_quarantine_folder_is_given_all_of_the_sessions_files_or_none_of_them(
+    tmp_path, own, monkeypatch
+):
+    """Two files that belong together, as the two of a glove calibration do: never one without the other."""
+    left, right = tmp_path / "left.cal", tmp_path / "right.cal"
+    left.write_bytes(b"left")
+    right.write_bytes(b"right")
+    assets = (CalibrationAsset(left.name, left), CalibrationAsset(right.name, right))
+    root = tmp_path / "out"
+    service, session = await _open(make_config(root, quarantine=True, calibration_assets=assets), own)
+    folder = root / "_quarantine" / session.session_id
+    real_copy = impl._copy_file_atomic
+
+    def no_room_for_the_second(source, dest):
+        if dest == folder / right.name:
+            raise OSError("disk full")
+        real_copy(source, dest)
+
+    monkeypatch.setattr(impl, "_copy_file_atomic", no_room_for_the_second)
+    result = await record(service, take_samples(frozen=True))
+    assert result.disposition is Disposition.RECOVERY_REQUIRED
+    # The first file had been copied when the second failed: it was taken away again. The session's own two
+    # stay, and the take waits where it was.
+    assert not (folder / left.name).exists() and not (folder / right.name).exists()
+    assert (session.session_path / left.name).read_bytes() == b"left"
+    assert (session.session_path / right.name).read_bytes() == b"right"
+    assert (session.session_path / "episode_0.pending").is_dir()
+    # Finishing the take seeds the folder again, with both.
+    monkeypatch.setattr(impl, "_copy_file_atomic", real_copy)
+    recovered = await service.recover_episode(result.episode_id)
+    assert recovered.disposition is Disposition.QUARANTINED
+    assert ((folder / left.name).read_bytes(), (folder / right.name).read_bytes()) == (b"left", b"right")
+    # A later take finds both in place and copies nothing.
+    monkeypatch.setattr(impl, "_copy_file_atomic", lambda *_: pytest.fail("nothing is left to copy"))
+    assert (await record(service, take_samples(frozen=True))).disposition is Disposition.QUARANTINED
+
+
 async def test_a_failure_between_the_rename_and_the_checkpoint_recovers_to_the_same_place(
     tmp_path, own, monkeypatch
 ):

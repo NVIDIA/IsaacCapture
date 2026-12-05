@@ -4,7 +4,7 @@
 
 /**
  * The cameras-first operator page: the status bar, the camera stage, the control dock and the side drawer that
- * holds the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
+ * holds the hand view, the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
  */
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -12,6 +12,8 @@ import App from "./App";
 import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { GLOVES_MISSING } from "./glovesTestDoubles";
+import { ABSENT_HAND, handDisplay, handSample, syntheticHand } from "./handTestDoubles";
 import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, takeResult } from "./recordingTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
@@ -112,10 +114,10 @@ describe("operator page layout", () => {
     expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
   });
 
-  it("always shows the 3D view above the details, with nothing to toggle", () => {
+  it("always shows the side panel, the 3D view above the details under the hand view, with no drawer to open", () => {
     const { container } = mount({ snapshot: snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } }) });
     const panels = Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((p) => p.getAttribute("aria-label"));
-    expect(panels).toEqual(["3D view", "Details"]);
+    expect(panels).toEqual(["Hand view", "3D view", "Details"]);
     expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
     expect(screen.getByText("Tracking data")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
@@ -158,6 +160,78 @@ describe("operator page layout", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Stop\/Save/ }));
     await waitFor(() => expect(screen.getByText("STOPPING")).not.toBeNull());
     expect(screen.queryByText("REC")).toBeNull();
+  });
+});
+
+/** The side panel's sections, top to bottom. */
+const sidePanels = (container: HTMLElement) => Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((panel) => panel.getAttribute("aria-label"));
+
+describe("hand view on the recording screen", () => {
+  const hands = () => handSample(handDisplay(syntheticHand("left")), handDisplay(syntheticHand("right")));
+
+  it("leads the side panel, in a panel of its own, and draws nothing on the camera stage", () => {
+    const { container } = mount({ trackingSample: hands() });
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    expect(screen.getByRole("img", { name: "Both hands as the gloves report them. Left hand tracked; right hand tracked." })).not.toBeNull();
+    expect(container.querySelector(".op-stage svg")).toBeNull();
+    expect(container.querySelector(".op-stage .hand-view")).toBeNull();
+  });
+
+  it("says which glove sends nothing", () => {
+    mount({ trackingSample: handSample(ABSENT_HAND, handDisplay(syntheticHand("right"))) });
+    expect(screen.getByRole("img", { name: "Both hands as the gloves report them. The left glove sends nothing; right hand tracked." })).not.toBeNull();
+    expect(screen.getByText("No data from the left glove")).not.toBeNull();
+  });
+
+  it("does not draw hands from a feed that is no longer live", () => {
+    mount({ phase: "reconnecting", trackingSample: hands() });
+    expect(screen.getByRole("img", { name: /No current tracking data for the left hand; none for the right hand\.$/ })).not.toBeNull();
+    expect(screen.queryByText(/No data from the (left|right) glove/)).toBeNull();
+  });
+
+  it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {
+    const { container } = mount({ trackingSample: hands() });
+    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("");
+    const hide = screen.getByRole("button", { name: "Hide the hand view" });
+    hide.focus();
+    fireEvent.click(hide);
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(container.querySelector(".hand-view")).toBeNull();
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    // The button is gone with the panel: focus is on the side panel, not dropped to the top of the page.
+    expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "3D view and details" }));
+    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
+    // The rest of the page is as it was.
+    expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
+    expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
+  });
+
+  it("stays hidden on the next load, and comes back from Settings, Display", () => {
+    window.localStorage.setItem("egocap.handView", "off");
+    const { container } = mount({ trackingSample: hands() });
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Display" }));
+    const setting = within(dialog).getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement;
+    expect(setting.checked).toBe(false);
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(true);
+    // The page behind the dialog follows at once, and the choice is remembered.
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("on");
+    fireEvent.click(setting);
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+  });
+
+  it("shows the setting switched off after Hide was pressed", () => {
+    mount({ trackingSample: hands() });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the hand view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
+    expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(false);
   });
 });
 
@@ -419,6 +493,27 @@ describe("start-of-day rail", () => {
   });
 });
 
+describe("the operator's glove calibration", () => {
+  it("asks the backend nothing about the gloves for having the operator's name and the control token: whose files capture runs with changes with a take", async () => {
+    const fetched = stubRoutes({});
+    mount({ operatorToken: "Alex", controlToken: "token" });
+    await waitFor(() => expect(fetched).toHaveBeenCalled());
+    expect(fetched.mock.calls.filter(([url]) => url.startsWith("/api/gloves"))).toEqual([]);
+  });
+
+  it("says why capture is not there while the backend itself restarts it, in the backend's words", () => {
+    const restarting = "capture is restarting to load the operator's glove calibration";
+    const { container } = mount({ snapshot: snapshot({ connecting: true, started: null, status: null, binary_generation: null, error_message: restarting }) });
+    expect(container.querySelector(".status-headline")?.textContent).toBe(`Connecting to capture server — ${restarting}`);
+  });
+
+  it("says capture is unavailable, with the backend's reason, while the gloves are being calibrated", () => {
+    const calibrating = "the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled";
+    const { container } = mount({ snapshot: snapshot({ connecting: false, started: null, status: null, binary_generation: null, error_message: calibrating }) });
+    expect(container.querySelector(".status-headline")?.textContent).toBe(`Capture unavailable — ${calibrating}`);
+  });
+});
+
 describe("calibration tools", () => {
   /** What Settings and the tools read, with every tool available. */
   const ROUTES = {
@@ -559,6 +654,28 @@ describe("calibration tools", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Rectification" })).getByRole("button", { name: "Close" }));
     // The Devices tab reads the flow for its own list; only the page's read reaches the rail.
     expect(await screen.findByRole("button", { name: /Step 2, Devices: done/ })).toBeTruthy();
+  });
+
+  it("opens the glove calibration in place of Settings with the token and the operator's name, takes no recording shortcut meanwhile, and goes back to Settings", async () => {
+    const glove = { ...TOOLS_FIXTURE[0], id: "glove_calibration", name: "Glove calibration" };
+    const fetched = stubRoutes({ ...ROUTES, "/api/tools": { tools: [...TOOLS_FIXTURE, glove] }, "/api/gloves?operator=Alex": GLOVES_MISSING });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ controlToken: "token", operatorToken: "Alex", sendRecordingCommand: send });
+    await openTool("Glove calibration");
+    const tool = screen.getByRole("dialog", { name: "Glove calibration" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    // The tool reads the gloves' state itself, with the page's control token, for the page's operator.
+    expect(await within(tool).findByRole("region", { name: "Glove calibration for Alex" })).toBeTruthy();
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/gloves?operator=Alex") ?? [];
+    expect(new Headers(init?.headers).get("X-Control-Token")).toBe("token");
+    // It also has that operator's files looked for as it opens.
+    const [, looked] = fetched.mock.calls.find(([url]) => url === "/api/gloves/operator") ?? [];
+    expect([new Headers(looked?.headers).get("X-Control-Token"), JSON.parse(looked?.body as string)]).toEqual(["token", { operator: "Alex" }]);
+    for (const key of ["a", "w", "s", "r", "t", " "]) fireEvent.keyDown(window, { key });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector(".settings-tab--on")?.textContent).toBe("Devices");
   });
 
   it("suspends the recording shortcuts while a tool is open", async () => {

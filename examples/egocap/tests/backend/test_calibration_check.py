@@ -25,6 +25,7 @@ from egocap.calibration.files import HEAD_EXTRINSICS, HEAD_INTRINSICS, OPENXR_PO
 from egocap.calibration.rectification_files import CameraStream, StreamsState
 from egocap_web import calibration_check, calibration_routes
 from egocap_web.calibration_check import (
+    ENDED_FOR_CAPTURE,
     ENDED_LONG,
     MAX_CHECK_SECONDS,
     NO_CHECK,
@@ -525,3 +526,35 @@ async def test_a_check_of_a_camera_the_capture_server_delivers_has_the_same_long
     world.now += 2.0
     await asyncio.sleep(0.05)
     assert await refused(world.service.poll(), 404) == ENDED_LONG
+
+
+#: What the backend says, everywhere, while it has given capture up for a glove calibration.
+GLOVES_CALIBRATED = (
+    "the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is "
+    "finished or cancelled"
+)
+
+
+async def test_a_check_is_not_started_and_does_not_go_on_while_the_backend_keeps_capture_from_running(tmp_path):
+    world = World(tmp_path)
+    away: list[str | None] = [GLOVES_CALIBRATED]
+    world.service._capture_away = lambda: away[0]
+    world.service._watch_seconds = 0.01
+    world.show(0.25)
+    before = tree(world.directory)
+    # Refused in the sentence the capture status and Record give, not for the picture that stopped coming.
+    assert await refused(world.service.start({"board": BOARD}), 409) == GLOVES_CALIBRATED
+    assert await refused(world.service.poll(), 404) == NO_CHECK
+    # With capture back a check starts; when capture is taken away under it, the check ends and says why. What
+    # it gathered was of a capture session that is gone.
+    away[0] = None
+    await world.service.start({"board": BOARD})
+    await asyncio.sleep(0.05)
+    assert (await world.service.poll())["phase"] == "checking"
+    away[0] = "capture is restarting to load the operator's glove calibration"
+    await asyncio.sleep(0.05)
+    assert await refused(world.service.poll(), 404) == ENDED_FOR_CAPTURE
+    assert (
+        ENDED_FOR_CAPTURE == "the check ended because capture was restarted: start it again once capture is back"
+    )
+    assert tree(world.directory) == before

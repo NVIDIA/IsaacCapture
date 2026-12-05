@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import pytest
 from calibration_rectify_helpers import SIZE, good_intrinsics, good_record
 
-from egocap.calibration import files
+from egocap.calibration import files, rectification_files
 from egocap.calibration.files import (
     HEAD_INTRINSICS,
     HEAD_LENS_INTRINSICS,
@@ -47,7 +47,9 @@ from egocap.calibration.rectification_files import (
     plan_path,
     read_plan,
     read_streams_state,
+    record_size_problem,
     recorded_rectification,
+    take_lens_file,
     take_sessions,
     write_plan,
     write_streams_state,
@@ -534,21 +536,99 @@ def test_a_record_that_cannot_be_read_is_never_taken_for_video_recorded_as_recei
     )
 
 
+@pytest.fixture
+def nothing_is_opened(monkeypatch):
+    """A file that is opened here fails the test at once: a named pipe would hold its reader for ever."""
+
+    def opened(path):
+        raise AssertionError(f"{path.name} was opened")
+
+    monkeypatch.setattr(files, "_file_bytes", opened)
+
+
 @pytest.mark.parametrize("where", ["session", "episode"])
-@pytest.mark.parametrize("what", ["a directory", "a link that leads nowhere", "out of reach"])
-def test_a_record_that_stands_there_and_is_no_readable_file_is_unknown_and_never_as_received(episode, where, what):
-    holder = episode.parent if where == "session" else episode
-    record = holder / RECORD_NAME
-    if what == "a directory":
-        record.mkdir()
-    elif what == "a link that leads nowhere":
-        record.symlink_to(holder / "moved away")
-    else:
-        # A link that leads back to itself: reading it fails, and not because nothing is there.
-        record.symlink_to(record)
+def test_a_record_that_is_a_directory_is_unknown_and_never_as_received(episode, where):
+    record = (episode.parent if where == "session" else episode) / RECORD_NAME
+    record.mkdir()
     with pytest.raises(TakeRecordError) as refused:
         recorded_rectification(episode, HEAD)
     assert str(refused.value) == RECORD_UNREADABLE
+
+
+@pytest.mark.parametrize("where", ["session", "episode"])
+@pytest.mark.parametrize(
+    "what",
+    [
+        "a link to a record",
+        "a link out of the recording",
+        "a link that leads nowhere",
+        "a link to itself",
+        "a pipe",
+    ],
+)
+def test_a_record_a_recorder_did_not_write_is_not_read_and_what_it_says_is_unknown(
+    episode, tmp_path, nothing_is_opened, where, what
+):
+    holder = episode.parent if where == "session" else episode
+    record = holder / RECORD_NAME
+    # A record that reads "left alone" for every camera: followed, the take would pass for recorded as received.
+    put(holder / "kept.json", {"version": 1, "cameras": {HEAD: {"rectified": False}}})
+    put(tmp_path / "elsewhere" / RECORD_NAME, {"version": 1, "cameras": {HEAD: {"rectified": False}}})
+    if what == "a link to a record":
+        record.symlink_to(holder / "kept.json")
+    elif what == "a link out of the recording":
+        record.symlink_to(tmp_path / "elsewhere" / RECORD_NAME)
+    elif what == "a link that leads nowhere":
+        record.symlink_to(holder / "moved away")
+    elif what == "a link to itself":
+        record.symlink_to(record)
+    else:
+        os.mkfifo(record)
+    with pytest.raises(TakeRecordError) as refused:
+        recorded_rectification(episode, HEAD)
+    assert str(refused.value) == rectification_files.RECORD_NOT_READ
+    assert rectification_files.RECORD_NOT_READ == (
+        "rectification.json of this take is not a file a recorder wrote (it is a link, or no regular file), so it "
+        "is not read and whether its video was recorded corrected is unknown"
+    )
+
+
+def test_a_file_a_recorder_did_not_write_is_told_from_its_name_alone(tmp_path, nothing_is_opened):
+    unread = rectification_files.unread_reason
+    put(tmp_path / "plain.json", {})
+    (tmp_path / "folder.json").mkdir()
+    (tmp_path / "linked.json").symlink_to(tmp_path / "plain.json")
+    (tmp_path / "dangling.json").symlink_to(tmp_path / "gone.json")
+    (tmp_path / "linked_folder.json").symlink_to(tmp_path / "folder.json")
+    os.mkfifo(tmp_path / "pipe.json")
+    # A regular file is read, nothing is nothing, and a directory is left to its reader, which fails on it by name.
+    assert [unread(tmp_path / name) for name in ("plain.json", "absent.json", "folder.json")] == [None, None, None]
+    for name in ("linked.json", "dangling.json", "linked_folder.json", "pipe.json"):
+        assert unread(tmp_path / name) == (
+            f"{name} is not a file a recorder wrote (it is a link, or no regular file), so it is not read"
+        )
+
+
+@pytest.mark.parametrize("what", ["a link", "a pipe"])
+def test_a_takes_lens_file_a_recorder_did_not_write_is_not_the_takes_lens(tmp_path, nothing_is_opened, what):
+    take_lens = rectification_files.take_lens
+    named, stored = tmp_path / "named", tmp_path / "stored"
+    put(stored / HEAD_INTRINSICS, good_record())
+    assert take_lens([named, stored], "ego") == (stored / HEAD_INTRINSICS, None)
+    assert take_lens([named, stored], "wrist_left") == (None, None)
+    # Under the lens name of a session whose video was corrected, with the corrected picture's file beside it.
+    put(named / HEAD_INTRINSICS, good_record())
+    lens = named / HEAD_LENS_INTRINSICS
+    if what == "a link":
+        lens.symlink_to(stored / HEAD_INTRINSICS)
+    else:
+        os.mkfifo(lens)
+    # Neither the role's own file beside it nor the next session's is taken in its place: each is another camera.
+    assert take_lens([named, stored], "ego") == (
+        None,
+        f"{HEAD_LENS_INTRINSICS} is not a file a recorder wrote (it is a link, or no regular file), so it is not "
+        "read",
+    )
 
 
 def test_the_first_record_that_lists_a_camera_stands_and_an_unreadable_one_beside_it_is_still_refused(episode):
@@ -605,6 +685,30 @@ def test_a_take_whose_record_is_unreadable_or_describes_no_camera_is_not_looked_
         camera_as_recorded(episode, HEAD, lens)
     # Told apart from a lens file that cannot be read, which each caller words its own way.
     assert not issubclass(TakeRecordError, CalibrationFileError)
+
+
+def test_a_record_of_another_picture_size_than_the_takes_video_is_said_of_the_record(episode, tmp_path):
+    lens = tmp_path / "calibration" / HEAD_INTRINSICS
+    put(lens, good_record())
+    # A take recorded as received is held to its lens file by each tool, in that tool's words.
+    assert record_size_problem(camera_as_recorded(episode, HEAD, lens), (320, 240)) is None
+    put(episode.parent / RECORD_NAME, {"version": 1, "cameras": {HEAD: applied()}})
+    corrected = camera_as_recorded(episode, HEAD, lens)
+    assert record_size_problem(corrected, (480, 360)) is None
+    # Nothing installed is at fault, and calibrating again would not cure it: the sentence is about the record.
+    assert record_size_problem(corrected, (640, 480)) == (
+        "this take's rectification.json says its corrected picture is 480x360, and its video is 640x480: the "
+        "record is not of this video"
+    )
+
+
+def test_a_takes_own_lens_file_is_looked_for_in_its_session_directories_in_their_order(tmp_path):
+    first, second = tmp_path / "named", tmp_path / "stored"
+    put(second / HEAD_INTRINSICS, good_record())
+    assert take_lens_file([first, second], "ego") == second / HEAD_INTRINSICS
+    put(first / HEAD_LENS_INTRINSICS, good_record())
+    assert take_lens_file([first, second], "ego") == first / HEAD_LENS_INTRINSICS
+    assert take_lens_file([first, second], "wrist_left") is None and take_lens_file([], "ego") is None
 
 
 def test_the_lens_of_a_take_recorded_corrected_is_refused_in_one_sentence_for_every_program():

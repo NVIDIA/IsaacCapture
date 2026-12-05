@@ -122,8 +122,9 @@ wrist.
 
 Station setup supplies and validates these calibrations once; recording uses whatever calibration
 is currently in place without re-checking it for each take. Usable training data requires a
-station whose calibration is current and correct. The camera files are made with the calibration
-tools described under [Calibration](#calibration).
+station whose calibration is current and correct. The camera files and each operator's glove
+calibration are made with the calibration tools described
+under [Calibration](#calibration).
 
 ### Data sources
 
@@ -157,7 +158,8 @@ camera or stream, what was measured against which limit, and what to check. A me
 problem marks the take bad but keeps it, letting downstream consumers decide for themselves whether
 to use it; by a station switch that is on by default it is quarantined, set apart from its session
 under the recording output, and otherwise it stays with its session, flagged. Either way it is not
-time-aligned. A measured camera failure rejects the take and removes its media, since a recording
+time-aligned, and the page writes no corrected (rectified) copy of it, though an operator can look
+through it there. A measured camera failure rejects the take and removes its media, since a recording
 missing its camera content is not useful: a camera whose rate while it ran was under its minimum, or
 that recorded too few frames for the take's length. A storage-integrity failure also rejects the take, but
 keeps its data and reports where it is for inspection. The thresholds are deployment policy, read
@@ -185,8 +187,9 @@ the calibration active when it was captured rather than whatever calibration is 
 later. When the capture stack corrected a camera's video before it was recorded, the session's files
 describe the video it holds: that camera's intrinsics file is the camera of the corrected picture,
 the lens calibration it was corrected from is kept beside it under a lens name, and
-`rectification.json` records the correction in full. Camera latency and glove calibration remain
-station-setup requirements this copying does
+`rectification.json` records the correction in full. At a station with gloves the session also keeps
+a copy of the two glove calibration files the capture session ran with, the operator's own. Camera
+latency remains a station-setup requirement this copying does
 not archive; the one exception is the head camera's lag found when its position was solved, which
 is stored in the extrinsics file, and which time alignment takes off the pictures' times so that a
 picture is paired with the tracking of the moment it shows. Calibration files are optional unless the deployment requires
@@ -271,9 +274,50 @@ to the toggle.
 ### Calibration
 
 Producing usable data requires calibration. Hand-tracking calibration, specific to the operator
-wearing the gloves, is produced on the capture host and supplied to the tracking connection as
-part of station setup; a session uses whatever calibration the tracking connection has been given.
-It is a separate thing from the controller-to-glove wrist offsets below.
+wearing the gloves, is a pair of files the glove maker's software writes, one for each hand. They
+are kept on the capture host under the operator's name, and the capture session runs with the pair
+of the operator in use: the operator whose take was last asked for and, when the backend starts,
+the operator the station file names. Nothing else changes who that is; a page that says who its
+operator is only has that operator's pair looked up and shown. The backend asks CaptureServer
+which files it offers and takes an operator's two by name. It restarts the capture session for the
+gloves in three cases only, and never under a take: when a take is asked for by an operator whose
+pair is not the one loaded (that take is refused while the restart lasts, and the operator presses
+Record again), when the pair of the operator in use is found changed, in CaptureServer's list or in
+the folder itself, and around a glove calibration. A calibration tool's take that records with no
+glove, the headset calibration's, is not such a take: it changes neither the operator in use nor
+the pair loaded, and is not refused for an operator who has no pair. Capture is restarted for one
+operator at a time: while
+capture is away for one operator's pair, or has only just come back with it, another operator's
+take changes nothing and is refused. That hold ends by itself after thirty seconds without a
+session that runs, so a pair capture cannot start with gives way to the next operator's. The
+operator refused first meanwhile is served first afterwards; one name is remembered, and a wait
+among several operators has no fixed bound. Files in the folder are told changed by their bytes,
+not by their times. A capture session the backend asked for in this way is asked
+for again when it does not come up or does not last, at waits that grow to a few seconds; the
+first capture attempt of a backend run is not. An answer CaptureServer could not give is never
+read as an operator having no pair: what is loaded is kept, and CaptureServer is asked again. A
+viewer who does not hold the control token is told whether each glove has a file loaded, never a
+file's name, which is its operator's. The page's Glove calibration tool makes
+the pair by driving CaptureServer's guided calibration. CaptureServer runs a calibration or a
+capture session, never both, so the backend gives the capture session up for the calibration and
+brings it back whatever becomes of it. While the backend keeps capture away in either way, every
+page gives the one sentence that says so: the capture status, the reason beside Record, and the
+checklist, whose single capture item stands for every device and camera, so a tracking device the
+station requires is not said to be missing meanwhile. The live check of the head-camera calibration
+does not run across such a moment. A session uses the pair the capture session was started
+with and keeps a copy of it; the copy stays with the session when a take of it is discarded, goes
+whole into the folder a take is set apart in, and is no part of a label correction. This is a
+separate thing from the controller-to-glove wrist offsets below.
+
+Not yet verified on hardware: no glove calibration was made or loaded with real gloves. Choosing the
+pair, restarting the capture session for it and the guided calibration were run against
+CaptureServer's mock acquisition and a scripted stand-in for the glove maker's calibration program.
+Whether a calibration completes with real gloves, whether the glove plugin loads the files it is
+given, how long a restart keeps capture away on a real station, whether the headset joins the next
+capture session by itself, whether capture comes back on hardware that does not come up again
+at once (it is asked for again, which was only ever produced with the mock's faults), and whether
+the times the backend waits suit a real station's restart are not known; the list is in
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#not-yet-verified-on-hardware).
 
 The station's camera calibration files — the head camera's intrinsics and extrinsics and each wrist
 camera's intrinsics — are made from the recording page, by the calibration tools under Settings,
@@ -360,8 +404,12 @@ whether each required source is currently producing a fresh sample before starti
 
 A capture session stays open between takes: starting or stopping an episode reuses the same
 hardware connection, so multiple episodes are recorded, kept, or discarded within one continuous
-session. The interface description — what tracking and cameras were requested, and what format
-each stream delivers — stays fixed for the session's duration, so a client decodes every sample
+session. The backend ends a capture session and starts another only for the gloves, and never
+under a take: when a take is asked for by an operator whose glove calibration files are not the
+ones loaded, when the files of the operator in use are found changed, and around a glove
+calibration; a session it asked for in this way is asked for again when it ends by itself (see
+[Calibration](#calibration)). The interface description — what tracking and cameras were
+requested, and what format each stream delivers — stays fixed for the session's duration, so a client decodes every sample
 against one known shape. Ending a session reports stream counters and the session outcome for each
 requested stream, giving the client a definite account of how the session ended.
 
@@ -372,7 +420,7 @@ active recording context at a time, shared by every connected browser tab rather
 reconstructed per tab. The recording session stays in the backend when a browser disconnects;
 reconnecting tabs receive its current state. Rotating to a new batch ends the current batch; the
 next take starts a new recording session, independent of the underlying capture connection, which
-keeps running under it the whole time. The backend writes accepted samples to local storage, runs
+keeps running under it. The backend writes accepted samples to local storage, runs
 the automatic check once a take stops, and reports the outcome — kept, flagged, quarantined or
 rejected — back to every connected viewer, with the specific reason behind any failure. It also
 lists the takes waiting to be recovered or discarded, of the open session and of earlier ones, and
@@ -419,11 +467,11 @@ frame-exact synchronization across sensors.
 A station's calibration — camera latency, head camera intrinsics/extrinsics, each wrist camera's
 intrinsics, the controller-to-glove wrist offsets, and glove calibration — is current and correctly
 applied when a session starts; station setup owns producing and verifying it, with the calibration
-tools for the camera files. Recorded video holds each camera's picture as the recorder received it.
-For a camera the capture stack corrected, that is the corrected picture, at the size the operator
-chose, and the session's intrinsics file for that camera, like its `rectification.json`, gives the
-camera matrix that describes it. For every other camera a downstream consumer applies whatever
-geometric correction it needs using the recorded calibration assets.
+tools for the camera files and each operator's glove calibration. Recorded video holds each camera's
+picture as the recorder received it. For a camera the capture stack corrected, that is the corrected
+picture, at the size the operator chose, and the session's intrinsics file for that camera, like its
+`rectification.json`, gives the camera matrix that describes it. For every other camera a downstream
+consumer applies whatever geometric correction it needs using the recorded calibration assets.
 
 Viewing a station's live state requires network access to the backend. Issuing a recording command
 additionally requires an operator name and a control token issued for that backend run, and the

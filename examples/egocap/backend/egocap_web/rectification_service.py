@@ -12,7 +12,9 @@ running backend, so a saved choice takes effect at the next start and the listin
 
 The plan file, the streams state and a take's record of its rectification are each read and written by the
 library (``egocap.calibration.rectification_files``), which the launcher and the command line ask too; what is
-here is what the page is told of them. A plan is made the way the launcher makes it: for the picture the
+here is what the page is told of them. Looking through a kept take (take_inspection.py) and writing a corrected
+copy of one (rectified_copy.py) are the tool's too, each in a module of its own and reached through this
+service. A plan is made the way the launcher makes it: for the picture the
 bridge receives, with the divisor the calibration file declares, for the camera the launcher bridges as the
 role. Every refusal is a ``CalibrationRefusal`` whose sentence is shown to the operator as written.
 
@@ -60,6 +62,10 @@ from egocap.calibration.rectification_files import (
     read_plan,
     write_plan,
 )
+
+# The library's word on a take's record against its video, handed on with this module's own: the calibration
+# tools ask one module about a take's rectification.
+from egocap.calibration.rectification_files import record_size_problem as record_size_problem  # isort: skip
 from egocap.calibration.rectify import (
     OutputGeometry,
     RectificationError,
@@ -85,7 +91,9 @@ from .calibration_common import (
     other_camera_problem,
     size_wh,
 )
+from .rectified_copy import CopyHost, RectifiedCopyService
 from .streams_state import streams_unknown
+from .take_inspection import TakeHost, TakeInspection
 
 logger = logging.getLogger("isaaccapture.egocap.rectification_service")
 
@@ -208,20 +216,6 @@ def camera_as_recorded(episode_dir: Path, camera: str, directory: Path, role: st
         return rectification_files.camera_as_recorded(episode_dir, camera, Path(directory) / ROLE_INTRINSICS[role])
     except TakeRecordError as unusable:
         raise CalibrationRefusal(409, bounded(unusable)) from None
-
-
-def record_size_problem(seen: TakeCamera, video_size_wh: tuple[int, int]) -> str | None:
-    """Why a take recorded corrected cannot be looked through the camera its record describes: the record
-    states another picture size than the take's video has. None when they agree, and for a take recorded as
-    received, whose lens file each tool holds to the video itself. The sentence is about the record: nothing
-    installed is at fault, and calibrating again would not cure it."""
-    stated = seen.intrinsics.image_size_wh
-    if not seen.rectified or stated == tuple(video_size_wh):
-        return None
-    return (
-        f"this take's {rectification_files.RECORD_NAME} says its corrected picture is {stated[0]}x{stated[1]}, "
-        f"and its video is {video_size_wh[0]}x{video_size_wh[1]}: the record is not of this video"
-    )
 
 
 # --- the saved choices ----------------------------------------------------------------------------------------
@@ -949,9 +943,10 @@ def _listing(
     return listing
 
 
-class RectificationHost(Protocol):
-    """What the rectification tool asks of the calibration service. All of it answers on the event loop, where
-    the station in use and the live pictures are kept."""
+class RectificationHost(TakeHost, CopyHost, Protocol):
+    """What the rectification tool asks of the calibration service: what is here for the listing, the preview
+    and the save, and what looking through a take and copying one ask (``TakeHost``, ``CopyHost``). All of it
+    but resolving a take answers on the event loop, where the station in use and the live pictures are kept."""
 
     def calibration_dir(self) -> Path:
         """The calibration directory, resolved now."""
@@ -980,12 +975,30 @@ class RectificationService:
     work and planning, on the planning worker.
     """
 
-    def __init__(self, *, host: RectificationHost, streams: StreamsState, output_root: Path) -> None:
+    def __init__(
+        self,
+        *,
+        host: RectificationHost,
+        streams: StreamsState,
+        output_root: Path,
+        take_asked: Callable[[], bool] = lambda: False,
+    ) -> None:
         """``host`` is the calibration service, ``streams`` what the launcher applied in this run, and
-        ``output_root`` the recording output, where a take to preview on is looked for."""
+        ``output_root`` the recording output, where a take to preview on is looked for. ``take_asked`` says
+        whether the recorder was asked for a take whose start it has not answered yet, for the copy job."""
         self._host = host
         self._streams = streams
         self._output_root = Path(output_root)
+        #: Looking through a kept take one frame at a time; its decoding and planning run on the planning worker.
+        self.takes = TakeInspection(host=host, output_root=self._output_root, run=planned)
+        #: The corrected copy of a kept take, written in the background.
+        self.copies = RectifiedCopyService(host=host, output_root=self._output_root, take_asked=take_asked)
+
+    async def aclose(self) -> None:
+        """Stop what the tool runs in the background, when the application stops: a copy being written is
+        told to stop and removes what it made, and the video being looked through is closed."""
+        await self.copies.aclose()
+        await self.takes.aclose()
 
     async def _roles(self) -> list[tuple[str, str | None]]:
         """Every role with the camera the station assigns it now."""
