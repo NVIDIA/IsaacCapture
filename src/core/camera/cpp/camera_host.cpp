@@ -294,8 +294,9 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
     auto camera = std::make_unique<Camera>();
     camera->id = description.id;
     std::vector<int> descriptors;
-    for (const StreamDescription& stream : description.streams)
+    for (std::size_t index = 0; index < description.streams.size(); ++index)
     {
+        const StreamDescription& stream = description.streams[index];
         StreamPool pool;
         if (stream.memory == MemoryKind::CUDA)
         {
@@ -303,7 +304,10 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
         }
         else if (stream.memory == MemoryKind::DMABUF)
         {
-            pool.dmabuf = std::make_unique<DmabufPool>(stream);
+            // The board's buffers, or the ones of a camera whose SDK fills only its own.
+            std::vector<UniqueFd> own = source->own_dmabufs(index, stream.slot_count);
+            pool.dmabuf = own.empty() ? std::make_unique<DmabufPool>(stream) :
+                                        std::make_unique<DmabufPool>(stream, std::move(own));
         }
         else
         {
