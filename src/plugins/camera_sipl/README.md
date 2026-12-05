@@ -107,6 +107,11 @@ in a process, so the plugin's cameras name the same platform file, configuration
 directory and layout; cameras of another configuration are another plugin's, on another
 board.
 
+**A camera module's tuning file is named after the module**: `<module>.nito` in `nito_dir`,
+by the name the configuration gives the module. JetPack 7.2 lets a configuration give a
+module another driver name (`moduleDriverName`), which SIPL's interface does not tell the
+plugin: where the two differ, the tuning file has to be there under the module's own name.
+
 ## What a camera publishes
 
 - **One sensor**: the group `wrist` with the one stream `wrist/0`. **A pair**: the group
@@ -190,8 +195,15 @@ SIPL says why it failed only in its own messages, which the plugin puts into its
 debug level (`ISAACCAPTURE_LOG_LEVEL=debug`). At that level the plugin also says, every ten
 seconds, the exposure time and the gain each sensor reports: an image that is too dark or
 too bright is the auto-exposure's doing and the tuning file's, and does not show in the
-frame rate. A warning or an error that SIPL reports of a sensor and the plugin does not act
-on is logged once, with its number.
+frame rate.
+
+The failures the plugin acts on, by opening the cameras again, are those of the cameras'
+link (the deserializer, the serializer, the sensor) and the ones for which NVIDIA's
+documentation of SIPL's notifications has the pipeline stopped: a capture that fails or is
+cut short, embedded data that cannot be read, a failure of the image processor or of the
+automatic exposure, a sensor that does not take its settings, an authenticated image that
+arrives out of order, a power switch that fails, and an internal failure. Any other warning
+or error that SIPL reports of a sensor is logged once, with its number.
 
 Stop the plugin with `SIGINT` or `SIGTERM`, which is what the plugin manager sends.
 
