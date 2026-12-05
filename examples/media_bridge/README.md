@@ -22,7 +22,7 @@ Clone the same review branch on the host and client, or save local edits and swi
 an existing checkout to it. After merge, use `main`. Set `IC_DIR` in each terminal:
 
 ```bash
-git clone --branch jsepulveda/media-bridge-multistream \
+git clone --branch jsepulveda/media-bridge-argus \
   https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacTeleop"
 export IC_DIR="$HOME/IsaacTeleop"
 cd $IC_DIR
@@ -60,7 +60,8 @@ For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
 The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
 
 ```bash
-export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-arm64-1.13.1"
+source /etc/os-release
+export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-$VERSION_ID-arm64-1.13.1"
 cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
@@ -89,6 +90,40 @@ review its licensing when distributing an FFmpeg installation.
 Use any compatible CameraReader plugin. Camera and sender run as the same normal
 user. Do not run two plugins with the same group name. The host needs no camera
 YAML: stream names are selected below and dimensions arrive with the video.
+
+**Argus / Sensing S56 on Orin:** install the board vendor's driver and trigger
+setup first. Build Farbod's [Argus plugin](../../src/plugins/camera_argus/README.md)
+from this checkout. This example uses the daemon-client build, so
+`nvargus-daemon` must be running (the plugin's default in-process build instead
+requires it stopped). The CUDA Toolkit and Jetson Multimedia API must match JetPack:
+
+```bash
+cd $IC_DIR
+cmake -S . -B build-camera-argus -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_ARGUS=ON -DCAMERA_ARGUS_USE_DAEMON=ON \
+  -DCUDAToolkit_ROOT=/usr/local/cuda \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12
+cmake --build build-camera-argus --target camera_argus_plugin --parallel 4
+```
+
+After a reboot, prepare the Sensing driver/PWM at **30 Hz** using the vendor's
+instructions, then start/restart `nvargus-daemon`. Do not reload drivers while
+any camera process is using them. `v4l2-ctl --list-devices` confirms device nodes,
+not that frames are arriving. The sample
+[argus-s56-stereo.yaml](argus-s56-stereo.yaml) selects Argus sensors 0/1, mode 1
+(2560x1984 at 30 fps on our S56); verify these indices and physical left/right
+order for your board. They are not `/dev/video` indices. Other sensors/modes need
+their own configuration, not changes to the transport.
+
+Keep `layout: rows`: CameraReader maps the plugin's DMA-BUF as CUDA planes, and
+the sender copies both eyes into its own encoder input before releasing the
+camera frame set. This is not a direct DMA-BUF-to-NVENC path; `layout: blocks`
+is not supported by this sender. Use the V4L2/CUDA sender, not the host-memory
+software encoder. CameraReader retains the plugin's capture timeline; the stock
+transport currently stamps frames with `sdk_ready_ns`, not sensor exposure time,
+and does not provide clock-qualified partial-P2P measurements.
 
 **OAK:** install the C++ DepthAI 3 SDK and USB udev rules following the
 [OAK plugin guide](../../src/plugins/camera_oak/README.md). Python `depthai` alone
@@ -212,6 +247,18 @@ Port 7880 stays loopback-only. To remove a rule you added, repeat it with
 
 **4. Start the camera plugin** in its own terminal. Choose one complete command.
 
+Argus **S56 stereo, 2560x1984 at 30 fps** (Orin client):
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+"$IC_DIR/build-camera-argus/src/plugins/camera_argus/app/camera_argus_plugin" \
+  --config="$IC_DIR/examples/media_bridge/argus-s56-stereo.yaml"
+```
+
+Wait until the plugin reports `head` ready before starting the sender. If it
+reports a missing sensor or mode, fix the board/configuration first. The initial
+pair can take several seconds to arrive.
+
 OAK **mono color**:
 
 ```bash
@@ -279,6 +326,21 @@ Choose a sender. Add `--encoder software` for the CPU build. `--bitrate` is per 
   --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
   --token-file "$CLIENT_BUNDLE/video.token"
 ```
+
+**S56 high-resolution stereo** (15 Mbps per eye, about 30 Mbps encoded payload):
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --bitrate 15000000 --camera-timeout 15 --seconds 3600 \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+Use the host's **2 stream window** or **2 stream XR** command below, unchanged.
+The camera YAML stays on the Orin; rebuild the sender and plugin there from this
+branch. Bundle transfer alone does not update executables or camera configuration.
+The 15-second delivery timeout accommodates Argus startup/recovery; it is not
+a latency target. Stop the sender before stopping the camera plugin.
 
 **Three streams** (OAK `head` stereo and `face` color):
 

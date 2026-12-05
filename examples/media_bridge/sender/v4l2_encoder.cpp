@@ -77,6 +77,9 @@ void V4L2Encoder::copy_input(const core::camera::ImageView& image)
 {
     if (!image.stream || image.stream->width != width || image.stream->height != height)
         throw std::runtime_error("Camera dimensions changed; restart sender");
+    if (image.stream->memory == core::camera::MemoryKind::DMABUF &&
+        image.stream->dmabuf_layout != core::camera::DmabufLayout::ROWS)
+        throw std::runtime_error("V4L2 sender currently copies CUDA rows; configure the camera plugin with layout: rows");
     auto* input = encoder->output_plane.getNthBuffer(0);
     if (!input || input->n_planes != 2)
         throw std::runtime_error("Unexpected encoder input plane count");
