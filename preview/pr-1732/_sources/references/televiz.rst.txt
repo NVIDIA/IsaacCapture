@@ -46,10 +46,6 @@ record demonstrations; see `Next steps`_ for those.
    ``deploy`` copies the sender to ``~/televiz_cameras`` on the robot, no longer ``~/camera_viz``.
    Your configs are read as before.
 
-.. contents:: On this page
-   :local:
-   :depth: 2
-
 
 Requirements
 ------------
