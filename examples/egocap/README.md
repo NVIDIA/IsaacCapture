@@ -22,7 +22,8 @@ plus two independent Vite/TypeScript frontends:
   [`capture_server/README.md`](capture_server/README.md) for setup, the Python client API, and
   the full protocol reference.
 - **`recording/`** — the recording module library: configuration I/O, episode storage/layout,
-  video writers, QC and studio/task-library lookups. See [`recording/README.md`](recording/README.md).
+  video writers, QC, station calibration and studio/task-library lookups. See
+  [`recording/README.md`](recording/README.md).
 - **`recording/recording_service/`** — the recording service built on that library: validates,
   writes and finalizes episodes. See [`recording/recording_service/README.md`](recording/recording_service/README.md).
 - **`backend/`** — the FastAPI app tying CaptureServer, the recording service and both frontends
@@ -31,7 +32,10 @@ plus two independent Vite/TypeScript frontends:
 - **`recordings_frontend/`** — an optional recordings browser/downloader. See
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
-See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions, and
+See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras
+and for choosing how each camera's picture is corrected (rectified)
+before it is shown and recorded, and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
 ## Install
@@ -80,6 +84,284 @@ backend printed at startup — both are required before any recording command is
 [`frontend/README.md`](frontend/README.md) for the full station-file and environment-variable
 reference.
 
+A take recorded this way is judged when it stops, like any other; see [Capture checks](#capture-checks) for what
+the page then says and for the mock faults that show each outcome.
+
+## Capture checks
+
+Every take is judged once, when it stops, from what was recorded. The page says what became of it above the
+cameras, and why in a sentence: which camera or stream, what was measured against which limit, and what to check.
+The end-of-day report carries the same sentence for each take.
+
+| The page says | What happened | Where the take's data is |
+| --- | --- | --- |
+| Kept | The checks passed. A kept take the checks did not run on says so. | `<output>/<session>/episode_<N>`, or its slot in a routed group |
+| Kept, but flagged | A tracking check marked the take bad, on a station with quarantine off. | The same place, marked `bad_episode` in its metadata. Not time-aligned. |
+| Quarantined | The same, on a station with quarantine on (the default). | `<output>/_quarantine/<session>/episode_<N>`. Not time-aligned. |
+| Rejected, and its media removed | A camera recorded below its minimum rate, or too few frames for the take's length. | Nowhere: the take's video and tracking are removed. Its record keeps what was measured, and the day's report lists it. |
+| Rejected, its data left on disk | The stored data failed the integrity check. | `<output>/<session>/episode_<N>.pending`, for inspection, until it is discarded |
+| Discarded | The operator discarded it. | Removed |
+| Interrupted | A capture source stopped during the take, or writing or finishing it failed. | `<output>/<session>/episode_<N>.pending`, until it is recovered or discarded |
+
+### What is checked
+
+The limits are the documented defaults in
+[`recording/egocap/config/data_check/data_check_config.yaml`](recording/egocap/config/data_check/data_check_config.yaml);
+that file is the authority, and this table follows it.
+
+| Check | Shipped limit | What it does to the take |
+| --- | --- | --- |
+| Camera minimum rate, for each recorded camera | An average below 0.86 of the camera's expected rate (25.8 fps of 30), or fewer than 0.86 of the frames a take of that length holds | Rejects it and removes its media |
+| Frozen stream: the headset and each controller, and each glove where `gloves_expected` is set | No change for 1 s | Marks it bad: flagged or quarantined |
+| Tracking gap: a tracking source that sent no data | 1 s | Warning; marks it bad with `tracking_gap_marks_bad` |
+| Take length | Outside 1 s to 600 s | Warning; marks it bad with `duration.marks_bad` |
+| Dropped camera frames | More than 6 within any 2 s | Warning |
+| Camera rate far from the expected one | 10 % above or below | Warning |
+| A stream that barely moved | 2 s | Warning |
+| A stream unchanged for the whole take, a zeroed pose, a video encoded at another size than declared | | Warning |
+| Camera frame counts that differ across cameras | Off | Rejects it and removes its media, when switched on |
+| Storage integrity: readable files of the declared shape, every required source present, as many video frames as timestamps | Always on | Rejects it and keeps its data |
+
+A camera's expected rate is the one the capture session declares for it, unless the station file states another
+(`guardrails.camera_expected_fps`). A warning never decides: it is listed with the take and counted on the page.
+A take marked bad is not time-aligned, whichever of the two it becomes.
+
+The camera rate rule asks two things of each camera, with the same share of its expected rate: its rate while it
+ran, and how much of the take it recorded. A camera that fails either has its take rejected, and the page names the
+camera with what was measured. [What to know before relying on it](#what-to-know-before-relying-on-it) states the
+rule exactly and says what it leaves unjudged.
+
+A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
+integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
+That is for a calibration recording, which holds still on purpose. Where the station expects gloves
+(`gloves_expected`), such a take need not hold glove rows either: its tool films a board, and the integrity check
+still asks for the controller and every camera. The headset calibration under Settings,
+Devices records every take of its own that way, and
+the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
+a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
+check rejects, waits on the recording page like any other; see
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-tools-do-not-do).
+
+### Quarantine
+
+`guardrails.quarantine` is one switch per station, on by default. On, a take marked bad is finished under
+`<output>/_quarantine/<session>/episode_<N>`, outside every session and studio folder, and counted as quarantined.
+Off, it is finished where a kept take would be, marked bad, and counted as flagged. The session itself is never
+moved. Nothing on the page releases or deletes a quarantined take.
+
+The quarantine folder must be a plain folder on the recordings disk: not a link, not a file, not on another disk.
+Otherwise Record is refused, before anything is recorded, with a sentence that says which it is.
+
+```yaml
+# In the station file (EGOCAP_STATION_CONFIG), under the station:
+data_check:
+  guardrails:
+    quarantine: false   # keep a take marked bad with its session, flagged
+```
+
+### Thresholds
+
+The defaults file is read once when the backend starts. `EGOCAP_QC_CONFIG` names another file for a site, and the
+station file's `data_check` section, of the same shape, changes any subset of its keys for one station. An unknown
+key, a value of the wrong type or one out of range holds every take until the file is fixed and the backend
+restarted; the preview keeps running and the page gives the reason (`quality-check configuration is invalid; see
+backend logs`, or `station configuration is invalid; see backend logs` for the station's section). Settings,
+Advanced, *Capture checks* shows the thresholds in force, the defaults file's name and SHA-256 and what the station
+changed. They are deployment policy: nothing on the page edits them.
+
+A station's file can switch the checks or the camera rate rule off, or weaken the rule: `guardrails.enabled: false`,
+`guardrails.camera_min_fps_enabled: false`, a low `guardrails.camera_min_fps_ratio`, or a low
+`guardrails.camera_expected_fps`. A take whose camera lost frames is then kept, counted as kept and time-aligned,
+with at most a warning. Only the file on the recording PC can do this; no message from the page can. The *Capture
+checks* card says so in a sentence at its top whenever a station runs that way, since nothing else on the page does.
+
+### Interrupted takes
+
+An interrupted take holds Record for its session until the operator recovers or discards it, with the buttons the
+take is given, beside its outcome.
+
+- **Recover** finishes the take: it runs the checks if they did not run, and the take then ends as its checks
+  decide (kept, flagged or quarantined, or rejected). It is offered only for a take that was completely written,
+  and only while the station records the same things as when the take was recorded: the same cameras and
+  tracking sources, with the same picture sizes, required sources and station files. The page says what Recover
+  would do before it is pressed, or what the take needs; while no camera is connected it says that this is not
+  known yet.
+- **After a change of settings or an upgrade.** A take that was written but not yet checked can still be
+  recovered after the capture-check thresholds were edited, the quarantine switch was changed or the software
+  was upgraded. Recover then checks it by the settings in force now, as it would any take that stops now; the
+  page says so before Recover is pressed, the take's outcome carries the note that it was checked by the later
+  settings, and the take's record names those settings as the ones that judged it. A take that was already
+  checked keeps its verdict. A change of what is recorded (a camera added, removed or resized, another set of
+  tracking sources or station files) is different: such a take cannot be finished until the station is set up
+  as before, so **recover or discard every waiting take before changing what the station records**.
+- **Discard** removes the take's recorded video and tracking for good, so the page asks once first, naming the
+  take.
+
+Record works again in the same session once the take is resolved. Other takes that wait hold nothing; the page
+counts them in one line, and End of day lists each with the buttons it is given, whatever day it was recorded on:
+
+- A take an earlier session left behind, after a backend restart or after New batch was used past it. The
+  sessions listed are those recorded under any name the station has had, and those recorded before it had one.
+- A take the integrity check rejected, with Discard only, while its session is the one open for recording.
+  [What to know before relying on it](#what-to-know-before-relying-on-it) says what becomes of it afterwards.
+- A session folder copied or renamed by hand is shown and left alone: neither button is offered for its records,
+  and the row says to delete the copy, or to give a renamed folder its old name back, on the recordings disk.
+
+A session that some recorder has open is never listed and never acted on. On one machine the session's lock says
+so at once. For a reader anywhere else, a recorder marks its open session by rewriting the session's lock file about
+once a second, and a backend lists a session's takes only after two looks 2.5 s apart found that file unchanged.
+This needs neither file locks that work across machines nor clocks that agree. Takes left by an earlier run
+therefore appear a few seconds after the backend starts, and a Recover or Discard of one can take a few seconds
+longer to answer.
+
+The recorder watches its own marker. When it has not been able to write it for 2.5 s, Record is refused with a
+sentence about the recordings disk until the marker is written again. A take being recorded at that moment is not
+interrupted: the status bar goes on showing it as recording, with that sentence beside it, Stop works as always, and
+the finished take carries a note saying that the recorder could not write for a while.
+
+A full recordings disk, a used-up quota, and a read-only or unwritable recordings folder are said in words on the
+page: when Record is refused, when a take is interrupted, and when finishing one fails. They are said only for a
+failure on a file in the recordings folder; any other failure gets a general sentence that points to the backend
+log.
+
+The two buttons are the commands `recover_pending` and `discard_pending` on `WS /api/session`; see
+[`backend/README.md`](backend/README.md).
+
+### Seeing each outcome without hardware
+
+The mock CaptureServer of the [Quickstart](#quickstart-mock-data-no-hardware) records a healthy take, which is
+kept. Two named faults show the others; start the backend after the capture server each time.
+
+```bash
+uv run capture-server --mock --fault camera_stall   # every camera delivers for 1.0 s, then withholds frames for
+                                                    # 1.5 s, and repeats: a take of a few seconds is rejected and
+                                                    # its media removed
+uv run capture-server --mock --fault sample_freeze  # every tracking pose stops changing: the take is quarantined,
+                                                    # or flagged where the station sets quarantine: false
+```
+
+Stopping the mock capture server during a take interrupts the take; it was cut off while being written, so it
+can only be discarded.
+
+### What to know before relying on it
+
+How the checks and the two commands behave where it is easy to assume otherwise. This is for whoever puts a station
+into use and for whoever changes this code.
+
+**Every way a take's recorded video and tracking are removed.**
+
+- The camera rate rule rejects the take, when it stops or when Recover runs its checks. There is no trial mode: on
+  a station that runs the rule, a take it rejects is gone.
+- Discard of a take that waits, from its banner or its row in End of day, after the page asked once. That includes
+  a complete take that Recover would have finished.
+- Discard of the take being recorded. The button and its key act at once, without a question.
+- Shutting the backend down while a take is being recorded discards that take. That is how the backend shuts
+  down, whatever the checks would have said of the take: stop the take before stopping the backend.
+
+A take marked bad keeps its data, flagged or quarantined. So does a take rejected for integrity, and an interrupted
+take keeps what was written until someone decides.
+
+**The camera rate rule, exactly.** Each camera is asked two things, both with `camera_min_fps_ratio` (0.86) of its
+expected rate. First, its rate over its own frames, from its first frame to its last, once those frames span ten
+frame intervals (0.33 s at 30 Hz). Second, how many frames it recorded against how many a take of that length holds,
+less three frame intervals for a camera's ordinary start and stop; this is asked in a take of thirteen intervals or
+more (0.43 s at 30 Hz), and the take's length is that of its longest source. The count is what rejects a camera
+that delivered one frame, a burst at one end, or ran well for a part of the take: the page then says how many frames
+the camera recorded and about how many the take holds. Left unjudged: a take too short for both questions is not
+rejected for a camera's rate, and gets a warning that says so; in a take of ten to thirteen intervals the frames are
+not counted, so a camera whose frames span fewer than ten intervals passes with that warning; and a take is as long
+as its data, so when every source stopped early the take counts as short however long the operator recorded, and
+the take-length warning and the tracking checks are what speak then.
+
+**One recordings folder per machine.** The recorder is built for a recordings folder that one machine writes to. If
+machines share one, give each its own station name: a backend with no configured name uses the deployment's default
+label, which every unconfigured backend shares, and a station lists the takes left under its own names. What tells
+a backend that a session is open is the session's lock where that lock reaches, which is on the same machine, and
+otherwise the marker its recorder rewrites every second, watched for 2.5 s. The marker fails for a recorder that is
+stopped or suspended, and for one whose disk stalls or refuses the write for 2.5 s: its session then looks closed
+to another machine, which can list the take being recorded and discard it. A recorder that is still running notices
+this itself, refuses Record until the marker is written again and notes it on the take; a stopped one says nothing.
+Two backends that no lock separates can find the same leftover take and act on it at the same moment, and a session
+recorded before the station had a name is listed by every station that shares the folder. Read from the code and
+not seen in a run: letting a session go, at New batch or at shutdown, waits for a marker write that is stuck.
+
+**What the page says about the disk.** Four causes are named in words: the recordings disk is full, its quota is
+used up, the recordings folder is read-only, the backend may not write to it. They are named from the system's
+error number, and only when the failing file is in the recordings folder. Everything else gets a general sentence
+that points to the backend log: a failure elsewhere on the machine, such as a calibration file that cannot be read
+or an encoder program that cannot be run; a failure that names no file, unless one of the recorder's own writers
+raised it; and a full disk that the video encoder is the first to meet.
+
+**Takes rejected for integrity stay on the disk.** Such a take is listed, with Discard only, while its session is
+the one open for recording. After New batch or a backend restart nothing on the page lists it. Its data stays at
+`<output>/<session>/episode_<N>.pending` until it is removed there, and the day's report counts the take as
+rejected with its data kept.
+
+**A take that waits from before a camera's video was corrected.** A session of a run that corrects a camera's
+video carries that run's files (see [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#how-recordings-get-the-files)),
+and a session is reopened to resolve a take only as it was recorded. In a run that corrects a camera, a take that
+a run without correction left behind is listed and neither command works on it: both answer that its session
+cannot be reopened under the current settings, and the take is left on disk. Recover or discard what waits before
+starting the capture stack with a correction, or start it once with `--no-rectify` to do so. The calibration takes
+recorded before a station's first corrected run are the usual case.
+
+**Which station names are followed.** The list of waiting takes holds the sessions recorded under any name the
+station has had. A rename made from the page is recorded whether or not the station is in use at that moment, and
+also on a day it recorded nothing, so the takes left under the old name stay listed. Not followed: a name changed
+by editing the registry file by hand. Takes left under the deployment's default label, or under another station's
+name, are listed only while that label or that station is the one in use, since choosing a station is not a rename.
+A name that one station gave up and another then took belongs to both, and each lists the takes left under it.
+
+**The first read of a large recordings folder is slow.** Earlier sessions are read in the background once per
+backend start, and their takes appear only when that read is done: about half a minute for some twelve thousand
+take records where it was measured. Later reads are cheap, because a session read as finished is not opened again
+until the backend restarts, the station's names change or the folder is replaced. A take that another tool leaves
+in such a session later is not listed until then.
+
+### Not yet verified on hardware
+
+Everything in this section has been exercised against the mock capture server and synthetic takes only.
+
+**The camera rate rule has not met a real camera**, on either camera path, read by CaptureServer or published
+through LiveKit: not its rate, not its first frames after Record, not its last ones before Stop. The mock camera
+records at its declared rate. Until a station's cameras have been measured, the rule can remove a take whose camera
+was healthy. A camera that loses no frame and runs at its expected rate is rejected by the count once it misses, at
+the two ends of the take together, more than 14 % of the take plus 2.6 frame intervals:
+
+| Take length | Frames it holds at 30 Hz | Frames needed | Such a camera may miss, at both ends together |
+| --- | --- | --- | --- |
+| 0.43 s | 13 | 8.6 | 0.15 s |
+| 1 s | 30 | 23.2 | 0.23 s |
+| 3 s | 90 | 74.8 | 0.51 s |
+| 10 s | 300 | 255.4 | 1.49 s |
+| 100 s | 3000 | 2577.4 | 14.1 s |
+
+So a first frame more than half a second after Record rejects a three-second take, and one more than a quarter of a
+second after Record rejects a one-second take. A camera that also runs under its expected rate, or drops frames
+inside the take, has that much less to spare, because the same 14 % covers all of it. A station that cannot trust
+the rule yet switches it off in its own file with `guardrails.camera_min_fps_enabled: false`
+(`guardrails.enabled: false` switches every capture check off), or weakens it with a lower `camera_min_fps_ratio`
+or a lower `camera_expected_fps` for a camera; see [Thresholds](#thresholds). Settings, Advanced, *Capture checks*
+says at its top when a station runs with the rule off or weakened.
+
+- **What real tracking looks like when it stops.** Whether a headset, controller or glove that loses tracking
+  repeats its last pose (a frozen stream) or sends nothing (a tracking gap), and whether a device at rest ever
+  reads as frozen, is only known for the mock.
+- **Gloves.** Their streams are judged only where `gloves_expected` is set, and no take with real gloves has been
+  judged.
+- **Interrupted takes of real devices.** Recover and Discard were exercised on takes interrupted by stopping the
+  mock and by a session folder made read-only during a take, not by a camera unplugged during one. How long a real
+  camera can send nothing before its take is interrupted has not been measured.
+- **A recordings folder shared between machines.** No network share was used: the lock that does not reach another
+  machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
+  another's marker, and a machine that goes to sleep while it holds a session.
+- **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
+- **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
+  process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait
+  between its two looks switched off, and those that keep it use far shorter times than the 1 s and 2.5 s a station
+  runs with. The marker's own tests run in real time with shortened times, so one can fail on a machine that stalls
+  at the wrong moment. The page was run against the mock stack only.
+
 ## One command for the whole stack
 
 `tools/start_system.py` deploys the camera sender to the Orin, then starts LiveKit, CaptureServer, the backend
@@ -126,6 +408,21 @@ The sender settings come from the checked-in profile `configs/default-camera-set
 built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
+**Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
+saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
+correction from the role's installed lens calibration before anything is started, writes a remap table into its run
+directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown and
+recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+`rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
+and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
+picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
+stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as
+received whatever the plan says, which calibrating a camera's lens needs. `--stream-role STREAM=ROLE` names the
+camera role a bridged stream fills (the profile's stream is `ego` by default). The launcher tells the backend what
+it applied through a file named in `EGOCAP_STREAMS_STATE`. See
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
+its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
+
 ### Integration boundary
 
 The launcher composes the current capture, receiver and browser stack. Its orchestration may be consolidated with
@@ -168,8 +465,10 @@ an environment variable:
 | Variable | Affects |
 | --- | --- |
 | `EGOCAP_STATION_CONFIG` | Path to the deployment station file described above. See [`backend/README.md`](backend/README.md). |
+| `EGOCAP_QC_CONFIG` | Path to a site's own capture-check thresholds, in place of the shipped defaults file. See [Capture checks](#capture-checks). |
 | `EGOCAP_CAPTURE_SERVER_URL` | Where to connect for tracking/camera data. See [`frontend/README.md`](frontend/README.md). |
-| `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md). |
+| `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md); the calibration files are made and installed with the [calibration tools](CALIBRATION_TOOLS.md). |
+| `EGOCAP_STREAMS_STATE` | The file in which `tools/start_system.py` tells the backend it starts what each bridged camera is published as, rectification included. Not set by hand in normal use. See [`backend/README.md`](backend/README.md). |
 | `EGOCAP_TASK_FILES_DIR` | Which task-catalog directory the task-file API serves. See [`data/taskfiles/README.md`](data/taskfiles/README.md). |
 | `EGOCAP_RECORDINGS_ENABLED` | Turns on the recordings browser. See [`recordings_frontend/README.md`](recordings_frontend/README.md). |
 | `EGOCAP_ALLOWED_ORIGINS`, `EGOCAP_TRUSTED_HOSTNAMES` | Origin admission for the live `WS /api/session` connection. See [`backend/README.md`](backend/README.md). |

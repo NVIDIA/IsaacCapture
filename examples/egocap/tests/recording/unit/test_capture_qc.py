@@ -31,8 +31,11 @@ NUMERIC = NumericSourceSpec("tracker", (FieldSpec("pose", "float64", (3,)), Fiel
 CAMERA = VideoSourceSpec("cam", 64, 48, 60.0)
 
 
-def _episode(tmp_path, *, cam_fps=60.0, cam_frames=61, pose_rate=10.0, pose=None, name="ep"):
-    """A staged episode: camera times at ``cam_fps``; tracker rows at ``pose_rate`` Hz with ``pose`` values."""
+def _episode(tmp_path, *, cam_fps=60.0, cam_frames=181, pose_rate=10.0, pose=None, name="ep"):
+    """A staged episode: camera times at ``cam_fps``; tracker rows at ``pose_rate`` Hz with ``pose`` values.
+
+    By default both last three seconds: 181 camera frames at 60 fps and 31 tracker rows at 10 Hz.
+    """
     root = zarr.open_group(str(tmp_path / name), mode="w")
     root.create_group("cam").create_array("capture_time", data=np.arange(cam_frames) / cam_fps)
     rows = 31 if pose is None else len(pose)
@@ -63,9 +66,14 @@ def test_healthy_capture_passes_with_measured_evidence(tmp_path):
         "sustained_freeze:tracker/pose",
         "flat_motion:tracker/pose",
         "dead_stream:tracker/pose",
+        "zero_pose:tracker/pose",
         "frame_drops:cam",
+        "camera_rate_measurable:cam",
+        "camera_fps_deviation:cam",
     }
-    assert results["camera_min_fps:cam"].evidence == ("60.00 fps average (minimum 51.60)",)
+    assert results["camera_min_fps:cam"].evidence == (
+        "60.00 fps average (minimum 51.60); 181 of 180.0 frames in a 3.00s take (needs 152.2)",
+    )
     assert results["sustained_freeze:tracker/pose"].evidence == ("longest still window 0.00s (limit 1.0s)",)
     assert decide(report) is QcDecision.PASSED
 
@@ -80,10 +88,14 @@ def test_camera_minimum_fps_threshold_is_the_native_ratio_of_expected(tmp_path, 
     assert decide(report) is (QcDecision.PASSED if passes else QcDecision.REJECTED_CAMERA)
 
 
-def test_a_camera_with_fewer_than_two_frames_counts_as_zero_fps(tmp_path):
-    """One frame has no duration, so its rate is 0 and the gate fails (native convention)."""
+def test_a_camera_with_one_frame_in_a_take_that_lasted_three_seconds_is_rejected(tmp_path):
+    """One frame has no rate, and the take held 180: the camera delivered next to nothing."""
     report = check_capture_quality(_episode(tmp_path, cam_frames=1), _config())
-    assert _by_name(report)["camera_min_fps:cam"].outcome is Outcome.FAILED
+    camera = _by_name(report)["camera_min_fps:cam"]
+    assert camera.outcome is Outcome.FAILED
+    assert camera.issues == ("cam: 1 frame(s) recorded of the 180.0 a 3.00s take holds at 60.0 fps (needs 152.2)",)
+    assert "fps" not in camera.measurements and camera.measurements["take_s"] == pytest.approx(3.0)
+    assert camera.measurements["take_frames"] == pytest.approx(180.0)
     assert decide(report) is QcDecision.REJECTED_CAMERA
 
 
@@ -187,7 +199,7 @@ def test_evidence_round_trips_and_an_older_report_without_it_still_loads(tmp_pat
 @pytest.mark.parametrize(
     ("overrides", "problem"),
     [
-        ({"camera_expected_fps": (), "pose_streams": ()}, "names no camera, parity, pose stream"),
+        ({"camera_expected_fps": (), "pose_streams": ()}, "names no check to run"),
         ({"camera_expected_fps": (("nope", 60.0),)}, "unknown video source 'nope'"),
         ({"camera_expected_fps": (("cam", 0.0),)}, "'cam' must be a finite number > 0"),
         ({"camera_expected_fps": (("cam", float("inf")),)}, "'cam' must be a finite number > 0"),

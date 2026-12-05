@@ -27,6 +27,7 @@ add_library(camera STATIC
     inc/camera/camera_reader.hpp
     inc/camera/camera_source.hpp
     inc/camera/config.hpp
+    inc/camera/counter_clock.hpp
     inc/camera/cuda_pool.hpp
     inc/camera/endpoint.hpp
     inc/camera/endpoint_path.hpp

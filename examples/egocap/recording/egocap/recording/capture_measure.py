@@ -2,23 +2,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure numeric measurements used by the capture-quality checks.
+"""Measurements used by the capture-quality checks.
 
-Each function reads arrays and returns numbers (or a problem description); none opens files or decides what a
-result means. The decisions live in :mod:`capture_qc`.
+Each function reads arrays and returns numbers (or a problem description); none decides what a result means, and
+only :func:`video_frame_size` opens a file. The decisions live in :mod:`capture_qc`.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import cv2
 import numpy as np
 
 __all__ = [
+    "INTERVAL_TOLERANCE",
     "average_fps",
+    "covers_intervals",
+    "longest_gap_seconds",
     "longest_still_seconds",
     "pico_body_problem",
+    "rate_measurable",
     "stream_liveness",
     "total_frame_drops",
+    "video_frame_size",
     "windowed_frame_drops",
+    "zeroed_pose_rows",
 ]
 
 
@@ -27,6 +36,29 @@ def average_fps(timestamps: np.ndarray) -> float:
     if len(timestamps) < 2 or timestamps[-1] - timestamps[0] <= 0:
         return 0.0
     return float((len(timestamps) - 1) / (timestamps[-1] - timestamps[0]))
+
+
+#: How far short of a number of frame intervals a span may fall and still count as that many: a hundredth of an
+#: interval. It is far above the rounding of the stamps (a span of exactly ten intervals computes as 9.999...
+#: at some rates and 10.000... at others) and far below the time between two frames, so the same span is on the
+#: same side of an edge at every camera rate.
+INTERVAL_TOLERANCE = 0.01
+
+
+def covers_intervals(span_seconds: float, rate_hz: float, intervals: float) -> bool:
+    """Whether a span of time holds ``intervals`` frame intervals at ``rate_hz``, within the stated tolerance."""
+    return span_seconds * rate_hz >= intervals - INTERVAL_TOLERANCE
+
+
+def rate_measurable(timestamps: np.ndarray, expected_fps: float, min_intervals: int) -> bool:
+    """Whether an average rate over ``timestamps`` means anything: two frames or more, spanning
+    ``min_intervals`` frame intervals at ``expected_fps``.
+
+    Over a shorter span one frame more or less moves the average by more than any limit worth setting.
+    """
+    if len(timestamps) < 2:
+        return False
+    return covers_intervals(float(timestamps[-1] - timestamps[0]), expected_fps, min_intervals)
 
 
 def longest_still_seconds(timestamps: np.ndarray, signature: np.ndarray, eps: float) -> float:
@@ -47,6 +79,47 @@ def longest_still_seconds(timestamps: np.ndarray, signature: np.ndarray, eps: fl
     if start is not None:
         longest = max(longest, ts[n - 1] - ts[start])
     return float(longest)
+
+
+def longest_gap_seconds(timestamps: np.ndarray) -> float:
+    """Longest time between two consecutive rows; 0 with fewer than two rows.
+
+    A source that omits a row while its device is not tracked leaves a hole here that no comparison of
+    consecutive values can see.
+    """
+    if len(timestamps) < 2:
+        return 0.0
+    return float(np.max(np.diff(np.asarray(timestamps, dtype=np.float64))))
+
+
+def zeroed_pose_rows(values: np.ndarray, eps: float) -> int:
+    """How many rows hold a zeroed pose: a 4x4 block whose largest absolute value is below ``eps``.
+
+    A homogeneous transform always has a 1 in its last row, so an all-zero block is never a measured pose. A row
+    of any other shape is judged whole.
+    """
+    rows = values.shape[0] if values.ndim >= 1 else 0
+    if rows == 0:
+        return 0
+    # One block per 4x4 transform, or the whole row when the field is not made of transforms.
+    blocks = values.reshape(rows, -1, 16) if values.shape[-2:] == (4, 4) else values.reshape(rows, 1, -1)
+    zeroed = np.max(np.abs(blocks.astype(np.float64)), axis=2) < eps
+    return int(np.any(zeroed, axis=1).sum())
+
+
+def video_frame_size(path: Path) -> tuple[int, int]:
+    """The (width, height) a video file's frames are encoded at, read from its header.
+
+    Raises ``ValueError`` without the path in its text when the file is missing or cannot be opened: the message
+    is stored with the take.
+    """
+    capture = cv2.VideoCapture(str(path))
+    try:
+        if not capture.isOpened():
+            raise ValueError("the video file is missing or cannot be opened")
+        return int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    finally:
+        capture.release()
 
 
 def stream_liveness(arr: np.ndarray, std_eps: float, frac_identical: float) -> dict:

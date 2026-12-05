@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from .operator_settings import CAMERA_ROLES, CAMERA_TYPES
-from .stations import Station, StationError, StationRegistry, StationStore
+from .stations import TRACKING_DEVICES, Station, StationError, StationRegistry, StationStore
 
 logger = logging.getLogger("isaaccapture.egocap.station_service")
 
@@ -38,6 +38,10 @@ class StationSession(Protocol):
     def change_blocked(self) -> str | None:
         """Why the station in use cannot change now, or None when it can."""
 
+    def reported_devices(self) -> frozenset[str] | None:
+        """The tracking devices the capture session reports, by the names a station requires them under, or
+        None while it has reported none of its devices yet."""
+
     def show_label(self, label: str) -> None:
         """Publish the station label every viewer sees."""
 
@@ -46,7 +50,8 @@ class StationSession(Protocol):
         :class:`StationError` when the session cannot rotate now."""
 
     def renamed(self, previous: str, name: str) -> None:
-        """The station in use was renamed: carry its day (time and notes) over to the new name."""
+        """A station was renamed, in use or not: carry its day (time and notes) over to the new name and
+        remember the old one, so that what it recorded under the old name stays its own."""
 
 
 class StationService:
@@ -67,7 +72,8 @@ class StationService:
 
     def _load(self) -> StationRegistry:
         """The stored registry; one that is invalid or cannot be read starts empty with a warning the page
-        shows. Capture preview does not depend on stations, so neither stops the backend from starting."""
+        shows, which also holds recording (see :meth:`block_reason`). Capture preview does not depend on
+        stations, so neither stops the backend from starting. A file that is absent is no stations at all."""
         try:
             return self._store.load()
         except StationError as exc:
@@ -99,9 +105,16 @@ class StationService:
         An empty registry blocks nothing: that is the configuration-free default. Once stations exist, one must
         be selected and able to record. While the station in use is being changed nothing may start: the
         take would open a session under the label, or record against the cameras, on their way out.
+
+        A stored registry that could not be read is not an empty one. It may name a station in use and the
+        devices that station requires, so recording is held, with the sentence the Station tab shows, until
+        a change from that tab has replaced or reread the file.
         """
         if self._applying:
             return STATION_CHANGING
+        if self._warning is not None:
+            # A reason is carried without its closing full stop, which each place that prints one adds.
+            return self._warning.rstrip(".")
         if not self._registry.stations:
             return None
         selected = self._registry.selected
@@ -114,6 +127,7 @@ class StationService:
         """The wire form of the registry. ``private`` adds each station's headset address, a LAN detail shown
         only to a caller holding the control token."""
         offered = self._session.offered_cameras()
+        reported = self._session.reported_devices()
         stations = []
         for station in self._registry.stations:
             record = {
@@ -121,6 +135,14 @@ class StationService:
                 "name": station.name,
                 "camera_type": station.camera_type,
                 "camera_roles": dict(station.camera_roles),
+                "required_devices": list(station.required_devices),
+                # What the station requires that the capture session here does not report, and so cannot be
+                # connected here: the checklist holds recording for it, and the Station tab says so beforehand.
+                "unreported_devices": [
+                    device
+                    for device in station.required_devices
+                    if reported is not None and device not in reported
+                ],
                 "problems": station.problems(offered),
             }
             if private:
@@ -131,6 +153,8 @@ class StationService:
             "selected": self._registry.selected_id,
             "roles": list(CAMERA_ROLES),
             "camera_types": list(CAMERA_TYPES),
+            # The devices a station can require, with the names the page shows for them.
+            "tracking_devices": [{"id": device, "name": name} for device, name in TRACKING_DEVICES.items()],
             "label": self._label,
             "locked_reason": self._session.change_blocked(),
         }
@@ -195,12 +219,9 @@ class StationService:
         candidate = apply(self._registry)
         label = self._label_of(candidate)
         relabelled = label != self._label
-        # A rename keeps the same station in use; anything else that changes the label is a different station.
-        renamed = (
-            relabelled
-            and candidate.selected_id is not None
-            and candidate.selected_id == self._registry.selected_id
-        )
+        # A station that keeps its place in the registry under another name was renamed, whether or not it is
+        # the one in use. Anything else that changes the label is a different station.
+        names_before = {station.station_id: station.name for station in self._registry.stations}
         # Held across the awaits below, for every change to the station in use: a take admitted between them
         # would open a session under the old label, or record against camera assignments being replaced.
         self._applying = touches_station_in_use
@@ -213,13 +234,15 @@ class StationService:
             self._registry = after
             self._warning = None
             if relabelled:
-                previous, self._label = self._label, self._label_of(after)
+                self._label = self._label_of(after)
                 # The label is live from here; what follows only keeps the day's records in step with it.
                 self._session.show_label(self._label)
         finally:
             self._applying = False
-        if renamed:
-            await self._carry_day(previous, self._label)
+        for station in after.stations:
+            previous = names_before.get(station.station_id)
+            if previous is not None and previous != station.name:
+                await self._carry_day(previous, station.name)
         return after
 
     async def _carry_day(self, previous: str, name: str) -> None:
@@ -238,6 +261,7 @@ def session_adapter(
     show_label: Callable[[str], None],
     rotate_batch: Callable[[], Awaitable[None]],
     renamed: Callable[[str, str], None],
+    reported_devices: Callable[[], frozenset[str] | None] = lambda: None,
 ) -> StationSession:
     """A :class:`StationSession` built from plain callables, so the application can bind the real monitor,
     recording context and uptime log without this module importing any of them."""
@@ -252,6 +276,10 @@ def session_adapter(
         def change_blocked(self) -> str | None:
             """See :class:`StationSession`."""
             return change_blocked()
+
+        def reported_devices(self) -> frozenset[str] | None:
+            """See :class:`StationSession`."""
+            return reported_devices()
 
         def show_label(self, label: str) -> None:
             """See :class:`StationSession`."""

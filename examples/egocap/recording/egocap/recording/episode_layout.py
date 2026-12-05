@@ -6,7 +6,9 @@
 
 A session directory holds ``episode_<N>.pending`` while an episode is being written and, without routing,
 ``episode_<N>`` once finalized; with routing a finalized episode lives at ``<Studio>/<timestamp>/episode_<k>``
-under the output root instead. The ``.recording/`` sidecar directory holds one ``episode_<N>.json`` manifest per
+under the output root instead. A take the capture checks marked bad, on a station that quarantines, is finalized
+at ``_quarantine/<session>/episode_<N>`` under the output root: the session itself never moves, only where that
+one take is published. The ``.recording/`` sidecar directory holds one ``episode_<N>.json`` manifest per
 episode (and, with routing, ``routes.json``). The manifest lives outside the episode so it
 stays reachable across the pending-to-final rename; it records what is needed to resume
 or safely discard an interrupted episode after a crash.
@@ -18,12 +20,19 @@ directory. A leftover temporary file is not a committed checkpoint.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
+import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,6 +44,8 @@ from egocap.studio.studio_path_names import sanitize_studio_dir_name
 
 from .constants import PENDING_SUFFIX
 
+logger = logging.getLogger("isaaccapture.egocap.episode_layout")
+
 MANIFEST_DIR = ".recording"
 MANIFEST_SCHEMA_VERSION = 5
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
@@ -43,14 +54,20 @@ READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
-#: KEEP publishes its output, REMOVE deletes this take's own data (a resolved rejection), RETAIN leaves its data
-#: in place for explicit resolution.
+#: KEEP publishes its output, QUARANTINE publishes it in the quarantine folder instead (kept, but marked bad),
+#: REMOVE deletes this take's own data (a resolved rejection), RETAIN leaves its data in place for explicit
+#: resolution.
 FINALIZATION_KEEP = "KEEP"
+FINALIZATION_QUARANTINE = "QUARANTINE"
 FINALIZATION_REMOVE = "REMOVE"
 FINALIZATION_RETAIN = "RETAIN"
 
-#: Storage phases a manifest can record, in the order an episode passes through them.
-PHASES = ("WRITING", "SEALED", "CHECKED", "FINALIZED", "REJECTED", "DISCARDED")
+#: Storage phases a manifest can record. An episode passes WRITING, SEALED and CHECKED and ends in one of the rest.
+PHASES = ("WRITING", "SEALED", "CHECKED", "FINALIZED", "QUARANTINED", "REJECTED", "DISCARDED")
+
+#: The folder under the output root that holds quarantined takes, one folder per session. No studio folder can
+#: take this name: a studio name loses its leading underscores when it is made into a directory name.
+QUARANTINE_DIR = "_quarantine"
 
 
 @dataclass
@@ -88,6 +105,13 @@ class EpisodeManifest:
     duration_seconds: float = 0.0
     # Optional free-text context the operator attached to the task; "" on manifests written before it existed.
     task_details: str = ""
+    # True for a take started as exempt from the capture checks (a calibration recording): it is finalized
+    # unjudged. Frozen at the start, so a recovery after a restart treats the take the same way.
+    capture_checks_exempt: bool = False
+    # True once a discard of this take was asked for, recorded before anything is deleted. Its data may be partly
+    # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
+    # own: a discard interrupted at any point can be repeated.
+    discard_requested: bool = False
     # Diagnostic evidence {"timing": ..., "capture_session": ...} kept so a take retained after an interruption
     # still describes itself when it is recovered, even by another process. None on manifests written before it
     # existed, which says nothing about the take's pipeline; it never means "nothing was lost".
@@ -144,38 +168,60 @@ def manifest_path(session_path: Path, index: int) -> Path:
     return session_path / MANIFEST_DIR / f"episode_{index}.json"
 
 
+@contextmanager
+def naming_the_file(path: Path) -> Iterator[None]:
+    """Give a failed write the name of the file it was writing, when the system left the name out.
+
+    The system names a file it cannot open, rename or remove. It names none when writing to an open file or
+    syncing it fails, which is how a disk that fills up usually shows. The code that was writing knows which
+    file that was; with the name on the error, whoever reports it can tell which disk it is about. An error
+    that already names a file keeps that name, and one that carries no error number of the system is left as
+    it is: it did not come from a write, and a name would replace the text it was raised with.
+    """
+    try:
+        yield
+    except OSError as exc:
+        if exc.filename is None and exc.errno is not None:
+            exc.filename = str(path)
+        raise
+
+
 def write_json_atomic(path: Path, data: Any) -> None:
     """Durably write JSON: temp file in the same directory, flush, fsync, atomic replace, directory fsync."""
     directory = path.parent
-    directory.mkdir(exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=path.stem + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    fsync_dir(directory)
+    # Everything below writes this one file, through a temporary one beside it.
+    with naming_the_file(path):
+        directory.mkdir(exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=path.stem + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                json.dump(data, handle, indent=2, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        fsync_dir(directory)
 
 
 def write_yaml_atomic(path: Path, data: Any) -> None:
     """Durably write YAML: temp file in the same directory, flush, fsync, atomic replace, directory fsync."""
     directory = path.parent
-    directory.mkdir(exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=path.stem + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as handle:
-            yaml.safe_dump(data, handle, default_flow_style=False, sort_keys=False)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    fsync_dir(directory)
+    # Everything below writes this one file, through a temporary one beside it.
+    with naming_the_file(path):
+        directory.mkdir(exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=path.stem + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                yaml.safe_dump(data, handle, default_flow_style=False, sort_keys=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        fsync_dir(directory)
 
 
 def write_manifest(session_path: Path, manifest: EpisodeManifest) -> None:
@@ -194,7 +240,15 @@ CALIBRATION_RECORD = "calibration_assets.json"
 SESSION_CONFIG_FILE = "config.yaml"
 
 
-_FINALIZATIONS = (FINALIZATION_KEEP, FINALIZATION_REMOVE, FINALIZATION_RETAIN)
+_FINALIZATIONS = (FINALIZATION_KEEP, FINALIZATION_QUARANTINE, FINALIZATION_REMOVE, FINALIZATION_RETAIN)
+
+
+class ManifestError(ValueError):
+    """A record that was read and is not a usable take record.
+
+    Its text is written in this module and names no file or directory, so it can be shown to an operator with
+    the file's name in front. Anything else a read can raise carries the parser's or the interpreter's own text.
+    """
 
 
 def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
@@ -210,7 +264,7 @@ def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
         try:
             outcome = data["quality"]["outcome"]
         except (KeyError, TypeError) as exc:
-            raise ValueError(f"schema {version!r} record is missing or damaged: {exc!r}") from exc
+            raise ManifestError(f"schema {version!r} record's check results are missing or damaged") from exc
         if outcome != "PASSED":
             data["finalization"] = FINALIZATION_RETAIN
         elif data.get("qc_decision") == "REJECTED_CAMERA":  # the one legacy value this decode knows about
@@ -234,38 +288,117 @@ def _readable_evidence(evidence: Any) -> dict[str, Any] | None:
 
 
 def read_manifest(path: Path) -> EpisodeManifest:
-    """Load a manifest; unsupported schema versions raise so they are retained and reported, never guessed."""
+    """Load a manifest; unsupported schema versions raise so they are retained and reported, never guessed.
+
+    What it raises about the record's content names no file or directory, so a caller can put the file's name
+    in front and show the text to an operator.
+    """
     data = json.loads(path.read_text())
     version = data.get("schema_version")
     if version not in READABLE_SCHEMA_VERSIONS:
-        raise ValueError(f"{path}: unsupported manifest schema_version {version!r}")
+        raise ManifestError(f"unsupported manifest schema_version {version!r}")
     manifest = EpisodeManifest(**{**_decode_older(data), "schema_version": MANIFEST_SCHEMA_VERSION})
     manifest.evidence = _readable_evidence(manifest.evidence)
     # Paths are not caller data: they must be exactly the canonical names for the episode index.
     if not isinstance(manifest.episode_index, int) or manifest.episode_index < 0:
-        raise ValueError(f"{path}: invalid episode_index {manifest.episode_index!r}")
+        raise ManifestError(f"invalid episode_index {manifest.episode_index!r}")
     if manifest.storage_phase not in PHASES:
-        raise ValueError(f"{path}: unsupported storage_phase {manifest.storage_phase!r}")
+        raise ManifestError(f"unsupported storage_phase {manifest.storage_phase!r}")
     checked_without_intent = bool(manifest.quality) and manifest.finalization is None
     if manifest.finalization not in (None, *_FINALIZATIONS) or checked_without_intent:
-        raise ValueError(f"{path}: invalid finalization {manifest.finalization!r} for a checked take")
+        raise ManifestError(f"invalid finalization {manifest.finalization!r} for a checked take")
     expected = episode_dir_names(manifest.episode_index)
     if (manifest.pending_path, manifest.final_path) != expected:
-        raise ValueError(f"{path}: non-canonical episode paths {manifest.pending_path!r}, {manifest.final_path!r}")
+        raise ManifestError(f"non-canonical episode paths {manifest.pending_path!r}, {manifest.final_path!r}")
     return manifest
 
 
-def scan_manifests(session_path: Path) -> tuple[list[EpisodeManifest], list[str]]:
-    """Return every readable manifest in a session plus a diagnostic for each unreadable one."""
-    manifests, problems = [], []
+#: The diagnostic for a record written for another session than the directory that holds it.
+MISPLACED_RECORD = "written for another session; this session directory was copied or renamed"
+#: The diagnostics for a file that is not a record at all, and for one that cannot be opened. Neither carries
+#: what the parser, the interpreter or the system said: that text is not written for an operator.
+NOT_A_RECORD = "not a take record"
+RECORD_UNREADABLE = "the file cannot be read"
+#: The diagnostic for a sidecar directory that cannot be listed. It stands alone, with no file's name in front:
+#: nothing says which records the directory holds.
+RECORDS_UNLISTABLE = "the take records cannot be listed"
+
+_MANIFEST_NAME = re.compile(r"episode_.*\.json")
+
+
+@dataclass(frozen=True)
+class SessionScan:
+    """What one session directory's records say.
+
+    ``manifests`` are the records of this session. ``misplaced`` are readable records written for another
+    session, which is what a copied or renamed session directory holds: their paths name data this directory
+    cannot vouch for, so nothing may act on them. ``problems`` is one diagnostic per record that is unreadable
+    or misplaced, naming the file and never a directory, or the one diagnostic of a sidecar directory that
+    cannot be listed.
+    """
+
+    manifests: tuple[EpisodeManifest, ...]
+    misplaced: tuple[EpisodeManifest, ...]
+    problems: tuple[str, ...]
+
+
+def scan_session(session_path: Path) -> SessionScan:
+    """Read every record of a session directory, sorting out the ones nothing may act on.
+
+    A sidecar directory that cannot be listed is a diagnostic too, never an empty session: a take waiting in
+    it to be recovered would otherwise read as no take at all.
+    """
+    manifests, misplaced, problems = [], [], []
     directory = session_path / MANIFEST_DIR
-    if directory.is_dir():
-        for path in sorted(directory.glob("episode_*.json")):
-            try:
-                manifests.append(read_manifest(path))
-            except (ValueError, TypeError, json.JSONDecodeError) as exc:
-                problems.append(f"{path.name}: {exc}")
-    return manifests, problems
+    if not directory.is_dir():
+        return SessionScan((), (), ())
+    try:
+        # Listed directly: a glob swallows the error of a directory it may not read and lists nothing.
+        with os.scandir(directory) as entries:
+            names = sorted(entry.name for entry in entries if _MANIFEST_NAME.fullmatch(entry.name))
+    except OSError:
+        return SessionScan((), (), (RECORDS_UNLISTABLE,))
+    for name in names:
+        try:
+            manifest = read_manifest(directory / name)
+        except ManifestError as exc:
+            problems.append(f"{name}: {exc}")
+        except OSError:
+            problems.append(f"{name}: {RECORD_UNREADABLE}")
+        except Exception:  # noqa: BLE001 - damaged JSON, a list for an object, a field nobody declared
+            problems.append(f"{name}: {NOT_A_RECORD}")
+        else:
+            if manifest.session_id == session_path.name:
+                manifests.append(manifest)
+            else:
+                misplaced.append(manifest)
+                problems.append(f"{name}: {MISPLACED_RECORD}")
+    return SessionScan(tuple(manifests), tuple(misplaced), tuple(problems))
+
+
+def scan_manifests(session_path: Path) -> tuple[list[EpisodeManifest], list[str]]:
+    """Return every manifest of a session plus a diagnostic for each record that is unreadable or misplaced,
+    or the one diagnostic of a sidecar directory that cannot be listed."""
+    scan = scan_session(session_path)
+    return list(scan.manifests), list(scan.problems)
+
+
+def frozen_station(session_path: Path) -> tuple[bool, str | None]:
+    """Whether a session's ``config.yaml`` could be read, and the station name frozen in it (None for none).
+
+    The two are told apart on purpose. A session has its sidecar before its ``config.yaml``, and a file can be
+    unreadable for a moment: "could not be read" must never be taken for "names no station", and still less for
+    "names another station".
+    """
+    try:
+        frozen = yaml.safe_load((session_path / SESSION_CONFIG_FILE).read_text())
+    except (OSError, yaml.YAMLError):
+        return False, None
+    try:
+        name = frozen["meta"]["egocap_station_name"]
+    except (KeyError, TypeError):
+        return True, None
+    return True, name if isinstance(name, str) and name else None
 
 
 #: Root-group attribute that stamps an episode directory with the episode that owns it.
@@ -344,8 +477,92 @@ def _owned_route_final(session_path: Path, manifest: EpisodeManifest) -> Path:
     return final
 
 
+def quarantine_group(session_id: str) -> str:
+    """The output-root-relative folder that holds one session's quarantined takes."""
+    return f"{QUARANTINE_DIR}/{session_id}"
+
+
+def quarantine_destination(manifest: EpisodeManifest) -> str:
+    """The output-root-relative path of a quarantined take: ``_quarantine/<session>/episode_<N>``."""
+    return f"{quarantine_group(manifest.session_id)}/{manifest.final_path}"
+
+
+def _device(path: Path) -> int:
+    """The file system a path is on, as the device number the system reports for it."""
+    return os.stat(path).st_dev
+
+
+def quarantine_location_problem(output_root: Path, session_id: str | None = None) -> str | None:
+    """Why no take could be renamed into the quarantine folder under ``output_root``, or None when one could.
+
+    A take is quarantined by one rename out of its session, so the quarantine folder (and, when ``session_id``
+    is given, that session's folder in it) must be a plain directory on the file system of the recordings: a
+    link could lead outside the recording output, and a rename cannot cross file systems. A folder that does not
+    exist yet is no problem, since it is created inside the output. The answer names no directory, so it can be
+    shown as it is.
+    """
+    folders = [output_root / QUARANTINE_DIR]
+    if session_id is not None:
+        folders.append(folders[0] / session_id)
+    for folder in folders:
+        if folder.is_symlink():
+            return "is a link"
+        if not folder.exists():
+            return None
+        if not folder.is_dir():
+            return "is not a directory"
+        if _device(folder) != _device(output_root):
+            return "is on another file system"
+    return None
+
+
+def _quarantine_stamp(group_dir: Path) -> str | None:
+    """The ownership stamp of a session's quarantine folder, or None when it has none that can be read."""
+    try:
+        return json.loads((group_dir / "zarr.json").read_text()).get("attributes", {}).get(ROUTE_ATTR)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _owned_quarantine_final(session_path: Path, manifest: EpisodeManifest) -> Path:
+    """Resolve a quarantined take's final location, refusing anything but ``_quarantine/<session>/episode_<N>``.
+
+    The path is built from the session directory's own name and the canonical episode name, never from other
+    manifest data. No component may be a symlink or escape the output root, and an existing session folder must
+    carry this session's ownership stamp, so a damaged or hostile manifest can never redirect a rename or delete.
+    A session folder that is empty and has no stamp counts as absent: it holds nothing to protect, and the claim
+    replaces it with the stamped folder.
+    """
+    canonical = episode_dir_names(manifest.episode_index)[1]
+    if manifest.final_path != canonical:
+        raise ValueError(f"manifest path {manifest.final_path!r} is not the canonical {canonical!r}")
+    # The folder is named after the session the manifest sits in; a manifest claiming another session is refused.
+    if manifest.session_id != session_path.name:
+        raise ValueError(f"manifest session {manifest.session_id!r} is not the session {session_path.name!r}")
+    output_root = session_path.parent.resolve()
+    root_dir = output_root / QUARANTINE_DIR
+    group_dir = root_dir / manifest.session_id
+    final = group_dir / canonical
+    for path in (root_dir, group_dir):
+        if path.is_symlink() or (path.exists() and path.resolve().parent != path.parent.resolve()):
+            raise ValueError(f"{path} is a symlink or escapes the output root")
+    if final.is_symlink():
+        raise ValueError(f"{final} is a symlink")
+    stamp = _quarantine_stamp(group_dir)
+    if group_dir.is_dir() and stamp != route_id(manifest.session_id, quarantine_group(manifest.session_id)):
+        if stamp is not None or any(group_dir.iterdir()):
+            raise PermissionError(f"{group_dir} is not the quarantine folder of session {manifest.session_id!r}")
+    return final
+
+
 def final_dir(session_path: Path, manifest: EpisodeManifest) -> Path:
-    """The validated final directory of an episode: routed when a slot was assigned, else the session's own."""
+    """The validated final directory of an episode.
+
+    The quarantine folder when that is the take's recorded intent, its routed slot when one was assigned, else
+    the session's own directory.
+    """
+    if manifest.finalization == FINALIZATION_QUARANTINE:
+        return _owned_quarantine_final(session_path, manifest)
     if manifest.assignment is not None:
         return _owned_route_final(session_path, manifest)
     return _owned_path(session_path, manifest.final_path, episode_dir_names(manifest.episode_index)[1])
@@ -372,6 +589,9 @@ def finalize_episode_dir(session_path: Path, manifest: EpisodeManifest) -> Path:
         return final
     if final.exists():
         raise FileExistsError(f"both {pending} and {final} exist; refusing to overwrite")
+    if manifest.finalization == FINALIZATION_QUARANTINE and _quarantine_stamp(final.parent) is None:
+        # An unstamped folder was only tolerated as absent: a take renamed into it could never be found again.
+        raise PermissionError(f"{final.parent} has not been claimed as the quarantine folder of this session")
     os.rename(pending, final)
     fsync_dir(session_path)
     if final.parent != session_path:
@@ -379,15 +599,33 @@ def finalize_episode_dir(session_path: Path, manifest: EpisodeManifest) -> Path:
     return final
 
 
+def _require_owned_pending(pending: Path, manifest: EpisodeManifest) -> None:
+    """Raise unless the existing ``pending`` directory is this episode's own.
+
+    It must carry this episode's identity. An unstamped directory is accepted only before the stamp exists
+    (WRITING), or when it is empty and the manifest durably says this take's data is being removed (a rejection
+    by the camera check, or a discard that was asked for): what an interrupted removal leaves after it deletes
+    the stamp last. No other take may treat an emptied directory as its own.
+    """
+    identity = read_identity(pending)
+    if identity == manifest.episode_id:
+        return
+    removal_decided = manifest.discard_requested or (
+        manifest.storage_phase == "CHECKED" and manifest.finalization == FINALIZATION_REMOVE
+    )
+    cleanup_residue = removal_decided and not any(pending.iterdir())
+    if identity is not None or not (manifest.storage_phase == "WRITING" or cleanup_residue):
+        raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
+
+
 def locate_episode(session_path: Path, manifest: EpisodeManifest) -> str:
     """Return ``"pending"`` or ``"final"`` for the directory that holds this episode, validated before any use.
 
     The pending name must be a canonical direct child of the session and the final name the canonical session child
-    or, when routed, the exact assigned ``<Studio>/<timestamp>/episode_<k>`` (no traversal, absolute path or
-    symlink), the
-    directory found must carry this episode's identity (an unstamped pending directory is accepted only while
-    the manifest is still WRITING, before the stamp could exist, or when it is the empty residue of an interrupted
-    removal of a camera-rejected take, whose stamp is deleted last), and pending and final may not both exist.
+    or, when routed, the exact assigned ``<Studio>/<timestamp>/episode_<k>`` or, when quarantined, the exact
+    ``_quarantine/<session>/episode_<N>`` (no traversal, absolute path or symlink), the
+    directory found must carry this episode's identity (see :func:`_require_owned_pending` for the two cases in
+    which an unstamped pending directory is accepted), and pending and final may not both exist.
     Recovery and metadata writes go through this check, so nothing is touched when ownership is unclear.
     """
     pending_name, _ = episode_dir_names(manifest.episode_index)
@@ -396,18 +634,7 @@ def locate_episode(session_path: Path, manifest: EpisodeManifest) -> str:
     if pending.exists():
         if final.exists():
             raise FileExistsError(f"both {pending} and {final} exist; refusing to choose")
-        identity = read_identity(pending)
-        # An unstamped directory is accepted only before the stamp exists (WRITING), or when it is empty and the
-        # manifest durably says this take's data is being removed: what an interrupted removal leaves after it
-        # deletes the stamp last. No other take may treat an emptied directory as its own.
-        cleanup_residue = (
-            manifest.storage_phase == "CHECKED"
-            and manifest.finalization == FINALIZATION_REMOVE
-            and not any(pending.iterdir())
-        )
-        unstamped_ok = manifest.storage_phase == "WRITING" or cleanup_residue
-        if identity != manifest.episode_id and not (identity is None and unstamped_ok):
-            raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
+        _require_owned_pending(pending, manifest)
         return "pending"
     if final.exists():
         if read_identity(final) != manifest.episode_id:
@@ -416,47 +643,277 @@ def locate_episode(session_path: Path, manifest: EpisodeManifest) -> str:
     raise FileNotFoundError(f"neither {pending} nor {final} exists")
 
 
-def remove_owned_episode(session_path: Path, manifest: EpisodeManifest) -> None:
-    """Delete only this episode's pending directory; refuses to touch a finalized episode."""
+class AlreadyPublished(PermissionError):
+    """The episode is in its final place, so a discard has nothing it may delete: the take is saved."""
+
+
+def discardable_pending(session_path: Path, manifest: EpisodeManifest) -> Path | None:
+    """The pending directory a discard of this episode would delete, or None when it has none left.
+
+    Raises when the episode may not be discarded: it is finalized or quarantined, or the directory under its
+    pending name is not its own. Nothing is changed, so a caller can ask before it records that a discard began.
+
+    A pending directory that is this episode's own is its unfinished data wherever the take was going to be
+    published, so the final location is not looked at: a destination that cannot be used (a quarantine folder
+    that is a link, a slot something else holds) never keeps a take from being discarded. With no pending
+    directory there is nothing to delete, and the final location is looked at only to refuse a take that is
+    already published there.
+    """
     pending_name, _ = episode_dir_names(manifest.episode_index)
     pending = _owned_path(session_path, manifest.pending_path, pending_name)
-    final = final_dir(session_path, manifest)
-    if manifest.storage_phase == "FINALIZED" or (final.exists() and manifest.storage_phase != "DISCARDED"):
-        raise PermissionError(f"{final} is finalized output and is never deleted by discard")
-    if pending.exists():
-        locate_episode(session_path, manifest)  # raises unless this episode owns the directory
-        # Everything else goes first and the ownership stamp last: if this is interrupted, what is left still
-        # proves it is this episode's, so the removal can be retried instead of stranding unowned data.
-        marker = pending / "zarr.json"
-        for child in pending.iterdir():
-            if child == marker:
-                continue
-            shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-        marker.unlink(missing_ok=True)
-        pending.rmdir()
-        fsync_dir(session_path)
+    if manifest.storage_phase in ("FINALIZED", "QUARANTINED"):
+        raise AlreadyPublished(f"{manifest.episode_id!r} is finalized output and is never deleted by discard")
+    if not pending.exists():
+        final = final_dir(session_path, manifest)
+        if final.exists() and manifest.storage_phase != "DISCARDED":
+            raise AlreadyPublished(f"{final} is finalized output and is never deleted by discard")
+        return None
+    _require_owned_pending(pending, manifest)
+    return pending
+
+
+def remove_owned_episode(session_path: Path, manifest: EpisodeManifest) -> None:
+    """Delete only this episode's pending directory; refuses to touch a finalized or quarantined episode.
+
+    What may be deleted is decided by :func:`discardable_pending`, and nothing else is.
+    """
+    pending = discardable_pending(session_path, manifest)
+    if pending is None:
+        return
+    # Everything else goes first and the ownership stamp last: if this is interrupted, what is left still
+    # proves it is this episode's, so the removal can be retried instead of stranding unowned data.
+    marker = pending / "zarr.json"
+    for child in pending.iterdir():
+        if child == marker:
+            continue
+        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+    marker.unlink(missing_ok=True)
+    pending.rmdir()
+    fsync_dir(session_path)
 
 
 #: Manifest phases whose pending data still needs a decision (recover or discard).
 UNRESOLVED_PHASES = ("WRITING", "SEALED", "CHECKED")
 
 
+#: The lock file a recorder holds for as long as it has a session open.
+SESSION_LOCK_FILE = "session.lock"
+#: How long an owner waits before its one second attempt at a lock it found held. A probe (see
+#: :func:`session_lock_is_free`) holds the lock for an instant, an owner for the session's lifetime.
+_PROBE_GRACE_SECONDS = 0.005
+#: How often the holder of a session rewrites its beat in the lock file, for as long as it holds the session.
+BEAT_SECONDS = 1.0
+#: How far apart a reader's two looks at a beat must be to tell a session that is open from one that is not:
+#: long enough to span two beats, one late beat, and a file system that keeps times to the second.
+BEAT_WATCH_SECONDS = 2.5
+
+
+def session_beat(session_path: Path) -> tuple[bytes, int] | None:
+    """What a session's lock file holds right now and when it was last written; None when it has none.
+
+    For a reader that must leave alone a session some recorder has open, where the lock itself may not reach
+    (another machine on a shared disk). The value means nothing by itself and is compared with no clock: a
+    reader looks twice, :data:`BEAT_WATCH_SECONDS` apart or more, and a session whose value changed in between
+    is open. The file is opened anew for each look, so a file server's cached attributes are not trusted.
+    """
+    try:
+        with open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, "rb") as handle:
+            return handle.read(64), os.fstat(handle.fileno()).st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def session_lock_is_free(session_path: Path) -> bool:
+    """Whether no recorder has the session open, asked without waiting and without keeping the lock.
+
+    For a reader that must leave alone the sessions another recorder is writing. A session nobody ever opened
+    has no lock file, and nobody holds it. Nothing is created.
+    """
+    try:
+        handle = open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE)  # noqa: SIM115 - closed below
+    except FileNotFoundError:
+        return True
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    else:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return True
+    finally:
+        handle.close()
+
+
+class LockFileNotPlain(OSError):
+    """A session's lock file is a link, a folder, or a file that has a second name somewhere.
+
+    A recorder writes its beat into that file, so nothing is taken through one that leads elsewhere.
+    """
+
+
+def _require_plain(found: os.stat_result) -> None:
+    """Refuse a lock file that is not a regular file with one name."""
+    if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
+        raise LockFileNotPlain("the session's lock is not an ordinary file")
+
+
+def session_has_lock_file(session_path: Path) -> bool:
+    """Whether a recorder ever opened the session: every session one opened has a lock file.
+
+    Looked at, never followed and never created. A session directory that is gone has none.
+    :class:`LockFileNotPlain` when something else than an ordinary file is there under the name.
+    """
+    try:
+        found = os.lstat(session_path / MANIFEST_DIR / SESSION_LOCK_FILE)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    _require_plain(found)
+    return True
+
+
+class SessionHold:
+    """A closed session's lock held by a writer that is not a recorder, until explicitly released.
+
+    For a correction of a session's labels: no recorder can open the session while it is held. Unlike
+    :class:`SessionLock` it has no beat and writes nothing, so the lock file keeps what its last recorder wrote:
+    a reader that watches the beat sees no recorder where there is none, and a recorder's beat is never
+    overwritten by one that is then refused. Where the lock does not reach, the hold excludes nobody; whether a
+    recorder there has the session open is the beat's to say, before the hold is taken.
+    """
+
+    def __init__(self, session_path: Path) -> None:
+        """Take the lock without waiting.
+
+        ``BlockingIOError`` when a recorder holds the session, ``FileNotFoundError`` when it has no lock file
+        (nothing is created), :class:`LockFileNotPlain` when the file is not an ordinary one.
+        """
+        path = session_path / MANIFEST_DIR / SESSION_LOCK_FILE
+        try:
+            # For writing, since a file server grants an exclusive lock only on such a descriptor; nothing is
+            # written. A link is not followed, and a name that is no file must not make the open wait.
+            self._descriptor: int | None = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.EISDIR):
+                raise LockFileNotPlain("the session's lock is not an ordinary file") from None
+            raise
+        try:
+            # Judged on what was opened, so nothing can be put under the name between a look and the open.
+            _require_plain(os.fstat(self._descriptor))
+            try:
+                fcntl.flock(self._descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # A probe of the lock looks like an owner for an instant; a real owner is still there after it.
+                time.sleep(_PROBE_GRACE_SECONDS)
+                fcntl.flock(self._descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            os.close(self._descriptor)
+            raise
+
+    def release(self) -> None:
+        """Release the lock; safe to call twice."""
+        if self._descriptor is not None:
+            # Closing the descriptor is what gives the lock up.
+            os.close(self._descriptor)
+            self._descriptor = None
+
+
 class SessionLock:
-    """Exclusive ownership of one session directory, held until explicitly released."""
+    """Exclusive ownership of one session directory, held until explicitly released.
+
+    Two signals say the session is taken. The lock tells another recorder on the same machine at once. The beat
+    tells a reader anywhere the directory can be seen: for as long as the session is held (recording, sealed,
+    being checked, idle between takes) the lock file is rewritten every :data:`BEAT_SECONDS` by a thread of its
+    own, which keeps going while the recorder's event loop or storage thread is busy and ends with the process.
+
+    A beat that fails, for whatever reason, is tried again a beat later. A beat that stops is not seen by the
+    reader it was meant for, so the holder watches its own: :meth:`silence` says how long the beat has been
+    missing once that is long enough to mislead a reader, and :attr:`stalls` counts the times it was.
+    """
 
     def __init__(self, session_path: Path) -> None:
         """Take a non-blocking exclusive lock; raises BlockingIOError if another owner holds the session."""
         directory = session_path / MANIFEST_DIR
         directory.mkdir(parents=True, exist_ok=True)
-        self._handle = open(directory / "session.lock", "w")  # noqa: SIM115 - held for the session's lifetime
+        # Opened without truncating: an opener that is then refused must not wipe the owner's beat.
+        descriptor = os.open(directory / SESSION_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+        self._handle = os.fdopen(descriptor, "r+")  # held for the session's lifetime
         try:
-            fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # A probe of the lock looks like an owner for an instant; a real owner is still there after it.
+                time.sleep(_PROBE_GRACE_SECONDS)
+                fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BaseException:
             self._handle.close()
             raise
+        # A value no other holder writes, so a new holder is a change even at the same count.
+        self._token = os.urandom(4).hex()
+        self._beats = 0
+        self._guard = threading.Lock()
+        self._released = threading.Event()
+        # When the last beat was written, by this process's own clock, and how often one came too late.
+        self._last_beat = time.monotonic()
+        self._stalls = 0
+        self._failing = False
+        self.beat()  # at once: a session is never held without a beat
+        threading.Thread(target=self._keep_beating, name="session-beat", daemon=True).start()
+
+    def beat(self) -> None:
+        """Rewrite the lock file with a value it never held before; nothing once the lock is released."""
+        with self._guard:
+            if self._handle.closed:
+                return
+            self._beats += 1
+            self._handle.seek(0)
+            self._handle.write(f"{self._token} {self._beats}\n")
+            self._handle.truncate()
+            self._handle.flush()
+            # A write may wait in a file server's cache; setting the time is sent to it at once.
+            os.utime(self._handle.fileno())
+            now = time.monotonic()
+            # A reader that looked twice since the beat before this one saw nothing change.
+            if now - self._last_beat >= BEAT_WATCH_SECONDS:
+                self._stalls += 1
+            self._last_beat = now
+
+    def silence(self) -> float | None:
+        """How long this holder's beat has been missing, once that is long enough to mislead a reader.
+
+        Seconds since the last beat was written when they reach :data:`BEAT_WATCH_SECONDS`: a reader where the
+        lock does not reach may by now have taken the session for one nobody has open. None while the beat is
+        kept. Measured on this process's own clock; it reads no file and waits for no lock, so it answers also
+        while a beat is stuck in a write.
+        """
+        silent = time.monotonic() - self._last_beat
+        return silent if silent >= BEAT_WATCH_SECONDS else None
+
+    @property
+    def stalls(self) -> int:
+        """How many beats so far were written a reader's watch time or more after the one before them."""
+        return self._stalls
+
+    def _keep_beating(self) -> None:
+        """Beat until the lock is released.
+
+        Whatever stops one beat must not stop the next: the lock is still held, and a session without a beat
+        looks closed to a reader the lock does not reach. A failure is logged when it begins, not at every
+        beat, and again only after a beat got through in between.
+        """
+        while not self._released.wait(BEAT_SECONDS):
+            try:
+                self.beat()
+            except Exception:  # noqa: BLE001 - nothing a beat can raise may end the thread that beats
+                if not self._failing:
+                    self._failing = True
+                    logger.exception("the session's beat could not be written; it is tried again at every beat")
+            else:
+                self._failing = False
 
     def release(self) -> None:
-        """Release the lock; safe to call twice."""
-        if not self._handle.closed:
-            fcntl.flock(self._handle, fcntl.LOCK_UN)
-            self._handle.close()
+        """Release the lock and stop the beat; safe to call twice."""
+        self._released.set()
+        with self._guard:
+            if not self._handle.closed:
+                fcntl.flock(self._handle, fcntl.LOCK_UN)
+                self._handle.close()

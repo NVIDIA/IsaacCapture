@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CameraSetupCard } from "./CameraSetupCard";
 import { DevicesTab } from "./DevicesTab";
+import { OutcomeIcon } from "./outcomeMarks";
 import { Card, LoadState, TokenHint, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { StationsCard } from "./StationsCard";
 import { fetchSetup, type SetupStatus } from "./setupApi";
@@ -30,6 +31,7 @@ import {
   importTaskFile,
   removeTaskFile,
   saveOperatorSettings,
+  type CaptureCheckSettings,
   type EffectiveSettings,
   type OperatorSettings,
   type OperatorSettingsChange,
@@ -108,7 +110,14 @@ export interface SettingsPanelProps {
   cameraSources?: string[];
   /** The start-of-day flow as the page last read it; null while it could not be read. */
   setup?: SetupStatus | null;
+  /** Asked for when the operator opens a calibration tool from the Devices tab, by the tool's id. The page shows
+   * the tool in place of this dialog, since only one dialog is open at a time. */
+  onOpenTool: (toolId: string) => void;
   initialTab?: SettingsTab;
+  /** The calibration tool the operator has just closed, by its id, when the dialog is opened by closing it. Its
+   * Open button on the Devices tab takes focus once listed, so focus returns to the control the tool was opened
+   * from. Null for any other opening. */
+  initialFocusTool?: string | null;
   backend?: SettingsBackend;
 }
 
@@ -485,10 +494,67 @@ function DisplayTab({ sidebarWidth, sidebarDefault, onResetSidebar }: { sidebarW
 
 // --- Advanced --------------------------------------------------------------------------------------------------
 
+/** A number of seconds as the checks' limits are written, or a dash when the backend did not send it. */
+function seconds(value: number | undefined): string {
+  return value === undefined ? "—" : `${value} s`;
+}
+
+/** What a finding does to a take: marks it bad, or only warns. */
+function marksBad(value: boolean | undefined): string {
+  return value === undefined ? "—" : value ? "marks the take bad" : "warning only";
+}
+
+/** The capture checks' thresholds in force, the file they started from and what the station changed. Read-only.
+ * The backend's notices lead the card: they say in sentences when this station runs with the checks or the camera
+ * rate rule switched off or loosened, which the rows below would only show to someone who knows the built-in values. */
+function CaptureChecksCard({ checks }: { checks: CaptureCheckSettings }) {
+  const guardrails = checks.effective?.guardrails ?? {};
+  const duration = checks.effective?.duration ?? {};
+  const overrides = Object.entries(checks.station_overrides).map(([key, value]) => `${key} = ${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
+  const notices = checks.notices ?? [];
+  return (
+    <Card title="Capture checks" lead="EGOCAP_QC_CONFIG · the station file's data_check section — each take is judged once, after it stops">
+      {notices.length > 0 && (
+        <ul className="capture-check-notices" aria-label="How this station's checks differ from the built-in ones">
+          {notices.map((notice) => (
+            <li key={notice}>
+              <OutcomeIcon shape="flagged" />
+              <span>{notice}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <dl className="kv-list">
+        {checks.error !== null && <Row label="Status" value={checks.error} />}
+        <Row label="Defaults file" value={orDash(checks.defaults_file)} mono />
+        <Row label="SHA-256" value={orDash(checks.defaults_sha256)} mono />
+        <Row label="Station overrides" value={list(overrides)} mono={overrides.length > 0} />
+        {checks.effective !== null && (
+          <>
+            <Row label="Checks" value={guardrails.enabled === undefined ? "—" : onOff(guardrails.enabled)} />
+            <Row
+              label="A take marked bad is"
+              value={guardrails.quarantine === undefined ? "—" : guardrails.quarantine ? "quarantined: set aside under _quarantine, not time-aligned" : "flagged: kept with its session, not time-aligned"}
+            />
+            <Row
+              label="Camera minimum rate"
+              value={guardrails.camera_min_fps_enabled === false ? "Off" : `${orDash(guardrails.camera_min_fps_ratio)} of each camera's rate; below it the take is rejected and its media removed`}
+            />
+            <Row label="Frozen stream" value={guardrails.freeze_enabled === false ? "Off" : `${seconds(guardrails.freeze_seconds)} without change marks the take bad`} />
+            <Row label="Gloves" value={guardrails.gloves_expected === undefined ? "—" : guardrails.gloves_expected ? "judged and required" : "not expected"} />
+            <Row label="Tracking gap" value={`${seconds(guardrails.tracking_gap_seconds)}, ${marksBad(guardrails.tracking_gap_marks_bad)}`} />
+            <Row label="Take length" value={`${orDash(duration.default?.min_duration_s)} to ${seconds(duration.default?.max_duration_s)}, ${marksBad(duration.marks_bad)}`} />
+          </>
+        )}
+      </dl>
+    </Card>
+  );
+}
+
 /** Show authenticated deployment details without exposing secrets. */
 function AdvancedTab({ deployment }: { deployment: Loaded<EffectiveSettings> }) {
   if (deployment.kind !== "loaded") return <LoadState state={deployment} what="Deployment settings" />;
-  const { capture, preview, station, recording, visualization, recordings_browser, task_files, origins } = deployment.value;
+  const { capture, preview, station, recording, quality_checks: checks, visualization, recordings_browser, task_files, origins } = deployment.value;
   const viewAddress = visualization.host === null ? null : `${visualization.host}:${orDash(visualization.port)}`;
   return (
     <>
@@ -524,6 +590,7 @@ function AdvancedTab({ deployment }: { deployment: Loaded<EffectiveSettings> }) 
           <Row label="Task catalog available" value={task_files.available ? "Yes" : "No — directory missing"} />
         </dl>
       </Card>
+      {checks !== undefined && <CaptureChecksCard checks={checks} />}
       <Card title="3D view" lead="EGOCAP_VISER_* — Viser has no authentication, so it binds to loopback unless told otherwise">
         <dl className="kv-list">
           <Row label="Enabled" value={onOff(visualization.enabled)} />
@@ -561,11 +628,16 @@ export function SettingsPanel({
   controlToken,
   cameraSources = [],
   setup = null,
+  onOpenTool,
   initialTab = "station",
+  initialFocusTool = null,
   backend = REAL_SETTINGS_BACKEND,
 }: SettingsPanelProps) {
   const dialogRef = useModalFocus(open);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  // The tool whose Open button takes focus when the Devices tab lists it. Given up at the first change of section:
+  // from then on focus is where the operator's own navigation puts it.
+  const [focusTool, setFocusTool] = useState(initialFocusTool);
   /** Reload restricted details when the active credential changes. */
   const loadDeployment = useCallback((signal: AbortSignal) => backend.loadDeployment(signal, controlToken), [backend, controlToken]);
   const [deployment] = useLoaded(open && controlToken !== null, loadDeployment);
@@ -631,7 +703,10 @@ export function SettingsPanel({
               type="button"
               className={`settings-tab${tab === entry.id ? " settings-tab--on" : ""}`}
               aria-current={tab === entry.id ? "page" : undefined}
-              onClick={() => setTab(entry.id)}
+              onClick={() => {
+                setTab(entry.id);
+                setFocusTool(null);
+              }}
             >
               {entry.label}
             </button>
@@ -647,7 +722,7 @@ export function SettingsPanel({
           <div className="settings-content-body">
             {stationSetup.kind === "loaded" && stationSetup.value.operator.warning && <p className="settings-note tone-warning">{stationSetup.value.operator.warning}</p>}
             {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
-            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} />}
+            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
             {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} />}
             {tab === "advanced" && (controlToken === null ? <p className="settings-note">Enter the control token in the recording panel to view deployment settings.</p> : <AdvancedTab deployment={deployment} />)}

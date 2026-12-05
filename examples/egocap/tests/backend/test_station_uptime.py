@@ -323,8 +323,9 @@ def test_a_renamed_station_keeps_its_day_under_the_new_name(tmp_path):
     assert (report["active_seconds"], report["notes"]) == (60 + 30 + 40, "typo in the name")
     assert log.names("Bench A") == frozenset({"Bench A", "Bnech A"})
     assert "Bnech A" not in _day_file(tmp_path)["stations"]
-    log.rename("Never seen", "Whatever")  # nothing to carry
-    assert "Whatever" not in log._payload["stations"]
+    # A station with no timeline today has no day to carry, and its old name is kept all the same.
+    log.rename("Never seen", "Whatever")
+    assert log._payload["stations"]["Whatever"] == {"segments": [], "notes": "", "aliases": ["Never seen"]}
 
 
 def test_a_rename_onto_a_name_used_earlier_today_joins_the_two_histories(tmp_path):
@@ -845,3 +846,96 @@ def test_a_take_cut_short_by_a_silence_reaches_the_daily_log(tmp_path):
     clock.advance(1800)
     log.observe("Bench A", READY, None)
     assert _activity(tmp_path, "2026-03-09")["active_station_time_seconds"] == 120.0
+
+
+def test_every_name_a_station_has_had_is_followed_back_through_the_days(tmp_path):
+    """A take left under an earlier name is still this station's, however long ago it was renamed."""
+    log, clock = _log(tmp_path)
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bnech A")
+    log.rename("Bnech A", "Bench A")
+    clock.advance(24 * 3600)  # the next day
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A")
+    log.rename("Bench A", "Bench A2")
+    clock.advance(24 * 3600)  # and the day after
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A2")
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Cart B")
+    assert log.names("Bench A2") == frozenset({"Bench A2"})  # today's names alone
+    assert log.all_names("Bench A2") == frozenset({"Bench A2", "Bench A", "Bnech A"})
+    assert log.all_names("Cart B") == frozenset({"Cart B"})
+    assert log.all_names("Never seen") == frozenset({"Never seen"})
+    # A backend started later reads the same from the day files.
+    later, _clock = _log(tmp_path, clock)
+    assert later.all_names("Bench A2") == frozenset({"Bench A2", "Bench A", "Bnech A"})
+    # A rename made today is seen without reading the files again.
+    later.observe("Bench A2", READY, None)
+    later.rename("Bench A2", "Bench A3")
+    assert later.all_names("Bench A3") == frozenset({"Bench A3", "Bench A2", "Bench A", "Bnech A"})
+
+
+def test_the_names_of_earlier_days_are_read_again_when_the_day_changes(tmp_path):
+    log, clock = _log(tmp_path)
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A")
+    assert log.all_names("Bench A") == frozenset({"Bench A"})
+    log.rename("Bench A", "Bench A2")
+    clock.advance(24 * 3600)
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A2")
+    # Yesterday's rename is in yesterday's file now, and no longer in today's timeline.
+    assert log.names("Bench A2") == frozenset({"Bench A2"})
+    assert log.all_names("Bench A2") == frozenset({"Bench A2", "Bench A"})
+
+
+def test_a_log_directory_that_cannot_be_listed_gives_the_names_of_today(tmp_path, monkeypatch):
+    log, clock = _log(tmp_path)
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A")
+    log.rename("Bench A", "Bench A2")
+    real_glob = type(tmp_path).glob
+
+    def glob(self, pattern):
+        if pattern == "*_timeline.json":
+            raise PermissionError(13, "Permission denied")
+        return real_glob(self, pattern)
+
+    monkeypatch.setattr(type(tmp_path), "glob", glob)
+    assert log.all_names("Bench A2") == frozenset({"Bench A2", "Bench A"})
+
+
+def test_a_rename_is_recorded_for_a_station_with_no_timeline_that_day(tmp_path):
+    """Nothing was observed under the old name today: the station was not used, or is not the one in use."""
+    log, clock = _log(tmp_path)
+    log.rename("Bench A", "Bench A2")
+    assert log.all_names("Bench A2") == frozenset({"Bench A2", "Bench A"})
+    assert log.names("Bench A2") == frozenset({"Bench A2", "Bench A"})
+    # The day has no take and no notes, and its file is written all the same: the rename must outlive a restart.
+    assert _day_file(tmp_path)["stations"]["Bench A2"] == {"segments": [], "notes": "", "aliases": ["Bench A"]}
+    later, _clock = _log(tmp_path, clock)
+    assert later.all_names("Bench A2") == frozenset({"Bench A2", "Bench A"})
+    # It adds no time to the station's day and no state of its own.
+    report = later.report("Bench A2")
+    assert (report["active_seconds"], report["down_seconds"], report["state"]) == (0.0, 0.0, "down")
+    assert not later.took_today("Bench A2")
+
+
+def test_renames_on_days_without_a_timeline_are_followed_one_after_another(tmp_path):
+    log, clock = _log(tmp_path)
+    log.rename("Bnech A", "Bench A")
+    clock.advance(24 * 3600)
+    log.rename("Bench A", "Bench A2")
+    clock.advance(24 * 3600)
+    # A third day, on which the station is used under its newest name.
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Bench A2")
+    assert log.all_names("Bench A2") == frozenset({"Bench A2", "Bench A", "Bnech A"})
+    restarted, _clock = _log(tmp_path, clock)
+    assert restarted.all_names("Bench A2") == frozenset({"Bench A2", "Bench A", "Bnech A"})
+
+
+def test_a_station_renamed_while_another_is_in_use_keeps_the_other_stations_day_as_it_is(tmp_path):
+    log, clock = _log(tmp_path)
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Cart B")
+    before = _day_file(tmp_path)["stations"]["Cart B"]
+    log.rename("Bench A", "Bench A2")  # not the station in use, and never observed today
+    stations = _day_file(tmp_path)["stations"]
+    assert stations["Cart B"] == before and stations["Bench A2"]["aliases"] == ["Bench A"]
+    assert log.all_names("Cart B") == frozenset({"Cart B"})
+    # The station in use goes on being logged.
+    _run(log, clock, [(RECORDING, None, 60), (READY, None, 30)], station="Cart B")
+    assert log.report("Cart B")["active_seconds"] > 0

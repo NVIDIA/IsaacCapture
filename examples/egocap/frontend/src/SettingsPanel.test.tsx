@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { SettingsPanel, type SettingsBackend, type StationSetup } from "./SettingsPanel";
 import { SettingsHttpError, type OperatorSettings, type TaskFileListing } from "./settingsApi";
-import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry } from "./settingsTestDoubles";
+import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry, outlastRenderSlice } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
 import type { StationRecord } from "./stationsApi";
@@ -76,6 +76,7 @@ function renderPanel(overrides: Partial<Parameters<typeof SettingsPanel>[0]> = {
     sidebarDefault: 460,
     onResetSidebar: vi.fn(),
     controlToken: "tok" as string | null,
+    onOpenTool: vi.fn(),
     backend,
     ...overrides,
   };
@@ -389,15 +390,34 @@ describe("Devices tab", () => {
     expect(backend.loadSetup).toHaveBeenCalledTimes(1);
   });
 
-  it("lists every calibration tool disabled with the backend's reason, and scopes fisheye rectification to SENSING stations", async () => {
-    renderPanel({ initialTab: "devices" }, fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } }));
+  it("lists the calibration tools and hands the page the id of the one the operator opens", async () => {
+    const { props } = renderPanel({ initialTab: "devices" });
     const tools = await screen.findByRole("region", { name: "Calibration tools" });
+    expect(within(tools).getAllByRole("listitem").map((row) => row.querySelector(".settings-list-name")?.textContent)).toEqual(TOOLS_FIXTURE.map((tool) => tool.name));
     const buttons = within(tools).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons).toHaveLength(3);
-    expect(buttons.every((button) => button.disabled)).toBe(true);
-    expect(within(tools).getAllByText(/not wired in this build/)).toHaveLength(3);
-    expect(within(tools).getByText("Fisheye rectification")).toBeTruthy();
-    expect(within(tools).getByText(/Only fisheye lenses need this/)).toBeTruthy();
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false]);
+    fireEvent.click(buttons[1]);
+    expect(props.onOpenTool).toHaveBeenCalledTimes(1);
+    expect(props.onOpenTool).toHaveBeenCalledWith("rectification");
+    // Opening a tool is the page's to do: the dialog neither closes itself nor changes tab.
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(tab("Devices").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("lists a tool the backend cannot launch disabled with the backend's reason, and one for other cameras as such", async () => {
+    const tools = [
+      { ...TOOLS_FIXTURE[0], available: false, unavailable_reason: "the calibration directory is not writable" },
+      TOOLS_FIXTURE[1],
+      { ...TOOLS_FIXTURE[0], id: "bench_tool", name: "Bench tool", applies_to: "sensing_gmsl" },
+    ];
+    const { props } = renderPanel({ initialTab: "devices" }, fakeBackend({ tools, operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } }));
+    const card = await screen.findByRole("region", { name: "Calibration tools" });
+    const buttons = within(card).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
+    expect(buttons.map((button) => button.disabled)).toEqual([true, false, true]);
+    expect(within(card).getByText(/the calibration directory is not writable\.$/)).toBeTruthy();
+    expect(within(card).getByText(/for SENSING GMSL cameras stations\.$/)).toBeTruthy();
+    for (const button of buttons) fireEvent.click(button);
+    expect(vi.mocked(props.onOpenTool).mock.calls).toEqual([["rectification"]]);
   });
 });
 
@@ -523,6 +543,103 @@ describe("Advanced tab", () => {
   });
 });
 
+describe("Capture checks in the Advanced tab", () => {
+  /** The card's rows as label and value. */
+  const rowsOf = (card: HTMLElement) => Array.from(card.querySelectorAll("dl > div")).map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
+
+  it("shows the thresholds in force, the file they came from and what the station changed, with nothing to edit", async () => {
+    renderPanel({ initialTab: "advanced" });
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    expect(within(card).getByText(/EGOCAP_QC_CONFIG/)).toBeTruthy();
+    expect(rowsOf(card)).toEqual([
+      ["Defaults file", "data_check_config.yaml"],
+      ["SHA-256", "<sha-256 of the defaults file>"],
+      ["Station overrides", "guardrails.gloves_expected = true"],
+      ["Checks", "On"],
+      ["A take marked bad is", "quarantined: set aside under _quarantine, not time-aligned"],
+      ["Camera minimum rate", "0.86 of each camera's rate; below it the take is rejected and its media removed"],
+      ["Frozen stream", "1 s without change marks the take bad"],
+      ["Gloves", "judged and required"],
+      ["Tracking gap", "1 s, warning only"],
+      ["Take length", "1 to 600 s, warning only"],
+    ]);
+    expect(card.querySelector("input, select, textarea, button")).toBeNull();
+  });
+
+  it("leads the card with the backend's notices when the station runs the camera rate rule switched off or loosened", async () => {
+    const backend = fakeBackend();
+    const checks = SETTINGS_FIXTURE.quality_checks!;
+    const notices = [
+      "The camera rate rule is switched off for this station: no take is rejected for a low camera rate.",
+      "This station sets its own expected camera rate (head_human_camera at 20 Hz): the camera rate rule judges against that rate, not the camera's declared one.",
+    ];
+    backend.loadDeployment = vi.fn(async () => ({ ...SETTINGS_FIXTURE, quality_checks: { ...checks, notices } }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    const shown = within(card).getByRole("list", { name: "How this station's checks differ from the built-in ones" });
+    // Each is the backend's sentence as sent, written out and marked, not left to a reader of the rows below.
+    expect(within(shown).getAllByRole("listitem").map((item) => item.textContent)).toEqual(notices);
+    expect(within(shown).getAllByRole("listitem").every((item) => item.querySelector("svg.outcome-icon") !== null)).toBe(true);
+    expect(card.firstElementChild?.nextElementSibling?.nextElementSibling).toBe(shown);
+  });
+
+  it("shows no notice for a station that runs the checks as built in, nor for a backend that sends none", async () => {
+    renderPanel({ initialTab: "advanced" });
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    expect(within(card).queryByRole("list")).toBeNull();
+    cleanup();
+    const backend = fakeBackend();
+    const { notices: _none, ...older } = SETTINGS_FIXTURE.quality_checks!;
+    backend.loadDeployment = vi.fn(async () => ({ ...SETTINGS_FIXTURE, quality_checks: older }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(within(await screen.findByRole("region", { name: "Capture checks" })).queryByRole("list")).toBeNull();
+  });
+
+  it("says a station with quarantine off flags its bad takes, and names a switched-off check as off", async () => {
+    const backend = fakeBackend();
+    const checks = SETTINGS_FIXTURE.quality_checks!;
+    backend.loadDeployment = vi.fn(async () => ({
+      ...SETTINGS_FIXTURE,
+      quality_checks: {
+        ...checks,
+        station_overrides: { "guardrails.quarantine": false, "guardrails.camera_expected_fps": { head_human_camera: 60 } },
+        effective: { ...checks.effective, guardrails: { ...checks.effective?.guardrails, quarantine: false, camera_min_fps_enabled: false, freeze_enabled: false, gloves_expected: false } },
+      },
+    }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    const rows = Object.fromEntries(rowsOf(await screen.findByRole("region", { name: "Capture checks" })));
+    expect(rows["A take marked bad is"]).toBe("flagged: kept with its session, not time-aligned");
+    expect(rows["Camera minimum rate"]).toBe("Off");
+    expect(rows["Frozen stream"]).toBe("Off");
+    expect(rows["Gloves"]).toBe("not expected");
+    expect(rows["Station overrides"]).toBe('guardrails.quarantine = false, guardrails.camera_expected_fps = {"head_human_camera":60}');
+  });
+
+  it("shows why the thresholds could not be read, and no threshold then", async () => {
+    const backend = fakeBackend();
+    backend.loadDeployment = vi.fn(async () => ({
+      ...SETTINGS_FIXTURE,
+      quality_checks: { error: "quality-check configuration is invalid; see backend logs", defaults_file: null, defaults_sha256: null, station_overrides: {}, effective: null },
+    }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(rowsOf(await screen.findByRole("region", { name: "Capture checks" }))).toEqual([
+      ["Status", "quality-check configuration is invalid; see backend logs"],
+      ["Defaults file", "—"],
+      ["SHA-256", "—"],
+      ["Station overrides", "none"],
+    ]);
+  });
+
+  it("shows no such card for a backend that does not report the checks", async () => {
+    const backend = fakeBackend();
+    const { quality_checks: _none, ...older } = SETTINGS_FIXTURE;
+    backend.loadDeployment = vi.fn(async () => older);
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(await screen.findByRole("region", { name: "Capture" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Capture checks" })).toBeNull();
+  });
+});
+
 describe("Deployment credential", () => {
   it("waits for a token and reloads deployment settings when one is entered", async () => {
     const { backend, props, rerender } = renderPanel({ controlToken: null, initialTab: "advanced" });
@@ -568,5 +685,132 @@ describe("SettingsPanel focus ownership", () => {
     unmount();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+describe("SettingsPanel reopened by closing a calibration tool", () => {
+  /** The tools' Open buttons, once the Devices tab lists them. */
+  const openButtons = async () => within(await screen.findByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
+
+  /**
+   * Have every effect of what is on the page run, so that a look at focus sees where the list's arrival left it
+   * and not a moment before. React always runs a render's effects before it renders again, so rendering again
+   * waits for exactly that, however long the machine takes.
+   */
+  const settleEffects = ({ rerender, props }: ReturnType<typeof renderPanel>) => rerender(<SettingsPanel {...props} />);
+
+  it("hands focus to that tool's Open button once the Devices tab lists it", async () => {
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" });
+    // The tools are still being read, so the dialog holds focus as on any opening.
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    const buttons = await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(buttons[1]);
+  });
+
+  it("hands focus over with the render that lists the tools, so no key can be pressed between the list and the focus", async () => {
+    // The list is slow to draw, as any render can be on a busy machine: the effects of the render that draws it
+    // then run in a later task than the one that puts it on the page.
+    const slow = TOOLS_FIXTURE.map((tool) =>
+      Object.defineProperty({ ...tool }, "name", {
+        enumerable: true,
+        get: () => {
+          outlastRenderSlice();
+          return tool.name;
+        },
+      }),
+    );
+    renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, fakeBackend({ tools: slow }));
+    const dialog = screen.getByRole("dialog");
+    // Where focus is when the list has just come onto the page: the first moment a key press can find it.
+    const seen: Array<Element | null> = [];
+    const observer = new MutationObserver(() => {
+      if (seen.length === 0 && dialog.querySelector('[aria-label="Calibration tools"]') !== null) seen.push(document.activeElement);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const buttons = await openButtons();
+    observer.disconnect();
+    expect(seen).toEqual([buttons[1]]);
+  });
+
+  it("keeps focus on itself when opened any other way, or when that tool can no longer be opened", async () => {
+    const plain = renderPanel({ initialTab: "devices" });
+    await openButtons();
+    // Looked at once the list's effects have run, so that focus left where it was is not just focus not yet moved.
+    settleEffects(plain);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    cleanup();
+    const tools = TOOLS_FIXTURE.map((tool) => (tool.id === "rectification" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
+    const unavailable = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, fakeBackend({ tools }));
+    expect(((await openButtons())[1] as HTMLButtonElement).disabled).toBe(true);
+    settleEffects(unavailable);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+
+  it("does not take focus the operator has moved while the tools were being read", async () => {
+    const backend = fakeBackend();
+    const read = backend.loadStationSetup;
+    let answer = () => {};
+    backend.loadStationSetup = vi.fn((signal: AbortSignal) => new Promise<StationSetup>((resolve) => (answer = () => resolve(read(signal)))));
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, backend);
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    await act(async () => answer());
+    await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("hands focus over once: not again when the operator comes back to the Devices tab from another section", async () => {
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" });
+    const dialog = screen.getByRole("dialog");
+    const buttons = await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(buttons[1]);
+    fireEvent.click(tab("Station"));
+    await stations();
+    // Where a click on the dialog's own background leaves focus.
+    dialog.focus();
+    fireEvent.click(tab("Devices"));
+    await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(dialog);
+  });
+});
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the dialog buttons under the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself. Its address is
+  // spelled out from this file's: a relative URL built on `import.meta.url` is rewritten into a served one.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  /** How a button of the given kind looks: its opacity and its cursor. */
+  const look = (kind: string, attributes: Record<string, string> = {}) => {
+    const button = document.createElement("button");
+    button.className = kind;
+    for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value);
+    document.body.appendChild(button);
+    const { opacity, cursor } = getComputedStyle(button);
+    button.remove();
+    return { opacity, cursor };
+  };
+
+  it.each(["settings-primary", "settings-quiet", "settings-danger"])("marks a held %s button as it does a disabled one: dimmed, without the pointer", (kind) => {
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.appendChild(style);
+    try {
+      const free = look(kind);
+      expect(free.cursor).toBe("pointer");
+      expect(free.opacity).not.toBe("0.45");
+      // A held control stays focusable, so it carries aria-disabled and not the disabled attribute.
+      expect(look(kind, { "aria-disabled": "true" })).toEqual({ opacity: "0.45", cursor: "default" });
+      expect(look(kind, { disabled: "" })).toEqual({ opacity: "0.45", cursor: "default" });
+      expect(look(kind, { "aria-disabled": "false" })).toEqual(free);
+    } finally {
+      style.remove();
+    }
   });
 });

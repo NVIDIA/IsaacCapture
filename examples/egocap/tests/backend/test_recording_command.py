@@ -504,15 +504,21 @@ async def test_refresh_advances_revision_when_readiness_changes_without_any_snap
     assert context.revision == before + 1
 
 
-async def test_an_unexpected_failure_is_a_rejected_reply_not_a_dead_receiver(tmp_path: Path, monkeypatch):
+async def test_an_unexpected_failure_is_a_rejected_reply_not_a_dead_receiver(tmp_path: Path, monkeypatch, caplog):
     context = await _open_context(tmp_path)
 
     async def boom(operator: str = ""):
-        raise OSError("disk full")
+        raise OSError(5, "Input/output error", str(tmp_path / "out" / "session" / ".recording"))
 
     monkeypatch.setattr(context.coordinator, "start_episode", boom)
     reply = await handle_recording_command(_command("start_episode", {"batch_id": context.batch_id}), context)
-    assert reply["outcome"] == "rejected" and "disk full" in reply["reason"]
+    # The viewer gets a reply with a fixed sentence; what was raised, which names a directory, is in the log.
+    assert (reply["outcome"], reply["reason"]) == (
+        "rejected",
+        "The recording command failed; see the backend log.",
+    )
+    assert str(tmp_path) not in str(reply)
+    assert "Input/output error" in caplog.text
 
 
 # --- control-token gate -------------------------------------------------------
@@ -762,3 +768,11 @@ async def test_a_capture_reason_is_published_when_station_setup_allows_a_take(tm
     # Station setup outranks the capture reason: it is the earlier step.
     context.setup_gate = lambda: "select a station before recording"
     assert context.snapshot()["not_ready_reason"] == "select a station before recording"
+
+
+def test_the_operator_name_is_normalized_under_one_name_in_the_module():
+    """The calibration tools import ``normalize_operator``; the module keeps no second, private name for it."""
+    from egocap_web import recording_command
+
+    assert recording_command.normalize_operator(" Alex  Kim ") == "Alex_Kim"
+    assert not hasattr(recording_command, "_normalize_operator")
