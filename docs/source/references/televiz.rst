@@ -177,8 +177,21 @@ wheel too.
 cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
 `NVIDIA Community License <https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE>`__,
 dated February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-license``
-accepts it. The notice on software this example downloads is in
-`the example's README <https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/README.md#external-materials>`__.
+accepts it. The ZED SDK, for a ZED camera, also keeps its own license. The Apache-2.0 license
+of Isaac Capture applies to neither.
+
+.. dropdown:: Notice on software this example downloads
+
+   NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with
+   external materials. Those retrieved materials are not distributed with this software and are
+   governed solely by separate terms, conditions and licenses. You are solely responsible for
+   finding, reviewing and complying with all applicable terms, conditions, and licenses, and for
+   verifying the security, integrity and suitability of any retrieved materials for your
+   specific use case. This software is provided "AS IS", without warranty of any kind. The
+   author makes no representations or warranties regarding any retrieved materials, and assumes
+   no liability for any losses, damages, liabilities or legal consequences from your use or
+   inability to use this software or any retrieved materials. Use this software and the
+   retrieved materials at your own risk.
 
 .. _televiz-jetson:
 
