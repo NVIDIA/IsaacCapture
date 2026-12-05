@@ -143,6 +143,12 @@ Run every command from the repository root.
    builds Isaac Capture from the checkout, which takes a few minutes. Answer yes, or pass
    ``--build-from-source``; a run without a terminal (over SSH, in a script) needs the flag.
 
+   .. note::
+
+      That build has no CloudXR runtime: the window and ``--mode none`` work with it, the
+      headset view does not. For the headset, build the wheel and give it to setup; see
+      :ref:`the headset view after a source build <televiz-headset-after-source-build>`.
+
 2. **cuVSLAM**, for the tracked view only. It is not part of Isaac Capture and has its own
    license: read :ref:`televiz-cuvslam` first.
 
@@ -1212,6 +1218,24 @@ Troubleshooting
 
 - **Thor: ``CUDA_ERROR_NO_BINARY_FOR_GPU``** — select your JetPack's CUDA 13.x toolkit and
   rerun setup. As a temporary workaround, run with ``CUPY_COMPILE_WITH_PTX=1``.
+
+.. _televiz-headset-after-source-build:
+
+- **"The CloudXR service exited during startup"**, and ``~/.cloudxr/logs/service.log`` ends
+  with **"CloudXR SDK missing native/libcloudxr.so"** — Isaac Capture was built by setup from
+  the checkout, and that build has no CloudXR runtime. Build the wheel, which has it, for the
+  environment's Python (3.12 unless you chose another), and rerun setup with it. This needs
+  the prerequisites of :doc:`/development/build_from_source/index` and takes a few minutes:
+
+  .. code-block:: bash
+
+     cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12
+     cmake --build build --parallel && cmake --install build
+     examples/televiz/televiz.sh setup --wheel install/wheels/isaaccapture-*-cp312-*.whl
+
+  Add the flags of your first setup (``--jetson``, ``--with-zed``, ...). cuVSLAM stays
+  installed. A release from the package index has the runtime and needs none of this.
+
 - **The run waits at "waiting for the headset to connect"** — connect a headset as in
   :ref:`connect-xr-headset`. ``--xr-wait S`` gives up after ``S`` seconds, and ``--mode
   window`` needs no headset.

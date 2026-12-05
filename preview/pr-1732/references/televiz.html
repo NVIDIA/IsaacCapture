@@ -655,6 +655,12 @@ Activate it in every terminal you run from:</p>
 <p>While no release of this checkout’s series is on the package index, setup asks before it
 builds Isaac Capture from the checkout, which takes a few minutes. Answer yes, or pass
 <code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code>; a run without a terminal (over SSH, in a script) needs the flag.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>That build has no CloudXR runtime: the window and <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> work with it, the
+headset view does not. For the headset, build the wheel and give it to setup; see
+<a class="reference internal" href="#televiz-headset-after-source-build"><span class="std std-ref">the headset view after a source build</span></a>.</p>
+</div>
 </li>
 <li><p><strong>cuVSLAM</strong>, for the tracked view only. It is not part of Isaac Capture and has its own
 license: read <a class="reference internal" href="#televiz-cuvslam"><span class="std std-ref">cuVSLAM</span></a> first.</p>
@@ -1693,6 +1699,21 @@ from <code class="docutils literal notranslate"><span class="pre">examples/telev
 </li>
 <li><p><strong>Thor: ``CUDA_ERROR_NO_BINARY_FOR_GPU``</strong> — select your JetPack’s CUDA 13.x toolkit and
 rerun setup. As a temporary workaround, run with <code class="docutils literal notranslate"><span class="pre">CUPY_COMPILE_WITH_PTX=1</span></code>.</p></li>
+</ul>
+<ul id="televiz-headset-after-source-build">
+<li><p><strong>“The CloudXR service exited during startup”</strong>, and <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/service.log</span></code> ends
+with <strong>“CloudXR SDK missing native/libcloudxr.so”</strong> — Isaac Capture was built by setup from
+the checkout, and that build has no CloudXR runtime. Build the wheel, which has it, for the
+environment’s Python (3.12 unless you chose another), and rerun setup with it. This needs
+the prerequisites of <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> and takes a few minutes:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DISAAC_TELEOP_PYTHON_VERSION<span class="o">=</span><span class="m">3</span>.12
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cmake<span class="w"> </span>--install<span class="w"> </span>build
+examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
+</pre></div>
+</div>
+<p>Add the flags of your first setup (<code class="docutils literal notranslate"><span class="pre">--jetson</span></code>, <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code>, …). cuVSLAM stays
+installed. A release from the package index has the runtime and needs none of this.</p>
+</li>
 <li><p><strong>The run waits at “waiting for the headset to connect”</strong> — connect a headset as in
 <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>. <code class="docutils literal notranslate"><span class="pre">--xr-wait</span> <span class="pre">S</span></code> gives up after <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds, and <code class="docutils literal notranslate"><span class="pre">--mode</span>
 <span class="pre">window</span></code> needs no headset.</p></li>
