@@ -70,7 +70,7 @@ Table of Contents
    :caption: Development
 
    development/build_from_source/index
-   development/televiz
+   development/visualization
    development/migration
    development/contributing
    development/license
@@ -112,6 +112,7 @@ Table of Contents
    references/retargeting/index
    references/device_provider_monitoring
    references/camera_streaming
+   references/televiz
    references/mcap_record_replay
    references/cloudxr
    references/oob_teleop_control

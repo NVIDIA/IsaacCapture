@@ -4,6 +4,7 @@
 #include "inc/camera/camera_reader.hpp"
 
 #include "inc/camera/cuda_pool.hpp"
+#include "inc/camera/dmabuf_pool.hpp"
 #include "inc/camera/endpoint_path.hpp"
 #include "inc/camera/host_pool.hpp"
 #include "inc/camera/imu_ring.hpp"
@@ -100,6 +101,12 @@ std::string endpoint_of(const PluginLocation& plugin)
     }
 }
 
+// No socket file, or nothing serving it: a plugin that is not running, or not yet.
+bool not_served(const std::system_error& error)
+{
+    return error.code() == std::errc::connection_refused || error.code() == std::errc::no_such_file_or_directory;
+}
+
 // Connects to the plugin a reader was told to read from, or found.
 MessageSocket connect_to(const std::string& endpoint)
 {
@@ -109,8 +116,13 @@ MessageSocket connect_to(const std::string& endpoint)
     }
     catch (const std::system_error& error)
     {
-        throw CameraReaderError("no camera plugin answers on '" + endpoint + "': " + error.code().message() +
-                                ". Start the camera plugin for your camera through the plugin manager");
+        const std::string message = "no camera plugin answers on '" + endpoint + "': " + error.code().message() +
+                                    ". Start the camera plugin for your camera through the plugin manager";
+        if (not_served(error))
+        {
+            throw CameraGroupNotPublished(message);
+        }
+        throw CameraReaderError(message);
     }
     catch (const std::invalid_argument& error)
     {
@@ -200,7 +212,7 @@ std::optional<MessageSocket> connect_if_served(const std::string& endpoint)
     }
     catch (const std::system_error& error)
     {
-        if (error.code() == std::errc::connection_refused || error.code() == std::errc::no_such_file_or_directory)
+        if (not_served(error))
         {
             return std::nullopt;
         }
@@ -299,8 +311,21 @@ std::string find_endpoint_of(const std::string& group)
     {
         message += " Passed over: " + joined(found.unanswered, ", ") + ".";
     }
-    throw CameraReaderError(
+    throw CameraGroupNotPublished(
         message + " Start the camera plugin for your camera through the plugin manager, for example camera_synthetic");
+}
+
+// Asks the plugin a reader was told to read from whether it publishes a group. A refused
+// subscription does not say whether the group is missing or something else is wrong.
+void require_published(const std::string& endpoint, const std::string& group)
+{
+    MessageSocket socket = connect_to(endpoint);
+    const std::vector<GroupListing> listing = ask_what_is_published(socket, endpoint, ANSWER_TIMEOUT);
+    if (std::none_of(
+            listing.begin(), listing.end(), [&](const GroupListing& published) { return published.group.id == group; }))
+    {
+        throw CameraGroupNotPublished("the camera plugin on '" + endpoint + "' publishes no group '" + group + "'");
+    }
 }
 
 } // namespace
@@ -313,6 +338,7 @@ struct PoolView
 {
     std::optional<HostPoolView> host;
     std::optional<CudaPoolView> cuda;
+    std::optional<DmabufPoolView> dmabuf;
 };
 
 // A reader's mapping of the ring of its camera's inertial sensor. A frame set keeps it, so
@@ -481,6 +507,12 @@ CudaAddress ImageView::cuda_plane(std::uint32_t index) const
     {
         throw std::logic_error("the image is in host memory: plane() gives the bytes of a plane");
     }
+    if (stream->memory == MemoryKind::DMABUF && stream->dmabuf_layout == DmabufLayout::BLOCKS)
+    {
+        throw std::logic_error(
+            "the image is in a dmabuf in blocks, which CUDA has no address for: its "
+            "buffer (dmabuf) goes to the board's encoder or image hardware");
+    }
     return cuda_planes[index];
 }
 
@@ -540,6 +572,16 @@ ImageView FrameSet::image(std::size_t stream) const
         }
         return view;
     }
+    if (pool.dmabuf)
+    {
+        ImageView view{ &description, info, {}, {}, pool.dmabuf->device_index(), pool.dmabuf->descriptor(info.slot) };
+        for (std::uint32_t plane = 0;
+             description.dmabuf_layout == DmabufLayout::ROWS && plane < description.plane_count; ++plane)
+        {
+            view.cuda_planes[plane] = pool.dmabuf->cuda_plane(info.slot, plane);
+        }
+        return view;
+    }
     const std::span<const std::byte> slot = pool.host->slot(info.slot);
     return { &description, info, slot, {}, 0 };
 }
@@ -566,8 +608,16 @@ std::vector<GroupListing> CameraReader::list(const PluginLocation& plugin)
         return look_through_endpoints().groups;
     }
     const std::string endpoint = endpoint_of(plugin);
-    MessageSocket socket = connect_to(endpoint);
-    return ask_what_is_published(socket, endpoint, ANSWER_TIMEOUT);
+    try
+    {
+        MessageSocket socket = connect_to(endpoint);
+        return ask_what_is_published(socket, endpoint, ANSWER_TIMEOUT);
+    }
+    catch (const CameraGroupNotPublished& error)
+    {
+        // open()'s caller opens again on that type; a listing names no group to wait for.
+        throw CameraReaderError(error.what());
+    }
 }
 
 CameraReader CameraReader::open(const std::string& group, const ReaderOptions& options, const PluginLocation& plugin)
@@ -576,7 +626,12 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
     {
         throw CameraReaderError("a camera reader is opened for a group; list() says which there are");
     }
-    const std::string endpoint = names_a_plugin(plugin) ? endpoint_of(plugin) : find_endpoint_of(group);
+    const bool named = names_a_plugin(plugin);
+    const std::string endpoint = named ? endpoint_of(plugin) : find_endpoint_of(group);
+    if (named)
+    {
+        require_published(endpoint, group);
+    }
     auto state = std::make_shared<detail::ReaderState>(connect_to(endpoint));
     Answer answer = shake_hands(state->socket, state->buffer, group, options, ANSWER_TIMEOUT);
 
@@ -605,10 +660,15 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
     // A plugin that speaks this build's version sends the ring of the camera's inertial
     // sensor after the pools; an older one knows of no such sensor.
     const bool with_imu = entry.group.imu.has_value() && answer.response.protocol_version >= IMU_PROTOCOL_VERSION;
-    if (answer.descriptors.size() != entry.group.streams.size() + (with_imu ? 1 : 0))
+    std::size_t expected = with_imu ? 1 : 0;
+    for (const StreamDescription& stream : entry.group.streams)
+    {
+        expected += stream.descriptor_count();
+    }
+    if (answer.descriptors.size() != expected)
     {
         throw CameraReaderError("the camera plugin did not send group '" + group +
-                                "' with one pool per stream, and the ring of its inertial sensor if it has one");
+                                "' with the memory of each stream, and the ring of its inertial sensor if it has one");
     }
     if (!with_imu)
     {
@@ -618,25 +678,32 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
     state->options = { options.window, resolved_order(options) };
     try
     {
-        for (std::size_t i = 0; i < state->group.streams.size(); ++i)
+        // The descriptors come in stream order, as many as each stream's memory has.
+        auto next = answer.descriptors.begin();
+        for (const StreamDescription& stream : state->group.streams)
         {
-            const StreamDescription& stream = state->group.streams[i];
             detail::PoolView pool;
             if (stream.memory == MemoryKind::CUDA)
             {
-                pool.cuda.emplace(
-                    std::move(answer.descriptors[i]), stream.cuda_device, stream.slot_count, stream.slot_bytes);
+                pool.cuda.emplace(std::move(*next), stream.cuda_device, stream.slot_count, stream.slot_bytes);
+            }
+            else if (stream.memory == MemoryKind::DMABUF)
+            {
+                pool.dmabuf.emplace(std::vector<UniqueFd>(std::make_move_iterator(next),
+                                                          std::make_move_iterator(next + stream.slot_count)),
+                                    stream);
             }
             else
             {
-                pool.host.emplace(std::move(answer.descriptors[i]), stream.slot_count, stream.slot_bytes);
+                pool.host.emplace(std::move(*next), stream.slot_count, stream.slot_bytes);
             }
+            next += stream.descriptor_count();
             state->pools.push_back(std::move(pool));
         }
         if (state->group.imu)
         {
-            state->imu = std::make_shared<const detail::ImuSamples>(detail::ImuSamples{
-                ImuRingView(std::move(answer.descriptors[state->group.streams.size()]), state->group.imu->capacity) });
+            state->imu = std::make_shared<const detail::ImuSamples>(
+                detail::ImuSamples{ ImuRingView(std::move(*next), state->group.imu->capacity) });
         }
     }
     catch (const std::exception& error)

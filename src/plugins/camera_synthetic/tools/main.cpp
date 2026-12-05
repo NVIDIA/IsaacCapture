@@ -341,11 +341,16 @@ int run(const Arguments& arguments)
             return 1;
         }
         const FrameTimeline& timeline = frames->timeline();
-        stages[0].add(timeline.capture_ns, timeline.sdk_ready_ns);
-        stages[1].add(timeline.sdk_ready_ns, timeline.published_ns);
-        stages[2].add(timeline.published_ns, timeline.sent_ns);
-        stages[3].add(timeline.sent_ns, received);
-        stages[4].add(timeline.capture_ns, received);
+        // Not the first one: it was published before this reader asked, so its times after
+        // that are its age and not a delay.
+        if (i > 0)
+        {
+            stages[0].add(timeline.capture_ns, timeline.sdk_ready_ns);
+            stages[1].add(timeline.sdk_ready_ns, timeline.published_ns);
+            stages[2].add(timeline.published_ns, timeline.sent_ns);
+            stages[3].add(timeline.sent_ns, received);
+            stages[4].add(timeline.capture_ns, received);
+        }
         skipped += frames->skipped();
         const std::size_t came = frames->imu().size();
         samples += came;

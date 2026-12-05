@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Televiz visualization module.
+"""The visualization module.
 
 Lightweight Vulkan compositor for Isaac Teleop. Renders 2D sensor feeds
 and 3D content into XR, windowed, or offscreen displays.
