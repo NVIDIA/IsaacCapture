@@ -154,6 +154,8 @@ bool loadConfigFile(const std::string& path, AppConfig* config, std::string* err
 bool validateConfig(const AppConfig& config, std::string* error);
 // The restrictions of the SIPL backend, for a config whose backend is resolved after validation (`auto`).
 bool validateSiplConfig(const AppConfig& config, std::string* error);
+// Frames between IDRs for an encoder running at `fps`: `output.gop`, or the default period when it is 0.
+uint32_t effectiveGopFrames(const OutputConfig& output, uint32_t fps);
 
 const char* streamTypeName(StreamType type);
 const char* captureModeName(CaptureMode mode);

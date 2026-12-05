@@ -29,7 +29,6 @@ streams:
       resize_mode: strict
       rotation: 180
       bitrate_mbps: 25
-      gop: 60
 
   - id: wrist
     type: mono

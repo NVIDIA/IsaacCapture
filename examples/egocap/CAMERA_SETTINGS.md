@@ -434,7 +434,7 @@ can differ from the shipped profile.
 | `streams[].output.resize_mode` | `strict` | Argus `strict`, `center_crop` or `stretch` geometry handling. SIPL does not implement resizing. |
 | `streams[].output.rotation` | `0`; 0 or 180 | AVS1 presentation metadata; receiver applies it. Sender leaves pixels in native orientation. |
 | `streams[].output.bitrate_mbps` | `50`; nonzero for HEVC | Integer Mbps per encoder, passed to NVENC CBR setup. Explicitly use 4 for the constrained-link head profile. Raw NV12 is not bitrate-controlled. |
-| `streams[].output.gop` | `0` / resolved FPS | I-frame and requested IDR interval in frames. NVENC's optional IDR control can warn and continue if unsupported. |
+| `streams[].output.gop` | `0` / 10 s of frames at the resolved FPS | I-frame and requested IDR interval in frames. NVENC's optional IDR control can warn and continue if unsupported. |
 | `streams[].output.remap.file` | Empty / disabled; required key if mapping supplied | Argus mono raw-NV12 remap lookup file. Relative paths resolve against sender YAML directory. Not supported by SIPL. |
 | `streams[].output.remap.capture_width` | `0`; nonzero even when remap enabled | Source capture geometry for remap; explicit output dimensions and `resize_mode: strict` also required. |
 | `streams[].output.remap.capture_height` | `0`; nonzero even when remap enabled | Source capture height for remap. |
