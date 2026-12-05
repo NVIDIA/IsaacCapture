@@ -428,7 +428,10 @@ when diagnosing it. Append `2>&1 | tee /path/to/trial.log` if desired; log captu
 is optional and `tee` overwrites that file.
 
 For cadence diagnostics, `target_bps` is the encoder target after transport feedback;
-`--bitrate` is its ceiling, not a guaranteed network rate. `previous_report_ms`
+`--bitrate` is its ceiling, not a guaranteed network rate. The V4L2 encoder limits its
+rate-control buffer to one frame at the configured bitrate to reduce large
+keyframe bursts. This can increase keyframe quantization; check image detail
+and motion quality as well as delivery cadence. `previous_report_ms`
 measures sender status-report work. The window receiver reports
 `max_update_gap_ms` between texture updates, not photon-to-photon latency.
 Set `ISAACCAPTURE_LOG_LEVEL=debug` before launching to include keyframe sizes,

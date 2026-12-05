@@ -63,6 +63,8 @@ V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, st
 {
     if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
         throw std::runtime_error("NV12 encoding requires positive even dimensions up to 8192");
+    if (!fps || fps > 240 || bitrate < fps)
+        throw std::runtime_error("Invalid encoder frame rate or bitrate");
     if (!encoder)
         throw std::runtime_error("Cannot open Jetson hardware encoder");
     check(encoder->setCapturePlaneFormat(V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024), "H264 format");
@@ -75,6 +77,8 @@ V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, st
     check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
     set_bitrate(bitrate);
+    // The V4L2 control uses bits. Bound the reservoir to one frame to limit IDR bursts.
+    check(encoder->setVirtualBufferSize(bitrate / fps), "one-frame rate-control buffer");
     check(encoder->setFrameRate(fps, 1), "frame rate");
     check(encoder->setIDRInterval(fps), "IDR interval");
     check(encoder->setIFrameInterval(fps), "I frame interval");
