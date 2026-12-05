@@ -8,7 +8,9 @@
 
 The raw session is only read. The episode's stored continuity evidence comes from its manifest, and which
 sources have a qualified event time from the episode's own ``timing`` attribute; an episode that lacks either is
-refused with the reason, never assumed good.
+refused with the reason, never assumed good. When the head-camera extrinsics file the session carries states
+the camera's lag, it is taken off the cameras' times before pictures are paired with tracking; the line printed
+on success says how much was taken off, or that nothing was.
 
 Usage (from any directory outside ``egocap`` itself)::
 
@@ -68,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not aligned: {exc}", file=sys.stderr)
         return 1
     kept, total = int(aligned.valid_indices.sum()), len(aligned.valid_indices)
-    print(f"aligned episode_{args.episode}: {kept} of {total} frames")
+    # Said either way: a take aligned without the lag looks the same in every other respect.
+    lag = f"{aligned.camera_lag_s * 1000.0:.1f} ms of" if aligned.camera_lag_s else "no"
+    print(f"aligned episode_{args.episode}: {kept} of {total} frames, {lag} camera lag taken off")
     return 0
 
 

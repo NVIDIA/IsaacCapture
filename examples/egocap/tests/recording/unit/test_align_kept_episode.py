@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -12,7 +13,11 @@ import numpy as np
 import pytest
 import zarr
 
+from egocap.calibration.camera_lag import LATENCY_UNKNOWN
+from egocap.calibration.files import HEAD_EXTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap.recording.aligned_writer import (
+    CAMERA_LAG_ENTRY,
+    LATENCY_ATTR,
     AlignedWriteError,
     align_kept_episode,
     check_kept_episode,
@@ -401,6 +406,79 @@ def test_cli_aligned_session_and_downsample_are_honoured(tmp_path, raw, capsys):
     assert (tmp_path / "x" / "episode_0").is_dir() and (tmp_path / "y" / "episode_0").is_dir()
     assert not (tmp_path / "raw_aligned").exists()
     assert kept(half) < kept(full)
+
+
+def timing_under(tracking_latency_s):
+    """Qualified timing evidence in which the recorder states the latency it took off the tracking's times."""
+    timing = good_timing()
+    timing["event_time"]["pico_controller"] = {
+        "meaning": "host_poll_minus_latency",
+        "estimated": True,
+        "latency_s": tracking_latency_s,
+        "qualified": True,
+    }
+    return timing
+
+
+def state_a_lag(session, camera_latency_s=0.05, tracking_latency_s=0.0):
+    """Give a raw session the head-camera extrinsics file of a station whose headset calibration found a lag."""
+    record = {
+        "T_headset_camera": np.eye(4).tolist(),
+        POSE_SOURCE_KEY: OPENXR_POSES,
+        "camera_latency_s": camera_latency_s,
+        "tracking_latency_s": tracking_latency_s,
+    }
+    (session / HEAD_EXTRINSICS).write_text(json.dumps(record))
+
+
+def test_a_kept_episode_of_a_session_that_states_a_camera_lag_is_published_with_the_lag_taken_off(tmp_path):
+    raw = tmp_path / "raw"
+    build_raw(raw, timing=timing_under(0.02))
+    state_a_lag(raw)
+    before = snapshot(raw)
+    got = align_kept_episode(raw, 0, INDEX, make_manifest(raw))
+    # The lag the headset calibration stored under no latency, moved by the latency this take was recorded under.
+    assert got.camera_lag_s == 0.05 + 0.02 and got.valid_indices.any()
+    aligned = zarr.open_group(str(tmp_path / "raw_aligned"), mode="r")["episode_0"]
+    assert dict(aligned.attrs)[LATENCY_ATTR] == {CAMERA_LAG_ENTRY: 0.05 + 0.02}
+    recorded = aligned[INDEX]["capture_time"][:]
+    assert np.array_equal(aligned["valid_timestamps"][:], recorded[got.valid_indices] - (0.05 + 0.02))
+    assert (tmp_path / "raw_aligned" / HEAD_EXTRINSICS).read_bytes() == (raw / HEAD_EXTRINSICS).read_bytes()
+    assert snapshot(raw) == before
+
+
+def test_a_kept_episode_of_a_session_that_states_no_lag_is_published_as_it_was_recorded(tmp_path, raw):
+    got = align_kept_episode(raw, 0, INDEX, make_manifest(raw))
+    aligned = zarr.open_group(str(tmp_path / "raw_aligned"), mode="r")["episode_0"]
+    assert got.camera_lag_s == 0.0 and LATENCY_ATTR not in aligned.attrs
+    recorded = aligned[INDEX]["capture_time"][:]
+    assert np.array_equal(aligned["valid_timestamps"][:], recorded[got.valid_indices])
+
+
+def test_cli_says_how_much_camera_lag_was_taken_off_and_says_so_when_none_was(tmp_path, capsys):
+    for name, lag in (("with", "70.0 ms of"), ("without", "no")):
+        session = tmp_path / name
+        build_raw(session, timing=timing_under(0.02))
+        if name == "with":
+            state_a_lag(session)
+        store_manifest(session)
+        assert run_cli(session, "--episode", 0, "--index-source", INDEX) == 0
+        out = capsys.readouterr().out
+        assert re.fullmatch(rf"aligned episode_0: \d+ of 36 frames, {lag} camera lag taken off\n", out), out
+
+
+def test_cli_refuses_a_take_that_does_not_say_the_tracking_latency_a_stored_lag_is_to_be_moved_by(
+    tmp_path, capsys
+):
+    raw = tmp_path / "raw"
+    build_raw(raw, timing=timing_under("soon"))
+    state_a_lag(raw)
+    store_manifest(raw)
+    before = snapshot(raw)
+    assert run_cli(raw, "--episode", 0, "--index-source", INDEX) == 1
+    assert capsys.readouterr().err == f"not aligned: {LATENCY_UNKNOWN}\n"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["raw"]
+    assert snapshot(raw) == before
 
 
 def test_cli_missing_episode_is_an_argument_error(raw):

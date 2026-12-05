@@ -20,17 +20,30 @@ CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture c
 unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
+A bridged stream whose camera role the station's rectification plan switches on is corrected by the bridge: the
+launcher plans it for the picture the bridge receives, writes the remap table into its run directory and starts
+the bridge with the table. A plan with an oversample has the table make a picture that many times the chosen
+size a side, and the bridge shrink it by the same number afterwards, so the published picture is the chosen
+size either way. A plan that cannot be built stops the start; ``--no-rectify`` starts with none. The
+streams state it writes into the run directory tells the backend what each bridged camera is published as. The
+plan file and the streams state are the library's to name, read and write
+(``egocap.calibration.rectification_files``); the backend asks the same module.
+
 The sender release the profile describes, its deploy tool, the timesync tool, the LiveKit server, the bridge and
 the mock sender are not part of this tree's base, so the tools' paths are options (or ``EGOCAP_DEPLOY_SCRIPT``,
 ``EGOCAP_TIMESYNC_TOOL``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``). The pure
 helpers sit above the supervisor so they can be tested without
 starting anything.
+
+Run it in the project environment (``uv run``), ``--mock`` included: it imports ``egocap.calibration`` to
+plan rectification, and with it OpenCV, SciPy and zarr.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -44,11 +57,43 @@ import sys
 import tempfile
 import time
 import webbrowser
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
+
+from egocap.calibration.files import (
+    HEAD_EXTRINSICS,
+    ROLE_INTRINSICS,
+    CalibrationFileError,
+    absent,
+    camera_stamp_note,
+    load_intrinsics_with_sha256,
+    other_camera_problem,
+    pose_source_problem,
+    read_json_object,
+    states_pose_source,
+)
+from egocap.calibration.rectification_files import (
+    STREAMS_STATE_ENV,
+    CameraStream,
+    PlanFileError,
+    declared_divisor,
+    plan_path,
+    read_plan,
+    write_streams_state,
+)
+from egocap.calibration.rectify import (
+    OutputGeometry,
+    RectificationError,
+    RemapTableError,
+    plan_rectification,
+    read_remap_table,
+    write_remap_table,
+)
+from egocap.core.data_root import CALIBRATION_DIR_ENV, calibration_dir
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -72,13 +117,24 @@ BACKEND_GRACE_S = 90.0
 STOP_SIGNALS = tuple(sig for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if sig is not None)
 # The mock sender sends no capture time, so the bridge stamps the frame-ready time on its own clock instead.
 MOCK_TIMESTAMP_BASIS = "monotonic_us"
-# The bridge shrinks the picture by this integer factor before encoding, so the descriptor declares the shrunken
-# size: the recorder refuses a take whose frames differ from the declared one.
+# The bridge shrinks a picture it does not rectify by this integer factor before encoding, so the descriptor
+# declares the shrunken size: the recorder refuses a take whose frames differ from the declared one. A rectified
+# picture is shrunk by its plan's oversample instead.
 BRIDGE_DOWNSCALE = 2
 DEFAULT_SENSOR_WIDTH = 2560
 DEFAULT_SENSOR_HEIGHT = 1984
 # The backend serves the page from this build output and mounts nothing if it is missing.
 FRONTEND_INDEX = EGOCAP_ROOT / "frontend" / "dist" / "index.html"
+# The camera role a single bridged stream fills unless --stream-role says otherwise: the camera on the headset.
+HEAD_ROLE = "ego"
+# The streams state's name in the run directory. The backend is given the whole path in the environment and reads
+# the file once, since the bridge takes its arguments only at start.
+STREAMS_STATE_FILE = "streams_state.json"
+# The ending of a remap table's name in the run directory; the bridge reads only the file's contents.
+REMAP_TABLE_SUFFIX = ".icrmap"
+# How a start that rectification stops can still be made, closing each such refusal.
+_NO_RECTIFY_HINT = "pass --no-rectify to publish the video as received"
+_PLAN_WAY_OUT = f"save it again from the Rectification tool, or {_NO_RECTIFY_HINT}"
 
 
 class StartupError(Exception):
@@ -329,6 +385,276 @@ def bridge_timing_arguments(
         "--chrony-pc-port",
         str(chrony_port),
     ]
+
+
+@dataclass(frozen=True)
+class BridgedStream:
+    """One receiver stream the bridge publishes, and the station camera it is."""
+
+    # What the receiver and the bridge call the stream, and the camera name CaptureServer offers it under.
+    name: str
+    # The LiveKit track the bridge publishes it as.
+    track: str
+    # Width and height of the picture the bridge receives.
+    source_size_wh: tuple[int, int]
+    # The station camera role whose calibration and rectification choice apply to it; None when it fills none.
+    role: str | None
+
+
+@dataclass(frozen=True)
+class StreamRectification:
+    """The correction planned for one bridged stream."""
+
+    # The remap table file the bridge's rectify step loads.
+    table: Path
+    # The size of the corrected picture the bridge publishes, which the descriptor declares.
+    output_size_wh: tuple[int, int]
+    # How many times that size the table's picture is a side, which the bridge shrinks it by after the step.
+    oversample: int
+    # What the streams state records of it: the plan's own record and the table file's facts.
+    record: dict[str, Any]
+    # What an operator should know of a correction that is applied all the same: the planner's warnings, and
+    # a lens file that names no camera.
+    warnings: tuple[str, ...]
+
+
+def bridge_stream_name(name: str) -> str:
+    """A sender stream's name as the camera bridge can take it on its command line; a startup error otherwise.
+
+    The bridge cuts ``--stream NAME=TRACK`` at the first "=" and ends a ``--gpu-step`` stream before one, so a
+    name that holds "=" is read as another stream's, and the bridge stops once everything else is up.
+    """
+    if "=" in name:
+        raise StartupError(
+            f'the sender config\'s stream id {name!r} holds "=", which the camera bridge cannot take in a '
+            "stream's name; rename the stream in the sender config"
+        )
+    return name
+
+
+def stream_roles(pairs: Sequence[str], streams: Sequence[str]) -> dict[str, str]:
+    """The station camera role of each bridged stream, from the ``--stream-role STREAM=ROLE`` values.
+
+    With none given a single stream is the head camera. A stream left out has no role and is not rectified.
+    """
+    # The default profile's one camera sits on the headset; any other arrangement is said outright.
+    if not pairs:
+        return {streams[0]: HEAD_ROLE} if len(streams) == 1 else {}
+    roles: dict[str, str] = {}
+    for pair in pairs:
+        # Cut at the first "=": a bridged stream's name holds none, since the bridge could not take one.
+        stream, separator, role = pair.partition("=")
+        if not separator or not stream or role not in ROLE_INTRINSICS:
+            raise StartupError(
+                f"--stream-role needs STREAM=ROLE with ROLE one of {', '.join(ROLE_INTRINSICS)}, got {pair!r}"
+            )
+        # A misspelt stream would leave the real one without its role, and so uncorrected, without a word.
+        if stream not in streams:
+            raise StartupError(f"--stream-role {pair!r} names a stream that is not bridged ({', '.join(streams)})")
+        # One role's calibration describes one camera.
+        if stream in roles or role in roles.values():
+            raise StartupError(f"--stream-role {pair!r}: each stream and each role may be given once")
+        roles[stream] = role
+    return roles
+
+
+def enabled_rectifications(directory: Path) -> dict[str, Mapping[str, Any]]:
+    """The entries of the station's rectification plan that are switched on, by camera role.
+
+    A station without a plan file rectifies nothing. A file that is there and cannot be understood is a startup
+    error: starting without it would publish, and record, video the operator chose to have corrected.
+    """
+    try:
+        entries = read_plan(directory)
+    except PlanFileError as unusable:
+        # The library names the file alone; a terminal is where its whole path helps.
+        raise StartupError(
+            f"the rectification plan {plan_path(directory)} cannot be used: {unusable}; {_PLAN_WAY_OUT}"
+        ) from unusable
+    return {role: entry for role, entry in entries.items() if entry["enabled"]}
+
+
+def plan_stream_rectification(
+    stream: BridgedStream, entry: Mapping[str, Any], directory: Path, run_dir: Path
+) -> StreamRectification:
+    """Plan one stream's rectification from its role's installed intrinsics and write its table into ``run_dir``.
+
+    Every refusal, of the calibration, of the geometry or of the table file, is a startup error carrying the
+    library's reason: nothing falls back to uncorrected video.
+    """
+    calibration = ROLE_INTRINSICS[stream.role]
+    table = run_dir / f"rectify_{stream.role}{REMAP_TABLE_SUFFIX}"
+    what = f"cannot rectify stream {stream.name!r} (role {stream.role}, calibration {calibration})"
+    try:
+        # Read once: the hash the run records is of the very bytes the table was planned from.
+        intrinsics, digest = load_intrinsics_with_sha256(directory / calibration)
+        # A solve stamps the camera it was made for, and a role can change hands afterwards. Another camera's
+        # lens model corrects without complaint wherever the two pictures are the same size, so it is asked
+        # before anything is planned, with the name this stream's camera is reported under.
+        elsewhere = other_camera_problem(intrinsics.record, stream.name, calibration)
+        if elsewhere is not None:
+            raise StartupError(f"{what}: {elsewhere}, or {_NO_RECTIFY_HINT}")
+        # A lens solved on a stream the bridge had shrunk says by how much in its stream stamp. The planner takes
+        # that number, or an exact match of the sizes, and guesses no other relation between them.
+        plan = plan_rectification(
+            intrinsics,
+            stream.source_size_wh,
+            OutputGeometry.from_record(entry),
+            calibration_divisor=declared_divisor(intrinsics),
+        )
+    except (CalibrationFileError, RectificationError) as refused:
+        raise StartupError(
+            f"{what}: {refused}; change the plan in the Rectification tool or calibrate the camera again, or "
+            f"{_NO_RECTIFY_HINT}"
+        ) from refused
+    try:
+        facts = write_remap_table(table, plan)
+        # The bridge reads the file once, at its start, and stops on a damaged one. Read back here, a bad table
+        # stops the launcher before any child runs.
+        written = read_remap_table(table)
+    except RemapTableError as refused:
+        # Neither the plan nor the calibration is at fault when the file cannot be put down or picked up again.
+        raise StartupError(
+            f"cannot rectify stream {stream.name!r} (role {stream.role}): {refused}; make sure {run_dir} can be "
+            f"written and has room for the table, or {_NO_RECTIFY_HINT}"
+        ) from refused
+    # The step refuses a table made for another picture size, and the bridge's downscale one whose picture is
+    # not the oversample times the size the descriptor declares.
+    planned = (stream.source_size_wh, plan.table_size_wh, facts["fnv1a64"])
+    if (written.source_size_wh, written.output_size_wh, written.fnv1a64) != planned:
+        raise StartupError(
+            f"the remap table {table} does not read back as planned for stream {stream.name!r}: it changed on "
+            f"its way to the disk; start again, or {_NO_RECTIFY_HINT}"
+        )
+    record = {**plan.metadata(calibration_file=calibration, calibration_sha256=digest), "table": facts}
+    # A lens file from another tool carries no camera name, so the check above had nothing to compare. The
+    # correction is applied, and the operator is told it rests on the file being this camera's.
+    unnamed = camera_stamp_note(intrinsics.record, calibration)
+    warnings = plan.warnings if unnamed is None else (*plan.warnings, unnamed)
+    return StreamRectification(table, plan.size_wh, plan.geometry.oversample, record, warnings)
+
+
+def plan_rectifications(
+    streams: Sequence[BridgedStream], directory: Path, run_dir: Path
+) -> dict[str, StreamRectification]:
+    """Plan the rectification of every bridged stream whose camera role the station's plan switches on.
+
+    Returns the planned ones by stream name, and prints what becomes of each stream. A plan that cannot be built
+    is a startup error.
+    """
+    enabled = enabled_rectifications(directory)
+    planned: dict[str, StreamRectification] = {}
+    for stream in streams:
+        entry = enabled.get(stream.role)
+        # A stream without a role, or whose role has no entry switched on, is published as it arrives.
+        if entry is None:
+            print(f"stream {stream.name!r}: published as received; no rectification is switched on for it")
+            continue
+        rectification = planned[stream.name] = plan_stream_rectification(stream, entry, directory, run_dir)
+        source, output = stream.source_size_wh, rectification.output_size_wh
+        across, down = rectification.record["field_of_view_deg"]
+        made = rectification.record["table_size_wh"]
+        # Said only when the table's picture is not the published one.
+        oversampled = (
+            f" (corrected at {made[0]}x{made[1]}, then shrunk by {rectification.oversample})"
+            if rectification.oversample > 1
+            else ""
+        )
+        print(
+            f"stream {stream.name!r}: rectified as {stream.role}, {source[0]}x{source[1]} to "
+            f"{output[0]}x{output[1]}{oversampled}, field of view {across:.1f} by {down:.1f} degrees; "
+            f"table {rectification.table}"
+        )
+        for warning in rectification.warnings:
+            print(f"WARNING: stream {stream.name!r}: {warning}")
+    # Said and not refused: a camera CaptureServer opens itself never passes through the bridge, so a choice saved
+    # for it cannot be applied here, and stopping on it would keep the whole station down.
+    bridged = {stream.role for stream in streams}
+    for role in enabled:
+        if role not in bridged:
+            print(
+                f"WARNING: the rectification plan switches on {role}, which no bridged stream fills; that camera "
+                "is not rectified"
+            )
+    return planned
+
+
+def report_pose_sources(directory: Path) -> None:
+    """Say when the station's head-camera position does not say its poses are the OpenXR ones this stack
+    records.
+
+    Said and not refused: recording does not read it, and the tools that do say the same and build nothing
+    on such a file. A file that names another tracking source reads without complaint and is wrong here, so
+    it is a WARNING. A file that names none is what every station calibrated before the stamp has: it is
+    said as a note, so those stations do not start under a warning each time.
+    """
+    path = directory / HEAD_EXTRINSICS
+    # A station not yet calibrated has none, and the page's checklist is what asks for it.
+    if absent(path):
+        return
+    label = "WARNING"
+    try:
+        record = read_json_object(path)
+        problem = pose_source_problem(record, HEAD_EXTRINSICS)
+        if not states_pose_source(record):
+            label = "note"
+    except CalibrationFileError as unreadable:
+        problem = str(unreadable)
+    if problem is not None:
+        print(f"{label}: {problem}")
+
+
+def bridge_divisor(rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE) -> int:
+    """The integer the bridge shrinks a stream by after its steps: for a rectified stream the plan's oversample,
+    which is 1 when the table makes the published picture itself; for one published as received, ``scale_div``
+    (``--bridge-scale-div``). A rectified stream's size is the plan's, whatever ``scale_div`` says."""
+    return rectification.oversample if rectification is not None else scale_div
+
+
+def published_size(
+    stream: BridgedStream, rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE
+) -> tuple[int, int]:
+    """The size of the picture the bridge publishes for a stream, which CaptureServer's descriptor declares."""
+    if rectification is not None:
+        return rectification.output_size_wh
+    return stream.source_size_wh[0] // scale_div, stream.source_size_wh[1] // scale_div
+
+
+def bridge_stream_arguments(
+    stream: BridgedStream, rectification: StreamRectification | None, scale_div: int = BRIDGE_DOWNSCALE
+) -> list[str]:
+    """The bridge flags that publish one stream, with its rectify step when a table was planned for it."""
+    flags = ["--stream", f"{stream.name}={stream.track}:{bridge_divisor(rectification, scale_div)}"]
+    if rectification is not None:
+        # Named for the stream, since each camera has its own table. Everything after the "=" is the path.
+        flags += ["--gpu-step", f"{stream.name}:rectify={rectification.table}"]
+    return flags
+
+
+def published_cameras(
+    streams: Sequence[BridgedStream],
+    rectifications: Mapping[str, StreamRectification],
+    scale_div: int = BRIDGE_DOWNSCALE,
+) -> list[CameraStream]:
+    """What this run publishes each bridged camera as, for the streams state: stream, role, sizes, rectification.
+
+    Each is named as CaptureServer offers the camera. ``rectification`` is None for one published as received.
+    """
+    cameras = []
+    for stream in streams:
+        rectification = rectifications.get(stream.name)
+        cameras.append(
+            CameraStream(
+                camera=stream.name,
+                stream=stream.name,
+                role=stream.role,
+                source_size_wh=stream.source_size_wh,
+                divisor=bridge_divisor(rectification, scale_div),
+                published_size_wh=published_size(stream, rectification, scale_div),
+                rectification=None if rectification is None else rectification.record,
+            )
+        )
+    return cameras
 
 
 def check_station_cameras(station_config: Path, capture_cameras: Sequence[str]) -> None:
@@ -658,13 +984,28 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--width",
         type=int,
         help="sensor width when the profile sets no output size (default 2560); the receiver expects it and the "
-        "descriptor declares it divided by the bridge shrink",
+        "descriptor declares it divided by the bridge shrink, or the rectified width",
     )
     parser.add_argument(
         "--height",
         type=int,
         help="sensor height when the profile sets no output size (default 1984); the receiver expects it and the "
-        "descriptor declares it divided by the bridge shrink",
+        "descriptor declares it divided by the bridge shrink, or the rectified height",
+    )
+    parser.add_argument(
+        "--stream-role",
+        action="append",
+        default=[],
+        metavar="STREAM=ROLE",
+        help=f"the station camera role a bridged stream fills ({', '.join(ROLE_INTRINSICS)}), which decides the "
+        "calibration and the rectification choice applied to it; repeatable (default: the sender profile's stream "
+        f"is {HEAD_ROLE})",
+    )
+    parser.add_argument(
+        "--no-rectify",
+        action="store_true",
+        help="publish the video as received even where the station's rectification plan corrects it, as "
+        "calibrating a camera's lens needs",
     )
     parser.add_argument("--fps", type=int, help="override the profile's output.fps")
     parser.add_argument("--bitrate-mbps", type=int, help="override the profile's HEVC bitrate")
@@ -681,7 +1022,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         choices=(1, 2),
         default=BRIDGE_DOWNSCALE,
-        help="LiveKit output size divisor (1 retains the full source resolution)",
+        help="LiveKit output size divisor (1 retains the full source resolution); a stream the bridge rectifies "
+        "is published at the size its rectification plan sets, whatever this says",
     )
     parser.add_argument("--sender-port", type=int, help="override the profile's TCP video port")
     parser.add_argument(
@@ -777,6 +1119,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ipaddress.IPv4Address(orin_host)
             except ValueError as error:
                 raise StartupError(f"--orin needs an IPv4 address for the Orin, got {orin_host!r}") from error
+        # The profile's stream is the one the chain bridges; without the chain nothing is bridged or rectified.
+        # A name the bridge cannot take is refused here, not by the bridge once everything else is up.
+        if chain:
+            bridge_stream_name(sender.stream_id)
+        roles = stream_roles(args.stream_role, [sender.stream_id])
+        stream = BridgedStream(sender.stream_id, track, (width, height), roles.get(sender.stream_id))
+        bridged = [stream] if chain else []
+        # Resolved once, here. The backend is started in another directory, where a relative path would name
+        # another place: the page would then save a plan this launcher never reads.
+        station_calibration = calibration_dir().resolve()
+        report_pose_sources(station_calibration)
+        # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
+        rectifications: dict[str, StreamRectification] = {}
+        if bridged and args.no_rectify:
+            print("rectification is off (--no-rectify): the video is published as received")
+        elif bridged:
+            rectifications = plan_rectifications(bridged, station_calibration, workdir)
+        published = published_size(stream, rectifications.get(stream.name), args.bridge_scale_div)
+        write_streams_state(
+            workdir / STREAMS_STATE_FILE,
+            published_cameras(bridged, rectifications, args.bridge_scale_div),
+            no_rectify=args.no_rectify,
+        )
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
         (workdir / "streams.yaml").write_text(
             streams_yaml(
@@ -784,8 +1149,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 room,
                 publisher,
                 track,
-                width // args.bridge_scale_div,
-                height // args.bridge_scale_div,
+                published[0],
+                published[1],
                 sender.fps,
                 basis,
                 sender.stream_id,
@@ -910,6 +1275,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             env={
                 "PYTHONPATH": pythonpath,
                 "EGOCAP_STATION_CONFIG": str(args.station_config),
+                # The calibration directory this launcher planned from, by its whole path.
+                CALIBRATION_DIR_ENV: str(station_calibration),
+                # What each bridged camera is published as in this run, rectification included.
+                STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },
@@ -941,8 +1310,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     str(token_file),
                     "--socket",
                     ipc_socket,
-                    "--stream",
-                    f"{sender.stream_id}={track}:{args.bridge_scale_div}",
+                    *(
+                        flag
+                        for one in bridged
+                        for flag in bridge_stream_arguments(
+                            one, rectifications.get(one.name), args.bridge_scale_div
+                        )
+                    ),
                     "--fps",
                     str(sender.fps),
                     *(
@@ -1067,6 +1441,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     finally:
         stack.stop_all()
+        # A remap table is tens of megabytes and nothing reads it once the bridge has stopped. The logs stay.
+        for table in workdir.glob(f"*{REMAP_TABLE_SUFFIX}"):
+            with contextlib.suppress(OSError):
+                table.unlink()
         if orin_contacted:
             # Ending the local ssh does not end the remote sender; ask it to stop so it frees the cameras.
             try:
