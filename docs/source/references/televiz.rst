@@ -424,6 +424,17 @@ Display modes
    * - ``none``
      - No display. The camera and the tracker run and print their rates.
 
+In ``xr`` mode, ``display.cloudxr`` sets variables of the CloudXR runtime that the example
+starts, by name, as :ref:`the same key of camera_viz <camera-cloudxr-runtime>` does: for example
+``cloudxr: {NV_DEVICE_PROFILE: apple-vision-pro}`` under ``display``.
+They are written to a file the runtime's launcher reads last, so a variable exported in the
+shell cannot override them; ``--cloudxr-env-config`` on the command line still names a file of
+its own. A config that has this key, an empty ``cloudxr: {}`` included, also gets
+``camera_viz``'s two defaults, no wait for a pose and foveation by the runtime, and so does a
+tracked camera of a :ref:`camera list <televiz-camera-lists>`. Without the key the runtime
+starts with the environment it is given.
+With ``--no-launch-cloudxr-runtime`` nothing is started, and the key is not applied.
+
 .. _televiz-placement:
 
 Placement
@@ -640,6 +651,7 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
      window_width: 1280         # window mode
      window_height: 720
      window_fov_deg: 70.0       # the window camera's vertical field of view
+     cloudxr: {...}             # xr: variables for the CloudXR runtime, by name
 
    source:
      camera: {...}              # one entry of camera_viz's cameras: list

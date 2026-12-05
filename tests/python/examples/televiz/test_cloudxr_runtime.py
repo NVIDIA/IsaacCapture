@@ -5,11 +5,13 @@ after the run, and left alone in the other modes. Stand-ins throughout: no
 runtime is started and no headset is waited for."""
 
 import argparse
+import logging
 import os
 import signal
 import sys
 import time
 import types
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -269,3 +271,142 @@ def test_a_session_refused_without_any_extension_is_not_asked_for_twice(
     with pytest.raises(RuntimeError, match="does not support"):
         televiz._make_session(BOUND)
     assert viz.asked == [[]]
+
+
+# -- display.cloudxr: the runtime's settings from the config -------------------
+
+
+@pytest.fixture()
+def launched(monkeypatch, tmp_path):
+    """televiz.main with a runtime that notes the settings file it was
+    started with: ``launched.run(config_text, *args)`` is the exit code,
+    ``launched.env`` the file's lines (None: no file was named)."""
+    seen = SimpleNamespace(env=None, path=None, started=False)
+
+    class Runtime:
+        owns_runtime = True
+        wss_log_path = "wss.log"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    def runtime(args):
+        seen.started = True
+        seen.path = getattr(args, "cloudxr_env_config", None)
+        if seen.path is not None:
+            seen.env = Path(seen.path).read_text().splitlines()
+        return Runtime()
+
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", runtime)
+    monkeypatch.setattr(televiz, "_make_session", lambda config, wait_s: "session")
+    monkeypatch.setattr(televiz, "_run", lambda config, args, session, window: 0)
+    monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
+
+    def run(text, *args):
+        config = tmp_path / "app.yaml"
+        config.write_text(text)
+        return televiz.main([str(config), *args])
+
+    seen.run = run
+    return seen
+
+
+def test_without_the_key_the_runtime_starts_with_the_environment_it_has(launched):
+    assert launched.run(ZED_SOURCE) == 0
+    assert launched.started and launched.path is None
+
+
+def test_the_config_s_runtime_settings_reach_the_launcher_as_its_file(launched):
+    text = (
+        "display:\n  cloudxr:\n    NV_MAX_FPS: 60\n"
+        "    NV_CXR_RUNTIME_FOVEATION: false\n" + ZED_SOURCE
+    )
+    assert launched.run(text) == 0
+    settings = {line for line in launched.env if not line.startswith("#")}
+    # camera_viz's two defaults, one of them replaced, and the new variable;
+    # false in the one spelling the runtime reads as false.
+    assert settings == {
+        "NV_ENABLE_POSE_WAIT=false",
+        "NV_CXR_RUNTIME_FOVEATION=false",
+        "NV_MAX_FPS=60",
+    }
+    assert not Path(launched.path).exists()  # kept for the run, then removed
+
+
+def test_a_settings_file_named_on_the_command_line_is_the_one_used(launched, tmp_path):
+    mine = tmp_path / "mine.env"
+    mine.write_text("NV_MAX_FPS=72\n")
+    text = "display:\n  cloudxr:\n    NV_MAX_FPS: 60\n" + ZED_SOURCE
+    assert launched.run(text, "--cloudxr-env-config", str(mine)) == 0
+    assert launched.path == str(mine)
+
+
+def test_the_settings_are_not_applied_to_a_runtime_that_is_already_up(launched, caplog):
+    text = "display:\n  cloudxr:\n    NV_MAX_FPS: 60\n" + ZED_SOURCE
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.televiz"):
+        assert launched.run(text, "--no-launch-cloudxr-runtime") == 0
+    assert launched.path is None
+    assert "display.cloudxr is not applied" in caplog.text
+
+
+def test_a_variable_the_launcher_computes_is_refused(launched, caplog):
+    text = "display:\n  cloudxr:\n    XR_RUNTIME_JSON: /tmp/x.json\n" + ZED_SOURCE
+    with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
+        assert launched.run(text) == 2
+    assert "XR_RUNTIME_JSON is computed by the CloudXR launcher" in caplog.text
+    assert not launched.started
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "display:\n  cloudxr:\n    XR_RUNTIME_JSON: x.json\n" + ZED_SOURCE,
+        "cameras:\n- {name: zed, type: zed, stereo: true, width: 1280, height: 720}\n"
+        "display:\n  cloudxr:\n    XR_RUNTIME_JSON: x.json\npose: {mode: vo}\n",
+    ],
+    ids=["own form", "tracked list"],
+)
+def test_check_refuses_the_runtime_settings_the_run_would_refuse(
+    launched, caplog, text
+):
+    with caplog.at_level(logging.ERROR, logger="isaaccapture.televiz"):
+        assert launched.run(text, "--check") == 2
+    assert "XR_RUNTIME_JSON is computed by the CloudXR launcher" in caplog.text
+    # Without a headset mode nothing reads them, and nothing is refused.
+    assert launched.run(text, "--check", "--mode", "none") == 0
+
+
+def test_the_exit_that_closes_nothing_still_removes_the_settings_file(tmp_path):
+    folder = tmp_path / "written"
+    folder.mkdir()
+    (folder / "cloudxr.env").write_text("NV_MAX_FPS=60\n")
+    televiz._drop_cloudxr_settings(SimpleNamespace(cloudxr_env_written=str(folder)))
+    assert not folder.exists()
+    televiz._drop_cloudxr_settings(SimpleNamespace())  # none was written
+
+
+def test_the_key_takes_a_mapping(tmp_path):
+    from isaaccapture_examples.televiz.pipeline.config import AppConfig, ConfigError
+
+    config = tmp_path / "app.yaml"
+    config.write_text("display:\n  cloudxr: fast\n" + ZED_SOURCE)
+    with pytest.raises(ConfigError, match=r"display\.cloudxr must be a mapping"):
+        AppConfig.load(config)
+
+
+def test_a_tracked_camera_of_a_list_gets_the_viewer_s_runtime_defaults(
+    launched, monkeypatch
+):
+    """As when the camera_viz example runs the same file."""
+    from isaaccapture_examples.televiz.pipeline import plan
+
+    monkeypatch.setattr(plan, "tracker_installed", lambda: True)
+    text = (
+        "cameras:\n- {name: zed, type: zed, stereo: true, width: 1280, height: 720}\n"
+    )
+    assert launched.run(text) == 0
+    settings = {line for line in launched.env if not line.startswith("#")}
+    assert settings == {"NV_ENABLE_POSE_WAIT=false", "NV_CXR_RUNTIME_FOVEATION=true"}

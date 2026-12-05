@@ -57,8 +57,8 @@ _TYPES = {
 
 #: Keys and whole sections the type check leaves alone, because the code
 #: that reads them refuses a wrong value in words of its own: resolve_camera,
-#: PlacementConfig and BindingsConfig.
-_OWN_CHECK = ("source.camera", "placement.size", "bindings")
+#: PlacementConfig, DisplayConfig and BindingsConfig.
+_OWN_CHECK = ("source.camera", "placement.size", "display.cloudxr", "bindings")
 
 
 def _wrong_type(cls, data: dict, context: str) -> str:
@@ -92,10 +92,20 @@ class DisplayConfig:
     window_width: int = 1280
     window_height: int = 720
     window_fov_deg: float = 70.0  # vertical, of the window's camera
+    # xr: variables for the CloudXR runtime this example starts, by name, as
+    # the camera_viz example's `display.cloudxr` takes them, over its
+    # defaults (no wait for a pose, foveation by the runtime). Left out,
+    # the runtime starts with the environment it is given.
+    cloudxr: Optional[dict] = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("xr", "window", "none"):
             raise ConfigError(f"display.mode must be xr|window|none, got {self.mode!r}")
+        if self.cloudxr is not None and not isinstance(self.cloudxr, dict):
+            raise ConfigError(
+                "display.cloudxr must be a mapping of NAME: value, got "
+                f"{type(self.cloudxr).__name__}"
+            )
         if self.window_width <= 0 or self.window_height <= 0:
             raise ConfigError(
                 "display.window_width and window_height must be positive, got "
