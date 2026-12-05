@@ -128,6 +128,20 @@ def test_set_task_details_are_optional():
     assert "details" not in parse_recording_command(raw).payload
 
 
+@pytest.mark.parametrize("practice", [True, False])
+def test_new_batch_takes_a_plain_yes_or_no_for_practice(practice):
+    payload = {"batch_id": "b1", "practice": practice}
+    command = parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": payload})
+    assert command.payload["practice"] is practice
+
+
+@pytest.mark.parametrize("practice", ["true", "no", 1, 0, None, [], {}])
+def test_new_batch_refuses_a_practice_word_that_is_not_a_plain_yes_or_no(practice):
+    payload = {"batch_id": "b1", "practice": practice}
+    with pytest.raises(RecordingCommandError, match="payload.practice must be true or false"):
+        parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": payload})
+
+
 def test_new_batch_accepts_flat_batch_id():
     command = parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": {"batch_id": "b1"}})
     assert command.action == "new_batch"
@@ -295,9 +309,11 @@ async def test_stop_episode_increments_saved_count_and_sets_kept_result(tmp_path
     stop_raw = {"batch_id": bid, "episode_id": episode_id}
     reply = await handle_recording_command(_command("stop_episode", stop_raw, "r2"), context)
     assert reply["outcome"] == "ok"
-    assert reply["snapshot"]["saved_count"] == 1
     assert reply["snapshot"]["episode_phase"] == "IDLE"
-    last_result = reply["snapshot"]["last_result"]
+    # The reply comes once the take is safe on disk; it is counted when its checks have ended.
+    await context.coordinator.verdicts_published()
+    assert context.snapshot()["saved_count"] == 1
+    last_result = context.snapshot()["last_result"]
     assert last_result["episode_id"] == episode_id
     assert last_result["disposition"] == "KEPT"
     assert last_result["issues"] == []
@@ -343,6 +359,7 @@ async def test_new_batch_assigns_a_fresh_id_and_resets_totals_but_preserves_task
     episode_id = start_reply["snapshot"]["current_episode_id"]
     stop_raw = {"batch_id": old_bid, "episode_id": episode_id}
     await handle_recording_command(_command("stop_episode", stop_raw, "r3"), context)
+    await context.coordinator.verdicts_published()
     assert context.snapshot()["saved_count"] == 1
 
     reply = await handle_recording_command(_command("new_batch", {"batch_id": old_bid}, "r4"), context)
@@ -752,7 +769,8 @@ async def test_station_setup_blocks_a_take_at_admission_with_its_reason(tmp_path
         ),
         context,
     )
-    assert (stopped["outcome"], stopped["snapshot"]["last_result"]["disposition"]) == ("ok", "KEPT")
+    await context.coordinator.verdicts_published()
+    assert (stopped["outcome"], context.snapshot()["last_result"]["disposition"]) == ("ok", "KEPT")
 
 
 async def test_a_capture_reason_is_published_when_station_setup_allows_a_take(tmp_path: Path):
@@ -836,6 +854,8 @@ async def test_only_a_take_that_is_asked_for_says_who_its_operator_is_and_before
         ),
         context,
     )
+    # A new batch is refused while the stopped take is still being checked.
+    await coordinator.verdicts_published()
     rotated = await handle_recording_command(
         _command("new_batch", {"batch_id": context.batch_id}, operator_token="Sam"), context
     )

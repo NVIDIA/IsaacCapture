@@ -364,11 +364,134 @@ says at its top when a station runs with the rule off or weakened.
   machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
   another's marker, and a machine that goes to sleep while it holds a session.
 - **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
+- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the mock
+  CaptureServer only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
+  seconds, ten takes): the take's first picture was received 9 ms after the press at the median and 17 ms at
+  worst, the page said so 1 ms after the press, and Record was offered again 0.35 s after the press that stopped
+  the take at the median (0.43 s at worst), once the take was safe on disk; with takes of sixteen seconds, 0.51 s.
+  What the checks made of the take followed 0.75 s after that press (1.5 s for sixteen seconds): the integrity
+  check decodes every frame, so it grows with the length of the take, and it now runs after Record is offered.
+  It stands aside while a take is started, recorded or stopped, so takes recorded with no pause between them are
+  checked when the operator next pauses; in ten such takes the last verdict came 50 s after its stop. Not
+  measured: the GPU writer's start and release, whether a check that resumes between takes costs a station's next
+  take anything, and a station whose video comes through LiveKit. There the recorder stands in the video room between takes, so
+  a take's start joins nothing; that was run against a stand-in for the room only (see
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room)). The backend's log says how long
+  each took (`the start of take ... took`, `getting the take's video ready took` once per join of the room,
+  `episode ...: stop took`, `episode ...: the checks after its stop was answered took`, with how long they stood
+  aside for a take), as a warning when a start took over 0.3 s, or a stop or a take's checks over 1 s.
 - **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
   process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait
   between its two looks switched off, and those that keep it use far shorter times than the 1 s and 2.5 s a station
   runs with. The marker's own tests run in real time with shortened times, so one can fail on a machine that stalls
   at the wrong moment. The page was run against the mock stack only.
+
+## Instant take
+
+Record and Stop are answered at the press; what a take needs before and after it is done around the take.
+
+- **Where a take starts and ends.** Both are instants in the backend, when it handles the command, not times
+  read from the samples. At Record the take's ingress opens and holds what capture delivers while the files and
+  encoders are opened; at Stop the video feed and the ingress are closed in one step. What reached the backend
+  between the two is the take. Video from the LiveKit room is also cut by time at the start: a frame captured
+  before the press, on this PC's monotonic clock, is left out. Every sample keeps its own capture time; the
+  page's take timer runs on the backend's monotonic clock between the same two instants.
+- **The recorder stays in the video room.** On a station whose video comes through LiveKit the backend joins
+  the room when the capture session offers streams and leaves only when it offers none or at shutdown, never
+  per take (it rejoins by itself when the room is lost). Between takes the SDK decodes every recorded camera; the frames are counted and let go, none is
+  copied or queued. This runs on every station that records over the video room; there is no setting for it.
+  What it costs the PC in processor and memory is not yet measured on hardware: nothing in the stack reports
+  it, so it is read off the backend process (`uvicorn egocap_web.app:app`) with the system's own tools, such
+  as `top`, with no take running and the cameras live. See
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room).
+- **What the page says.** From the press that stops it a take is `SAVING`, with *Do not unplug anything yet*,
+  until it is safe on disk. Stop is then answered with the outcome `checking` (*Take N is being checked*) and
+  Record is offered again; the checks run in the background, one take at a time, and stand aside while a take
+  is started, recorded or stopped. A verdict that arrives after the page has moved on, and is not simply
+  "kept", is listed in a block of its own (*Take checked afterwards*) until *Seen* is pressed, beside a line
+  counting the earlier takes still being checked. A take a calibration tool records is still answered with its
+  verdict. Checks that fail without a verdict leave nothing "being checked": the take is published as
+  interrupted and waits like one a restart found unjudged, and Recover runs its checks again.
+- **Refused while checks are pending.** New batch, and Recover and Discard of a waiting take of the open
+  session, answer *Takes are still being checked. Try again when their outcomes are shown.* A new batch would
+  clear what is shown of takes whose outcome is not in yet, and waiting takes are given their places after the
+  checker. Takes of earlier sessions are not held by this.
+
+## Time-aligned copies
+
+On a station whose file names an index camera, each kept take is time-aligned in the background after it is
+kept, and the aligned copy is written beside the take's session, in `<session>_aligned`. The recorded take is
+only read. The page says what became of each take's alignment in two places: under the take's outcome, above the
+cameras, and in the **Alignment** column of End of day.
+
+| The page says | What it means | What happens next |
+| --- | --- | --- |
+| Waiting | The take is queued behind others, or the backend has not taken it up yet. | It is aligned when its turn comes; a take nothing has queued is taken at the next start of the backend. |
+| Aligning | Its copy is being made now. | Nothing to do. |
+| Aligned | The copy is there. | Nothing to do. |
+| Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. A take whose record could not be read, or whose session needs newer software, is not tried again by itself at all, since waiting mends neither: press **Align again** once the cause is put right, or start the backend again. |
+| Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, the take's record holds no evidence that its rows are continuous). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
+| Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
+| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch or by a calibration tool, or it was recorded without the timing evidence alignment goes by: a camera without a sensor capture time, or a tracking source without a qualified event time, as on a station whose file sets no tracking delay. A take with no refusal on file reads so whether it was kept a moment ago or found when the backend started. A take that an earlier version handed to the aligner, and that was refused for this reason, keeps reading "Refused", and **Align again** on it is refused again. Adding `alignment.tracking_latency_s` to the station file helps only takes recorded afterwards: whether a source's time is qualified is written into a take when it is recorded. The reason is on hover. | Nothing. |
+
+**A station file with no tracking delay is said three times.** While the station file names an index camera
+and sets no `alignment.tracking_latency_s` for a tracking source the station records (the headset and
+controllers, and the gloves where the station has them), every data take is recorded, kept and reads *Not
+needed*. Nothing fails, so it is said by name: the Devices checklist has a row "Time alignment" that warns
+while time alignment is switched on (it holds no take), the backend logs one line at each start, and End of
+day says above the sessions how many takes of the day read *Not needed* for want of timing evidence, and that
+setting the delay helps only takes recorded afterwards.
+
+End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
+session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
+time-aligned copy: a take whose alignment failed or was refused is uploaded as it was recorded, and its batch
+still reads "Uploaded".
+
+**Practice takes are not time-aligned.** A take recorded in a
+[practice batch](UPLOAD.md#practice-batches) is not data, so no copy is made of it: not when it is kept, not
+when the backend starts, not when alignment is switched on, and not by a retry. It reads *Not needed* under its
+outcome and in End of day, with "This take was recorded in a practice batch, and practice takes are not
+time-aligned." on hover, and it is in none of the counts of takes without a copy. It has no **Align now** or
+**Align again**, and asking for one through the backend is refused with that sentence. A practice take that an
+earlier version of the software aligned, or tried to, reads the same; what that left on the disk stays there
+and is not uploaded.
+
+**Calibration takes are not time-aligned** either. A take that a calibration tool records is read by the tool
+as it was recorded and is never uploaded, so it is treated in every way like a practice take: no copy is made,
+it reads *Not needed* with "This take was recorded by a calibration tool, and calibration takes are not
+time-aligned.", it is in no count, and it has no **Align now** or **Align again**. One that an earlier version
+handed to the aligner and that was refused reads *Not needed* too, and no longer counts as a take not aligned.
+
+**Align again** is on a failed or a refused take in End of day and needs the control token. It forgets the
+take's failed attempts, or its refusal, and puts the take in the queue; the row then reads Waiting. It does not
+change the recorded take. It can be pressed while a take is being recorded: an alignment runs at low priority in
+a process of its own and has never waited for a take.
+
+**Switching time alignment off and on.** Settings, Devices, *Time alignment* has one box, *Time-align kept
+takes automatically*. It is on unless someone switched it off, and changing it needs the control token. Aligned
+copies are what those who use the recordings usually want, so leave it on unless there is a reason not to align
+at this station.
+
+- **Off:** the backend aligns no take by itself: not when a take is kept, not when the backend starts, and no
+  failed take is tried again. A take that was being aligned when it was switched off is finished, so no half-made
+  copy is left; takes that were waiting are no longer waiting. Takes kept from then on read *Switched off*. End
+  of day says in a sentence that alignment is switched off and how many of the day's takes have no copy for that
+  reason, and the Upload tab says that such takes are uploaded without a time-aligned copy because alignment is
+  switched off. **Align now** on a take, and **Align again** on a failed or refused one, still align that take.
+- **On again:** the takes kept meanwhile are found and aligned without a restart, by the same search the backend
+  makes when it starts, one take at a time in the background. After a long time off that can take a while; the
+  rows read *Waiting* until their turn. A take that had failed before keeps its retries and their limit: one that
+  used them up stays *Failed* until **Align again** is pressed or the backend is started again.
+
+A station with no index camera in its file aligns nothing whatever the box says: it shows no Alignment column,
+and the box says so.
+
+### Not yet verified on hardware
+
+The states, the retries, the time limit and Align again were exercised with a stand-in for the aligner's tool,
+with the real tool on synthetic takes, and with the page against fixtures. No real take has failed to align at
+a station. Not measured there: how long the alignment of a long real take takes against the limit of ten minutes
+plus twice the take's length, and whether an alignment running during a take costs that take any frames.
 
 ## One command for the whole stack
 
@@ -383,7 +506,8 @@ It prints the page URL and the recording control token, and writes what it and i
 `launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
 file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
 end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
-IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
+IsaacCapture checkout (`ISAAC_ROOT`), tracking hardware and a running CloudXR service (the launcher says whether
+one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
@@ -511,6 +635,69 @@ that was already configured for another Python cannot be switched; remove it and
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
+
+### The CloudXR service: status, start, stop
+
+Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
+attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
+none either: before a start with real capture it only looks for one and says what it found, and with
+`--no-cloudxr` it does not look and says nothing of one. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
+
+```bash
+uv run python tools/cloudxr_session.py status    # is one running: its processes, ports, headset and log
+uv run python tools/cloudxr_session.py start     # start it in the background and wait until it is ready
+uv run python tools/cloudxr_session.py stop      # stop it, also one left by an earlier run
+uv run python tools/cloudxr_session.py restart   # stop, then start
+```
+
+- **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
+  earlier run left behind. Its `headset:` line says whether the headset is streaming, in the service's own words.
+  In the few seconds after a start the service has not reported yet, and the line says "not reported yet ...
+  ask again in a few seconds"; a service started without `--setup-oob` never reports, one started with
+  `--defer-oob-connect` reports only once it is asked to connect, and a status written in a version this tool
+  does not read is said to be unreadable. While the service waits for something done at the headset the line
+  says what, and for how long it has not streamed, counted from the last time it streamed or from the last
+  change of the headset's situation, whichever is later: "Put the headset
+  on and bring its browser with the CloudXR page to the front (leave any other application)" while it verifies
+  or opens the browser, to put it on or wake it while it sleeps, and to connect the cable and accept the USB
+  debugging prompt while the headset is not seen over USB. The service waits in these states for as long as it
+  takes, and neither it nor this tool restarts anything by itself: with another application in front the page
+  cannot stream, and it resumes once the browser is in front again. If it stays, run `restart`.
+- **`start`** runs the service's own entry point, `python -m isaaccapture.cloudxr.service start --setup-oob
+  --usb-local` (the headset set up over its USB cable, as [`capture_server/README.md`](capture_server/README.md)
+  describes), from the built checkout in `ISAAC_ROOT` where that is set. What follows a bare `--` replaces those
+  options and is passed on as it is: `start -- --accept-eula --setup-oob --usb-local` the first time, to accept the
+  CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
+  on a failure prints the end of the service's log. It waits (90 s by default, `--timeout`) only for the runtime
+  to be ready, not for the headset: its last lines say to bring the headset's browser to the front, and `status`
+  tells when the headset streams.
+- **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
+  marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
+  outlasts the wait has started in the meantime (named under `killing:` when that happens). It signals the
+  service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
+  are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
+  something could not be stopped (named), 4 when nothing was attempted.
+
+Only processes of the current user that are identified exactly are signalled: the service by its command line (the
+entry point above run by Python, serving the same install directory, `~/.cloudxr` unless
+`--cloudxr-install-dir` names another), its runtime, and what those started and kept in their process group. A
+service of another user or of another install directory is listed and left alone; so is anything whose command
+line merely contains the name, and a daemon the service started that detached itself (listed as `left running`).
+
+Do not run `stop` or `restart` from a shell that the service itself started, or from a program it started: the
+command never ends itself or anything it runs under, so there it stops nothing, says so, and exits 1. Use
+another terminal.
+
+Stopping or restarting the service while CaptureServer holds a capture session ends that session with an error:
+begin capture again once the service is back. When started with real capture, `tools/start_system.py` says
+whether a service is already running and names the command to stop or start it; it never stops one itself.
+
+Not yet verified on hardware: the tool was run only against stand-in processes with the service's command line,
+files and ports. Against a real service, on a station, these remain to be checked: `status` while it runs, with
+and without a headset; `stop` of a service left by an earlier run, and that the GPU is free afterwards; `start`,
+then the headset connecting; `restart` while CaptureServer runs.
 
 ## Both UIs
 

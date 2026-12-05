@@ -40,6 +40,7 @@ from tests.backend.qc_takes import (
     offer,
     take_frames,
     tree,
+    with_verdict,
 )
 
 TOKEN = "<test-token>"
@@ -76,7 +77,9 @@ async def _send(context: RecordingContext, action: str, request_id: str = "r", *
             "control_token": TOKEN,
         }
     )
-    return await handle_recording_command(command, context)
+    reply = await handle_recording_command(command, context)
+    # What a take's checks made of it is published after its stop is answered: these tests read the verdict.
+    return await with_verdict(context, reply) if action == "stop_episode" else reply
 
 
 async def _take(context: RecordingContext, frames=None) -> dict:

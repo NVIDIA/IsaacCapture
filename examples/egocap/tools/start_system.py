@@ -20,7 +20,10 @@ only hurries it (the children still running are killed without their grace). Eac
 is asked to stop its sender, and anything not known to have stopped is named with the command that ends it; the
 exit status is then 1. What the launcher and its helpers print is also written to ``launcher.log`` in the run
 directory, named in its first line. A start is refused, before anything is deployed or started, while a port
-the stack listens on is already taken.
+the stack listens on is already taken. A start with real capture also says whether a CloudXR service, which
+CaptureServer attaches to, is already running, and names the tool that stops or starts one
+(``tools/cloudxr_session.py``); the launcher itself starts and stops none. ``--no-cloudxr`` leaves that look
+out, for a station whose tracking does not come through CloudXR.
 
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture checkout and tracking hardware)
@@ -1196,6 +1199,31 @@ def refuse_taken_ports(ports: Sequence[NeededPort]) -> None:
     raise StartupError(f"{'; '.join(said)}. {remedy}")
 
 
+def report_cloudxr() -> None:
+    """Say, before a start with real capture, whether a CloudXR service is already running, and name the command
+    that stops or starts one.
+
+    CaptureServer attaches to the service and fails its capture session without one, so the operator is told
+    which of the two it will meet. Only told: a service found here may be the one the operator wants, so the
+    launcher never stops it. And only a courtesy: whatever goes wrong while looking is said in one line and
+    the start goes on, since CaptureServer reports a missing service itself.
+    """
+    # The session tool imports this module for its port checks; under the name it asks for it finds this very
+    # module, also where the launcher runs as a script, instead of loading a second copy.
+    sys.modules.setdefault("start_system", sys.modules[__name__])
+    try:
+        import cloudxr_session  # noqa: PLC0415 -- a sibling tool that imports this one
+
+        lines = cloudxr_session.launch_lines(cloudxr_session.find_session(cloudxr_session.default_install_dir()))
+    except Exception:  # noqa: BLE001 -- no failure of this look may fail a start
+        lines = [
+            "CloudXR service: could not be looked for; the start goes on. "
+            "`uv run python tools/cloudxr_session.py status` says more."
+        ]
+    for line in lines:
+        print(line)
+
+
 class _Passed:
     """One of the launcher's output streams while a run log is open: what is written to it goes to the stream
     it stands for and into the log."""
@@ -1772,6 +1800,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release", default="egocap-start", help="release name for the Orin deploy")
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
+        "--no-cloudxr",
+        action="store_true",
+        help="this station's tracking does not come through a CloudXR service: do not look for one before the "
+        "start, and say nothing of one (by default a start with real capture looks and says what it found)",
+    )
+    parser.add_argument(
         "--sender-config", type=Path, default=DEFAULT_SENDER_CONFIG, help="sender profile uploaded to the Orin"
     )
     parser.add_argument("--station-config", type=Path, default=DEFAULT_STATION_CONFIG)
@@ -2064,6 +2098,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.chrony_cmd_port if args.orin else None,
             )
         )
+        if not args.mock and not args.no_cloudxr:
+            # Real capture attaches to a CloudXR service; the launcher starts and stops none.
+            report_cloudxr()
         token_file = workdir / "publisher-token.txt"
         token_file.write_text(publisher_token(LIVEKIT_DEV_KEY, LIVEKIT_DEV_SECRET, room, publisher))
         token_file.chmod(0o600)

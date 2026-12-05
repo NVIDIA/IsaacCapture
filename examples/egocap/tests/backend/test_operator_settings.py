@@ -87,6 +87,9 @@ def test_get_reports_defaults_and_the_accepted_types(tmp_path):
         "task_file": None,
         "preselected_task": None,
         "require_calibration": False,
+        # On unless someone switched it off; this small application has no aligner for it to switch.
+        "auto_align": True,
+        "auto_align_available": False,
     }
 
 

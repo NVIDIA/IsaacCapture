@@ -98,6 +98,19 @@ describe("task catalog calls", () => {
     expect(JSON.parse(init.body as string)).toEqual({ task_file: "Kitchen.csv" });
   });
 
+  it("saves the switch for automatic time alignment, reads it as sent, and refuses one that is no switch", async () => {
+    const fn = stubFetch(200, { ...SAVED, auto_align: false, auto_align_available: true });
+    const saved = await saveOperatorSettings("tok", { auto_align: false });
+    expect([saved.auto_align, saved.auto_align_available]).toEqual([false, true]);
+    const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ auto_align: false });
+    // A backend with no such switch sends none, and always aligns.
+    stubFetch(200, SAVED);
+    expect((await fetchOperatorSettings()).auto_align).toBeUndefined();
+    stubFetch(200, { ...SAVED, auto_align: "off" });
+    await expect(fetchOperatorSettings()).rejects.toThrow(SettingsParseError);
+  });
+
   it("saves the camera setup and the calibration requirement as operator settings", async () => {
     const fn = stubFetch(200, { ...SAVED, require_calibration: true });
     const saved = await saveOperatorSettings("tok", { camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });

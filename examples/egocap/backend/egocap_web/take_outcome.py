@@ -56,7 +56,7 @@ __all__ = [
 _logger = logging.getLogger("isaaccapture.egocap.take_outcome")
 
 #: The outcomes the page shows, in the order of their headlines.
-KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED = OUTCOMES = (
+KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED, CHECKING = OUTCOMES = (
     "kept",
     "flagged",
     "quarantined",
@@ -64,6 +64,8 @@ KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED
     "rejected_data_kept",
     "discarded",
     "interrupted",
+    # Not an end: the take is safe on disk and its checks have not ended. Its outcome follows.
+    "checking",
 )
 
 #: How the page names each pose stream, in the vocabulary of its tracking view.
@@ -258,6 +260,12 @@ _RECORD_MISPLACED = "This take's record was written for another session: its fol
 
 #: The sentence for each kind of recorder note, by how the note begins. The recorder writes its notes for the
 #: log: several end in raw error text, which can name a directory, so only the kind is passed on.
+#: A take whose checks failed in a way the recorder had no answer for. It is safe on disk and was not judged.
+CHECKS_NOT_FINISHED = "The take's checks did not finish, so it was not judged. Recover runs them again."
+CHECKS_GAVE_NO_VERDICT = (
+    "The take's checks ended without an answer, so it was not judged. Its data is on disk as it was saved; see "
+    "the backend log."
+)
 _NOTE_KINDS = (
     ("write failed", "Writing the take to disk failed; see the backend log."),
     ("count mismatch", "Not every accepted sample was written, so the take is incomplete."),
@@ -275,6 +283,8 @@ _NOTE_KINDS = (
     ),
     ("discard failed", "Discarding the take failed part-way; discard it again."),
     ("start failed", "The take failed to start; see the backend log."),
+    ("its checks could not be finished", CHECKS_NOT_FINISHED),
+    ("the take's checks ended without a verdict", CHECKS_GAVE_NO_VERDICT),
     ("interrupted while writing", "The recorder stopped while this take was being written."),
     ("recorded with a different configuration", "This take was recorded under different settings."),
     ("judged by later settings", _JUDGED_LATER),
@@ -438,6 +448,7 @@ def _outcome(disposition: str, decision: str | None, media_removed: bool) -> str
         Disposition.QUARANTINED.value: QUARANTINED,
         Disposition.DISCARDED.value: DISCARDED,
         Disposition.RECOVERY_REQUIRED.value: INTERRUPTED,
+        Disposition.CHECKING.value: CHECKING,
     }[disposition]
 
 

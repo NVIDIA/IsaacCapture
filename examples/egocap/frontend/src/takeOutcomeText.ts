@@ -33,6 +33,7 @@ export const OUTCOME_VIEW: Record<ShownOutcome, OutcomeView> = {
   rejected_data_kept: { word: "Rejected", shape: "rejected", headline: "rejected, its data left on disk" },
   discarded: { word: "Discarded", shape: "discarded", headline: "discarded" },
   interrupted: { word: "Interrupted", shape: "pending", headline: "interrupted" },
+  checking: { word: "Checking", shape: "pending", headline: "is being checked" },
   unknown: { word: "Unknown", shape: "unknown", headline: "outcome not recognised" },
 };
 
@@ -66,6 +67,8 @@ export function outcomeEffect(result: EpisodeResultSummary): string | null {
       return "It stays with its session, marked bad, and is not time-aligned.";
     case "quarantined":
       return "It is set aside in the quarantine folder, apart from its session, and is not time-aligned.";
+    case "checking":
+      return "Its data is safe on disk. You can record the next take; this take's outcome is shown when its checks have ended.";
     case "unknown":
       return `The backend reported "${result.reportedAs}", which this page does not know. Do not count this take as kept; see the backend log.`;
     default:

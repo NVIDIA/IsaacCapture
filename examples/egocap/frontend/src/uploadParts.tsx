@@ -111,6 +111,8 @@ export function UploadStateText({ status, headingRef }: { status: UploadStatus; 
         {status.detail !== "" && <p className="upload-state-detail">{status.detail}</p>}
         {/* With the state and above its buttons, so it is read before Upload now is pressed. */}
         {status.unmarked_note !== null && <p className="upload-state-detail">{status.unmarked_note}</p>}
+        {/* Said here because a batch reads "Uploaded" all the same: the raw takes left, their copies never existed. */}
+        {status.unaligned_note !== null && <p className="upload-state-detail">{status.unaligned_note}</p>}
         {status.steps.length > 0 && (
           <ol className="upload-steps" aria-label="What to check">
             {status.steps.map((step) => (

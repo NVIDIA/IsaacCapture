@@ -566,8 +566,10 @@ describe("Settings modal recording isolation", () => {
       sendRecordingCommand: send,
       recordingSnapshot: {
         batchId: "b1", episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0,
+        currentEpisodeEnding: false,
         taskText: "Fold towel", taskDetails: "", defaultOperator: null, autoFillOperatorName: false,
-        savedCount: 0, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, lastResult: null, pendingTakes: [], readyToRecord: true, notReadyReason: null, revision: 0,
+        practice: false,
+        savedCount: 0, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, lastResult: null, pendingTakes: [], checkingTakes: [], checkedTakes: [], readyToRecord: true, notReadyReason: null, revision: 0,
       },
     }));
     const { container } = render(<App />);

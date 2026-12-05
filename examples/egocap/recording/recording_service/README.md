@@ -174,6 +174,11 @@ differs, and the manifest records it (`finalization: QUARANTINE`, then phase `QU
 - No studio folder can be named `_quarantine`: a studio name loses its leading underscores when it becomes a
   directory name.
 
+**Practice takes.** `start_episode(..., practice=True)` starts a take its operator records as practice. It is
+recorded, checked and finalized like any other; its manifest (`practice`) and, for a practice take only, its
+metadata say so, and a recovery keeps the mark. The service does nothing else with it: whoever delivers
+recordings reads the mark. A manifest written before the mark existed reads as not practice.
+
 **Exempt takes.** `start_episode(..., exempt_from_capture_checks=True)` starts a take the capture checks never
 judge, for a calibration recording that holds still or covers a lens on purpose. Storage integrity is still
 checked. The take is kept with the decision `SKIPPED`, and its manifest (`capture_checks_exempt`) and metadata
@@ -408,6 +413,7 @@ Behavior worth knowing:
 | `models.py` | Configuration, sample, result and error types (all recording-owned frozen dataclasses; arrays and dicts inside them are not deep-frozen). |
 | `recording_service.py` | The service. |
 | `output_scan.py` | Reading what earlier sessions left behind across the whole output, cheaply when repeated. |
+| `stage_clock.py` | How long an operation on a take and its stages took, for the one log line that says where the time went (a warning when it was slow). |
 
 Storage, quality checking, routing and dataset reading live in `egocap/recording/`
 (`episode_store.py`, `episode_layout.py`, `dataset_check.py`, `dataset_reader.py`, `capture_qc.py`, `capture_measure.py`,

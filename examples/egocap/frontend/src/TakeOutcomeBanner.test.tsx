@@ -77,6 +77,28 @@ describe("the outcome of the last take", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says under a kept take whether its time-aligned copy was made, and why not when it was not", () => {
+    const failed = { state: "failed", word: "Failed", reason: "Alignment took too long and was stopped.", note: "Tried once, last at 14:02. Next try at 14:03." };
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: failed }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: failed. Alignment took too long and was stopped. Tried once, last at 14:02. Next try at 14:03."]);
+    // Told by the word and marked by the colour: a kept take without its copy must not pass for a finished one.
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).toContain("tone-warning");
+    cleanup();
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: { state: "aligned", word: "Aligned", reason: null, note: null } }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: aligned"]);
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).not.toContain("tone-warning");
+    cleanup();
+    // A practice take is not aligned by intent: said in the backend's sentence, and not in the warning colour.
+    const practice = { state: "not_needed", word: "Not needed", reason: "This take was recorded in a practice batch, and practice takes are not time-aligned.", note: null };
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: practice }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: not needed. This take was recorded in a practice batch, and practice takes are not time-aligned."]);
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).not.toContain("tone-warning");
+    cleanup();
+    // A state this page does not know is shown as the backend sent it.
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: { state: "parked", word: null, reason: null, note: null } }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: parked"]);
+  });
+
   it("keeps a kept take's warnings a keypress away, in the backend's words", () => {
     area(recordingSnapshot({ lastResult: takeResult("kept", { warnings: DROP_WARNINGS }) }));
     const warnings = lastTake().block.querySelector("details") as HTMLDetailsElement;
@@ -394,5 +416,52 @@ describe("a take's number", () => {
     expect(takeNumber(`${SESSION}/episode_12`, "Kitchen/2026-03-09-08-15-00/episode_3")).toBe("3");
     // A name of another shape is shown whole rather than guessed at.
     expect(takeNumber("e1")).toBe("e1");
+  });
+});
+
+describe("a take that is checked after Record is offered again", () => {
+  const second = `${SESSION}/episode_2`;
+
+  it("says the take is being checked, that its data is safe and that the next take can be recorded", () => {
+    area(recordingSnapshot({ lastResult: takeResult("checking"), checkingTakes: [`${SESSION}/episode_1`] }));
+    const { block } = lastTake();
+    expect(within(block).getByRole("heading").textContent).toContain("Take 1 is being checked");
+    expect(block.textContent).toContain("Its data is safe on disk. You can record the next take");
+    // The take shown is the one being checked: it is not counted a second time below.
+    expect(screen.queryByText(/still being checked/)).toBeNull();
+  });
+
+  it("shows a take rejected while the next one is recorded, and keeps it until it is marked seen", () => {
+    const rejected = takeResult("rejected");
+    const recording = recordingSnapshot({ episodePhase: "RECORDING", currentEpisodeId: second, lastResult: rejected, checkedTakes: [rejected] });
+    area(recording);
+    const block = screen.getByRole("region", { name: "Take checked afterwards" });
+    expect(within(block).getByRole("heading").textContent).toContain("Take 1 rejected, and its media removed");
+    expect(block.textContent).toContain(CAMERA_SLOW);
+    // The last take's own block is not drawn while a take is recorded.
+    expect(screen.queryByRole("region", { name: "Last take" })).toBeNull();
+
+    fireEvent.click(within(block).getByRole("button", { name: "Seen" }));
+    expect(screen.queryByRole("region", { name: "Take checked afterwards" })).toBeNull();
+  });
+
+  it("keeps an earlier take's bad outcome beside the result of the take after it, and not twice beside its own", () => {
+    const quarantined = takeResult("quarantined");
+    area(recordingSnapshot({ lastResult: takeResult("checking", { episodeId: second, location: `${second}.pending` }), checkingTakes: [second], checkedTakes: [quarantined] }));
+    expect(within(screen.getByRole("region", { name: "Take checked afterwards" })).getByRole("heading").textContent).toContain("Take 1 quarantined");
+    expect(within(lastTake().block).getByRole("heading").textContent).toContain("Take 2 is being checked");
+    cleanup();
+
+    area(recordingSnapshot({ lastResult: quarantined, checkedTakes: [quarantined] }));
+    expect(screen.queryByRole("region", { name: "Take checked afterwards" })).toBeNull();
+    expect(within(lastTake().block).getByRole("heading").textContent).toContain("Take 1 quarantined");
+  });
+
+  it("counts the earlier takes still being checked, also while a take is recorded", () => {
+    area(recordingSnapshot({ episodePhase: "RECORDING", currentEpisodeId: `${SESSION}/episode_3`, checkingTakes: [`${SESSION}/episode_1`, second] }));
+    expect(screen.getByText("2 earlier takes are still being checked.")).not.toBeNull();
+    cleanup();
+    area(recordingSnapshot({ lastResult: takeResult("checking", { episodeId: second, location: `${second}.pending` }), checkingTakes: [`${SESSION}/episode_1`, second] }));
+    expect(screen.getByText("1 earlier take is still being checked.")).not.toBeNull();
   });
 });

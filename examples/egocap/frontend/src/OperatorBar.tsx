@@ -18,6 +18,7 @@ import { OutcomeMark } from "./outcomeMarks";
 import type { EpisodeResultSummary, RecordingSnapshot } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
+import { takeElapsedMs, takingData } from "./takeClock";
 import { OUTCOME_VIEW, RESTART_THE_BACKEND, counted, interruptedTakeHolds, takeNeedingRestart, type OutcomeShape } from "./takeOutcomeText";
 
 /** How the recording indicator is drawn. */
@@ -51,13 +52,17 @@ export function deriveRecIndicator(
 ): RecIndicator {
   if (snapshot === null) return { label: "WAITING", variant: "idle", hint: "Waiting for the recording service" };
   if (!live) return { label: "NO FEED", variant: "stale", hint: "Showing the last known state" };
+  // The recorder holds a take's data from the press that started it, while it still opens the take's files: the
+  // take is being recorded from then, whatever is still in flight.
+  const recording: RecIndicator = { label: "REC", variant: "recording", hint: null };
   // A command this browser has sent and not yet seen answered. The backend's phase only changes once it finishes
   // (a stop can take seconds to write the take), so without this the bar would keep saying REC after Stop.
   switch (pendingPhase) {
     case "starting":
-      return { label: "STARTING", variant: "busy", hint: null };
+      return takingData(snapshot) ? recording : { label: "STARTING", variant: "busy", hint: null };
     case "stopping":
-      return { label: "STOPPING", variant: "busy", hint: "Saving the take" };
+      // The take ended at the press; what goes on is its sealing and its checks.
+      return { label: "SAVING", variant: "busy", hint: "Do not unplug anything yet" };
     case "discarding":
       return { label: "DISCARDING", variant: "busy", hint: null };
     case "restarting":
@@ -71,6 +76,10 @@ export function deriveRecIndicator(
     default:
       break;
   }
+  // Another browser's take, or this one's before its page has caught up: recorded from its press, and stopped
+  // from the press that ended it, in the backend's own words.
+  if (snapshot.currentEpisodeEnding && snapshot.episodePhase === "RECORDING") return { label: "STOPPING", variant: "busy", hint: null };
+  if (takingData(snapshot) && (snapshot.episodePhase === "IDLE" || snapshot.episodePhase === "STARTING")) return recording;
   switch (snapshot.episodePhase) {
     case "RECORDING":
       // The backend can stop being ready for another take while this one goes on: its recordings folder stopped
@@ -107,14 +116,6 @@ export function deriveRecIndicator(
       return { label: "UNKNOWN", variant: "warning", hint: `Unrecognised recording phase: ${String(unhandled)}` };
     }
   }
-}
-
-/** The elapsed time of the take in progress, advanced locally between snapshots; null when no take is running.
- * The backend's own monotonic figure is the basis, plus the local time since this browser received it, so it stays
- * right under clock drift. */
-function liveElapsedMs(snapshot: RecordingSnapshot | null, receivedAtMonotonic: number | null): number | null {
-  if (snapshot?.currentEpisodeElapsedMs == null || receivedAtMonotonic === null) return null;
-  return snapshot.currentEpisodeElapsedMs + (performance.now() - receivedAtMonotonic);
 }
 
 interface OperatorBarProps {
@@ -176,7 +177,7 @@ export function OperatorBar({
 }: OperatorBarProps) {
   // Re-render once a second while a take is running so the timer advances; released as soon as it is not.
   const [, tick] = useReducer((n: number) => n + 1, 0);
-  const running = live && recordingSnapshot?.currentEpisodeElapsedMs != null;
+  const running = live && takingData(recordingSnapshot);
   useEffect(() => {
     if (!running) return undefined;
     const id = setInterval(tick, 1000);
@@ -185,13 +186,14 @@ export function OperatorBar({
 
   const rec = deriveRecIndicator(recordingSnapshot, live, { operatorSet: operatorName !== null, controlTokenSet: hasControlToken }, pendingPhase);
   // A retained snapshot cannot vouch that the take is still running, so a stale feed shows no clock.
-  const elapsedMs = live ? liveElapsedMs(recordingSnapshot, recordingSnapshotReceivedAtMonotonic) : null;
+  const elapsedMs = live ? takeElapsedMs(recordingSnapshot, recordingSnapshotReceivedAtMonotonic) : null;
   const chips = deriveHealthChips(response, live);
   const problems = chipsNeedingAttention(chips);
   const task = recordingSnapshot?.taskText ?? "";
   const details = recordingSnapshot?.taskDetails ?? "";
   const last = recordingSnapshot?.lastResult ?? null;
   const marked = notKept(recordingSnapshot);
+  const practice = recordingSnapshot?.practice === true;
 
   return (
     <section className="op-bar" aria-label="Operator status">
@@ -204,6 +206,13 @@ export function OperatorBar({
           {rec.hint !== null && <span className="op-rec-hint">{rec.hint}</span>}
         </div>
         {elapsedMs !== null && <span className="op-rec-time">{formatElapsed(elapsedMs)}</span>}
+        {/* Beside the recording state itself, for as long as the batch is a practice batch: whoever looks at the
+            bar to see whether a take runs also sees that it is not real data. */}
+        {practice && (
+          <span className="op-practice" role="status" title="Takes recorded now stay on this station and are never uploaded.">
+            Practice batch: not uploaded
+          </span>
+        )}
       </div>
 
       <div className="op-task">
@@ -220,7 +229,7 @@ export function OperatorBar({
         {/* Good takes only: one the checks marked bad or rejected is counted beside it, under its own mark. */}
         <div className="op-saved">
           <span className="op-saved-count">{recordingSnapshot?.savedCount ?? "—"}</span>
-          <span className="op-kicker">kept</span>
+          <span className="op-kicker">{practice ? "practice kept" : "kept"}</span>
         </div>
         {marked.length > 0 && (
           <ul className="op-marked" aria-label="Takes of this batch that were not kept">

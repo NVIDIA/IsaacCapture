@@ -4,8 +4,8 @@
 
 /** The end-of-day calls: what each sends, the backend's own reason on a refusal, and a malformed body. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CorrectionRefused, correctSession, correctStudio, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
-import { DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
+import { CorrectionRefused, alignAgain, correctSession, correctStudio, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
+import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -133,6 +133,44 @@ describe("the day report", () => {
     ]);
   });
 
+  it("reads each take's alignment with the backend's sentences, and none where the backend does not say", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const sent = [ALIGNMENT_FIXTURES.failed, { state: "aligned" }, { word: "Aligned" }, "aligned", undefined];
+    const episodes = sent.map((alignment, index) => ({ ...session.episodes[index], alignment }));
+    const report = { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }], alignment: { not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing." } };
+    const read = parseReply({ ...DAY_REPORT_FIXTURE, report }).report;
+    expect(read.sessions[0].episodes.map((episode) => episode.alignment)).toEqual([
+      ALIGNMENT_FIXTURES.failed,
+      // A backend that sends the state alone: no word, no sentence, and no button it did not offer.
+      { state: "aligned", word: null, reason: null, note: null, again: false },
+      null,
+      null,
+      null,
+    ]);
+    expect(read.alignment).toEqual({ not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing.", off_note: null });
+    // While the station has alignment switched off the backend says so in a sentence of its own.
+    const off = { not_aligned: 0, note: null, on: false, switched_off: 2, off_note: "Time alignment is switched off in Settings: 2 takes of today have no aligned copy for that reason." };
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: off } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: off.off_note });
+    // The sentence for a station file with no tracking latency is passed on when the backend says one.
+    const unset = { not_aligned: 0, note: null, off_note: null, latency_note: "The station file sets no alignment.tracking_latency_s." };
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: unset } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null, latency_note: unset.latency_note });
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { ...unset, latency_note: null } } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null });
+    // A station that aligns nothing sends no count, and an empty sentence is no sentence.
+    expect(parseReply(DAY_REPORT_FIXTURE).report.alignment).toBeNull();
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { not_aligned: 0, note: "" } } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null });
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { note: "x" } } }).report.alignment).toBeNull();
+  });
+
+  it("asks for a take to be aligned again with its id alone, and answers with the take's state", async () => {
+    const fn = stubFetch(200, { episode_id: "session_a/episode_3", alignment: ALIGNMENT_FIXTURES.waiting });
+    await expect(alignAgain("tok", "session_a/episode_3")).resolves.toEqual(ALIGNMENT_FIXTURES.waiting);
+    expect(fn).toHaveBeenCalledWith("/api/day-report/align", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ episode_id: "session_a/episode_3" }) });
+    stubFetch(409, { detail: "This take already has its time-aligned copy." });
+    await expect(alignAgain("tok", "session_a/episode_3")).rejects.toThrow(new SettingsHttpError("This take already has its time-aligned copy."));
+    stubFetch(200, { episode_id: "session_a/episode_3" });
+    await expect(alignAgain("tok", "session_a/episode_3")).rejects.toThrow(SettingsParseError);
+  });
+
   it("keeps a disposition it does not know as the backend's own word", () => {
     const [session] = DAY_REPORT_FIXTURE.report.sessions;
     const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [{ ...session.episodes[0], disposition: "archived" }] }] } });
@@ -165,5 +203,24 @@ describe("a tally read row by row", () => {
     const rows = tallyRows({ ...tally, archived: { count: 2, seconds: 30 }, expired: { count: 0, seconds: 0 } });
     expect(rows[rows.length - 1]).toEqual({ name: "archived", known: null, count: 2, seconds: 30 });
     expect(rows.some((row) => row.name === "expired")).toBe(false);
+  });
+
+  it("reads the practice takes apart from the day's data, and none from a backend that counts none", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const marked = { ...session, practice: { count: 1, seconds: 125 }, episodes: [session.episodes[0], { ...session.episodes[1], practice: true }] };
+    const totals = { ...DAY_REPORT_FIXTURE.report.totals, practice: { count: 1, seconds: 125 } };
+    const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals, sessions: [marked] } });
+    expect(parsed.report.totals.practice).toEqual({ count: 1, seconds: 125 });
+    expect(parsed.report.sessions[0].practice).toEqual({ count: 1, seconds: 125 });
+    expect(parsed.report.sessions[0].episodes.map((episode) => episode.practice)).toEqual([false, true]);
+    // An older backend sends none of the three: no take is a practice take, and the counts are zero.
+    const { practice: _total, ...olderTotals } = DAY_REPORT_FIXTURE.report.totals;
+    const { practice: _session, ...olderSession } = session;
+    const { practice: _take, ...olderTake } = session.episodes[0];
+    const older = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: olderTotals, sessions: [{ ...olderSession, episodes: [{ ...olderTake, practice: "yes" }] }] } });
+    expect(older.report.totals.practice).toEqual({ count: 0, seconds: 0 });
+    expect(older.report.sessions[0].practice).toEqual({ count: 0, seconds: 0 });
+    expect(older.report.sessions[0].episodes[0].practice).toBe(false);
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: { ...olderTotals, practice: { count: "2" } } } }).report.totals.practice).toEqual({ count: 0, seconds: 0 });
   });
 });

@@ -402,9 +402,9 @@ def publish_aligned_episode(
 
     The episode is built and validated in a private staging directory beside the aligned session (same
     filesystem, so the videos stay linked), so a reader sees the finished episode or none. Each attempt owns its
-    staging directory, so concurrent runs never touch each other's work. An existing aligned episode is never
-    replaced: it is refused. A crashed run leaves its staging directory behind. Arguments and refusals are those
-    of :func:`write_aligned_episode`.
+    staging directory, named after its process, so concurrent runs never touch each other's work. An existing
+    aligned episode is never replaced: it is refused. A crashed run leaves its staging directory behind.
+    Arguments and refusals are those of :func:`write_aligned_episode`.
     """
     _check_separate(raw_session, aligned_session)
     key = f"episode_{episode_index}"
@@ -413,7 +413,11 @@ def publish_aligned_episode(
     if final.exists():
         raise AlignedWriteError(f"{final} already exists; it is not replaced")
     aligned_session.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{aligned_session.name}.staging-", dir=aligned_session.parent))
+    # Named after this process, so that whoever started it and has to stop it can tell its staging from
+    # another run's.
+    staging = Path(
+        tempfile.mkdtemp(prefix=f".{aligned_session.name}.staging-{os.getpid()}-", dir=aligned_session.parent)
+    )
     try:
         _check_separate(raw_session, staging)
         aligned = write_aligned_episode(

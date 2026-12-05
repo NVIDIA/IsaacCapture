@@ -32,6 +32,7 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from collections import deque
@@ -120,8 +121,16 @@ from .models import (
     VideoSample,
 )
 from .output_scan import OutputScan
+from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
+
+#: An operation on a take (stop, recover, discard) that takes longer than this is logged as a warning, with its
+#: stages: an operator waits that long before the next take.
+_SLOW_OPERATION_SECONDS = 1.0
+
+#: The phases in which a take needs the processor to itself: the checks of earlier takes wait them out.
+_TAKE_NEEDS_THE_PROCESSOR = (RecordingPhase.STARTING, RecordingPhase.RECORDING, RecordingPhase.STOPPING)
 
 _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 #: The numeric frame type of a source that declares none.
@@ -297,6 +306,13 @@ class _Take:
         self.in_flight = 0
         self.idle = asyncio.Event()
         self.idle.set()
+        # Times the lifecycle operation under way and its stages, for the line logged when it ends.
+        self.clock = StageClock()
+        # Set once the take was handed over to be checked after its stop was answered: what its checks made
+        # of it, as (result, error).
+        self.verdict: asyncio.Future[tuple[Any, Exception | None]] | None = None
+        # True once those checks left the take waiting to be recovered or discarded.
+        self.left_waiting = False
 
     @property
     def episode_id(self) -> str:
@@ -360,7 +376,18 @@ class RecordingService:
             resolved = self._config.qc.capture.resolved(self._config.video_sources)
             self._config = replace(self._config, qc=replace(self._config.qc, capture=resolved))
         config = self._config
+        # Set while no take is being started, recorded or stopped. The checks of earlier takes wait for it on
+        # their own threads, so they never compete with a take for the processor.
+        self._clear = threading.Event()
+        # How long takes have kept the checks waiting so far, and since when one does now.
+        self._busy_seconds = 0.0
+        self._busy_since: float | None = None
         self._phase = RecordingPhase.IDLE
+        # Takes sealed on disk whose checks have not ended, in the order they were stopped, the one task that
+        # checks them in that order, and every such take's verdict by episode.
+        self._checking: dict[str, _Take] = {}
+        self._checker: asyncio.Task[Any] | None = None
+        self._verdicts: dict[str, asyncio.Future[tuple[Any, Exception | None]]] = {}
         self._session: SessionInfo | None = None
         self._lock: SessionLock | None = None
         self._take: _Take | None = None
@@ -382,6 +409,40 @@ class RecordingService:
         self._numeric = {s.name: s for s in config.numeric_sources}
         self._video = {s.name: s for s in config.video_sources}
 
+    @property
+    def _phase(self) -> RecordingPhase:
+        """The phase of the session and of its current take."""
+        return self._phase_now
+
+    @_phase.setter
+    def _phase(self, phase: RecordingPhase) -> None:
+        """Enter ``phase``, and hold or release the checks of earlier takes with it."""
+        self._phase_now = phase
+        if phase in _TAKE_NEEDS_THE_PROCESSOR:
+            if self._busy_since is None:
+                self._busy_since = time.monotonic()
+            self._clear.clear()
+            return
+        if self._busy_since is not None:
+            self._busy_seconds += time.monotonic() - self._busy_since
+            self._busy_since = None
+        self._clear.set()
+
+    def _kept_waiting(self) -> float:
+        """Seconds that takes have kept the checks of earlier takes waiting, up to now."""
+        now = time.monotonic() - self._busy_since if self._busy_since is not None else 0.0
+        return self._busy_seconds + now
+
+    def _stand_aside(self) -> None:
+        """Block the calling thread while a take is being started, recorded or stopped.
+
+        Called by a check before each frame it decodes. A process that is ending without having closed the
+        service must not be held here for good, so the wait looks up from time to time.
+        """
+        while not self._clear.wait(0.5):
+            if not threading.main_thread().is_alive():
+                raise RuntimeError("the process is ending")
+
     # -- public API ---------------------------------------------------------------
 
     async def open_session(self, session_id: str | None = None) -> SessionInfo:
@@ -400,6 +461,7 @@ class RecordingService:
         *,
         exempt_from_capture_checks: bool = False,
         synthetic_capture: bool | None = None,
+        practice: bool = False,
     ) -> EpisodeInfo:
         """Allocate an episode, open real writers, and return only once samples can be admitted.
 
@@ -411,9 +473,13 @@ class RecordingService:
         ``synthetic_capture`` says whether what is about to be recorded comes from a synthetic source and not
         from live hardware, as the capture side reported it to the caller; None when the caller does not know.
         It is written into the take's record and its metadata as given, and changes nothing else here.
+
+        ``practice`` marks a take recorded in a batch its operator started as practice. It is written into the
+        take's record and its metadata, and changes nothing else here: the take is recorded, checked and
+        finalized like any other. Whoever delivers recordings reads the mark and leaves the take where it is.
         """
         return await self._run(
-            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture)
+            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture, practice)
         )
 
     def submit_sample(self, episode_id: str, sample: NumericSample | VideoSample) -> SubmissionResult:
@@ -439,8 +505,22 @@ class RecordingService:
         take.wake.set()
         return SubmissionResult(SubmissionStatus.ACCEPTED, sample.source, index)
 
-    async def stop_episode(self, episode_id: str) -> EpisodeResult:
-        """Drain accepted samples, finish files, check quality, then finalize or retain; repeats join one stop."""
+    async def stop_episode(self, episode_id: str, *, wait_for_verdict: bool = True) -> EpisodeResult:
+        """Drain accepted samples, finish files, check quality, then finalize or retain; repeats join one stop.
+
+        With ``wait_for_verdict`` false the call returns as soon as the take is sealed on disk (written out,
+        encoders released, files synced, its record saying SEALED), with the disposition CHECKING, and the
+        session can record again at once. The take's checks then run in the background, after those of the
+        takes stopped before it and only while no take is being started, recorded or stopped;
+        :meth:`episode_verdict` returns what they made of it. A take that could not be sealed is answered as
+        it always was.
+        """
+        if episode_id in self._verdicts:
+            # Sealed already: a repeat is answered as the first was until the verdict is in, or waits for it.
+            handed_over = self._checking.get(episode_id)
+            if handed_over is None or wait_for_verdict:
+                return await self.episode_verdict(episode_id)
+            return self._result(handed_over, Disposition.CHECKING, tuple(handed_over.manifest.issues))
         last = self._last_result
         if self._take is None and last is not None and last.episode_id == episode_id:
             return last
@@ -449,7 +529,25 @@ class RecordingService:
             return await self._join(take)
         if take.operation:
             raise StateError(f"episode {episode_id!r} already has a {take.operation} in progress")
-        return await self._begin(take, "stop", self._stop_impl(take))
+        return await self._begin(take, "stop", self._stop_impl(take, wait_for_verdict))
+
+    async def episode_verdict(self, episode_id: str) -> EpisodeResult:
+        """What the checks made of a take whose stop was answered CHECKING, once they have ended.
+
+        The same result a stop that waited would have returned. Cancelling the caller does not stop the checks.
+        """
+        verdict = self._verdicts.get(episode_id)
+        if verdict is None:
+            raise StateError(f"episode {episode_id!r} was not handed over to be checked")
+        await asyncio.wait({verdict})
+        result, error = verdict.result()
+        if error is not None:
+            raise error
+        return result
+
+    def checking_episodes(self) -> tuple[str, ...]:
+        """The takes sealed on disk whose checks have not ended, in the order they will be checked."""
+        return tuple(self._checking)
 
     def set_episode_timing(self, episode_id: str, timing: dict[str, Any]) -> None:
         """Attach timing evidence (JSON-serializable) to the active episode; it is written with its attributes.
@@ -774,6 +872,7 @@ class RecordingService:
     async def _begin(self, take: _Take, name: str, work: Coroutine[Any, Any, EpisodeResult]) -> EpisodeResult:
         """Start a lifecycle operation on the take as an owned task and wait for its result."""
         take.operation = name
+        take.clock = StageClock()
         # The admission barrier is one synchronous step: no sample can be accepted after the command.
         take.admission_closed = True
         take.operating = True
@@ -788,6 +887,8 @@ class RecordingService:
         try:
             result, error = await self._outcome(work)
         finally:
+            # Where the time of ending a take went: an operator waits for it before the next take.
+            take.clock.log(logger, _SLOW_OPERATION_SECONDS, f"episode {take.episode_id}: {take.operation}")
             take.operating = False
             take.operation = ""
             self._refresh_idle(take)
@@ -1245,7 +1346,13 @@ class RecordingService:
         ]
 
     async def _start_impl(
-        self, task: str, operator: str, task_details: str, exempt: bool = False, synthetic: bool | None = None
+        self,
+        task: str,
+        operator: str,
+        task_details: str,
+        exempt: bool = False,
+        synthetic: bool | None = None,
+        practice: bool = False,
     ) -> EpisodeInfo:
         """Checkpoint a WRITING manifest, then open the real store; enter RECORDING only on success."""
         if self._session is None or self._closing:
@@ -1284,6 +1391,7 @@ class RecordingService:
             # Frozen with the take, like the exemption: what a recovery or a reader finds later is what was
             # known when the take began.
             synthetic_capture=synthetic,
+            practice=practice,
         )
         take = _Take(manifest, list(self._source_kinds), None)
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
@@ -1372,56 +1480,186 @@ class RecordingService:
 
     # -- stop, finish, discard ----------------------------------------------------
 
-    async def _stop_impl(self, take: _Take) -> EpisodeResult:
-        """Close admission at one event-loop step, drain the queue, then run the sealed-episode chain."""
+    async def _stop_impl(self, take: _Take, wait_for_verdict: bool = True) -> EpisodeResult:
+        """Close admission at one event-loop step, drain the queue, then run the sealed-episode chain.
+
+        Or, when the caller does not wait for the verdict, seal the take and hand the rest of the chain over.
+        """
         self._phase = RecordingPhase.STOPPING
         take.admission_closed = True
         take.wake.set()
         if take.worker is not None:
-            await asyncio.wait({take.worker})
+            with take.clock.stage("writing out what was accepted"):
+                await asyncio.wait({take.worker})
         if take.error:
             return await self._retain(take, take.error)
-        return await self._finish_impl(take)
+        if wait_for_verdict:
+            return await self._finish_impl(take)
+        # Whatever the beat did while the take was recorded is noted before the first checkpoint.
+        self._note_beat(take)
+        try:
+            unsealed = await self._seal(take)
+        except Exception as exc:  # noqa: BLE001 - a failed seal retains the take with its diagnostic
+            logger.error("sealing episode %s failed: %s", take.episode_id, exc)
+            return await self._retain(take, f"writing step failed{self._because(exc)}: {exc}")
+        return unsealed or self._hand_over(take)
+
+    def _hand_over(self, take: _Take) -> EpisodeResult:
+        """Give a sealed take to the checker and free the session for the next take.
+
+        The take's data is safe from here on: it is complete on disk under a record that says SEALED, which is
+        what a restart finishes from. Nothing that follows needs the take to be the session's current one.
+        """
+        self._checking[take.episode_id] = take
+        take.verdict = self._verdicts[take.episode_id] = asyncio.get_running_loop().create_future()
+        self._take = None
+        self._phase = RecordingPhase.IDLE
+        self._hold_for_waiting_take()
+        if self._checker is None or self._checker.done():
+            self._checker = self._own(self._check_in_turn(), "checker")
+        return self._result(take, Disposition.CHECKING, tuple(take.manifest.issues))
+
+    async def _check_in_turn(self) -> None:
+        """Check and finalize the takes handed over, one at a time in the order they were stopped.
+
+        One at a time and in order, so that kept takes are filed in the order they were recorded and no two
+        takes are ever given a place at once.
+        """
+        while self._checking:
+            take = next(iter(self._checking.values()))
+            # The stop that handed the take over still owns it until its own operation has ended.
+            await take.idle.wait()
+            take.operation = "check"
+            take.clock = StageClock()
+            take.operating = True
+            take.idle.clear()
+            waited = self._kept_waiting()
+            try:
+                verdict = await self._outcome(self._finish_impl(take))
+            except BaseException:
+                # The checker itself is ending. Whoever waits for a verdict is answered, never left waiting.
+                self._checks_stopped()
+                raise
+            finally:
+                # A check that waited for a take is not slow: only its own work is held against the limit.
+                aside = self._kept_waiting() - waited
+                slow = _SLOW_OPERATION_SECONDS + aside
+                take.clock.log(logger, slow, f"episode {take.episode_id}: the checks after its stop was answered")
+                if aside > 0.0:
+                    logger.info(
+                        "episode %s: for %.0f ms of that it stood aside for a take", take.episode_id, aside * 1e3
+                    )
+                take.operating = False
+                take.operation = ""
+                self._refresh_idle(take)
+                self._checking.pop(take.episode_id, None)
+            result, error = verdict
+            if error is not None:
+                verdict = result, error = self._left_unjudged(take, error)
+            if error is None:
+                self._last_result = result
+                take.left_waiting = result.disposition is Disposition.RECOVERY_REQUIRED
+                self._hold_for_waiting_take()
+            assert take.verdict is not None
+            take.verdict.set_result(verdict)
+
+    def _left_unjudged(self, take: _Take, error: Exception) -> tuple[Any, Exception | None]:
+        """The verdict of a take whose checks raised past their own handling: it waits, to be recovered.
+
+        Its data is as it was sealed, so it is listed like a take a restart found unjudged, and a recovery
+        runs the checks again. A take that is past judging, or that cannot be listed, keeps the failure.
+        """
+        m = take.manifest
+        logger.error("the checks of episode %s ended without a verdict: %s", m.episode_id, error, exc_info=error)
+        if m.storage_phase not in UNRESOLVED_PHASES:
+            return None, error
+        message = f"its checks could not be finished: {error}"
+        try:
+            take.error = message
+            self._add_pending(m, (message,))
+            self._retained[m.episode_id] = take
+            return self._result(take, Disposition.RECOVERY_REQUIRED, (message,)), None
+        except Exception:  # noqa: BLE001 - the first failure is the one reported
+            logger.exception("episode %s could not be listed as waiting", m.episode_id)
+            return None, error
+
+    def _checks_stopped(self) -> None:
+        """Answer every verdict still waited for with a failure: the checker ends without having given it."""
+        stopped = RuntimeError("the checks were stopped before they had ended")
+        for take in self._checking.values():
+            if take.verdict is not None and not take.verdict.done():
+                take.verdict.set_result((None, stopped))
+        self._checking.clear()
+
+    def _hold_for_waiting_take(self) -> None:
+        """With no current take, make a take the checker left waiting the current one.
+
+        That is the state a stop that waited leaves such a take in: it holds the next start until it is
+        recovered or discarded, and the session says so (RECOVERY_REQUIRED). While another take is current the
+        waiting one cannot take its place, so this is asked again whenever the session falls idle.
+        """
+        if self._take is not None:
+            return
+        waiting = (t for episode_id, t in self._retained.items() if t.left_waiting and episode_id in self._pending)
+        take = next(waiting, None)
+        if take is not None:
+            self._take = take
+            self._phase = RecordingPhase.RECOVERY_REQUIRED
+
+    async def _earlier_checks(self) -> None:
+        """Wait until every take handed over to the checker has its verdict."""
+        while self._checker is not None and not self._checker.done():
+            await asyncio.wait({self._checker})
+
+    async def _seal(self, take: _Take) -> EpisodeResult | None:
+        """Finish the take's files and save its SEALED record; the result of a take that is retained instead."""
+        assert take.store is not None
+        with take.clock.stage("seal"):
+            counts = await self._call(take, take.store.seal)
+        take.released = True
+        mismatch = [
+            f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
+            for s in take.accepted
+            if counts.get(s) != take.accepted[s] or take.written[s] != take.accepted[s]
+        ]
+        if mismatch:
+            return await self._retain(take, "count mismatch: " + "; ".join(mismatch))
+        try:
+            await self._checkpoint(
+                take,
+                counts={s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted},
+                continuity=take.continuity_record(),
+                duration_seconds=take.duration(),
+                evidence=take.evidence_record(),
+                storage_phase="SEALED",
+            )
+        except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
+            # Not recoverable by design: the files are sealed but the take is still WRITING on disk.
+            return await self._retain(
+                take,
+                f"the take was written and sealed{self._because(exc)}, but its SEALED manifest could "
+                f"not be saved ({exc}); it cannot be resumed, so discard it with discard_pending and "
+                "record again",
+            )
+        return None
 
     async def _finish_impl(self, take: _Take) -> EpisodeResult:
         """Seal, check and finalize (or reject) the take, resuming from whichever phase its manifest records."""
         m = take.manifest
         session_path = self._root("")
+        # A take checked after its stop was answered lets a later take have the processor.
+        handed_over = take.episode_id in self._checking
         # Whatever the beat did while the take was recorded is noted before the first checkpoint below.
         self._note_beat(take)
         try:
             if m.storage_phase == "WRITING":
-                assert take.store is not None
-                counts = await self._call(take, take.store.seal)
-                take.released = True
-                mismatch = [
-                    f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
-                    for s in take.accepted
-                    if counts.get(s) != take.accepted[s] or take.written[s] != take.accepted[s]
-                ]
-                if mismatch:
-                    return await self._retain(take, "count mismatch: " + "; ".join(mismatch))
-                try:
-                    await self._checkpoint(
-                        take,
-                        counts={
-                            s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted
-                        },
-                        continuity=take.continuity_record(),
-                        duration_seconds=take.duration(),
-                        evidence=take.evidence_record(),
-                        storage_phase="SEALED",
-                    )
-                except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
-                    # Not recoverable by design: the files are sealed but the take is still WRITING on disk.
-                    return await self._retain(
-                        take,
-                        f"the take was written and sealed{self._because(exc)}, but its SEALED manifest could "
-                        f"not be saved ({exc}); it cannot be resumed, so discard it with discard_pending and "
-                        "record again",
-                    )
+                unsealed = await self._seal(take)
+                if unsealed is not None:
+                    return unsealed
             if self._take is take:
                 self._phase = RecordingPhase.FINALIZING
+                # Takes are filed in the order they were recorded: those stopped before this one go first.
+                await self._earlier_checks()
             # Establish where the episode really is (and that it is ours) before any check, write or rename.
             try:
                 where = await self._call(take, locate_episode, session_path, m)
@@ -1433,15 +1671,17 @@ class RecordingService:
             if m.storage_phase == "SEALED":
                 if where != "pending":
                     raise FileNotFoundError("a sealed episode must still be in its pending directory")
-                report = await self._call(
-                    take,
-                    check_episode,
-                    session_path / m.pending_path,
-                    self._config.numeric_sources,
-                    self._config.video_sources,
-                    self._required_sources(m),
-                    {s: c["accepted"] for s, c in m.counts.items()},
-                )
+                with take.clock.stage("integrity check"):
+                    report = await self._call(
+                        take,
+                        check_episode,
+                        session_path / m.pending_path,
+                        self._config.numeric_sources,
+                        self._config.video_sources,
+                        self._required_sources(m),
+                        {s: c["accepted"] for s, c in m.counts.items()},
+                        self._stand_aside if handed_over else None,
+                    )
                 if report.outcome is Outcome.ERROR:
                     return await self._retain(take, "quality check errored: " + "; ".join(report.issues))
                 capture = None
@@ -1449,9 +1689,13 @@ class RecordingService:
                 if report.outcome is Outcome.PASSED and judged:
                     # Capture quality is judged only on integrity-valid data; the checker reports its own errors.
                     # A take started as exempt is not judged at all, so it records SKIPPED like one with no policy.
-                    capture = await self._call(
-                        take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
-                    )
+                    with take.clock.stage("capture checks"):
+                        if handed_over:
+                            # Not begun beside a take; once begun they are short and run to their end.
+                            await self._call(take, self._stand_aside)
+                        capture = await self._call(
+                            take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
+                        )
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
                     # Unlike a measured failure, an unmeasured gate says nothing about the take: keep it SEALED and
@@ -1616,6 +1860,8 @@ class RecordingService:
             "capture_qc_exempt": m.capture_checks_exempt,
             # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
             **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
+            # That the take is a practice take, stated only on one that is: no other episode gets the word.
+            **({"practice": True} if m.practice else {}),
             "config_digest": m.config_digest,
             "sources": m.sources,
         }
@@ -1791,6 +2037,7 @@ class RecordingService:
         if self._take is take:
             self._take = None
             self._phase = RecordingPhase.IDLE
+            self._hold_for_waiting_take()
         take.executor.shutdown(wait=False)
         return result
 
@@ -1857,6 +2104,10 @@ class RecordingService:
     def _pending_take(self, episode_id: str, verb: str) -> _Take:
         """The take for an unresolved episode, once no work is running on it."""
         self._require_accepting()
+        if self._checking:
+            # A take waiting to be resolved is given its place, and its claims are withdrawn, by one worker at a
+            # time: never beside the checker.
+            raise StateError(f"takes are still being checked; wait for their verdicts before {verb} another")
         if episode_id not in self._pending and episode_id not in self._rejected_kept:
             raise StateError(f"no pending episode {episode_id!r}")
         take = self._retained.get(episode_id)
@@ -1898,12 +2149,16 @@ class RecordingService:
             take.operating = True
             take.idle.clear()
             take.operation_task = self._own(self._operate(take, self._discard_impl(take)), "close-discard")
-        for target in [t for t in (take, *self._retained.values()) if t is not None]:
+        if self._checker is not None and not self._checker.done():
+            # Takes handed over are given their verdicts before the session is released: the take that held
+            # them back is being discarded above, so nothing keeps them waiting.
+            await asyncio.wait({self._checker}, timeout=max(0.0, deadline - loop.time()))
+        for target in [t for t in (take, *self._retained.values(), *self._checking.values()) if t is not None]:
             try:
                 await asyncio.wait_for(target.idle.wait(), max(0.0, deadline - loop.time()))
             except TimeoutError:
                 issues.append(f"{target.episode_id}: work did not settle within the close deadline")
-        unfinished = self._unreleased()
+        unfinished = sorted({*self._unreleased(), *self._checking})
         if unfinished:
             issues.append("resources still held; output lock retained")
             self._close_task = None

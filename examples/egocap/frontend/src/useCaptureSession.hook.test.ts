@@ -669,10 +669,12 @@ describe("useCaptureSession (effect integration)", () => {
       episodePhase: "RECORDING",
       currentEpisodeId: "ep-1",
       currentEpisodeElapsedMs: 1234,
+      currentEpisodeEnding: false,
       taskText: "Pour water.",
       taskDetails: "", // this wire body predates task details, so none
       defaultOperator: null,
       autoFillOperatorName: false,
+      practice: false,
       savedCount: 0,
       // This wire body predates the counts of takes that were not kept and the pending takes, so none.
       flaggedCount: 0,
@@ -680,6 +682,8 @@ describe("useCaptureSession (effect integration)", () => {
       rejectedCount: 0,
       lastResult: null,
       pendingTakes: [],
+      checkingTakes: [],
+      checkedTakes: [],
       readyToRecord: false,
       notReadyReason: null, // this wire body predates the reason, so none
       revision: 0,

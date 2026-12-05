@@ -9,19 +9,25 @@ flipped or the software is upgraded before the take is recovered, the take is st
 this configuration lays it out, so it is finished: judged by the rules in force now, exactly as a take judged on
 time would be, with its record naming those rules. A changed layout still refuses it, and a take that already
 holds its verdict keeps the verdict and the policy that made it.
+
+The same holds for a take stopped without waiting for its verdict: what a recorder that dies between the seal
+and the verdict leaves behind is a sealed take like any other.
 """
 
+import asyncio
 import dataclasses
 import json
+import shutil
+import threading
 
 import pytest
-from synthetic import CAPTURE, make_config, record, take_samples
+from synthetic import CAPTURE, make_config, record, submit_all, take_samples
 
 import recording_service.recording_service as impl
 from egocap.recording import capture_qc
 from egocap.recording.capture_qc import policy_to_dict
 from egocap.recording.episode_layout import read_manifest
-from recording_service import Disposition, QcConfig, QcDecision, RecordingService, StateError
+from recording_service import Disposition, QcConfig, QcDecision, RecordingPhase, RecordingService, StateError
 
 #: The same checks with one threshold edited: a pose may now hold still for longer than these takes last.
 EDITED = dataclasses.replace(CAPTURE, freeze_seconds=10.0)
@@ -202,3 +208,99 @@ async def test_checks_that_fail_to_run_again_leave_the_record_naming_the_policy_
     assert impl.JUDGED_LATER_NOTE not in waiting.issues
     result = await service.recover_episode(episode_id)
     assert result.disposition is Disposition.KEPT and _manifest(session).issues.count(impl.JUDGED_LATER_NOTE) == 1
+
+
+# --- a stop that did not wait for the verdict -------------------------------------------------
+
+
+async def _stop_at_once(service, **samples):
+    """Record a take and stop it without waiting for its verdict."""
+    episode = await service.start_episode("t", "op")
+    await submit_all(service, episode.episode_id, take_samples(**samples))
+    return episode, await service.stop_episode(episode.episode_id, wait_for_verdict=False)
+
+
+async def test_a_recorder_that_died_between_the_seal_and_the_verdict_leaves_a_take_the_edited_settings_judge(
+    tmp_path, own, monkeypatch
+):
+    service = own(RecordingService(make_config(tmp_path / "out")))
+    session = await service.open_session()
+    real, reached, go_on = impl.check_episode, threading.Event(), threading.Event()
+
+    def held(*args):
+        reached.set()
+        assert go_on.wait(30.0)
+        return real(*args)
+
+    monkeypatch.setattr(impl, "check_episode", held)
+    episode, answered = await _stop_at_once(service, frozen=True)
+    assert answered.disposition is Disposition.CHECKING
+    await asyncio.to_thread(reached.wait, 30.0)
+    # What the disk holds when the recorder dies now: the take sealed, its checks not yet made.
+    shutil.copytree(tmp_path / "out", tmp_path / "after_the_crash")
+    go_on.set()
+    on_time = await service.episode_verdict(episode.episode_id)
+    assert on_time.qc_decision is QcDecision.FLAGGED_BAD and on_time.issues == ()
+    monkeypatch.setattr(impl, "check_episode", real)
+
+    restarted = own(RecordingService(make_config(tmp_path / "after_the_crash", capture=EDITED)))
+    left = await restarted.open_session(session.session_id)
+    (pending,) = restarted.pending_episodes()
+    assert (pending.storage_phase, pending.recoverable, pending.settings_changed) == ("SEALED", True, True)
+    result = await restarted.recover_episode(pending.episode_id)
+    # Judged as a take that stops now is: by the edited threshold, with the record naming it.
+    assert result.disposition is Disposition.KEPT and result.qc_decision is QcDecision.PASSED
+    assert result.issues == (impl.JUDGED_LATER_NOTE,)
+    finished = _manifest(left)
+    assert finished.capture_policy["freeze_seconds"] == 10.0 and finished.issues == [impl.JUDGED_LATER_NOTE]
+    assert _attrs(result.final_path)["capture_qc_policy"] == finished.capture_policy
+    # The session records again, and a take checked after its stop under unchanged settings carries no note.
+    following, answered = await _stop_at_once(restarted, start=200.0)
+    assert answered.disposition is Disposition.CHECKING
+    verdict = await restarted.episode_verdict(following.episode_id)
+    assert verdict.disposition is Disposition.KEPT and verdict.issues == ()
+
+
+async def test_checks_after_the_stop_that_could_not_run_are_made_by_the_upgraded_software_after_a_restart(
+    tmp_path, own, monkeypatch
+):
+    service = own(RecordingService(make_config(tmp_path / "out")))
+    session = await service.open_session()
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable"))
+        )
+        episode, answered = await _stop_at_once(service)
+        assert answered.disposition is Disposition.CHECKING
+        verdict = await service.episode_verdict(episode.episode_id)
+    assert verdict.disposition is Disposition.RECOVERY_REQUIRED and _manifest(session).storage_phase == "SEALED"
+    await service.close()
+    newer = capture_qc.ALGORITHM_VERSION + 1
+    monkeypatch.setattr(capture_qc, "ALGORITHM_VERSION", newer)
+    monkeypatch.setattr(impl, "ALGORITHM_VERSION", newer)
+    upgraded, pending = await _reopened(make_config(tmp_path / "out"), session, own)
+    assert pending.recoverable and pending.settings_changed
+    result = await upgraded.recover_episode(episode.episode_id)
+    assert result.disposition is Disposition.KEPT and impl.JUDGED_LATER_NOTE in result.issues
+    assert _manifest(session).capture_policy["algorithm_version"] == newer
+    assert upgraded.snapshot().phase is RecordingPhase.IDLE
+
+
+async def test_a_take_left_by_a_stop_that_did_not_wait_is_still_refused_under_another_layout(
+    tmp_path, own, monkeypatch
+):
+    service = own(RecordingService(make_config(tmp_path / "out")))
+    session = await service.open_session()
+    with monkeypatch.context() as patched:
+        patched.setattr(impl, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable")))
+        episode, _answered = await _stop_at_once(service)
+        verdict = await service.episode_verdict(episode.episode_id)
+    assert verdict.disposition is Disposition.RECOVERY_REQUIRED
+    await service.close()
+    recorded = _manifest(session)
+    fewer_required = dataclasses.replace(make_config(tmp_path / "out"), qc=QcConfig(required_sources=("tracker",)))
+    again, pending = await _reopened(fewer_required, session, own)
+    assert not pending.recoverable and pending.issues == ("recorded with a different configuration",)
+    with pytest.raises(StateError, match="was recorded with a different configuration"):
+        await again.recover_episode(episode.episode_id)
+    assert _manifest(session) == recorded

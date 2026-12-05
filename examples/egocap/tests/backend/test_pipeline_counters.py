@@ -149,6 +149,12 @@ class _LossSource:
     def start(self, ingress, on_failure) -> None:
         pass
 
+    def joined(self) -> bool:
+        return True
+
+    def stop_feeding(self) -> None:
+        pass
+
     async def stop(self) -> None:
         pass
 

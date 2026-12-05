@@ -27,6 +27,7 @@ backend answers each with a correlated `recording_reply` and pushes a
 
 | Field | Meaning |
 | --- | --- |
+| `practice` | Whether the batch is a practice batch, whose takes are never uploaded. The page starts one with *New practice batch* (`new_batch` with `practice: true`). While the batch is one, a standing mark says so (`PracticeBatchChip` in `RecordingPanel.tsx`, and beside the recording state in `OperatorBar.tsx`), and *New batch* and the `r` key send `true`, so no single press ends practice. *End practice*, in the mark, asks first (`END_PRACTICE_QUESTION`) and only its answer sends `false`. Nothing on the page can change what a started batch is. |
 | `saved_count`, `flagged_count`, `quarantined_count`, `rejected_count` | The batch's takes by what became of them. `saved_count` is good takes only: one the capture checks marked bad or rejected is counted under its own name. |
 | `last_result` | What became of the take that last ended, or of the pending take last recovered or discarded: `outcome` (`kept`, `flagged`, `quarantined`, `rejected`, `rejected_data_kept`, `discarded`, `interrupted`), the checks' `qc_decision`, `reasons` and `warnings` as sentences, `location` relative to the recording output, the recorder's `issues` and `duration_ms`. |
 | `ready_to_record`, `not_ready_reason` | Whether Record would be admitted now, and the backend's sentence of why not. The reason can also arrive while a take is being recorded (the recorder could not write to the recordings folder for a while): that take is not interrupted, so the page keeps `REC`, its clock and Stop, and says *Still recording.* before the sentence. |
@@ -128,10 +129,37 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   Escape and a click outside keep the take, and nothing is sent until *Discard* is pressed there. The open session's
   unresolved take stays on screen with its buttons even when the last result is about another take. Every other take
   that waits is counted in one line with *Review in End of day*.
+- **Time-aligned copies.** On a station that time-aligns its takes, the banner says under a kept take whether its
+  copy was made (`last_result.alignment`), in the warning colour when it failed or was refused, with the backend's
+  reason. End of day has an *Alignment* column with the same word and reason for every take, *Align again* on a
+  failed or a refused one (`alignAgain` in `dayReportApi.ts`), and the backend's count of takes left without a copy
+  above the sessions and in each session's summary line. The page composes none of these sentences. Settings,
+  Devices has the station's switch for it (*Time alignment*, `auto_align` of the operator settings); while it is off
+  End of day shows the backend's sentence that it is, and a take left alone reads *Switched off* with *Align now*.
+  A take of a practice batch, and a take a calibration tool recorded, reads *Not needed* in both places, with the backend's sentence on hover and no button.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
-  until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
+  until then it says `SET UP` and what is missing. A command in flight shows at once (`SAVING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
   `REC`.
+- A take is shown by what the recorder holds of it (`takeClock.ts`), not by whether its command was answered. It is
+  `REC`, with its timer running, from the moment the backend says it holds the take's data: the press that
+  started it, while the take's files are still being opened. `STARTING` shows only for a start that is still
+  doing what comes before a take (a new operator's glove calibration being loaded). From the press that stops it the
+  take is `SAVING` and its timer stands still: it takes no more data, and Record is offered again once it is
+  safe on disk (written out, its encoders released, its files synced). Its checks follow while the next take can
+  already be recorded: the take's block says `Take N is being checked` until the backend sends what the checks
+  made of it, and the batch's counts change then. An outcome that arrives after the block has moved on to a later
+  take, or while a take is being recorded, and that is not simply "kept" is shown in a block of its own
+  (`Take checked afterwards`) until the operator presses `Seen`; a reload shows it again for as long as the batch
+  lasts. A line says how many earlier takes are still being checked. A take that a calibration tool started is
+  answered with its verdict as before. New batch is not offered while a take is being checked (the backend
+  refuses it too: a new batch clears what is shown of the batch's takes), and is offered again with the snapshot
+  that brings the outcome. A start or a stop that is refused after all returns to what the backend then says,
+  with the refusal: after a refused stop the backend no longer says the take is ending, the take is `REC` again
+  with its timer running, and Stop can be pressed again. The backend takes no second command while a start is
+  unanswered, so a Stop or a Discard pressed while such a take already shows `REC` is kept, said under the
+  buttons, and sent as soon as the start is answered; of two presses the first is the one kept, as on a take whose start is answered, and it is dropped if the start is refused, whatever is being recorded by then. A voice command
+  in that window is not kept: it is answered with why it cannot run yet.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
   skipped is highlighted. Station opens Settings on its Station tab, Devices opens Settings on its Devices tab, and
@@ -578,8 +606,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
-  upload's card; the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong,
+  upload's card; the day's takes by outcome, with the takes of practice batches in a tile of their own and in none of the others; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, with "Practice:" before it for a take of a practice batch, duration, task, studio once any take has one, operator, what was wrong,
   and whether it was uploaded, in the backend's own words for the column), a form that corrects the task of one
   take or a range, and a form that corrects the studio the whole session is labelled with; *Save report*, which
   writes the report on the station and names the files. The report itself is never uploaded.

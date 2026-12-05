@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The operator status bar: the recording indicator's rules, the timer, counts, last result and device health. */
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { DeviceState } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
 import { OperatorBar, STILL_RECORDING, deriveRecIndicator } from "./OperatorBar";
@@ -19,16 +19,20 @@ function snap(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapshot {
     episodePhase: "IDLE",
     currentEpisodeId: null,
     currentEpisodeElapsedMs: null,
+    currentEpisodeEnding: false,
     taskText: "Place the object",
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,
@@ -106,9 +110,30 @@ describe("deriveRecIndicator", () => {
     expect(deriveRecIndicator(snap(), true, { operatorSet: true, controlTokenSet: false }).hint).toBe("Enter the control token below");
   });
 
+  it("shows a take as recording from the press that started it, while its start is still being answered", () => {
+    // The recorder holds the take's data before it has opened its files: the snapshot says so with the take's clock.
+    const held = snap({ currentEpisodeElapsedMs: 40, readyToRecord: false });
+    expect(deriveRecIndicator(held, true, undefined, "starting")).toMatchObject({ label: "REC", variant: "recording" });
+    expect(deriveRecIndicator(snap({ ...held, episodePhase: "STARTING" }), true, undefined, "starting").label).toBe("REC");
+    // Another browser's page, with no command of its own in flight, shows the same take the same way.
+    expect(deriveRecIndicator(held, true).label).toBe("REC");
+    expect(deriveRecIndicator(snap({ ...held, episodePhase: "STARTING" }), true).label).toBe("REC");
+    // A take that waits for video from a room holds nothing yet, and is not said to be recording.
+    expect(deriveRecIndicator(snap({ episodePhase: "STARTING", readyToRecord: false }), true, undefined, "starting").label).toBe("STARTING");
+  });
+
+  it("shows a take as stopping from the press that ended it, in another browser too", () => {
+    const ended = snap({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 9000, currentEpisodeEnding: true, readyToRecord: false });
+    expect(deriveRecIndicator(ended, true)).toMatchObject({ label: "STOPPING", variant: "busy" });
+    expect(deriveRecIndicator(snap({ ...ended, episodePhase: "FINALIZING" }), true).label).toBe("SAVING");
+    // The browser that discards it says so, not that the take is being saved.
+    expect(deriveRecIndicator(ended, true, undefined, "discarding").label).toBe("DISCARDING");
+  });
+
   it("shows a command in flight at once, since the backend's phase only changes when it finishes", () => {
     const recording = snap({ episodePhase: "RECORDING" });
-    expect(deriveRecIndicator(recording, true, undefined, "stopping")).toMatchObject({ label: "STOPPING", variant: "busy" });
+    // The take ended at the press: what the command waits for is its sealing and its checks.
+    expect(deriveRecIndicator(recording, true, undefined, "stopping")).toMatchObject({ label: "SAVING", variant: "busy", hint: "Do not unplug anything yet" });
     expect(deriveRecIndicator(snap(), true, undefined, "starting").label).toBe("STARTING");
     expect(deriveRecIndicator(recording, true, undefined, "discarding").label).toBe("DISCARDING");
     expect(deriveRecIndicator(snap(), true, undefined, "restarting").label).toBe("NEW BATCH");
@@ -223,6 +248,23 @@ describe("OperatorBar", () => {
     expect(region.querySelector(".op-rec")?.className).toBe("op-rec op-rec--recording");
   });
 
+  it("holds the take's clock still from the press that stopped it, while the take is saved", async () => {
+    vi.useFakeTimers();
+    try {
+      const ended = snap({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 42_000, currentEpisodeEnding: true, readyToRecord: false });
+      bar({ recordingSnapshot: ended, pendingPhase: "stopping" });
+      const region = screen.getByRole("region", { name: "Operator status" });
+      expect(within(region).getByText("SAVING")).not.toBeNull();
+      expect(within(region).getByText("0:42")).not.toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(within(region).getByText("0:42")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows no running timer next to NO FEED", () => {
     bar({
       live: false,
@@ -294,5 +336,27 @@ describe("OperatorBar", () => {
   it("says so when no device has been reported yet", () => {
     bar({ response: null });
     expect(screen.getByText("none reported yet")).not.toBeNull();
+  });
+
+  it("says beside the recording state that the batch is a practice batch, and counts its kept takes as practice", () => {
+    const { rerender } = bar({ recordingSnapshot: snap({ practice: true, savedCount: 3 }) });
+    expect(screen.getByRole("status").textContent).toBe("Practice batch: not uploaded");
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3practice kept");
+    rerender(
+      <OperatorBar
+        response={null}
+        live={true}
+        recordingSnapshot={snap({ savedCount: 3 })}
+        recordingSnapshotReceivedAtMonotonic={performance.now()}
+        operatorName="op"
+        hasControlToken={true}
+        pendingPhase="idle"
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3kept");
+    // With no snapshot yet nothing is said.
+    bar({ recordingSnapshot: null });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

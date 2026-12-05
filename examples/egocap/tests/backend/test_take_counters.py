@@ -207,6 +207,9 @@ class _Source:
     async def stop(self) -> None:
         pass
 
+    def stop_feeding(self) -> None:
+        pass
+
     def timing_evidence(self):
         if self._timing_error is not None:
             raise self._timing_error

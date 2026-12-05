@@ -25,7 +25,7 @@ import asyncio
 import logging
 import shutil
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -201,13 +201,17 @@ class SetupService:
         free_bytes: Callable[[Path], int] = lambda path: free_bytes_under(path, shutil.disk_usage),
         monotonic: Callable[[], float] = time.monotonic,
         gloves: Callable[[], GloveFact | None] = lambda: None,
+        unaligned_tracking: Callable[[bool], Collection[str]] = lambda gloves: (),
     ) -> None:
         """``facts`` reads the capture session now, on the event loop, and so does ``gloves``, which says how
         the glove calibration of the operator in use stands (None at a station without gloves).
         ``calibration_dir`` and ``require_calibration`` are read at each evaluation, in its worker thread: the
         directory is an environment setting a relaunch may change, and the requirement is a setting the page
-        can change."""
+        can change. ``unaligned_tracking`` is read there too: given whether the station records gloves, it
+        names the tracking sources whose missing latency keeps the takes from being time-aligned (none while
+        alignment is off or the station aligns nothing)."""
         self._facts = facts
+        self._unaligned_tracking = unaligned_tracking
         self._gloves = gloves
         self._stations = stations
         self._calibration_dir = calibration_dir
@@ -305,6 +309,7 @@ class SetupService:
             required_devices=station.required_devices if station is not None else (),
             gloves=gloves,
             setup_roles=setup,
+            unaligned_tracking=self._unaligned_tracking(gloves is not None),
         )
 
     def _current(self) -> Evaluation | None:

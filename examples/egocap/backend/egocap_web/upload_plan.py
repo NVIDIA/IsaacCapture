@@ -26,7 +26,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from egocap.analytics.day_report import FLAGGED, KEPT, QUARANTINED, episode_disposition
+from egocap.analytics.day_report import FLAGGED, KEPT, QUARANTINED, episode_disposition, is_practice
 from egocap.recording.aligned_writer import ALIGNED_SESSION_SIDECARS
 from egocap.recording.episode_layout import (
     BEAT_WATCH_SECONDS,
@@ -56,18 +56,20 @@ __all__ = [
     "why_held",
     "is_plain_name",
     "plan_batch",
+    "stays_on_station",
     "take_files",
 ]
 
 #: The folder each uploaded outcome goes to. A flagged and a quarantined take share one, apart from kept takes.
 FOLDER_OF_OUTCOME = {KEPT: KEPT_FOLDER, FLAGGED: FLAGGED_FOLDER, QUARANTINED: FLAGGED_FOLDER}
 #: Why a take is never uploaded, in the order the page lists them.
-PENDING, REJECTED, DISCARDED, CALIBRATION, MOCK, ODD, MISSING = NEVER = (
+PENDING, REJECTED, DISCARDED, CALIBRATION, MOCK, PRACTICE, ODD, MISSING = NEVER = (
     "pending",
     "rejected",
     "discarded",
     "calibration",
     "mock",
+    "practice",
     "odd",
     "missing",
 )
@@ -273,6 +275,22 @@ def _uploadable(
     return take, MISSING, None
 
 
+def stays_on_station(manifest: EpisodeManifest) -> str | None:
+    """Why a take never leaves the station, whatever became of it, by its own record: ``PRACTICE`` for one
+    recorded in a practice batch, ``MOCK`` for one recorded from the capture side's mock or a replay, None for
+    a real take. The one rule for both marks, which every way a take is uploaded goes through.
+
+    Only a record that says no is a real take (and, for the capture's source, one that does not say): any
+    other word in either place, of whatever shape and whoever wrote it, is not taken for "real". What counts
+    as practice is the day report's reading, so the report and upload never disagree about a take.
+    """
+    if is_practice(manifest):
+        return PRACTICE
+    if manifest.synthetic_capture is not None and manifest.synthetic_capture is not False:
+        return MOCK
+    return None
+
+
 def plan_batch(root: Path, session_path: Path) -> BatchPlan:
     """Read one session's records into a plan. ``root`` is the recording output with links resolved, and
     ``session_path`` a session directly under it."""
@@ -290,11 +308,11 @@ def plan_batch(root: Path, session_path: Path) -> BatchPlan:
             continue
         outcome = episode_disposition(manifest)
         planned, why = None, None
-        if manifest.synthetic_capture is not None and manifest.synthetic_capture is not False:
-            # Recorded from the capture side's mock or a replay, by the take's own record: a practice take,
-            # whatever became of it. Only a record that says no, or does not say, is a real take: any other
-            # word there, of whatever shape and whoever wrote it, is not taken for "real".
-            reason = MOCK
+        local = stays_on_station(manifest)
+        if local is not None:
+            # A practice take or one recorded with mock capture, by the take's own record: asked first, so
+            # that nothing a take became can send it.
+            reason = local
         elif manifest.capture_checks_exempt:
             reason = CALIBRATION
         elif outcome in FOLDER_OF_OUTCOME:
