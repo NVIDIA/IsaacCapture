@@ -44,6 +44,8 @@ STOPPED = "stopped"
 PAUSED = "paused"
 #: Nothing waits and nothing is being sent, and takes are held for a file that is not sent as it is.
 TAKES_HELD = "takes_held"
+#: Nothing waits, nothing is being sent and no take is held, and an operator holds a batch back.
+HELD_BACK = "held_back"
 UP_TO_DATE = "up_to_date"
 #: Upload itself could not start; nothing of it can be used until the station's services start again.
 UNAVAILABLE = "unavailable"
@@ -64,7 +66,19 @@ _STATE_OF_GONE = {
 }
 #: The states in which the station could upload if asked to.
 _READY = frozenset(
-    {WAITING, QUEUED, UPLOADING, PAUSED_RECORDING, TRYING_AGAIN, SETTLING, STOPPED, PAUSED, TAKES_HELD, UP_TO_DATE}
+    {
+        WAITING,
+        QUEUED,
+        UPLOADING,
+        PAUSED_RECORDING,
+        TRYING_AGAIN,
+        SETTLING,
+        STOPPED,
+        PAUSED,
+        TAKES_HELD,
+        HELD_BACK,
+        UP_TO_DATE,
+    }
 )
 
 
@@ -98,16 +112,23 @@ class BatchRow:
     bytes: int = 0
     bytes_uploaded: int = 0
     uploaded_at: str | None = None
+    #: Whether an operator holds the batch back: nothing more of it is sent until it is released.
+    held: bool = False
+
+    @property
+    def unsent(self) -> bool:
+        """Whether a take or a copy of it is not uploaded."""
+        return self.takes_uploaded < self.takes or self.copies_uploaded < self.copies
 
     @property
     def waits(self) -> bool:
-        """Whether it has ended and something of it is still to send."""
-        return self.ended is True and (self.takes_uploaded < self.takes or self.copies_uploaded < self.copies)
+        """Whether it has ended and something of it is still to send. Nothing of a batch held back is."""
+        return self.ended is True and not self.held and self.unsent
 
     @property
     def done(self) -> bool:
         """Whether it has ended, had something to send, and all of it was sent."""
-        return self.ended is True and self.takes > 0 and not self.waits
+        return self.ended is True and self.takes > 0 and not self.unsent
 
 
 @dataclass
@@ -198,6 +219,12 @@ def _mixed(row: BatchRow, snap: Snapshot) -> bool:
     return row.takes > 0 and (bool(snap.mock_capture) or row.never.get("mock", 0) > 0)
 
 
+def can_hold(row: BatchRow) -> bool:
+    """Whether a batch can be held back: one that is, or may come to hold, takes that are uploaded. A practice
+    batch and one of mock capture never leave the station, so there is nothing of them to hold."""
+    return not (_only(row, "practice") or _only_mock(row))
+
+
 def _progress(row: BatchRow) -> str:
     """How far a batch is: "22 of 38 takes, 2.3 of 4.0 GB"."""
     takes = f"{row.takes_uploaded} of {text.count(row.takes, 'take')}"
@@ -225,6 +252,9 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             why = text.PRACTICE_BATCH_OPEN
         elif mock_batch:
             why = text.MOCK_BATCH_OPEN
+        elif row.held:
+            # Said before anything else about it: no upload is promised for it while it is held back.
+            why = text.HELD_BACK_OPEN
         elif snap.recording:
             why = "A take is being recorded."
         elif not has_key:
@@ -241,6 +271,8 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             word, word_state = "Mock capture", "mock"
         if _only(row, "practice"):
             word, word_state = "Practice", "practice"
+        elif row.held and not mock_batch:
+            word, word_state = "Held back", "held_back"
     else:
         sentence = (
             f"{span}. {_kinds_sentence(row)}, {text.size(row.bytes)}."
@@ -255,12 +287,17 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         if row.never.get("odd"):
             # Held, and said to be: a take that is not sent for what one of its files is must not look lost.
             sentence += f" {text.odd_takes(row.never['odd'])}"
+        if row.held:
+            sentence += f" {text.HELD_BACK_ROW}"
         if _only_mock(row):
             word, word_state = "Mock capture", "mock"
         elif _only(row, "practice"):
             word, word_state = "Practice", "practice"
         elif row.takes == 0:
             word, word_state = "Nothing to upload", "nothing"
+        elif row.held and row.unsent:
+            # Before every word about sending: nothing of it is sent, whatever else is going on.
+            word, word_state = "Held back", "held_back"
         elif row.done:
             at = text.clock(row.uploaded_at)
             same_day = text.when(row.uploaded_at, today).startswith("today")
@@ -302,6 +339,8 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         "kinds": dict(row.counts),
         "never": dict(row.never),
         "uploaded_at": row.uploaded_at,
+        "held": row.held,
+        "can_hold": can_hold(row),
     }
 
 
@@ -459,7 +498,10 @@ def _state(snap: Snapshot) -> str:
         # About to be sent: the switch is on, or Upload now was pressed and the worker has not begun yet.
         return QUEUED if state["auto"] or snap.requested else WAITING
     # Never "up to date" while takes are held: nothing waits, and not everything is uploaded.
-    return TAKES_HELD if _held_totals(snap.rows)["takes"] else UP_TO_DATE
+    if _held_totals(snap.rows)["takes"]:
+        return TAKES_HELD
+    # Nor while a batch is held back: a hold that was forgotten must stay said.
+    return HELD_BACK if _held_back_totals(snap.rows)["batches"] else UP_TO_DATE
 
 
 def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
@@ -467,6 +509,13 @@ def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
     apart from what waits, since nothing sends them until someone puts the file right."""
     held = [row.never.get("odd", 0) for row in rows]
     return {"batches": sum(1 for number in held if number), "takes": sum(held)}
+
+
+def _held_back_totals(rows: list[BatchRow]) -> dict[str, int]:
+    """The batches an operator holds back, and the takes of them that are not uploaded: counted apart from
+    what waits, since nothing sends them until someone releases the batch."""
+    held = [row for row in rows if row.held]
+    return {"batches": len(held), "takes": sum(row.takes - row.takes_uploaded for row in held)}
 
 
 def _waiting_totals(rows: list[BatchRow]) -> dict[str, int]:
@@ -603,6 +652,9 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
     elif state == TAKES_HELD:
         headline = text.takes_held(_held_totals(snap.rows)["takes"])
         detail, steps, actions = text.TAKES_HELD_DETAIL, list(text.TAKES_HELD_STEPS), []
+    elif state == HELD_BACK:
+        headline = text.batches_held_back(_held_back_totals(snap.rows)["batches"])
+        detail, actions = f"{text.HELD_BACK_NOTHING_ELSE} {text.HELD_BACK_DETAIL}", []
     elif state == STOPPED:
         stopped = snap.stopped
         worded = text.failure(stopped["kind"])
@@ -727,8 +779,14 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     """Upload's line in the header of every screen."""
     waiting = _waiting_totals(snap.rows)
     held = _held_totals(snap.rows)["takes"]
+    back = _held_back_totals(snap.rows)["batches"]
+    # Said at the end of whatever the line is about, while the station could upload: never left out.
+    held_back = f"; {text.count(back, 'batch', 'batches')} held back" if back and state in _READY else ""
     if state == TAKES_HELD:
-        return {"text": f"Upload needs attention: {text.count(held, 'take')} held", "shape": "attention"}
+        words = f"Upload needs attention: {text.count(held, 'take')} held{held_back}"
+        return {"text": words, "shape": "attention"}
+    if state == HELD_BACK:
+        return {"text": f"Upload: {text.count(back, 'batch', 'batches')} held back", "shape": "waiting"}
     if state == UPLOADING:
         row = next((row for row in snap.rows if row.session_id == snap.running), None)
         words = f"Uploading: {row.takes_uploaded} of {text.count(row.takes, 'take')}" if row else "Uploading"
@@ -744,7 +802,7 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     if held and state in _READY:
         # What can be sent goes on and is said as ever; the held takes are said beside it, never left out.
         words += f"; {text.count(held, 'take')} held"
-    return {"text": words, "shape": shape}
+    return {"text": f"{words}{held_back}", "shape": shape}
 
 
 def _switch_sentence(snap: Snapshot, state: str) -> str:
@@ -829,9 +887,9 @@ def _switch_held(on: bool, ready: bool, at_station: bool, station_problem: str |
 
 
 def _open_to_upload(snap: Snapshot) -> bool:
-    """Whether the batch open here is one that ending would send: any open batch but a practice batch, which
-    End of day leaves open since nothing of it is uploaded."""
-    return any(row.ended is False and not _only(row, "practice") for row in snap.rows)
+    """Whether the batch open here is one that ending would send: any open batch but a practice batch or one
+    held back, which End of day leaves open since nothing of it is uploaded."""
+    return any(row.ended is False and not _only(row, "practice") and not row.held for row in snap.rows)
 
 
 def describe(snap: Snapshot, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
@@ -859,6 +917,11 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
         detail = f"{text.TAKES_HELD_DETAIL} {text.TAKES_HELD_WHAT_TO_DO}"
         notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
+    back = _held_back_totals(snap.rows)
+    if back["batches"] and state != HELD_BACK:
+        # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
+        headline = text.batches_held_back(back["batches"])
+        notices.append({"id": "held_back", "headline": headline, "detail": text.HELD_BACK_DETAIL})
     if snap.mock_capture:
         notices.append({"id": "mock", **text.MOCK_NOTICE})
     # Counted over every batch listed, an open one too: how many practice takes are held back.
@@ -908,6 +971,8 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         "batches_note": "A batch can be uploaded once it has ended.",
         "waiting": _waiting_totals(snap.rows),
         "takes_held": held,
+        # The batches an operator holds back, which stay said for as long as they are held.
+        "held_back": back,
         # The practice takes of the batches listed, which are never uploaded; said in a notice while there are any.
         "practice_takes": practice,
         # Said while such takes are still to send, so it is read before they leave the station.

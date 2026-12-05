@@ -43,6 +43,7 @@ export type UploadState =
   | "stopped"
   | "paused"
   | "takes_held"
+  | "held_back"
   | "up_to_date"
   | "unavailable";
 
@@ -60,8 +61,9 @@ export type UploadLineShape = "off" | "waiting" | "active" | "paused" | "retry" 
  * is held in memory), `key_left` (an earlier key may still be in a keychain that could not be reached), `mock`
  * (the station records from mock capture, whose takes are never uploaded), `practice` (how many takes of
  * practice batches are held back on the station, which are never uploaded), `takes_held` (takes are held over a
- * file that cannot be sent as it is, while others wait or are being sent) or `state_unreadable` (upload's own
- * record could not be read when the station's services started). */
+ * file that cannot be sent as it is, while others wait or are being sent), `held_back` (an operator holds batches
+ * back, while the state line is about something else) or `state_unreadable` (upload's own record could not be
+ * read when the station's services started). */
 export interface UploadNotice {
   /** Which notice it is. */
   id: string;
@@ -143,8 +145,9 @@ export interface UploadBatch {
   word: string;
   /** `waiting`, `next`, `not_yet`, `uploading`, `paused`, `trying_again` (a request waits to be tried again, or
    * uploading stopped and is tried again by itself), `stopped`, `waiting_for_key`,
-   * `will_wait`, `uploaded`, `nothing`, `mock` (it holds only takes recorded with mock capture) or `practice`
-   * (it was started as a practice batch, so nothing of it is uploaded). */
+   * `will_wait`, `uploaded`, `nothing`, `mock` (it holds only takes recorded with mock capture), `practice`
+   * (it was started as a practice batch, so nothing of it is uploaded) or `held_back` (an operator holds it
+   * back, and something of it is not uploaded). */
   state: string;
   /** How far it is, such as "22 of 38 takes, 2.3 GB of 4.0 GB"; empty when it has nothing to upload. */
   progress: string;
@@ -166,6 +169,10 @@ export interface UploadBatch {
    * `practice` (recorded in a practice batch), `odd` (held: one of the take's files cannot be sent as it is),
    * `missing`. */
   never: Record<string, number>;
+  /** Whether an operator holds it back: nothing more of it is uploaded until it is released. */
+  held: boolean;
+  /** Whether it can be held back: false for a batch whose takes never leave the station anyway. */
+  can_hold: boolean;
 }
 
 /** Where recordings go, as the set-up says it: that it is set, never what to. */
@@ -233,6 +240,14 @@ export interface UploadHeld {
   takes: number;
 }
 
+/** The batches an operator holds back, counted apart from what waits. */
+export interface UploadHeldBack {
+  /** How many batches are held back. */
+  batches: number;
+  /** How many takes of them are not uploaded. */
+  takes: number;
+}
+
 /** `GET /api/upload`, and the answer to every command. */
 export interface UploadStatus {
   /** Whether this browser is the station computer, the only place a key or a storage setting may be typed. */
@@ -279,6 +294,9 @@ export interface UploadStatus {
   older_uploaded: number;
   /** The takes held over a file that cannot be sent as it is; the backend's sentences say what to do. */
   takes_held: UploadHeld;
+  /** The batches an operator holds back; the header's line, the state line or the notice `held_back` says it in
+   * the backend's words while there are any. */
+  held_back: UploadHeldBack;
   /** How many takes of practice batches the listed batches hold: recorded and never uploaded. The notice
    * `practice` says it in the backend's words while there are any. */
   practice_takes: number;
@@ -494,6 +512,9 @@ function parseBatch(value: unknown): UploadBatch {
     bytes: numberOf(value.bytes),
     bytes_uploaded: numberOf(value.bytes_uploaded),
     never: Object.fromEntries(Object.entries(never).filter((entry): entry is [string, number] => typeof entry[1] === "number")),
+    // Read strictly: a backend that says neither offers no hold, and a batch is never drawn as held by mistake.
+    held: value.held === true,
+    can_hold: value.can_hold === true,
   };
 }
 
@@ -524,6 +545,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
   const notices = Array.isArray(value.notices) ? value.notices.filter(isRecord) : [];
   const rules = Array.isArray(value.what_goes_where) ? value.what_goes_where.filter(isRecord) : [];
   const held = isRecord(value.takes_held) ? value.takes_held : {};
+  const heldBack = isRecord(value.held_back) ? value.held_back : {};
   return {
     // Anything but a plain "yes" holds the controls that type a key or a setting.
     at_station: value.at_station === true,
@@ -547,6 +569,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
     never_note: textOf(value.never_note),
     older_uploaded: numberOf(value.older_uploaded),
     takes_held: { batches: numberOf(held.batches), takes: numberOf(held.takes) },
+    held_back: { batches: numberOf(heldBack.batches), takes: numberOf(heldBack.takes) },
     practice_takes: numberOf(value.practice_takes),
     unmarked_note: typeof value.unmarked_note === "string" && value.unmarked_note !== "" ? value.unmarked_note : null,
     unaligned_note: typeof value.unaligned_note === "string" && value.unaligned_note !== "" ? value.unaligned_note : null,
@@ -681,6 +704,16 @@ export function resumeUpload(controlToken: string): Promise<UploadStatus> {
   return command(controlToken, "resume");
 }
 
+/** Hold a batch back: nothing more of it is uploaded until it is released. `batch` is the batch's `id`. */
+export function holdUploadBatch(controlToken: string, batch: string): Promise<UploadStatus> {
+  return command(controlToken, "hold", { batch });
+}
+
+/** Release a batch that was held back: it is uploaded like every other from then on. */
+export function releaseUploadBatch(controlToken: string, batch: string): Promise<UploadStatus> {
+  return command(controlToken, "release", { batch });
+}
+
 /** Tell upload the day is ending, which the page does once the day's report is saved: with "Upload
  * automatically" on, the open batch is ended so it is uploaded. */
 export function endOfDayUpload(controlToken: string): Promise<UploadEndOfDay> {
@@ -710,6 +743,10 @@ export interface UploadBackend {
   pause: (controlToken: string) => Promise<UploadStatus>;
   /** Carries on after a pause. */
   resume: (controlToken: string) => Promise<UploadStatus>;
+  /** Holds a batch back, by its id. */
+  holdBatch: (controlToken: string, batch: string) => Promise<UploadStatus>;
+  /** Releases a batch that was held back, by its id. */
+  releaseBatch: (controlToken: string, batch: string) => Promise<UploadStatus>;
   /** Tells upload the day is ending. */
   endOfDay: (controlToken: string) => Promise<UploadEndOfDay>;
 }
@@ -726,5 +763,7 @@ export const REAL_UPLOAD_BACKEND: UploadBackend = {
   uploadNow,
   pause: pauseUpload,
   resume: resumeUpload,
+  holdBatch: holdUploadBatch,
+  releaseBatch: releaseUploadBatch,
   endOfDay: endOfDayUpload,
 };

@@ -7,7 +7,8 @@
 It lives for as long as the backend does, so uploading carries on after the page is closed. One worker thread
 does all the work off the event loop: it reads which batches have ended (upload_plan.py), runs the connection
 test when asked, and sends what waits, oldest batch first. It reads recordings and never writes into one; what
-it sent is noted in its own ledger (upload_ledger.py).
+it sent is noted in its own ledger (upload_ledger.py). A batch an operator holds back (upload_hold.py) is
+listed and never sent until it is released.
 
 Recording always comes first. The event loop tells the worker whether a take is being recorded
 (:meth:`UploadService.observe`), and the worker asks before every file and every part: while a take is being
@@ -49,6 +50,7 @@ from . import upload_status as status
 from . import upload_text as text
 from .alignment_state import left_unaligned
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
+from .upload_hold import BatchHolds
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
 from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
 from .upload_ledger import ALIGNED, TAKES, UPLOADED, Ledger, part_way, sent_there
@@ -74,7 +76,17 @@ from .upload_plan import (
 from .upload_settings import ALIGNED as ALIGNED_FOLDER
 from .upload_settings import SettingsRefused, SettingsStore, UploadSettings, parse_settings
 from .upload_state import StateStore
-from .upload_unavailable import KEY_NOT_ACCEPTED, KEYCHAIN_FAILED, NO_KEY, NO_SETTINGS, NOT_READY, UploadRefused
+from .upload_unavailable import (
+    HOLD_NOT_CLEARED,
+    HOLD_NOT_NOTED,
+    KEY_NOT_ACCEPTED,
+    KEYCHAIN_FAILED,
+    NO_KEY,
+    NO_SETTINGS,
+    NO_SUCH_BATCH,
+    NOT_READY,
+    UploadRefused,
+)
 
 try:
     import resource
@@ -274,6 +286,7 @@ class UploadService:
         self._state = StateStore(settings)
         self._keys = keys if keys is not None else KeyStore()
         self._ledger = Ledger(output_root)
+        self._holds = BatchHolds(output_root)
         self._ended = EndedBatches(watch_seconds)
         self._look_seconds = look_seconds
         self._backoff = backoff
@@ -570,6 +583,40 @@ class UploadService:
             self._test_wanted = False
         self._invalidate()
 
+    def hold_batch(self, session_id: Any) -> None:
+        """Hold a listed batch back: nothing more of it is sent until :meth:`release_batch`.
+
+        Refused (``NO_SUCH_BATCH``) for a batch that is not listed or whose takes never leave the station
+        anyway, and (``HOLD_NOT_NOTED``) when the hold cannot be written to disk, with nothing changed. A take
+        of it that is being sent at this moment is finished; nothing after it is started.
+        """
+        with self._guard:
+            listed = next((batch for batch in self._batches if batch.row.session_id == session_id), None)
+            if listed is None or not status.can_hold(listed.row):
+                raise UploadRefused(NO_SUCH_BATCH)
+        try:
+            self._holds.hold(session_id)
+        except OSError as error:
+            logger.error("a batch's hold could not be written (%s)", type(error).__name__)
+            raise UploadRefused(HOLD_NOT_NOTED) from None
+        # The worker looks again, so that what waits is what the disk now says.
+        self._wake.set()
+
+    def release_batch(self, session_id: Any) -> None:
+        """Release a batch that was held back: it is sent like every other from now on.
+
+        Refused (``NO_SUCH_BATCH``) for what is not a session's name, and (``HOLD_NOT_CLEARED``) when the hold
+        cannot be removed from disk: the batch then stays held back.
+        """
+        if not is_plain_name(session_id):
+            raise UploadRefused(NO_SUCH_BATCH)
+        try:
+            self._holds.release(session_id)
+        except OSError as error:
+            logger.error("a batch's hold could not be removed (%s)", type(error).__name__)
+            raise UploadRefused(HOLD_NOT_CLEARED) from None
+        self._wake.set()
+
     def takes_changed(self, group: Path, names: Iterable[str]) -> None:
         """Note that takes of a group had their files rewritten (a corrected task), so they are sent again.
 
@@ -600,7 +647,8 @@ class UploadService:
     def take_states(self, session_id: str) -> dict[str, dict[str, Any]]:
         """Whether each take of a batch was uploaded, by take: ``uploaded`` with when, ``waiting``, ``never``,
         ``mock`` for a take recorded with mock capture or ``practice`` for one of a practice batch, neither
-        of which is ever uploaded or waiting. Each with the word the report shows. For the day's report,
+        of which is ever uploaded or waiting, and ``held_back`` for a take not yet uploaded whose batch an
+        operator holds back. Each with the word the report shows. For the day's report,
         which says whether and never where. Reads the batch's records: call it off the event loop."""
         states: dict[str, dict[str, Any]] = {}
         if not is_plain_name(session_id):
@@ -609,11 +657,13 @@ class UploadService:
         # The worker's plan of the batch, read again only when one of its records was written: the report
         # asks on every read and save, and a plan walks the batch's uploadable takes.
         plan = self._plan(self._root.resolve() / session_id)
+        # A take that is not uploaded does not wait while its batch is held back: the report says which it is.
+        unsent = status.HELD_BACK if self._holds.is_held(session_id) else "waiting"
         for take in plan.takes:
             entry = self._ledger.entry(session_id, TAKES, take.location)
             sent = entry is not None and entry.get("state") == UPLOADED
             at = entry.get("uploaded_at") if sent else None
-            state = "uploaded" if sent else "waiting"
+            state = "uploaded" if sent else unsent
             states[take.episode_id] = {"state": state, "at": at, "word": upload_word(state, at)}
         for episode_id, reason in plan.skipped.items():
             state = reason if reason in (MOCK, PRACTICE) else "never"
@@ -631,9 +681,13 @@ class UploadService:
             # ended: said so at once, not at the next look.
             let_go = self._looked_open if self._looked_open != self._open_session else None
             rows = [
-                replace(batch.row, ended=None)
-                if batch.row.ended is False and batch.row.session_id == let_go
-                else batch.row
+                replace(
+                    batch.row,
+                    ended=None if batch.row.ended is False and batch.row.session_id == let_go else batch.row.ended,
+                    # Asked of the disk now, not taken from the last look: the answer to a hold or a release
+                    # says what a restart would find.
+                    held=self._holds.is_held(batch.row.session_id),
+                )
                 for batch in self._batches
             ]
             return status.Snapshot(
@@ -948,20 +1002,25 @@ class UploadService:
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
             trees = self._trees(plan, planned, with_copies) if ended else []
-            waiting = [
+            unsent = [
                 tree
                 for tree in trees
                 if not self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
             ]
-            row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
+            row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, unsent)
+            # Asked of the disk at every look, so a restart finds what the page was shown. Nothing of a batch
+            # held back waits: this list is what every send starts from.
+            row.held = self._holds.is_held(plan.session_id)
+            waiting = [] if row.held else unsent
             # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
             row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
             # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
             row.unaligned_off = sum(_without_copy(take) for take in planned) if alignment_off else 0
             # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
-            # that never had anything to send; but never one with takes that are held, which must stay said.
+            # that never had anything to send; but never one with takes that are held, which must stay said,
+            # nor one that is held back, which must stay there to be released.
             old = day is not None and day < today - datetime.timedelta(days=1)
-            if ended and not waiting and old and not never.get(ODD):
+            if ended and not waiting and old and not never.get(ODD) and not row.held:
                 older += bool(trees)
                 continue
             batches.append(_Batch(plan, ended, trees, waiting, row))
@@ -1407,14 +1466,23 @@ class UploadService:
         """Send what waits of one batch, then the files that describe its groups."""
         with self._guard:
             self._running = batch.plan.session_id
+        sent_any = False
         try:
             for tree in batch.waiting:
                 self._gate(epoch)
+                # Asked of the disk before every take and copy: a batch held back since the look sends
+                # nothing more. The one that was being sent when the hold came was finished.
+                if self._holds.is_held(batch.plan.session_id):
+                    break
                 self._sending_folder = tree.folder
+                sent_any = True
                 # A take whose files changed while it was sent stays waiting, and is sent again.
                 if self._send_tree(tree, storage, settings, may_list, epoch):
                     self._sent(batch, tree)
-            self._send_group_files(batch, storage, settings, epoch)
+            # The files beside the takes go with what this run sent, also when a hold then stopped the rest:
+            # a take at the storage is never left without them. A batch held back before anything sends none.
+            if sent_any or not self._holds.is_held(batch.plan.session_id):
+                self._send_group_files(batch, storage, settings, epoch)
         finally:
             # Progress noted since the last write is written now, so a stop loses none of it.
             try:

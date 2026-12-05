@@ -28,6 +28,10 @@ NOT_READY = "not_ready"
 KEY_NOT_ACCEPTED = "key_not_accepted"
 KEYCHAIN_FAILED = "keychain_failed"
 UNAVAILABLE = "unavailable"
+NO_SUCH_BATCH = "no_such_batch"
+#: A hold that could not be written to the recordings disk, and one that could not be removed from it.
+HOLD_NOT_NOTED = "hold_not_noted"
+HOLD_NOT_CLEARED = "hold_not_cleared"
 
 
 class UploadRefused(Exception):
@@ -74,6 +78,7 @@ class UnavailableUpload:
     save_settings = save_key = forget_key = set_auto = upload_now = pause = resume = start_test = stop_test = (
         _refuse
     )
+    hold_batch = release_batch = _refuse
 
 
 def started(make: Callable[[], Any], tell: Callable[[Any], None]) -> Any:

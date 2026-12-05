@@ -40,6 +40,7 @@ UPLOAD_WORDS = {
     "mock": "Mock capture: never uploaded",
     "practice": "Practice: never uploaded",
     "odd": "Held: a file in it cannot be sent as it is",
+    "held_back": "Held back: not uploaded until its batch is released",
 }
 #: While the uploader waits for the storage to answer a request of an earlier run, before it sends anything new.
 SETTLING = {
@@ -85,6 +86,17 @@ PRACTICE_DETAIL = (
     "whatever the checks made of it. Nothing is stuck, and the mark cannot be taken off afterwards. Takes of "
     "every other batch are uploaded as usual."
 )
+#: Said of an open batch that an operator holds back.
+HELD_BACK_OPEN = "It is held back: it is not uploaded when it ends, until it is released."
+#: Added to what is said of a finished batch that an operator holds back.
+HELD_BACK_ROW = "Held back: nothing more of it is uploaded until it is released."
+#: Said under the count of batches held back: what a hold does, and how it ends.
+HELD_BACK_DETAIL = (
+    "Nothing more of a batch that is held back is uploaded, by Upload automatically, Upload now or a retry. "
+    "What was uploaded of it before stays uploaded. Press Release on the batch when it may be uploaded."
+)
+#: Said before it when the state line is about nothing but the batches held back.
+HELD_BACK_NOTHING_ELSE = "Nothing else is waiting to be uploaded."
 #: Added to what is said of an open batch that holds real takes and takes recorded with mock capture.
 MOCK_TAKES_NEVER = "Its takes recorded with mock capture are never uploaded."
 #: Said of a batch that is not open on this station and not yet known to have ended: one that ended a moment
@@ -583,6 +595,12 @@ def unaligned_switched_off(number: int) -> str:
     )
 
 
+def batches_held_back(number: int) -> str:
+    """The state line, and the notice, while an operator holds batches back."""
+    held = "batch is" if number == 1 else "batches are"
+    return f"{number} {held} held back on this station: not uploaded until released."
+
+
 def takes_held(number: int) -> str:
     """The state line, and the notice, while takes are held for a file that is not sent as it is."""
     plural = number > 1
@@ -770,6 +788,15 @@ REFUSALS = {
     "unavailable": (
         "Upload could not start on this station, so nothing of it can be changed now. Recording is not "
         "affected; this station's log says what failed."
+    ),
+    "no_such_batch": "This batch is not one that can be held back. Nothing was changed.",
+    "hold_not_noted": (
+        "The batch could not be held back: the hold could not be written to this station's recordings disk. "
+        "Nothing was changed, and the batch is uploaded like every other. This station's log says why."
+    ),
+    "hold_not_cleared": (
+        "The batch could not be released: its hold could not be removed from this station's recordings disk. "
+        "Nothing was changed, and the batch is still held back. This station's log says why."
     ),
 }
 END_OF_DAY_BUSY = "The open batch cannot be ended while a take is being recorded or finished. Stop the take first."

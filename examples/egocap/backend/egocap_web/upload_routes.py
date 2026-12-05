@@ -41,7 +41,7 @@ from .recording_session import CoordinatorBusyError
 from .request_body import read_authorized_json
 from .upload_keychain import KeyRefused, key_from_request
 from .upload_settings import SettingsInvalid, SettingsRefused
-from .upload_unavailable import UNAVAILABLE, UploadRefused
+from .upload_unavailable import HOLD_NOT_CLEARED, HOLD_NOT_NOTED, UNAVAILABLE, UploadRefused
 
 logger = logging.getLogger("isaaccapture.egocap.upload_routes")
 
@@ -76,6 +76,8 @@ _STATION_SENTENCES = {
     _NO_PAGE: text.NOT_FROM_THE_PAGE,
 }
 _UNNAMED = "someone at the station"
+#: The refusals that are this computer's trouble, not a conflict with the station's state.
+_OWN_TROUBLE = frozenset({UNAVAILABLE, HOLD_NOT_NOTED, HOLD_NOT_CLEARED})
 
 
 def _reply(body: dict[str, Any], status: int = 200) -> JSONResponse:
@@ -210,8 +212,8 @@ def _carried_out(service: Any, request: Request, call: Any) -> JSONResponse:
     try:
         call()
     except UploadRefused as refused:
-        # An uploader that could not start is the server's trouble, not a conflict with the station's state.
-        code = 503 if refused.reason == UNAVAILABLE else 409
+        # An uploader that could not start, or a disk that would not take a hold, is the server's trouble.
+        code = 503 if refused.reason in _OWN_TROUBLE else 409
         return _refusal(text.REFUSALS[refused.reason], code, reason=refused.reason)
     except SettingsRefused as refused:
         worded = text.failure(refused.code)
@@ -269,7 +271,8 @@ async def save_key(request: Request) -> JSONResponse:
 
 @router.post("/api/upload/{action}")
 async def command(request: Request, action: str) -> JSONResponse:
-    """The commands any device may send: forget the key, test, switch off, start, pause, carry on, end of day.
+    """The commands any device may send: forget the key, test, switch off, start, pause, carry on, hold a
+    batch back, release it, end of day.
 
     Switching Upload automatically on is the exception: it decides that recordings leave the station by
     themselves, so like a setting it is taken from the station computer's own page only.
@@ -289,6 +292,9 @@ async def command(request: Request, action: str) -> JSONResponse:
         "now": service.upload_now,
         "pause": service.pause,
         "resume": service.resume,
+        # ``batch`` is a batch's ``id`` from the status; the service refuses one it does not list.
+        "hold": lambda: service.hold_batch(body.get("batch")),
+        "release": lambda: service.release_batch(body.get("batch")),
     }
     if action == "end-of-day":
         return await _end_of_day(request, service)
@@ -301,13 +307,15 @@ async def _end_of_day(request: Request, service: Any) -> JSONResponse:
     """End the open batch so that it is uploaded, when Upload automatically is on and the station can upload.
 
     With the switch off nothing is ended: the batch stays as the operator left it. A practice batch is not
-    ended either: nothing of it is uploaded, and leaving practice is the operator's own step. Refused while a
-    take is being recorded or finished.
+    ended either: nothing of it is uploaded, and leaving practice is the operator's own step. Neither is an
+    open batch that is held back: ending it would send nothing. Refused while a take is being recorded or
+    finished.
     """
     described = _described(service, request)
     coordinator = request.app.state.recording_context.coordinator
     ended = False
-    sends = coordinator.open_session_id() is not None and not coordinator.practice
+    held_back = any(batch["open"] and batch["held"] for batch in described["batches"])
+    sends = coordinator.open_session_id() is not None and not coordinator.practice and not held_back
     if described["auto"]["on"] and described["ready"] and sends:
         try:
             await coordinator.new_batch()
