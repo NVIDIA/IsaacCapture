@@ -35,8 +35,8 @@
     <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
     <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=215b52d1" />
-    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=aad37187" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
   
   <!-- So that users can add custom icons -->
   <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=e7766bc0"></script>
+    <script src="../../_static/documentation_options.js?v=5165c444"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.7.x" />
+  <meta name="docsearch:version" content="1.8.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -315,7 +315,7 @@
           
           
           
-          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6.3.0-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
         </li>
         <li class="nav-item">
           
@@ -345,6 +345,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
@@ -356,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
@@ -397,6 +398,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
@@ -472,8 +475,10 @@ page runs from a LeRobot source checkout. <code class="docutils literal notransl
 <li><p>A <strong>LeRobot source checkout</strong>, since that is where the example scripts live. Clone it and
 change into its root — the installs below and every later command run from there, except where
 a step is explicitly scoped to another checkout (the <code class="docutils literal notranslate"><span class="pre">so101_leader</span></code> plugin is built from an
-Isaac Capture checkout):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/huggingface/lerobot.git
+Isaac Capture checkout). Clone the <code class="docutils literal notranslate"><span class="pre">v0.6.0</span></code> tag, because later LeRobot releases require
+draccus 0.11, which makes these scripts reject <code class="docutils literal notranslate"><span class="pre">--teleop.type</span></code> with
+<code class="docutils literal notranslate"><span class="pre">error:</span> <span class="pre">unrecognized</span> <span class="pre">arguments</span></code>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>--branch<span class="w"> </span>v0.6.0<span class="w"> </span>https://github.com/huggingface/lerobot.git
 <span class="nb">cd</span><span class="w"> </span>lerobot
 </pre></div>
 </div>
@@ -483,14 +488,16 @@ Isaac Capture checkout):</p>
 <li><p>The example dependencies, installed into an environment created at that checkout root. The
 LeRobot extras cover the SO-101 motor bus (<code class="docutils literal notranslate"><span class="pre">feetech</span></code>), the IK solver for the XR path
 (<code class="docutils literal notranslate"><span class="pre">kinematics</span></code>), and dataset recording (<code class="docutils literal notranslate"><span class="pre">dataset</span></code>). For Isaac Teleop, <code class="docutils literal notranslate"><span class="pre">cloudxr</span></code> brings the
-CloudXR runtime bindings and <code class="docutils literal notranslate"><span class="pre">retargeters-lite</span></code> is the default retargeter path on both
-x86_64 and aarch64; the full <code class="docutils literal notranslate"><span class="pre">retargeters</span></code> extra is optional. The <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> pin follows
+CloudXR runtime bindings and <code class="docutils literal notranslate"><span class="pre">retargeters-lite</span></code> covers both teleop devices on x86_64 and
+aarch64. Do not add the full <code class="docutils literal notranslate"><span class="pre">retargeters</span></code> extra here: its Pinocchio dependencies need
+<code class="docutils literal notranslate"><span class="pre">cmeel-urdfdom</span></code> 6.x, and LeRobot’s <code class="docutils literal notranslate"><span class="pre">kinematics</span></code> extra needs 4.x, so the two cannot be
+installed together. The <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> pin follows
 the release series this page documents — see <a class="reference internal" href="../../teleop/quick_start.html#install-isaaccapture-pip-package"><span class="std std-ref">2. Install the isaaccapture pip package</span></a> for the
 other install options:</p>
 <pre class="literal-block">uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -e &quot;.[feetech,kinematics,dataset]&quot; &quot;huggingface_hub&gt;=1.5&quot;
-uv pip install &quot;isaaccapture[cloudxr,retargeters-lite]~=1.7.0&quot; &quot;scipy&gt;=1.14&quot; \
+uv pip install &quot;isaaccapture[cloudxr,retargeters-lite]~=1.8.0&quot; &quot;scipy&gt;=1.14&quot; \
       --extra-index-url <a class="reference external" href="https://pypi.nvidia.com" rel="noopener noreferrer" target="_blank">https://pypi.nvidia.com</a> --prerelease=allow</pre>
 <p>The upstream <code class="docutils literal notranslate"><span class="pre">isaac_teleop_to_so101</span></code> scripts still import <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code>.
 Installing <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> includes that compatibility alias automatically
@@ -503,8 +510,11 @@ Installing <code class="docutils literal notranslate"><span class="pre">isaaccap
 </div>
 </li>
 <li><p>Accept the CloudXR EULA once and start the runtime. The EULA prompts on stdin, which would hang
-a headless run, so do both ahead of time; the service outlives each script you run below:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+a headless run, so do both ahead of time; the service outlives each script you run below.
+<code class="docutils literal notranslate"><span class="pre">--host-client</span></code> serves the web client at <code class="docutils literal notranslate"><span class="pre">https://&lt;host&gt;:48322/client/</span></code>. The scripts ask for
+that hosted client by default, so a service started without it makes them print a
+stop-and-rerun notice when they attach:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula<span class="w"> </span>--host-client
 </pre></div>
 </div>
 </li>
@@ -824,7 +834,7 @@ finishes (unless <code class="docutils literal notranslate"><span class="pre">--
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 05, 2026.
       <br/>
     
   </p>

@@ -35,8 +35,8 @@
     <link rel="stylesheet" type="text/css" href="_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
     <link rel="stylesheet" type="text/css" href="_static/copybutton.css?v=76b2166b" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/css/custom.css?v=215b52d1" />
-    <link rel="stylesheet" type="text/css" href="_static/css/ecosystem.css?v=aad37187" />
+    <link rel="stylesheet" type="text/css" href="_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="_static/css/ecosystem.css?v=9c450ab6" />
   
   <!-- So that users can add custom icons -->
   <script defer src="_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
@@ -46,7 +46,7 @@
 
 
 
-    <script src="_static/documentation_options.js?v=e7766bc0"></script>
+    <script src="_static/documentation_options.js?v=5165c444"></script>
     <script src="_static/doctools.js?v=9bcbadda"></script>
     <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -64,7 +64,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.7.x" />
+  <meta name="docsearch:version" content="1.8.x" />
   
     
     <script src="_static/searchtools.js"></script>
@@ -314,7 +314,7 @@
           
           
           
-          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6.3.0-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
         </li>
         <li class="nav-item">
           
@@ -344,6 +344,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="getting_started/ovxr.html">OVXR installation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="teleop/teleop_session.html">Teleop Session</a></li>
 <li class="toctree-l1"><a class="reference internal" href="teleop/control_state_machine.html">Teleop Control State Machine</a></li>
@@ -355,7 +356,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="development/license.html">License</a></li>
@@ -389,6 +390,8 @@
 <li class="toctree-l1"><a class="reference internal" href="references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
@@ -465,6 +468,13 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="teleop/quick_start.html#more-information">More Information</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="teleop/synthetic_xr.html">Synthetic XR Teleoperation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#franka-simulation-example">Franka simulation example</a></li>
+<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#one-shared-robot-control-path">One shared robot-control path</a></li>
+<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#try-the-example">Try the example</a></li>
+<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#bring-your-own-task-logic">Bring your own task logic</a></li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="getting_started/ovxr.html">OVXR installation</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="getting_started/ovxr.html#install-xr-support">Install XR support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="getting_started/ovxr.html#upgrading-from-ovxr-0-1">Upgrading from OVXR 0.1</a></li>
@@ -525,20 +535,20 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="development/build_from_source/index.html#install-the-isaaccapture-pip-package">4. Install the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> pip package</a></li>
 </ul>
 </li>
-<li class="toctree-l1"><a class="reference internal" href="development/televiz.html">Televiz</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#installation">Installation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#overview">Overview</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#display-modes">Display modes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#quick-start">Quick start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#session-configuration">Session configuration</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#layers">Layers</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#frame-loop">Frame loop</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#performance-and-diagnostics">Performance and diagnostics</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#session-state">Session state</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#sharing-the-xr-session">Sharing the XR session</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#api-reference">API reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#c-api">C++ API</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/televiz.html#more-information">More information</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development/visualization.html">Visualization Module</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#installation">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#overview">Overview</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#display-modes">Display modes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#quick-start">Quick start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#session-configuration">Session configuration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#layers">Layers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#frame-loop">Frame loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#performance-and-diagnostics">Performance and diagnostics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#session-state">Session state</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#sharing-the-xr-session">Sharing the XR session</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#api-reference">API reference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#c-api">C++ API</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/visualization.html#more-information">More information</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a><ul>
@@ -576,9 +586,11 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l1"><a class="reference internal" href="device/xr/index.html">XR headsets</a></li>
 <li class="toctree-l1"><a class="reference internal" href="device/hand_tracking/index.html">Hand tracking</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/manus.html">MANUS Gloves</a></li>
+<li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/omniglove.html">AgiLink OmniGlove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/wuji_glove.html">Wuji Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/sharpa_avatar.html">Sharpa AvatarExo Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/haptikos.html">Haptikos Exoskeletons</a></li>
+<li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/realhand_ffg_glove.html">RealHand FFG Glove</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="device/body_tracking/index.html">Body tracking</a><ul>
@@ -587,7 +599,6 @@ headset setup, and your first session. Existing users can consult
 </li>
 <li class="toctree-l1"><a class="reference internal" href="device/cameras/index.html">Cameras</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="device/cameras/oak.html">OAK Camera Plugin</a></li>
-<li class="toctree-l2"><a class="reference internal" href="device/camera/sensing.html">SENSING GMSL Camera</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="device/joint_space/index.html">Joint-space devices</a></li>
@@ -680,6 +691,34 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#how-it-works">How it works</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#sharing-the-xr-session-with-teleopsession">Sharing the XR session with TeleopSession</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#next-steps">Next steps</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#setup">Setup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#command-overview">Command overview</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#first-run-a-drawn-room-no-camera-required">First run — a drawn room, no camera required</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#running-with-a-real-camera">Running with a real camera</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#display-modes">Display modes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#cuvslam">cuVSLAM</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#configuration">Configuration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#statistics">Statistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#troubleshooting">Troubleshooting</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#how-it-works">How it works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#tests">Tests</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#external-materials">External materials</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#next-steps">Next steps</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#how-it-fits-together">How it fits together</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#setup">Setup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#tracking-an-oak-d">Tracking an OAK-D</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#options">Options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#reading-the-poses">Reading the poses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#tracking">Tracking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#troubleshooting">Troubleshooting</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a><ul>
@@ -863,7 +902,7 @@ headset setup, and your first session. Existing users can consult
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 05, 2026.
       <br/>
     
   </p>
