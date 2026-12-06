@@ -148,19 +148,40 @@ receiver port; two socket listeners are not a duplication mechanism.
 
 ## Replay through the actual DGlove inference pipeline
 
-Use a completed right-hand `guided.h5` recording. GloveStudio recordings are
-stored under `~/.local/share/GloveStudio/sessions` (case-sensitive).
+### Prepare a recording and model
+
+Replay uses a completed right-hand sensor recording from GloveStudio's guided
+capture workflow. This HDF5 file contains timestamps and raw ADC readings from
+the back of the hand and palm, grouped into recorded gesture trials. Pass the
+path to the saved file as `--recording`. The file can have any name.
+
+- **If you have access to a right-hand glove**, complete a guided capture session
+  in GloveStudio and save its HDF5 file. On Linux, look under
+  `~/.local/share/GloveStudio/sessions` (case-sensitive).
+- **If you have no glove to record with**, obtain an existing completed
+  right-hand session and its matching DGlove inference model from the team or
+  provider that collected it. This repository does not ship a recording or a
+  model for replay.
+
+Use a DGlove source checkout with its native inference core built. DGlove must
+be able to load a model that matches the recording's glove ID, right hand and
+response version.
+
+### Check the file and start replay
+
+Leave the Isaac Sim scene running in the first terminal. In a second terminal,
+change to the Isaac Capture repository root and set these paths for your system.
 
 ```bash
 DGLOVE_ROOT=/path/to/DGlove
 DGLOVE_PY="$DGLOVE_ROOT/.venv/bin/python"
-RECORDING=/path/to/right-hand/guided.h5
+RECORDING=/path/to/my-right-hand-session.h5
 ```
 
-Use the existing DGlove source environment with its native core already built.
-The replay sender is a separate process from Isaac Sim and shares only the UDP
-protocol. Inspect the recording, then start replay in another terminal after the
-scene's ready message:
+Use `--list-trials` to check the recording format and see which gesture trials
+are available. This check reads the file without loading a model or sending UDP
+data. After Isaac Sim prints `DAYANGlove contact demo ready`, run the second
+command to send the replay to the running scene over UDP.
 
 ```bash
 "$DGLOVE_PY" examples/dayanglove_contact/replay_dglove.py \
@@ -172,7 +193,7 @@ scene's ready message:
   --summary /tmp/dglove-replay-summary.json
 ```
 
-The tool reads `guided.h5` without modifying it. Each recorded right-hand logical
+The tool opens the recording in read-only mode. Each recorded right-hand logical
 `raw_adc` sample passes through DGlove's authenticated native model, frozen input
 parameters and production Kalman filter. The inferred pose and original
 `raw_palm` are submitted to DGlove's production `ProtoSender`. Stored filtered
@@ -180,10 +201,12 @@ ADC, `template_pose45` and target curls do not become inference inputs or pose
 outputs. `pose_id` remains capture provenance rather than a recognized gesture.
 
 The default sequence is `open all_quarter all_half fist_outside open`, using the
-recorded samples in each selected take. Idle between takes is compressed to
-0.25 seconds; no transition sensor or pose frames are synthesized. Use `--trials`
-with pose IDs or H5 group keys to select another sequence. Each take begins with
-fresh model filter state; source timestamps retain the original capture times.
+recorded samples in each selected take. If the recording has different gestures
+or repeated pose IDs, add `--trials` to the replay command and pass the desired
+pose IDs or their unique HDF5 group keys in order. Use the keys shown by
+`--list-trials` to select a particular take. The gap between takes defaults to
+0.25 seconds. Replay uses samples from the selected takes. Each take begins with
+fresh model filter state. Source timestamps retain the original capture times.
 
 `--cycles 0` repeats until Ctrl+C. `--seconds` bounds wall time, `--speed` changes
 replay timing, and `--rate` sets the production sender's per-hand limit (default

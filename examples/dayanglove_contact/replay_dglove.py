@@ -265,7 +265,10 @@ def nonnegative_float(text):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--recording", type=Path, required=True, help="Read-only guided.h5"
+        "--recording",
+        type=Path,
+        required=True,
+        help="Completed right-hand GloveStudio HDF5 sensor recording",
     )
     parser.add_argument(
         "--dglove-root", type=Path, help="DGlove source checkout with built native core"
