@@ -169,7 +169,7 @@ synthetic tests.
 CloudXR test recovered all 240 synthetic frames. Live hardware validation of
 that CloudXR publisher/reader path remains pending. The direct UDP-to-Isaac-Sim
 demonstration has separate
-[validation results](../../../examples/dayanglove_contact/README.md#validation-and-telemetry).
+[validation results](https://github.com/wmyuan97/IsaacCapture/blob/DAYANGlove/examples/dayanglove_contact/README.md#validation-and-telemetry).
 
 ## MANO citation
 
