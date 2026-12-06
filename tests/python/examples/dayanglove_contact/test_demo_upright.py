@@ -3,6 +3,7 @@
 
 import importlib.util
 import math
+import socket
 import sys
 from types import SimpleNamespace
 
@@ -10,11 +11,13 @@ import numpy as np
 import pytest
 from repo_paths import repo_root
 
+from dayanglove import receiver
 from dayanglove.hand_interaction.retarget import HandTargets
 from dayanglove.hand_interaction.controller import Workspace
 from dayanglove.hand_interaction.hud import MovementInput
 from dayanglove.hand_interaction.isaac_backend import ContactRotationConstraint
 from dayanglove.hand_interaction.pressure import ContactPressureMap
+from dayanglove.hand_interaction.stream import RightHandStream
 from dayanglove.hand_interaction.upright import ContactUprightMotion
 
 
@@ -104,7 +107,7 @@ class FakeConstraint:
 
 
 def glove_sample(closure=0.7):
-    return SimpleNamespace(joints21=np.full((21, 3), closure))
+    return SimpleNamespace(joints21=np.full((21, 3), closure), pose_generation=0)
 
 
 @pytest.fixture
@@ -216,6 +219,44 @@ def test_contact_loss_has_short_grace_and_recovery_resets_timer(demo):
         demo.advance_upright(sample)
     assert not demo.rotation_constraint.active and not demo.upright.active
     assert "Contact lost" in demo.upright_message
+
+
+@pytest.mark.parametrize("session_id", ["session-a", "restarted"])
+def test_upright_releases_on_pose_gap_even_when_poll_returns_a_fresh_pose(
+    demo, make_frame, monkeypatch, session_id
+):
+    now_ns = 1_000_000_000
+    monkeypatch.setattr(receiver.time, "monotonic_ns", lambda: now_ns)
+    with (
+        RightHandStream(port=0, stale_after=0.35) as stream,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender,
+    ):
+
+        def send_pose(sequence, session="session-a"):
+            frame = make_frame(
+                sequence=sequence, session_id=session, joints21_xyz_m=[0.7] * 63
+            )
+            sender.sendto(frame.SerializeToString(), stream.address)
+            return stream.poll()
+
+        demo.start_upright(send_pose(1))
+        assert demo.rotation_constraint.active
+        now_ns += 100_000_000
+        assert demo._check_upright_pose(send_pose(2))
+
+        now_ns += 350_000_000
+        resumed = send_pose(3, session_id)
+        assert resumed.joints21 is not None
+        assert resumed.session_id == session_id
+        demo.advance_upright(resumed)
+        assert not demo.rotation_constraint.active and not demo.upright.active
+        assert demo.rotation_constraint.end_calls == 1
+        assert demo.hand.orientations == []
+        assert "Signal lost" in demo.upright_message
+
+        demo.start_upright(resumed)
+        demo.advance_upright(resumed)
+        assert demo.rotation_constraint.active and demo.hand.orientations
 
 
 def test_partially_closed_start_still_releases_when_user_opens(demo):

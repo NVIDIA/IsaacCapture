@@ -23,14 +23,26 @@ def publisher():
     return binary
 
 
-def run(publisher, data):
+def run(publisher, data, *args):
     return subprocess.run(
-        [publisher, "--validate-only", "--roundtrip-json"],
+        [publisher, "--validate-only", "--roundtrip-json", *args],
         input=data,
         capture_output=True,
         check=False,
         timeout=5,
     )
+
+
+@pytest.mark.parametrize(
+    "prefix,fits", [("x" * 249, True), ("x" * 250, False), ("é" * 125, False)]
+)
+def test_native_prefix_must_fit_both_openxr_collection_ids(publisher, prefix, fits):
+    result = run(publisher, b"", f"--collection-prefix={prefix}")
+    if fits:
+        assert result.returncode == 0, result.stderr.decode()
+    else:
+        assert result.returncode != 0
+        assert b"--collection-prefix is too long" in result.stderr
 
 
 @pytest.mark.parametrize("side", [1, 2])

@@ -234,6 +234,7 @@ class BottleDemo:
         self.upright_contact_loss_s = 0.0
         self.upright_settle_s = 0.0
         self.upright_peak_closure = 0.0
+        self.upright_pose_generation = 0
         self.upright_progress = 0.0
         self.stream = RightHandStream(
             args.host, args.port, args.stale_after, args.glove_id
@@ -516,13 +517,18 @@ class BottleDemo:
             self.upright_message = f"U: {exc}"
             return
         self.upright_peak_closure = closure
+        self.upright_pose_generation = sample.pose_generation
         self.upright_contact_loss_s = self.upright_settle_s = 0.0
         self.upright_progress = 0.0
         self.upright_started += 1
         self.upright_message = "U: uprighting 0%"
 
     def _check_upright_pose(self, sample):
-        if sample is None or sample.joints21 is None:
+        if (
+            sample is None
+            or sample.joints21 is None
+            or sample.pose_generation != self.upright_pose_generation
+        ):
             self.cancel_upright("Signal lost")
             return False
         try:

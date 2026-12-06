@@ -27,6 +27,7 @@ class HandSample:
     source_monotonic_ns: int = 0
     source_received_unix_ns: int = 0
     session_id: str = ""
+    pose_generation: int = 0
 
 
 class RightHandStream:
@@ -38,6 +39,7 @@ class RightHandStream:
         self.glove_id = glove_id
         self.stale_after = stale_after
         self.last_pose_ns = 0
+        self._pose_generation = 0
 
     @property
     def address(self):
@@ -49,6 +51,7 @@ class RightHandStream:
         )
 
     def poll(self, max_packets=256):
+        state = self.receiver.state
         for _ in range(max_packets):
             if not select.select([self.receiver.socket], [], [], 0)[0]:
                 break
@@ -56,9 +59,19 @@ class RightHandStream:
                 payload, peer = self.receiver.socket.recvfrom(MAX_PACKET_BYTES + 1)
             except BlockingIOError:
                 break
-            self.receiver.state.feed(payload, peer, accept_frame=self._accept_frame)
-        self.receiver.state.expire()
-        received = self.receiver.state.latest.get(2)
+            accepted = state.feed(payload, peer, accept_frame=self._accept_frame)
+            if accepted is None or accepted.frame.hand != 2:
+                continue
+            # A fresh pose can replace an expired one in the same poll.
+            received_ns = accepted.received_monotonic_ns
+            if self.last_pose_ns and (
+                not accepted.frame.pose_valid
+                or received_ns - self.last_pose_ns >= state.stale_ns
+            ):
+                self._pose_generation += 1
+            self.last_pose_ns = received_ns if accepted.frame.pose_valid else 0
+        state.expire()
+        received = state.latest.get(2)
         if received is None:
             return None
         frame = received.frame
@@ -67,7 +80,6 @@ class RightHandStream:
         if frame.pose_valid:
             joints = np.array(frame.joints21_xyz_m).reshape(21, 3)
             pose = np.array(frame.mano_pose45).reshape(15, 3)
-            self.last_pose_ns = received.received_monotonic_ns
         return HandSample(
             joints,
             pose,
@@ -83,6 +95,7 @@ class RightHandStream:
             frame.monotonic_ns,
             frame.received_unix_ns,
             frame.session_id,
+            pose_generation=self._pose_generation,
         )
 
     def summary(self):

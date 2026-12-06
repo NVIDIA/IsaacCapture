@@ -10,6 +10,7 @@
 #include <schema/dayanglove_bfbs_generated.h>
 #include <schema/dayanglove_generated.h>
 
+#include <XR_NVX1_tensor_data.h>
 #include <array>
 #include <cerrno>
 #include <cmath>
@@ -91,6 +92,10 @@ try
     if (prefix.empty() || prefix.back() == '/' || !std::isfinite(stale_after) || stale_after <= 0 ||
         stale_after > 3600 || (roundtrip && !validate_only))
         throw std::runtime_error("Invalid collection prefix, timeout or validation options");
+    const std::array collection_ids{ prefix + "/left", prefix + "/right" };
+    if (collection_ids[0].size() >= XR_MAX_TENSOR_IDENTIFIER_SIZE ||
+        collection_ids[1].size() >= XR_MAX_TENSOR_IDENTIFIER_SIZE)
+        throw std::runtime_error("--collection-prefix is too long for OpenXR hand collection identifiers");
     flatbuffers::Parser parser;
     parser.builder_.ForceDefaults(true);
     parser.opts.strict_json = true;
@@ -150,7 +155,7 @@ try
             return;
         if (!pushers[side])
             pushers[side] = std::make_unique<core::SchemaPusher>(
-                xr->get_handles(), core::SchemaPusherConfig{ .collection_id = prefix + (side == 0 ? "/left" : "/right"),
+                xr->get_handles(), core::SchemaPusherConfig{ .collection_id = collection_ids[side],
                                                              .max_flatbuffer_size = kCapacity,
                                                              .tensor_identifier = "dayanglove",
                                                              .localized_name = "DAYANGlove source data",
