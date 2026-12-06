@@ -28,6 +28,10 @@ def _unit(vector):
     return vector / length
 
 
+def _angle_delta(angle, reference):
+    return (angle - reference + math.pi) % (2 * math.pi) - math.pi
+
+
 class JointAngleRetargeter:
     """Remove wrist pose and hand size; preserve flexion and MCP spread.
 
@@ -53,25 +57,65 @@ class JointAngleRetargeter:
         self.max_spread = max_spread
         self.thumb_opposition = thumb_opposition
         self.max_thumb_opposition = max_thumb_opposition
-        self.reference = (
+        self.reference, self._reference_thumb = (
             self._measure(reference_joints)
             if reference_joints is not None
-            else HandTargets.open()
+            else (HandTargets.open(), None)
         )
 
     def retarget(self, joints21):
-        measured = self._measure(joints21)
+        measured, thumb = self._measure(joints21)
         flexion = measured.flexion - self.reference.flexion
         spread = measured.spread - self.reference.spread
         spread = (spread + math.pi / 2) % math.pi - math.pi / 2
         spread = np.clip(spread, -self.max_spread, self.max_spread)
-        if self.thumb_opposition:
+        if self._reference_thumb is not None:
+            flexion[0, 0], spread[0] = self._native_thumb_targets(thumb)
+        elif self.thumb_opposition:
             spread[0] = np.clip(
                 measured.spread[0] - self.reference.spread[0],
                 0,
                 self.max_thumb_opposition,
             )
         return HandTargets(np.clip(flexion, 0, self.max_flexion), spread)
+
+    def _native_thumb_targets(self, thumb):
+        # Scene axes are palm length, inward normal and width. The native CMC
+        # rotates about +Y (abduction) inside a parent rotating about -X (opposition).
+        ref_x, ref_y, ref_z = self._reference_thumb
+        radius = math.hypot(ref_x, ref_z)
+        x = float(np.clip(thumb[0], -radius, radius))
+        z = math.copysign(math.sqrt(max(radius * radius - x * x, 0.0)), ref_z)
+        measured_angle = math.atan2(thumb[1], thumb[2])
+        rest_angle = math.atan2(ref_z, ref_x)
+        best_error = math.inf
+        for width in (z, -z):
+            # Opposition leaves X unchanged. Either width sign can match X;
+            # compare the directions attainable within the two joint limits.
+            abduction = float(
+                np.clip(
+                    _angle_delta(rest_angle, math.atan2(width, x)), 0, self.max_flexion
+                )
+            )
+            opposition = float(
+                np.clip(
+                    _angle_delta(measured_angle, math.atan2(ref_y, width)),
+                    0,
+                    self.max_thumb_opposition,
+                )
+            )
+            ca, sa = math.cos(abduction), math.sin(abduction)
+            co, so = math.cos(opposition), math.sin(opposition)
+            rotated_width = ca * ref_z - sa * ref_x
+            predicted = (
+                ca * ref_x + sa * ref_z,
+                co * ref_y + so * rotated_width,
+                co * rotated_width - so * ref_y,
+            )
+            error = np.linalg.norm(thumb - predicted)
+            if error < best_error - 1e-12:
+                best_error, targets = error, (abduction, opposition)
+        return targets
 
     def _measure(self, joints21):
         joints = np.asarray(joints21, dtype=float)
@@ -114,12 +158,18 @@ class JointAngleRetargeter:
                     float(np.dot(bones[0], longitudinal)),
                 )
         spread = (spread + math.pi / 2) % math.pi - math.pi / 2
+        thumb = None
         if self.thumb_opposition:
-            thumb = _unit(joints[2] - joints[1])
-            spread[0] = math.atan2(
-                float(np.dot(thumb, normal)), float(np.dot(thumb, width))
+            direction = _unit(joints[2] - joints[1])
+            thumb = np.array(
+                (
+                    np.dot(direction, longitudinal),
+                    np.dot(direction, normal),
+                    np.dot(direction, width),
+                )
             )
-        return HandTargets(flexion, spread)
+            spread[0] = math.atan2(thumb[1], thumb[2])
+        return HandTargets(flexion, spread), thumb
 
 
 class TargetFilter:

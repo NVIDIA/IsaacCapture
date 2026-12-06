@@ -433,8 +433,8 @@ class IsaacHandBackend:
                 (-0.004, 0.0, -0.033),
             )
         )
-        self._spread_lower = np.full(5, -config.spread_limit_rad)
-        self._spread_upper = np.full(5, config.spread_limit_rad)
+        self._spread_lower = np.full(5, -config.spread_limit_rad, dtype=float)
+        self._spread_upper = np.full(5, config.spread_limit_rad, dtype=float)
         if rig is not None:
             self.phalanx_lengths_m = np.asarray(rig.bone_lengths_m, dtype=float)
             self.knuckle_positions_m = np.asarray(rig.bone_origins_m, dtype=float)[
@@ -862,6 +862,11 @@ class ContactRotationConstraint:
         self.stage, self.hand, self.bottle_path = stage, hand, bottle_path
         identifier = bottle_path.strip("/").replace("/", "_")
         self.joint_path = f"{hand.root_path}/OperatorAssistance/{identifier}"
+        if any(
+            item.stage == stage and item.joint_path == self.joint_path
+            for item in tuple(self._instances)
+        ):
+            raise ValueError("The rotation constraint path already has a live owner")
         self.break_force_n, self.break_torque_nm = break_force_n, break_torque_nm
         self._active, self._closed, self.broken = False, False, False
         existing = stage.GetPrimAtPath(self.joint_path)
@@ -903,23 +908,26 @@ class ContactRotationConstraint:
             return "broken"
         return "active" if self.is_active else "idle"
 
-    def _has_contact(self):
+    def _has_contact(self, dt):
         index = self.hand.contact_object_paths.index(self.bottle_path)
-        data = self.hand.contact_view.get_contact_force_data(dt=1.0)
-        counts, starts, separations = (
+        data = self.hand.contact_view.get_contact_force_data(dt=dt)
+        force, counts, starts, separations = (
+            np.asarray(data[0]).reshape(-1),
             np.asarray(data[4]),
             np.asarray(data[5]),
             np.asarray(data[3]).reshape(-1),
         )
         for row in range(len(counts)):
             start, count = int(starts[row, index]), int(counts[row, index])
+            points = slice(start, start + count)
             if count and np.any(
-                separations[start : start + count] <= self.hand.config.contact_offset_m
+                (separations[points] <= self.hand.config.contact_offset_m)
+                & (np.abs(force[points]) > 0.0)
             ):
                 return True
         return False
 
-    def begin(self):
+    def begin(self, dt=1.0):
         """Capture current physical relative pose; return False without physical contact."""
         from pxr import Gf, UsdPhysics
         import omni.physx
@@ -938,7 +946,7 @@ class ContactRotationConstraint:
             raise RuntimeError(
                 "Initialize the hand with running physics before beginning assistance"
             )
-        if not self._has_contact():
+        if not self._has_contact(dt):
             return False
         self._body_view = self.hand._mount_sim.create_rigid_body_view(self.bottle_path)
         transform = np.asarray(self._body_view.get_transforms()[0]).copy()
@@ -1005,7 +1013,10 @@ class ContactRotationConstraint:
         return was_active
 
     def close(self):
+        if self._closed:
+            return
         self.end()
+        self._owns_joint = False
         self._subscription = None
         self._body_view = None
         self._closed = True

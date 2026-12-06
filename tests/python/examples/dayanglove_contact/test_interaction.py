@@ -263,6 +263,14 @@ def test_udp_stream_rejects_unselected_right_glove(make_frame):
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender,
     ):
         assert deliver(stream, sender, make_frame()) is None
+        assert deliver(stream, sender, make_frame(hand=1)) is None
+        selected = deliver(
+            stream,
+            sender,
+            make_frame(glove_id="EXPECTED", session_id="selected-session"),
+        )
+        assert selected.glove_id == "EXPECTED"
+        assert stream.summary()["counts"]["filtered"] == 2
 
 
 def test_udp_preserves_sender_and_local_receiver_clock_metadata(make_frame):

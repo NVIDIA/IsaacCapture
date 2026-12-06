@@ -4,6 +4,7 @@
 """Camera-fixed tactile atlas and WASD movement controls for Isaac Sim."""
 
 import math
+import time
 
 import numpy as np
 
@@ -274,13 +275,18 @@ class ContactHud:
         import omni.ui as ui
         from omni.kit.viewport.utility import get_active_viewport_window
 
+        viewport_window = viewport_window or get_active_viewport_window()
+        if viewport_window is None:
+            raise RuntimeError("ContactHud requires an active viewport")
         self._ui = ui
-        self.movement = movement or MovementInput()
+        self.movement = (
+            movement if movement is not None else MovementInput(bind_keyboard=False)
+        )
         self._owns_movement = movement is None
         self.maximum_kpa = maximum_kpa
         self._mode = "kPa"
         self._baseline = None
-        self._baseline_pending = False
+        self._baseline_requested_ns = None
         self._raster = TactileRaster()
         self._provider = ui.ByteImageProvider()
         # Omni UI rejects immutable bytes here; use its typed NumPy upload API.
@@ -288,14 +294,23 @@ class ContactHud:
             self._raster.render(np.zeros(210)),
             [self._raster.size, self._raster.size],
         )
-        viewport_window = viewport_window or get_active_viewport_window()
-        if viewport_window is None:
-            raise RuntimeError("ContactHud requires an active viewport")
         self._frame = viewport_window.get_frame(
             f"isaaccapture.dayanglove.contact.{id(self)}"
         )
         self._buttons = {}
         self._mode_buttons = {}
+        try:
+            self._build_overlay(width)
+            if self._owns_movement:
+                self.movement.attach()
+        except Exception:
+            if self._owns_movement:
+                self.movement.close()
+            self._frame.clear()
+            raise
+
+    def _build_overlay(self, width):
+        ui = self._ui
         with self._frame:
             with ui.ZStack():
                 with ui.HStack():
@@ -367,7 +382,7 @@ class ContactHud:
                                         )
                                     ui.Spacer(width=14)
                                 self._scale_label = ui.Label(
-                                    f"0                         {maximum_kpa:g} kPa",
+                                    f"0                         {self.maximum_kpa:g} kPa",
                                     height=18,
                                     alignment=ui.Alignment.CENTER,
                                 )
@@ -460,12 +475,12 @@ class ContactHud:
 
     def request_baseline(self):
         """Explicitly capture the next fresh ADC frame after unloading the glove."""
-        self._baseline_pending = True
+        self._baseline_requested_ns = time.monotonic_ns()
 
     def clear_baseline(self):
         """Invalidate the manual baseline when the glove or sender session changes."""
         self._baseline = None
-        self._baseline_pending = False
+        self._baseline_requested_ns = None
 
     def _key_button(self, key, axis):
         ui = self._ui
@@ -497,16 +512,29 @@ class ContactHud:
             },
         }
 
-    def update(self, pressure_kpa, raw_adc=None, status="", *, signal_valid=True):
+    def update(
+        self,
+        pressure_kpa,
+        raw_adc=None,
+        status="",
+        *,
+        signal_valid=True,
+        received_ns=None,
+    ):
         pressure = _channels(pressure_kpa)
         raw = None if raw_adc is None else _channels(raw_adc, adc=True)
         # An expired stream clears both the displayed force and raw measurements.
         if not signal_valid:
             pressure = np.zeros(210)
             raw = None
-        if self._baseline_pending and raw is not None:
+        if (
+            self._baseline_requested_ns is not None
+            and raw is not None
+            and received_ns is not None
+            and received_ns > self._baseline_requested_ns
+        ):
             self._baseline = raw.copy()
-            self._baseline_pending = False
+            self._baseline_requested_ns = None
             self._mode = "ADC Δ"
         use_adc = self._mode == "ADC"
         use_delta = self._mode == "ADC Δ"
@@ -543,7 +571,7 @@ class ContactHud:
             self._scale_label.text += " | fixed log colors"
         self._baseline_label.text = (
             "Waiting for valid unloaded ADC frame"
-            if self._baseline_pending
+            if self._baseline_requested_ns is not None
             else f"delta ADC peak {np.max(values):.0f} | baseline set"
             if use_delta and delta_ready
             else "Unload hand, then set baseline for delta ADC"

@@ -233,7 +233,7 @@ class BottleDemo:
         self.upright_completed = 0
         self.upright_contact_loss_s = 0.0
         self.upright_settle_s = 0.0
-        self.upright_start_closure = 0.0
+        self.upright_peak_closure = 0.0
         self.upright_progress = 0.0
         self.stream = RightHandStream(
             args.host, args.port, args.stale_after, args.glove_id
@@ -290,6 +290,8 @@ class BottleDemo:
                     self.movement.clear()
                     if self.world.is_stopped():
                         self.cancel_upright("Stopped")
+                    elif self.rotation_constraint.active:
+                        self._check_upright_pose(sample)
                     stopped = stopped or self.world.is_stopped()
                     self.world.render()
                     pacing_deadline = time.perf_counter()
@@ -318,12 +320,7 @@ class BottleDemo:
                         self.waiting_for_open = False
                     else:
                         command_sample = None
-                velocity = self.movement.velocity()
-                if self.motion:
-                    velocity = self.motion.velocity(sample, self.dt)
-                    self.movement.set_key("W", velocity[2] > 0)
-                if self.waiting_for_open:
-                    velocity = np.zeros(3)
+                velocity = self._movement_velocity(sample)
                 if self.rotation_constraint.active:
                     self.advance_upright(sample)
                     velocity = np.zeros(3)
@@ -379,6 +376,7 @@ class BottleDemo:
                             self.controller.status
                             + (" | AUTO LIFT" if self.motion else ""),
                             signal_valid=sample is not None,
+                            received_ns=sample.received_ns if sample else None,
                         )
                     if self.telemetry:
                         self.telemetry.write(json.dumps(row) + "\n")
@@ -426,6 +424,17 @@ class BottleDemo:
             self.args.summary.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
         return result
+
+    def _movement_velocity(self, sample):
+        if self.waiting_for_open:
+            if self.motion:
+                self.movement.set_key("W", False)
+            return np.zeros(3)
+        if self.motion:
+            velocity = self.motion.velocity(sample, self.dt)
+            self.movement.set_key("W", velocity[2] > 0)
+            return velocity
+        return self.movement.velocity()
 
     def is_open_sample(self, sample):
         if sample is None or sample.joints21 is None:
@@ -497,7 +506,7 @@ class BottleDemo:
             )
             return
         try:
-            if not self.rotation_constraint.begin():
+            if not self.rotation_constraint.begin(dt=self.dt):
                 self.upright.cancel()
                 self.upright_message = "U: physical contact required"
                 return
@@ -506,28 +515,34 @@ class BottleDemo:
             self.upright.cancel()
             self.upright_message = f"U: {exc}"
             return
-        self.upright_start_closure = closure
+        self.upright_peak_closure = closure
         self.upright_contact_loss_s = self.upright_settle_s = 0.0
         self.upright_progress = 0.0
         self.upright_started += 1
         self.upright_message = "U: uprighting 0%"
 
-    def advance_upright(self, sample):
+    def _check_upright_pose(self, sample):
         if sample is None or sample.joints21 is None:
             self.cancel_upright("Signal lost")
-            return
+            return False
         try:
             closure = float(
                 np.mean(self.controller.retargeter.retarget(sample.joints21).flexion)
             )
         except ValueError:
             self.cancel_upright("Invalid pose")
-            return
+            return False
+        self.upright_peak_closure = max(self.upright_peak_closure, closure)
         if (
-            self.upright_start_closure > 0.05
-            and closure < 0.5 * self.upright_start_closure
+            self.upright_peak_closure > 0.05
+            and closure < 0.5 * self.upright_peak_closure
         ):
             self.cancel_upright("Hand opened")
+            return False
+        return True
+
+    def advance_upright(self, sample):
+        if not self._check_upright_pose(sample):
             return
         contacts = self.hand.read_state(self.dt)["contact_count"]
         self.upright_contact_loss_s = (

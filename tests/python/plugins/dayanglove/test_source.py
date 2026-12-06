@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+import source
 from receiver import ReceivedFrame, StreamState
 from source import PublisherBridge, PublisherPipe, encode_sample
 
@@ -37,6 +38,18 @@ def test_json_preserves_all_fields_without_float_or_uint64_rounding(make_frame):
         )
     assert packet["received_monotonic_ns"] == arrival
     assert packet["available"] is True
+
+
+def test_bridge_accepts_managed_launcher_argument():
+    result = subprocess.run(
+        [sys.executable, source.__file__, "--plugin-root-id=dayanglove", "--port=-1"],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert "port must be 0..65535" in result.stderr
 
 
 def test_per_hand_disconnect_and_sender_restart(frame_type, make_frame, monkeypatch):

@@ -118,6 +118,15 @@ try
             throw std::runtime_error("Invalid or oversized DAYANGlove FlatBuffer");
         const auto& frame = *flatbuffers::GetRoot<core::DAYANGloveFrame>(buffer);
         validate(frame);
+        const auto local_ns = static_cast<int64_t>(frame.received_monotonic_ns());
+        if (frame.available() && !validate_only)
+        {
+            const double age = static_cast<double>(core::os_monotonic_now_ns() - local_ns) * 1e-9;
+            if (age < -0.1)
+                throw std::runtime_error("DAYANGlove receiver clock mismatch");
+            if (age > stale_after)
+                return;
+        }
         const auto side = frame.hand() - 1;
         if (frame.available())
         {
@@ -139,10 +148,6 @@ try
         }
         if (validate_only)
             return;
-        const auto local_ns = static_cast<int64_t>(frame.received_monotonic_ns());
-        const double age = static_cast<double>(core::os_monotonic_now_ns() - local_ns) * 1e-9;
-        if (age > stale_after || age < -0.1)
-            throw std::runtime_error("Stale DAYANGlove IPC frame or receiver clock mismatch");
         if (!pushers[side])
             pushers[side] = std::make_unique<core::SchemaPusher>(
                 xr->get_handles(), core::SchemaPusherConfig{ .collection_id = prefix + (side == 0 ? "/left" : "/right"),
@@ -150,7 +155,7 @@ try
                                                              .tensor_identifier = "dayanglove",
                                                              .localized_name = "DAYANGlove source data",
                                                              .app_name = "DAYANGlovePlugin" });
-        pushers[side]->push_buffer(buffer, size, local_ns, 0);
+        pushers[side]->push_buffer(buffer, size, local_ns, local_ns);
     };
     std::string pending;
     std::array<char, 4096> bytes{};

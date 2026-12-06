@@ -108,7 +108,7 @@ class StreamState:
             self.counts["expired_hands"] += 1
         return expired
 
-    def feed(self, payload, peer, now_ns=None):
+    def feed(self, payload, peer, now_ns=None, *, accept_frame=None):
         now_ns = time.monotonic_ns() if now_ns is None else now_ns
         self.expire(now_ns)
         self.counts["datagrams"] += 1
@@ -117,6 +117,9 @@ class StreamState:
         except ValueError as exc:
             self.counts["invalid"] += 1
             self.last_error = str(exc)
+            return None
+        if accept_frame is not None and not accept_frame(frame):
+            self.counts["filtered"] += 1
             return None
 
         identity = (tuple(peer), frame.session_id)

@@ -43,6 +43,11 @@ class RightHandStream:
     def address(self):
         return self.receiver.address
 
+    def _accept_frame(self, frame):
+        return not self.glove_id or (
+            frame.hand == 2 and frame.glove_id == self.glove_id
+        )
+
     def poll(self, max_packets=256):
         for _ in range(max_packets):
             if not select.select([self.receiver.socket], [], [], 0)[0]:
@@ -51,14 +56,12 @@ class RightHandStream:
                 payload, peer = self.receiver.socket.recvfrom(MAX_PACKET_BYTES + 1)
             except BlockingIOError:
                 break
-            self.receiver.state.feed(payload, peer)
+            self.receiver.state.feed(payload, peer, accept_frame=self._accept_frame)
         self.receiver.state.expire()
         received = self.receiver.state.latest.get(2)
         if received is None:
             return None
         frame = received.frame
-        if self.glove_id and frame.glove_id != self.glove_id:
-            return None
         joints = None
         pose = None
         if frame.pose_valid:

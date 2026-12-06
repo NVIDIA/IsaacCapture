@@ -137,6 +137,9 @@ def main(argv=None):
     parser.add_argument("--collection-prefix", default="dayanglove")
     parser.add_argument("--stale-after", type=positive_float, default=1.0)
     parser.add_argument("--duration", type=positive_float)
+    parser.add_argument(
+        "--plugin-root-id", help="Root ID supplied by the plugin launcher"
+    )
     args = parser.parse_args(argv)
     stopped = False
 

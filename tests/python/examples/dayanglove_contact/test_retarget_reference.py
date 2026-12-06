@@ -82,12 +82,26 @@ def test_thumb_opposition_has_its_own_range_and_reference_while_other_spread_is_
     )
     actual = retargeter.retarget(target)
     assert actual.spread[0] == pytest.approx(0.6, abs=1e-7)
+    assert actual.flexion[0, 0] == pytest.approx(0, abs=1e-7)
     assert actual.spread[1] == pytest.approx(-0.1, abs=1e-7)
     np.testing.assert_allclose(retargeter.retarget(reference).spread, 0, atol=1e-7)
     assert retargeter.retarget(rotate_finger(base, 0, rotation_y(-0.1))).spread[0] == 0
     assert retargeter.retarget(rotate_finger(base, 0, rotation_y(-1.6))).spread[
         0
     ] == pytest.approx(1.2)
+
+
+@pytest.mark.parametrize("abduction", [0.3, 1.3])
+def test_native_thumb_axes_follow_articulation_rotation_order(hand_joints, abduction):
+    rest = hand_joints()
+    # In this fixture, palm length is +Y and palm normal is +Z.
+    target = rotate_finger(rest, 0, rotation_y(-0.6) @ rotation_z(abduction))
+    actual = JointAngleRetargeter(
+        thumb_opposition=True, reference_joints=rest
+    ).retarget(target)
+    assert actual.flexion[0, 0] == pytest.approx(abduction)
+    assert actual.spread[0] == pytest.approx(0.6)
+    np.testing.assert_allclose(actual.flexion[0, 1:], 0, atol=1e-7)
 
 
 def test_degenerate_reference_geometry_is_rejected_before_runtime():

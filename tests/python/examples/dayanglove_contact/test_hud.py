@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from enum import Enum
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -105,12 +106,56 @@ class ArrayProvider:
         self.image = image.copy()
 
 
+@pytest.fixture
+def hud_viewport(monkeypatch):
+    ui = ModuleType("omni.ui")
+    ui.ByteImageProvider = ArrayProvider
+    utility = ModuleType("omni.kit.viewport.utility")
+    utility.get_active_viewport_window = lambda: None
+    omni = ModuleType("omni")
+    omni.ui = ui
+    for module in (omni, ui, utility):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+
+
+def test_missing_hud_viewport_never_creates_input(hud_viewport, monkeypatch):
+    def unexpected_input(**_):
+        pytest.fail("Input allocated without an active viewport")
+
+    monkeypatch.setattr(
+        "dayanglove.hand_interaction.hud.MovementInput", unexpected_input
+    )
+    with pytest.raises(RuntimeError, match="requires an active viewport"):
+        ContactHud()
+
+
+def test_hud_cleans_up_owned_input_after_failed_attachment(hud_viewport, monkeypatch):
+    cleared = []
+    frame = SimpleNamespace(clear=lambda: cleared.append("frame"))
+    viewport = SimpleNamespace(get_frame=lambda _: frame)
+
+    def fail_attach():
+        raise RuntimeError("Mouse subscription failed")
+
+    def make_input(*, bind_keyboard):
+        assert not bind_keyboard
+        return SimpleNamespace(
+            attach=fail_attach, close=lambda: cleared.append("input")
+        )
+
+    monkeypatch.setattr(ContactHud, "_build_overlay", lambda *_: None)
+    monkeypatch.setattr("dayanglove.hand_interaction.hud.MovementInput", make_input)
+    with pytest.raises(RuntimeError, match="Mouse subscription failed"):
+        ContactHud(viewport_window=viewport)
+    assert cleared == ["input", "frame"]
+
+
 def make_headless_hud(mode="kPa"):
     # Exercise readout/state behavior without importing or emulating Omni UI.
     hud = ContactHud.__new__(ContactHud)
     hud._mode = mode
     hud._baseline = None
-    hud._baseline_pending = False
+    hud._baseline_requested_ns = None
     hud._mode_buttons = {}
     hud.maximum_kpa = 80.0
     hud._raster = TactileRaster(size=96)
@@ -280,17 +325,21 @@ def test_all_tactile_mode_callbacks_select_public_read_only_mode(mode):
         hud.mode = "ADC"
 
 
-def test_delta_adc_requires_explicit_fresh_baseline_and_detects_light_touch():
+def test_delta_adc_requires_explicit_fresh_baseline_and_detects_light_touch(
+    monkeypatch,
+):
     hud = make_headless_hud(mode="ADC Δ")
     raw = np.full(210, 1000.0)
-    hud.update(np.zeros(210), raw, signal_valid=True)
+    hud.update(np.zeros(210), raw + 100, received_ns=10)
     assert hud._baseline is None
     assert "set baseline" in hud._baseline_label.text
+    monkeypatch.setattr("time.monotonic_ns", lambda: 20)
     hud.request_baseline()
     hud.update(np.zeros(210), raw, signal_valid=False)
-    assert hud._baseline is None and hud._baseline_pending
-    hud.update(np.zeros(210), raw, signal_valid=True)
-    assert hud.mode == "ADC Δ" and not hud._baseline_pending
+    hud.update(np.zeros(210), raw + 100, received_ns=10)
+    assert hud._baseline is None and hud._baseline_requested_ns == 20
+    hud.update(np.zeros(210), raw, received_ns=21)
+    assert hud.mode == "ADC Δ" and hud._baseline_requested_ns is None
     np.testing.assert_array_equal(hud._baseline, 1000)
     baseline_image = hud._provider.image.copy()
     channel = next(site.channel for site in sensor_layout() if site.finger == 1)
@@ -316,7 +365,7 @@ def test_delta_baseline_is_owned_and_stale_display_clears_without_mutating_it():
     hud = make_headless_hud()
     raw = np.full(210, 1200.0)
     hud.request_baseline()
-    hud.update(np.zeros(210), raw, signal_valid=True)
+    hud.update(np.zeros(210), raw, received_ns=hud._baseline_requested_ns + 1)
     raw += 50
     assert not np.shares_memory(raw, hud._baseline)
     hud.update(np.zeros(210), raw, signal_valid=True)
@@ -330,7 +379,7 @@ def test_delta_baseline_is_owned_and_stale_display_clears_without_mutating_it():
     np.testing.assert_array_equal(hud._baseline, 1200)
     np.testing.assert_array_equal(raw, 1250)
     hud.clear_baseline()
-    assert hud._baseline is None and not hud._baseline_pending
+    assert hud._baseline is None and hud._baseline_requested_ns is None
     hud.update(np.zeros(210), raw, signal_valid=True)
     assert "set baseline" in hud._baseline_label.text
 
@@ -339,7 +388,7 @@ def test_delta_adc_is_positive_raw_difference_not_physical_pressure():
     hud = make_headless_hud()
     baseline = np.full(210, 1000.0)
     hud.request_baseline()
-    hud.update(np.zeros(210), baseline)
+    hud.update(np.zeros(210), baseline, received_ns=hud._baseline_requested_ns + 1)
     lighter = np.full(210, 900.0)
     hud.update(np.zeros(210), lighter)
     assert "delta ADC peak 0" in hud._baseline_label.text

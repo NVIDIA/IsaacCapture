@@ -3,6 +3,7 @@
 
 import importlib.util
 import math
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,6 +12,9 @@ from repo_paths import repo_root
 
 from dayanglove.hand_interaction.retarget import HandTargets
 from dayanglove.hand_interaction.controller import Workspace
+from dayanglove.hand_interaction.hud import MovementInput
+from dayanglove.hand_interaction.isaac_backend import ContactRotationConstraint
+from dayanglove.hand_interaction.pressure import ContactPressureMap
 from dayanglove.hand_interaction.upright import ContactUprightMotion
 
 
@@ -58,7 +62,7 @@ class FakeScene:
             bottle_position_m=np.array((0.08, 0.02, 1.0)),
             bottle_orientation_wxyz=tilted(40),
         )
-        self.config = SimpleNamespace(bottle_height_m=0.22)
+        self.config = SimpleNamespace(bottle_height_m=0.22, bottle_radius_m=0.022)
         self.bottle_view = TeleportTrap()
 
     def read_state(self):
@@ -82,7 +86,7 @@ class FakeConstraint:
         self.begin_result = True
         self.begin_exception = None
 
-    def begin(self):
+    def begin(self, dt):
         self.begin_calls += 1
         if self.begin_exception:
             self.active = True
@@ -120,10 +124,12 @@ def demo():
     )
     result.upright = ContactUprightMotion()
     result.rotation_constraint = FakeConstraint()
+    result.motion = module.RecordedLiftMotion()
+    result.movement = MovementInput(bind_keyboard=False)
     result.waiting_for_open = False
     result.upright_started = result.upright_completed = 0
     result.upright_contact_loss_s = result.upright_settle_s = 0.0
-    result.upright_start_closure = result.upright_progress = 0.0
+    result.upright_peak_closure = result.upright_progress = 0.0
     result.upright_message = ""
     return result
 
@@ -218,6 +224,109 @@ def test_partially_closed_start_still_releases_when_user_opens(demo):
     demo.advance_upright(glove_sample(0.02))
     assert not demo.rotation_constraint.active and not demo.upright.active
     assert "Hand opened" in demo.upright_message
+
+
+def test_upright_releases_after_closing_and_reopening_from_open_start(demo):
+    demo.start_upright(glove_sample(0.03))
+    demo.advance_upright(glove_sample(0.4))
+    assert demo.rotation_constraint.active
+    demo.advance_upright(glove_sample(0.03))
+    assert not demo.rotation_constraint.active
+    assert "Hand opened" in demo.upright_message
+
+
+@pytest.mark.parametrize("sample", [None, glove_sample()])
+def test_paused_timeline_cancels_upright_only_if_input_is_lost(demo, sample):
+    demo.start_upright(glove_sample())
+    demo.app = SimpleNamespace(is_running=iter((True, False)).__next__)
+    demo.world = SimpleNamespace(
+        is_playing=lambda: False, is_stopped=lambda: False, render=lambda: None
+    )
+    demo.stream = SimpleNamespace(
+        address=("127.0.0.1", 0), poll=lambda: sample, summary=dict
+    )
+    demo.args = SimpleNamespace(steps=None, seconds=None, summary=None)
+    demo.metrics = SimpleNamespace(summary=dict)
+    demo.controller.pressure_map = ContactPressureMap()
+    demo.controller.rejected_poses = demo.reset_count = 0
+    demo.stop_requested = False
+    demo.model = None
+    demo.run()
+    assert demo.rotation_constraint.active is (sample is not None)
+    assert demo.hand.orientations == []
+
+
+def test_disarmed_control_preserves_recorded_lift_allowance(demo):
+    fist = SimpleNamespace(pose_id="fist")
+    demo.waiting_for_open = True
+    demo.movement.set_key("W", True)
+    for _ in range(100):
+        np.testing.assert_array_equal(demo._movement_velocity(fist), 0)
+    assert "W" not in demo.movement.pressed
+    assert demo.motion.closed_seconds == demo.motion.lifted_m == 0
+    demo.waiting_for_open = False
+    for _ in range(20):
+        velocity = demo._movement_velocity(fist)
+    assert velocity[2] > 0
+
+
+def test_upright_contact_requires_force_on_the_selected_body():
+    constraint = ContactRotationConstraint.__new__(ContactRotationConstraint)
+    constraint.bottle_path = "/Bottle"
+    force = np.array([[5.0], [0.0], [0.0]])
+    separations = np.array([[0.0], [0.0005], [0.005]])
+    counts, starts = np.array([[1, 2]]), np.array([[0, 1]])
+
+    def force_data(*, dt):
+        assert dt == 0.01
+        return force, None, None, separations, counts, starts
+
+    constraint.hand = SimpleNamespace(
+        contact_object_paths=["/Other", "/Bottle"],
+        config=SimpleNamespace(contact_offset_m=0.0007),
+        contact_view=SimpleNamespace(get_contact_force_data=force_data),
+    )
+    assert not constraint._has_contact(0.01)
+    force[2] = 5.0
+    assert not constraint._has_contact(0.01)
+    force[1] = 1.0
+    assert constraint._has_contact(0.01)
+
+
+def test_assist_joint_cannot_be_adopted_until_owner_closes(monkeypatch):
+    enabled = False
+
+    def set_enabled(value):
+        nonlocal enabled
+        enabled = value
+
+    joint = SimpleNamespace(
+        GetBody0Rel=lambda: SimpleNamespace(GetTargets=lambda: ["/Hand/Palm"]),
+        GetBody1Rel=lambda: SimpleNamespace(GetTargets=lambda: ["/Bottle"]),
+        GetJointEnabledAttr=lambda: SimpleNamespace(Get=lambda: enabled),
+        CreateJointEnabledAttr=set_enabled,
+    )
+    usd = SimpleNamespace(FixedJoint=lambda prim: prim, RigidBodyAPI=object())
+    monkeypatch.setitem(sys.modules, "pxr", SimpleNamespace(UsdPhysics=usd))
+    prims = {"/Bottle": SimpleNamespace(HasAPI=lambda api: api == usd.RigidBodyAPI)}
+    stage = SimpleNamespace(GetPrimAtPath=prims.get)
+    hand = SimpleNamespace(
+        root_path="/Hand", palm_path="/Hand/Palm", contact_object_paths=["/Bottle"]
+    )
+    first = ContactRotationConstraint(stage, hand, "/Bottle")
+    prims[first.joint_path] = joint
+    first._owns_joint = True
+    first.end()
+    with pytest.raises(ValueError, match="already has a live owner"):
+        ContactRotationConstraint(stage, hand, "/Bottle")
+    first.close()
+    second = ContactRotationConstraint(stage, hand, "/Bottle")
+    assert second._owns_joint
+    set_enabled(True)
+    first.close()
+    assert enabled
+    second.close()
+    assert not enabled
 
 
 def test_progress_moves_only_hand_targets_and_keeps_bottle_state_untouched(demo):
