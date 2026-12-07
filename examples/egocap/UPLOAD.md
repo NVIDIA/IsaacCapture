@@ -48,7 +48,9 @@ repository.
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
   | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
   | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
-  | Upload up to date | Every finished batch is uploaded. Takes of a practice batch are never uploaded and do not count as waiting. |
+  | Upload: 1 batch held back | Nothing else waits, and someone holds a batch back. It is not uploaded until it is released on the Upload tab. |
+  | Upload off: 2 batches waiting; 1 batch held back | The line of whatever is going on, ending with the batches that are held back meanwhile. |
+  | Upload up to date | Every finished batch is uploaded, and none is held back. Takes of a practice batch are never uploaded and do not count as waiting. |
 
 - **The Upload tab.** At the top, one sentence that says where upload stands, a line under it, the steps to
   take when something is wrong, and the buttons that apply. Under it: the last connection test, the "Upload
@@ -198,6 +200,46 @@ without one."
 
 A take recorded with mock capture stays on the station. While the station records from mock capture the tab
 says so, and a batch of nothing but such takes is listed as "Mock capture".
+
+### Holding a batch back
+
+Upload sends every finished batch. To keep one back, for example a batch someone is to look at first, hold it:
+
+- **Hold back** is a button on each batch's row in the Upload tab; on a batch that is held it reads **Release**.
+  Any batch that has, or may come to have, takes to upload can be held, the open one too. A practice batch and
+  a batch of mock capture have no button, also while they are open and before their first take: nothing of them
+  is uploaded anyway, and the station refuses to hold one. The buttons work from any device.
+- **A batch that is held back is uploaded by nothing**: not by "Upload automatically", Upload now or Retry now,
+  not after the station's services were restarted, and not when a label of it is corrected. Its row reads
+  "Held back", and End of day's Upload column reads "Held back: not uploaded until its batch is released" for
+  each of its takes that is not uploaded.
+- **What was uploaded before stays uploaded.** A hold stops what has not gone yet. If a take of the batch is
+  being sent when you press Hold back, that take is finished, with the batch's own files beside it, and
+  nothing after it is started. Its time-aligned copy is not sent until the batch is released. Takes that went
+  before a pause, a stop or a restart are not left without the batch's own files either: when uploading
+  carries on, those files are sent for them once, though the batch is held, and only to where those takes
+  are. With "Upload automatically" off they wait for a press: the tab then says so and offers Upload now. A
+  file of the batch that changes while it is held is not sent again until the release.
+- **Release** makes it a batch like every other: it is uploaded with the next run, by the switch or by Upload
+  now, and only what had not been uploaded is sent.
+- **A hold is never left unsaid.** While other batches wait or are sent, the header's line ends with
+  "; 1 batch held back" and the tab, and End of day's Upload card, show a notice ("1 batch is held back on
+  this station: no more takes of it are uploaded until released."). When nothing else is left to send, the station does not say
+  "up to date": the header says "Upload: 1 batch held back" and the tab's state line says the same. A batch of
+  an earlier day stays on the list for as long as it is held back.
+- **An open batch that is held back is not ended by End of day.** Saving the day's report ends the open batch
+  so that it is uploaded; ending one that is held back would send nothing, so it is left as it is. It stays
+  open, so the takes recorded the next day go into it and are held back with it. End of day says so before the
+  report is saved and again after ("The open batch is held back, so End of day leaves it open: ..."). To keep
+  the hold to the takes the batch has now, start a new batch before recording more, or release it first.
+- **The hold is written to the recordings disk**, so it lasts through a restart. If the station cannot write
+  it, it refuses to hold the batch and says so ("The batch could not be held back: ..."): no hold was written. If it cannot remove it, it refuses to release the batch and says so: the
+  batch then stays held back. Either answer is given by what the disk holds after the attempt, so the page
+  never says one thing while the disk says another. A hold the station cannot look at counts as one that is
+  there: if the folder that keeps the holds cannot be looked into, every batch reads "Held back" and nothing is
+  uploaded. The tab and End of day's Upload card then show a notice of their own ("This station cannot read
+  which batches are held back."), which points at the recordings disk; uploading carries on once the folder
+  can be read again.
 
 ### Practice batches
 
@@ -358,8 +400,8 @@ by itself; there is nothing to press. With a storage that has stopped answering 
 
 ### From another device
 
-A tablet or another computer can watch uploads, pause them and carry on, press Upload now, test the connection,
-forget the key and switch "Upload automatically" off. It cannot type a key or a storage setting and cannot
+A tablet or another computer can watch uploads, pause them and carry on, press Upload now, hold a batch back
+and release it, test the connection, forget the key and switch "Upload automatically" off. It cannot type a key or a storage setting and cannot
 switch "Upload automatically" on: the controls stay in place, held, with the reason beside them.
 
 ### At the end of the day
@@ -372,7 +414,7 @@ With the switch off, saving ends nothing and sends nothing; press Upload now on 
 While a take is being recorded the batch cannot be ended: the card says so and offers Try again.
 
 The report's list of takes has an Upload column: "Uploaded" with the time, "Waiting", "Never", "Practice: never
-uploaded" or "Mock capture: never uploaded". The report says
+uploaded", "Mock capture: never uploaded" or "Held back: not uploaded until its batch is released". The report says
 whether each take was uploaded, never where to, and the report itself is never uploaded.
 
 ### The settings file
@@ -508,6 +550,7 @@ large files. There is no second process, so the key exists in one memory only.
 | [`upload_state.py`](backend/egocap_web/upload_state.py) | Upload's own saved state: the switch, the pause, the key's record, the last test |
 | [`upload_plan.py`](backend/egocap_web/upload_plan.py) | Which takes of a batch are uploaded and where to, read-only from the recorder's manifests |
 | [`upload_ledger.py`](backend/egocap_web/upload_ledger.py) | What was uploaded, outside every session |
+| [`upload_hold.py`](backend/egocap_web/upload_hold.py) | Which batches an operator holds back, outside every session |
 | [`upload_client.py`](backend/egocap_web/upload_client.py) | The storage client: explicit configuration only, and each kind of failure told apart |
 | [`upload_check.py`](backend/egocap_web/upload_check.py) | The connection test |
 | [`upload_service.py`](backend/egocap_web/upload_service.py) | The uploader: the worker, the queue, pausing during a take, retries |
@@ -570,6 +613,7 @@ What holds everywhere:
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
 | What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and files sent part-way name their destination by its digest, which without the random value above confirms no guess |
+| Which batches are held back | `.egocap/held-batches/<session>` under the recording output | One small private file for each held batch, there for as long as the batch is held. Written whole (beside its place, synced, renamed) and removed at a release; it names nothing but the session |
 | On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
@@ -768,6 +812,30 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   `egocap.analytics.day_report.is_practice`, which the day's report and upload both ask.
 - A practice take is time-aligned like any kept take. Its aligned copy is never uploaded either: copies are
   sent only for takes the plan lists.
+- A batch held back is a fact about the batch, not about a take: it is not in a take's record, so it is no part
+  of `stays_on_station` or of the plan. What a send goes by has one reading, `upload_hold.BatchHolds.is_held`, asked of the disk
+  and never kept: where the worker lists what waits of each batch (`UploadService._look`, the list every send
+  starts from), before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
+  the batch after the take in flight, after a hold or a release for its row, and for the day's report
+  (`take_states`). A second reading, `is_marked`, is only what a hold is acknowledged by; the two are not one.
+  A batch that has takes at this destination while a file beside them has no record of being sent there owes
+  that file (`files_owed`, from `_group_files_never_sent`), held or not: a run can end between the last take and
+  those files. Both the take's record and the files' name the destination (`sent_to`), and a record that names
+  none owes nothing. A batch that is not held then waits like any other. A held one is still visited by a
+  send, for those files alone; a file that changed stays held. While only they are sent the state line says
+  so, and with the switch off the page offers Upload now for them. A failure there is logged and put off for
+  some minutes, so that it never stops the batches behind it; a press tries at once. A look that a hold or
+  a release overtakes is made again, a few times at most, and then left for the next wake with nothing sent. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
+  reads back what it holds and puts that on the row, one command at a time; when the disk does not say what was
+  asked for, the command is refused (`hold_not_noted`, `hold_not_cleared`). A hold whose write failed is
+  acknowledged only by a mark that was seen: a folder that cannot be looked into keeps the batch on the station,
+  is said in the notice `holds_unreadable` for as long as a listed batch's hold cannot be read, and is not
+  taken for a hold that was noted. The status itself reads no disk: it is put together on the
+  event loop, from the rows the worker and these two commands keep. Whether the open batch is a practice batch
+  or one of mock capture is what the application tells the uploader (`observe`), and such a batch is not held. The status counts held batches apart from what waits (`held_back`: batches and their
+  takes not yet uploaded): beside another state the header's line ends with "; n batches held back" and the
+  notice `held_back` says it; when nothing else is left the state is `held_back` (never `up_to_date`), with
+  `ready` still true. Takes held for a file are said first when both apply.
 - A closed batch can still change: a task correction at End of day marks the corrected takes to be sent again.
   A take whose files change while it is being sent is sent again as well; it is not recorded as uploaded until
   what was sent is what is on disk.
@@ -876,6 +944,9 @@ and from a keychain held in memory by the tests.
   tests, with takes recorded through the real recorder from frames built in the test and the storage stand-in.
   No practice batch was recorded with real devices, and none stood beside a real batch on a station that
   uploads to a real storage.
+- **Holding a batch back.** That a held batch is sent by no path, that a restart finds the hold, and that a
+  hold which cannot be written is refused, is known from the tests with the storage stand-in. No batch was held
+  on a station that uploads to a real storage, and no recordings disk was made to refuse the write.
 - **Whether a far device is told apart** depends on there being no silent forwarder on the station: a tunnel
   through which a far browser opens what it calls `localhost`, or a proxy that adds no forwarding header and
   rewrites the page's address. The backend's rule and the page's own check of the address it was opened under

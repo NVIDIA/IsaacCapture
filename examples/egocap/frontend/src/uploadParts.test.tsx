@@ -70,6 +70,10 @@ describe("upload's marks", () => {
     expect([markShape("later_shape"), markShape(""), markShape("toString")]).toEqual(["off", "off", "off"]);
   });
 
+  it("give a batch that is held back the paused mark", () => {
+    expect(batchMark("held_back")).toBe("paused");
+  });
+
   it("give each state of a batch and of a check its mark", () => {
     expect(["waiting", "next", "not_yet", "uploading", "paused", "trying_again", "stopped", "waiting_for_key", "will_wait", "uploaded", "nothing", "mock", "later", "toString"].map(batchMark)).toEqual([
       "off",

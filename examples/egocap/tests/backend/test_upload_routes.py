@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,7 +21,7 @@ from egocap_web import upload_routes
 from egocap_web import upload_text as text
 from egocap_web.recording_session import CoordinatorBusyError
 from egocap_web.upload_unavailable import UnavailableUpload
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session
+from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 TOKEN = "t" * 43
@@ -386,6 +387,8 @@ def test_an_uploader_that_could_not_start_says_so_and_refuses_every_command(stat
         ("POST", "/api/upload/auto", {"on": True}),
         ("POST", "/api/upload/pause", {}),
         ("POST", "/api/upload/forget-key", {}),
+        ("POST", "/api/upload/hold", {"batch": "session_a"}),
+        ("POST", "/api/upload/release", {"batch": "session_a"}),
     ):
         answer = client.request(method, path, json=body)
         assert answer.status_code == 503, path
@@ -476,3 +479,99 @@ def test_a_refused_request_body_still_holds_no_key_afterwards():
     body = dict(KEY, operator="alex")
     upload_routes.key_from_request(body)
     assert json.dumps(body) == '{"operator": "alex"}'
+
+
+def test_a_batch_is_held_back_and_released_from_any_device(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    app, _recorder = _app(station)
+    station.set_up()
+    far = _elsewhere(app)
+    held = far.post("/api/upload/hold", json={"batch": session.name})
+    assert held.status_code == 200 and held.headers["cache-control"] == "no-store"
+    # The answer is the status with the hold already in it.
+    assert held.json()["batches"][0]["held"] is True and held.json()["held_back"] == {"batches": 1, "takes": 1}
+    assert held.json()["line"]["text"] == "Upload: 1 batch held back"
+    released = _at_station(app).post("/api/upload/release", json={"batch": session.name})
+    assert released.status_code == 200 and released.json()["batches"][0]["held"] is False
+    assert released.json()["state"] == "waiting"
+    # A batch that is not listed, or no batch at all, is refused with a sentence and changes nothing.
+    for body in ({"batch": "session_of_nobody"}, {"batch": "../elsewhere"}, {}):
+        for action in ("hold", "release") if body != {"batch": "session_of_nobody"} else ("hold",):
+            answer = far.post(f"/api/upload/{action}", json=body)
+            assert answer.status_code == 409, (action, body)
+            assert answer.json() == {"detail": text.REFUSALS["no_such_batch"], "reason": "no_such_batch"}
+    assert (
+        far.post(
+            "/api/upload/hold", json={"batch": session.name}, headers={"X-Control-Token": "wrong"}
+        ).status_code
+        == 403
+    )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator writes into any directory")
+def test_a_hold_that_cannot_be_written_is_said_without_a_path(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    app, _recorder = _app(station)
+    station.set_up()
+    client = _at_station(app)
+    folder = station.out / ".egocap" / "held-batches"
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o500)
+    try:
+        refused = client.post("/api/upload/hold", json={"batch": session.name})
+        assert refused.status_code == 503 and str(station.out) not in refused.text
+        assert refused.json() == {"detail": text.REFUSALS["hold_not_noted"], "reason": "hold_not_noted"}
+        assert client.get("/api/upload").json()["batches"][0]["held"] is False
+        folder.chmod(0o700)
+        assert client.post("/api/upload/hold", json={"batch": session.name}).status_code == 200
+        folder.chmod(0o500)
+        stuck = client.post("/api/upload/release", json={"batch": session.name})
+        assert stuck.status_code == 503 and str(station.out) not in stuck.text
+        assert stuck.json() == {"detail": text.REFUSALS["hold_not_cleared"], "reason": "hold_not_cleared"}
+        assert client.get("/api/upload").json()["batches"][0]["held"] is True
+    finally:
+        folder.chmod(0o700)
+
+
+def test_end_of_day_leaves_an_open_batch_that_is_held_back_open(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    app, recorder = _app(station)
+    client = _at_station(app)
+    station.set_up()
+    station.service.set_auto(True)
+    recorder.open = session.name
+    station.service.observe(recording=False, open_session=session.name)
+    station.service.round()
+    held = client.post("/api/upload/hold", json={"batch": session.name}).json()
+    assert held["end_of_day"] == text.END_OF_DAY_LEAVES_HELD
+    left = client.post("/api/upload/end-of-day", json={}).json()
+    # Left open, and said to be: takes recorded into it later join the hold.
+    assert left["ended_open_batch"] is False and left["ended_sentence"] == text.END_OF_DAY_LEAVES_HELD
+    assert recorder.ended == 0 and recorder.open == session.name
+    # Released, it is ended and uploaded like every other open batch.
+    client.post("/api/upload/release", json={"batch": session.name})
+    assert (
+        client.post("/api/upload/end-of-day", json={}).json()["ended_open_batch"] is True and recorder.ended == 1
+    )
+
+
+def test_end_of_day_ends_its_own_batch_whatever_another_recorder_holds_back(station: Station):
+    own = make_session(station.out)
+    add_take(own, 0, "kept")
+    other = make_session(station.out, session_name(clock="110000", tail="other0"))
+    add_take(other, 0, "kept")
+    app, recorder = _app(station)
+    client = _at_station(app)
+    station.set_up()
+    station.service.set_auto(True)
+    # The uploader takes the other batch for an open one, and it is held back; this recorder has its own open.
+    station.service.observe(recording=False, open_session=other.name)
+    station.service.round()
+    held = client.post("/api/upload/hold", json={"batch": other.name}).json()
+    assert [(row["open"], row["held"]) for row in held["batches"] if row["id"] == other.name] == [(True, True)]
+    recorder.open = own.name
+    ended = client.post("/api/upload/end-of-day", json={}).json()
+    assert ended["ended_open_batch"] is True and recorder.ended == 1

@@ -1365,6 +1365,24 @@ describe("upload at the end of the day", () => {
     expect(within(card).queryByRole("note")).toBeNull();
   });
 
+  it("names in the card the batches that are held back: as the state when nothing else is left, as the backend's notice beside what waits", async () => {
+    renderDialog({ uploadBackend: fakeUploadBackend("held_back") });
+    let card = await uploadCard();
+    expect(await within(card).findByRole("heading", { name: "1 batch is held back on this station: no more takes of it are uploaded until released." })).toBeTruthy();
+    expect(within(card).queryByRole("note")).toBeNull();
+    // The batch is named by its row, with the backend's word; holding and releasing is the Upload tab's.
+    const rows = within(within(card).getByRole("list", { name: "Batches" })).getAllByRole("listitem");
+    expect([rows[0].querySelector(".settings-list-name")?.textContent, rows[0].querySelector(".upload-batch-word")?.textContent]).toEqual(["Yesterday, batch 4", "Held back"]);
+    expect(within(rows[0]).queryByRole("button")).toBeNull();
+    cleanup();
+    const waiting = uploadAnswer("batch_held_back");
+    renderDialog({ uploadBackend: fakeUploadBackend(waiting) });
+    card = await uploadCard();
+    const notice = await within(card).findByRole("note");
+    expect(notice.textContent?.trim()).toBe(`${waiting.notices[0].headline} ${waiting.notices[0].detail}`);
+    expect(notice.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--paused");
+  });
+
   it("says nothing about saving while saving would end nothing: the switch off, or upload not set up", async () => {
     renderDialog({ uploadBackend: fakeUploadBackend("waiting") });
     const card = await uploadCard();
@@ -1398,6 +1416,18 @@ describe("upload at the end of the day", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save report" }));
     await waitFor(() => expect(uploadCommands(uploadBackend)).toHaveLength(2));
     await waitFor(() => expect(within(card).queryByText(ENDED_SENTENCE, { exact: false })).toBeNull());
+  });
+
+  it("says after saving that an open batch that is held back was left open, with the paused mark", async () => {
+    const uploadBackend = fakeUploadBackend("held_back");
+    const left = "The open batch is held back, so End of day leaves it open: ending it would upload nothing.";
+    uploadBackend.ended = { ended_open_batch: false, ended_sentence: left };
+    renderDialog({ uploadBackend });
+    const card = await uploadCard();
+    fireEvent.click(screen.getByRole("button", { name: "Save report" }));
+    const told = (await within(card).findByText(left, { exact: false })).closest("p");
+    expect(told?.getAttribute("role")).toBe("status");
+    expect(told?.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--paused");
   });
 
   it("sends no command when the report could not be saved", async () => {

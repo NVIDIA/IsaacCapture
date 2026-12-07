@@ -144,8 +144,25 @@ function neverUploaded(batch: UploadBatch): string {
     .join(", ");
 }
 
-/** One batch: its mark and name, the backend's sentence, its state's word, and how far it is while part of it is sent. */
-function BatchRow({ batch }: { batch: UploadBatch }) {
+/** What the list of batches needs to offer holding a batch back and releasing it. */
+export interface BatchHolding {
+  /** Called with the batch whose button was pressed: one that is held is to be released, any other held back. */
+  onPress: (batch: UploadBatch) => void;
+  /** Whether a command is on its way, which holds every button. */
+  busy: boolean;
+  /** The id of the batch whose hold or release is on its way; null for none. */
+  pending: string | null;
+}
+
+/** The label of a batch's one button: what pressing it does. */
+export function holdLabel(batch: UploadBatch): string {
+  return batch.held ? "Release" : "Hold back";
+}
+
+/** One batch: its mark and name, the backend's sentence, its state's word, and how far it is while part of it is
+ * sent. With `holding`, one button under it holds the batch back or releases it; a batch that is held always
+ * has it, so that no hold is left without its way out. */
+function BatchRow({ batch, holding }: { batch: UploadBatch; holding?: BatchHolding }) {
   const never = neverUploaded(batch);
   // A bar only while the batch is part-way: before and after, the word says it all.
   const partWay = batch.takes > 0 && batch.state !== "uploaded" && (batch.bytes_uploaded > 0 || batch.takes_uploaded > 0 || batch.state === "uploading");
@@ -163,14 +180,23 @@ function BatchRow({ batch }: { batch: UploadBatch }) {
         )}
         {batch.copies > 0 && batch.state !== "uploaded" && <span className="settings-note">{`Time-aligned copies: ${batch.copies_uploaded} of ${batch.copies} uploaded.`}</span>}
         {never !== "" && <span className="settings-note">{`Never uploaded: ${never}.`}</span>}
+        {holding !== undefined && (batch.held || batch.can_hold) && (
+          <div className="upload-setup-buttons">
+            {/* Held, not disabled, while a command is on its way, so it keeps focus. */}
+            <button type="button" className="settings-quiet" aria-label={`${holdLabel(batch)}: ${batch.name}`} aria-disabled={holding.busy} aria-busy={holding.pending === batch.id} onClick={() => holding.onPress(batch)}>
+              {holdLabel(batch)}
+            </button>
+          </div>
+        )}
       </div>
       <span className="upload-batch-word">{batch.word}</span>
     </li>
   );
 }
 
-/** The batches of a status, oldest first, with what the list leaves out said under it. */
-export function UploadBatchList({ status, children }: { status: UploadStatus; children?: ReactNode }) {
+/** The batches of a status, oldest first, with what the list leaves out said under it. `holding` adds each
+ * batch's button to hold it back or release it; without it the list only shows. */
+export function UploadBatchList({ status, holding, children }: { status: UploadStatus; holding?: BatchHolding; children?: ReactNode }) {
   return (
     <>
       {status.batches.length === 0 ? (
@@ -178,7 +204,7 @@ export function UploadBatchList({ status, children }: { status: UploadStatus; ch
       ) : (
         <ul className="upload-batches" aria-label="Batches">
           {status.batches.map((batch) => (
-            <BatchRow key={batch.id} batch={batch} />
+            <BatchRow key={batch.id} batch={batch} holding={holding} />
           ))}
         </ul>
       )}

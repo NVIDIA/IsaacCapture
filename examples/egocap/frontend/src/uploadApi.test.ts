@@ -18,10 +18,12 @@ import {
   endOfDayUpload,
   fetchUpload,
   forgetUploadKey,
+  holdUploadBatch,
   parseUploadEndOfDay,
   parseUploadStatus,
   pauseUpload,
   readSettingsFile,
+  releaseUploadBatch,
   resumeUpload,
   saveUploadKey,
   saveUploadSettings,
@@ -170,6 +172,15 @@ describe("the commands", () => {
     expect(sent(fn).body).toEqual({});
   });
 
+  it("hold a batch back and release it by the batch's id, each at its own route", async () => {
+    let fn = stubFetch(200, UPLOAD_ANSWERS.batch_held_back);
+    await expect(holdUploadBatch("tok", "session_20260308-160200_aaaaaa")).resolves.toMatchObject({ held_back: { batches: 1, takes: 38 } });
+    expect(sent(fn)).toEqual({ url: "/api/upload/hold", method: "POST", headers: JSON_AUTH, body: { batch: "session_20260308-160200_aaaaaa" }, cache: "no-store" });
+    fn = stubFetch(200, UPLOAD_ANSWERS.waiting);
+    await releaseUploadBatch("tok", "session_20260308-160200_aaaaaa");
+    expect(sent(fn)).toEqual({ url: "/api/upload/release", method: "POST", headers: JSON_AUTH, body: { batch: "session_20260308-160200_aaaaaa" }, cache: "no-store" });
+  });
+
   it("say whether End of day ended the open batch, in the backend's sentence", async () => {
     stubFetch(200, { ...UPLOAD_ANSWERS.uploading, ended_open_batch: true, ended_sentence: ENDED_SENTENCE });
     await expect(endOfDayUpload("tok")).resolves.toMatchObject({ state: "uploading", ended_open_batch: true, ended_sentence: ENDED_SENTENCE });
@@ -188,6 +199,8 @@ describe("the commands", () => {
       uploadNow,
       pause: pauseUpload,
       resume: resumeUpload,
+      holdBatch: holdUploadBatch,
+      releaseBatch: releaseUploadBatch,
       endOfDay: endOfDayUpload,
     });
   });
@@ -322,6 +335,25 @@ describe("an imported settings file", () => {
 });
 
 describe("practice takes in the upload answer", () => {
+  it("reads which batches are held back and how many, and none from a backend that does not say", () => {
+    const told = parseUploadStatus(UPLOAD_ANSWERS.held_back);
+    expect(told.held_back).toEqual({ batches: 1, takes: 38 });
+    expect(told.batches.map((batch) => [batch.held, batch.can_hold])).toEqual([
+      [true, true],
+      [false, true],
+      [false, true],
+    ]);
+    const { held_back: _none, ...older } = UPLOAD_ANSWERS.waiting as Record<string, unknown>;
+    expect(parseUploadStatus(older).held_back).toEqual({ batches: 0, takes: 0 });
+    // Read strictly: anything but a plain yes is neither held nor offered to be.
+    const odd = parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, held_back: { batches: "1" }, batches: [{ id: "one", held: "yes", can_hold: 1 }, { id: "two" }] });
+    expect(odd.held_back).toEqual({ batches: 0, takes: 0 });
+    expect(odd.batches.map((batch) => [batch.held, batch.can_hold])).toEqual([
+      [false, false],
+      [false, false],
+    ]);
+  });
+
   it("reads how many practice takes are held back, and none from a backend that does not count them", () => {
     expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, practice_takes: 3 }).practice_takes).toBe(3);
     const { practice_takes: _none, ...older } = UPLOAD_ANSWERS.waiting as Record<string, unknown>;

@@ -79,6 +79,8 @@ const BUTTONS: Record<UploadAnswerName, string[]> = {
   held_while_uploading: ["Pause uploading"],
   state_unreadable: ["Enter access key"],
   key_dropped_value_lost: ["Enter access key"],
+  batch_held_back: ["Upload now"],
+  held_back: [],
 };
 
 describe("the Upload tab", () => {
@@ -683,7 +685,7 @@ describe("the Upload tab on another device", () => {
     const { backend, onQuestionChange } = await renderTab(uploadAnswer("remote", { state: "test_failed", actions: ["change_settings", "replace_key", "test"] }));
     const notice = screen.getByRole("note");
     expect(notice.textContent).toBe(
-      "Upload is set up and changed at the station computer only. This page is open on another device. From here you can watch uploads, pause and start them, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network.",
+      "Upload is set up and changed at the station computer only. This page is open on another device. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network.",
     );
     const entry = [...within(stateLine()).getAllByRole("button", { name: /Change settings|Replace key/ }), within(card("Set-up")).getByRole("button", { name: "Change" }), within(card("Set-up")).getByRole("button", { name: "Replace key" })];
     expect(entry).toHaveLength(4);
@@ -743,7 +745,7 @@ describe("the Upload tab on another device", () => {
     const { backend, onQuestionChange } = await renderTab(uploadAnswer("waiting", { actions: ["change_settings", "replace_key", "upload_now"] }), { pageHost });
     const notice = screen.getByRole("note");
     expect(notice.textContent).toBe(
-      "Upload is set up and changed at the station computer only. This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, test the connection and forget the key.",
+      "Upload is set up and changed at the station computer only. This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key.",
     );
     const entry = [...within(stateLine()).getAllByRole("button", { name: /Change settings|Replace key/ }), within(card("Set-up")).getByRole("button", { name: "Change" }), within(card("Set-up")).getByRole("button", { name: "Replace key" })];
     for (const button of entry) {
@@ -882,5 +884,123 @@ describe("Forget key", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Forget key" }));
     expect((await screen.findByRole("alert")).textContent).toBe("This computer's keychain could not be reached or would not let go of the access key, so the key is still in it and nothing was changed. Unlock the keychain (logging out and in again does it) and try again.");
     expect(within(card("Set-up")).getByRole("button", { name: "Forget key" })).toBeTruthy();
+  });
+});
+
+describe("holding a batch back", () => {
+  const FIRST = "session_20260308-160200_aaaaaa";
+  const rows = () => within(within(card("Batches")).getByRole("list", { name: "Batches" })).getAllByRole("listitem");
+
+  it("offers one button for each batch that can be held back, named after what it does and the batch", async () => {
+    await renderTab("waiting");
+    expect(rows().map((row) => within(row).getAllByRole("button").map((button) => [button.textContent, button.getAttribute("aria-label")]))).toEqual([
+      [["Hold back", "Hold back: Yesterday, batch 4"]],
+      [["Hold back", "Hold back: Today, batch 1"]],
+      [["Hold back", "Hold back: Today, batch 2"]],
+    ]);
+  });
+
+  it("offers none for a batch the backend says cannot be held back, or says nothing about", async () => {
+    const status = uploadAnswer("waiting");
+    const { held: _held, can_hold: _can, ...older } = structuredClone(UPLOAD_ANSWERS.waiting.batches as Array<Record<string, unknown>>)[1];
+    status.batches = [{ ...status.batches[0], can_hold: false, word: "Practice", state: "practice" }, parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, batches: [older] }).batches[0], status.batches[2]];
+    await renderTab(status);
+    expect(rows().map((row) => within(row).queryAllByRole("button").length)).toEqual([0, 0, 1]);
+  });
+
+  it("holds a batch back and releases it by its id, with the control token, and shows each answer at once", async () => {
+    const { backend } = await renderTab("waiting");
+    const button = within(rows()[0]).getByRole("button", { name: "Hold back: Yesterday, batch 4" });
+    button.focus();
+    fireEvent.click(button);
+    const release = await within(rows()[0]).findByRole("button", { name: "Release: Yesterday, batch 4" });
+    // The same button, still focused, now says the way out; the row's word is the backend's.
+    expect(release).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(rows()[0].querySelector(".upload-batch-word")?.textContent).toBe("Held back");
+    expect(within(rows()[1]).getByRole("button").textContent).toBe("Hold back");
+    fireEvent.click(release);
+    await within(rows()[0]).findByRole("button", { name: "Hold back: Yesterday, batch 4" });
+    expect(commands(backend)).toEqual([
+      { name: "holdBatch", args: ["tok", FIRST] },
+      { name: "releaseBatch", args: ["tok", FIRST] },
+    ]);
+  });
+
+  it("says in the backend's notice how many batches are held back while another waits, with the row's own mark and sentence", async () => {
+    const raw = uploadAnswer("batch_held_back");
+    await renderTab("batch_held_back");
+    expect(within(stateLine()).getByRole("heading", { name: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB." })).toBeTruthy();
+    const notice = screen.getByRole("note");
+    expect(notice.textContent?.trim()).toBe(`${raw.notices[0].headline} ${raw.notices[0].detail}`);
+    expect(notice.textContent).toMatch(/^1 batch is held back on this station: no more takes of it are uploaded until released\./);
+    expect(notice.className).toBe("upload-notice upload-notice--held_back");
+    const row = rows()[0];
+    expect(within(row).getByText(/Held back: no more takes of it are uploaded until it is released\.$/)).toBeTruthy();
+    expect(row.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--paused");
+    expect(within(row).getByRole("button").textContent).toBe("Release");
+  });
+
+  it("says that a batch is held back when nothing else is left to send, and never reads as up to date", async () => {
+    await renderTab("held_back");
+    const line = stateLine();
+    expect(within(line).getByRole("heading", { name: "1 batch is held back on this station: no more takes of it are uploaded until released." })).toBeTruthy();
+    expect(within(line).getByText(/^Nothing else is waiting to be uploaded\. No more takes of a batch that is held back are uploaded/)).toBeTruthy();
+    expect(within(line).queryAllByRole("button")).toEqual([]);
+    // The state line says it, so no notice repeats it.
+    expect(screen.queryAllByRole("note")).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/Every finished batch is uploaded|up to date/i);
+    // A batch that is held always has its way out, also when the backend does not say it can be held.
+    expect(rows().map((row) => within(row).getByRole("button").textContent)).toEqual(["Release", "Hold back", "Hold back"]);
+  });
+
+  it("offers Upload now on a held batch's state line when the backend says its own files still wait", async () => {
+    const detail = "Takes of a batch that is held back were uploaded before its own files, which describe them, were sent. Press Upload now to send them.";
+    const { backend } = await renderTab(uploadAnswer("held_back", { actions: ["upload_now"], detail }));
+    const line = stateLine();
+    expect(within(line).getByText(detail)).toBeTruthy();
+    fireEvent.click(within(line).getByRole("button", { name: "Upload now" }));
+    await waitFor(() => expect(commands(backend).map((command) => command.name)).toContain("uploadNow"));
+  });
+
+  it("draws the notice of holds that cannot be read with the attention mark, as the backend worded it", async () => {
+    const notice = { id: "holds_unreadable", headline: "This station cannot read which batches are held back.", detail: "The folder on its recordings disk that keeps the holds cannot be looked into." };
+    await renderTab(uploadAnswer("held_back", { notices: [notice] }));
+    const drawn = screen.getByRole("note");
+    expect(drawn.textContent?.trim()).toBe(`${notice.headline} ${notice.detail}`);
+    expect(drawn.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+  });
+
+  it("shows the backend's sentence when the hold could not be written, and leaves the batch as it was", async () => {
+    const { backend } = await renderTab("waiting");
+    const refusal = "The batch could not be held back: the hold could not be written to this station's recordings disk. No hold was written for it. This station's log says why.";
+    backend.next.holdBatch = new UploadHttpError(refusal, 503, null, "hold_not_noted");
+    const button = within(rows()[0]).getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+    expect(within(rows()[0]).getByRole("button", { name: "Hold back: Yesterday, batch 4" })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(rows()[0].querySelector(".upload-batch-word")?.textContent).toBe("Waiting");
+  });
+
+  it("keeps every hold button in place while one command is on its way, and sends it once", async () => {
+    const { backend } = await renderTab("waiting");
+    let answer: (status: UploadStatus) => void = () => undefined;
+    backend.holdBatch = (...args) => {
+      backend.calls.push({ name: "holdBatch", args });
+      return new Promise<UploadStatus>((resolve) => {
+        answer = resolve;
+      });
+    };
+    const [first, second] = rows().map((row) => within(row).getByRole("button"));
+    fireEvent.click(first);
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect([held(first), first.getAttribute("aria-busy"), held(second), second.getAttribute("aria-busy")]).toEqual([true, "true", true, "false"]);
+    expect(held(screen.getByRole("button", { name: "Upload now" }))).toBe(true);
+    await act(async () => answer(uploadAnswer("batch_held_back")));
+    expect(commands(backend)).toEqual([{ name: "holdBatch", args: ["tok", FIRST] }]);
+    expect(held(within(rows()[1]).getByRole("button"))).toBe(false);
   });
 });
