@@ -425,9 +425,13 @@ private:
         std::uint64_t frame = 0;
         while (!m_stopping)
         {
+            const auto grab_begin = clock_ns(CLOCK_MONOTONIC);
             const sl::ERROR_CODE grabbed = m_camera.grab(runtime);
             FrameTimeline timeline;
             timeline.sdk_ready_ns = clock_ns(CLOCK_MONOTONIC);
+            if (timeline.sdk_ready_ns - grab_begin > 250000000)
+                m_logger->warn("camera '{}' slow grab: {:.2f} ms, result={}", m_id,
+                               (timeline.sdk_ready_ns - grab_begin) / 1e6, text_of(grabbed));
             const std::int64_t wall_ns = clock_ns(CLOCK_REALTIME);
             // Codes below SUCCESS come with a frame, except while the camera reboots.
             if (grabbed > sl::ERROR_CODE::SUCCESS || grabbed == sl::ERROR_CODE::CAMERA_REBOOTING)
@@ -479,7 +483,13 @@ private:
             const std::uint32_t flags = grabbed == sl::ERROR_CODE::SUCCESS ?
                                             0u :
                                             static_cast<std::uint32_t>(core::camera::IMAGE_FLAG_SDK_WARNING);
-            if (write(output, images))
+            const auto write_begin = clock_ns(CLOCK_MONOTONIC);
+            const bool written = write(output, images);
+            const auto write_end = clock_ns(CLOCK_MONOTONIC);
+            if (write_end - write_begin > 250000000)
+                m_logger->warn("camera '{}' slow retrieve/synchronize: {:.2f} ms, written={}", m_id,
+                               (write_end - write_begin) / 1e6, written);
+            if (written)
             {
                 for (ImageInfo& image : images)
                 {
@@ -488,6 +498,9 @@ private:
                     image.device_time_ns = device_time_ns;
                 }
                 output.publish(images, timeline);
+                const auto published = clock_ns(CLOCK_MONOTONIC);
+                if (published - write_end > 250000000)
+                    m_logger->warn("camera '{}' slow publish: {:.2f} ms", m_id, (published - write_end) / 1e6);
             }
         }
     }
