@@ -8,8 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 
 Ego Capture UI is an IsaacCapture example for recording egocentric camera video and headset/
 controller/hand tracking: a headset and cameras (SENSING cameras on a Jetson Orin through LiveKit, or OAK-D cameras
-directly) stream through **CaptureServer** to a Python **backend**, which previews the feed, records episodes to disk, and serves two small
-browser pages — a live capture/recording view (React) and an optional recordings browser
+directly) stream through **CaptureServer** to a Python **backend**, which previews the feed, records episodes to
+disk, and serves two small browser pages — a live capture/recording view (React) and an optional recordings browser
 (TypeScript). Camera and tracking timestamps mark each source's own host-sampling step, not a
 hardware exposure time, and are not frame-exact synchronized across sensors. Commands below run
 from this example's own `egocap/` directory inside an IsaacCapture checkout.
@@ -748,7 +748,7 @@ A station's identity, initial operator/task, recording output location, recordin
 from a deployment station file (`EGOCAP_STATION_CONFIG`), never something the browser supplies —
 see [`backend/README.md`](backend/README.md) and the shipped
 [`recording/egocap/stations/ego_stations.example.yaml`](recording/egocap/stations/ego_stations.example.yaml)
-template (or [`ego_stations.sensing.yaml`](recording/egocap/stations/ego_stations.sensing.yaml) for SENSING cameras, which requests none from CaptureServer). Unset, the backend keeps a configuration-free development workflow. Everything else is
+template. Unset, the backend keeps a configuration-free development workflow. Everything else is
 an environment variable:
 
 | Variable | Affects |

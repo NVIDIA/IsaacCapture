@@ -263,13 +263,6 @@ def test_the_shipped_template_resolves_a_real_station_label():
     assert resolved.auto_fill_operator_name is False
 
 
-def test_the_sensing_station_file_requests_no_cameras_and_aligns_on_the_sender_stream():
-    resolved = load_station_config(_SHIPPED_TEMPLATE.with_name("ego_stations.sensing.yaml"))
-    assert resolved.station_id == "station_01"
-    assert resolved.cameras == ()
-    assert resolved.alignment_index == "head"
-
-
 def _latency_yaml(**seconds):
     return "alignment:\n  tracking_latency_s:\n" + "".join(
         f"    {name}: {value}\n" for name, value in seconds.items()
