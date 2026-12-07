@@ -22,7 +22,7 @@ opens the cameras; it prints a note, and does not stop anything, if another came
 sender ends at its time limit and fails with the sender's own exit status otherwise; `deploy` fails if any unit test fails.
 The remaps are Git LFS files: `deploy` copies them as LFS pointers when Git LFS is not set up here or
 GIT_LFS_SKIP_SMUDGE=1 is set. It names those files and goes on, because the build and the unit tests do not read them;
-`run` refuses, before it starts the sender, a config that names a remap which is such a pointer on the target.
+a config that names such a remap fails to start, and the sender's error says that the file is a Git LFS pointer.
 `stop-daemon` stops nvargus-daemon (it returns at boot and holds the cameras that SIPL capture needs free); it is a no-op
 when the daemon is already stopped, never disables or uninstalls it, and refuses while a sender started by `run` is alive.
 `reset` also changes the target's state: it needs passwordless sudo there, refuses while a sender started
@@ -53,19 +53,6 @@ SIPL_SYSTEM_FILES = (
     "/var/nvidia/nvcam/settings/sipl/SHW5G.nito",
 )
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-# The first line of a Git LFS pointer, as a grep pattern.
-LFS_POINTER_LINE = "^version https://git-lfs.github.com/spec/v1"
-# One YAML scalar on a line. A quote that does not close on its line matches nothing and is passed over alone, so it
-# cannot hide the lines after it.
-YAML_SCALAR = re.compile(
-    r"""
-      "((?:[^"\\\n]|\\.)*)"            # double-quoted
-    | '((?:[^'\n]|'')*)'               # single-quoted
-    | (?:^|(?<=\s))\#.*                # a comment, matched so that it is skipped whole
-    | ([^\s"':,\[\]{}][^\s,\[\]{}]*)  # a plain word
-    """,
-    re.MULTILINE | re.VERBOSE,
-)
 
 
 class DeployError(Exception):
@@ -103,22 +90,6 @@ def git_output(root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
     ).stdout.strip()
-
-
-def remap_names(config: str) -> list[str]:
-    """The remap files a sender config names: its scalars that end in `.remap`, outside comments, as written.
-
-    Remaps are tracked with Git LFS by that suffix, so only such a name can stand for a pointer. Taking every scalar
-    rather than the value of `remap.file` needs no YAML parser and holds for block, flow, quoted and anchored values.
-    An unquoted path is split at a space, comma or bracket and a backslash escape is not decoded, so such a path is
-    not found on the target and is left to the sender.
-    """
-    names = []
-    for double, single, plain in YAML_SCALAR.findall(config):
-        name = double or single.replace("''", "'") or plain
-        if name.endswith(".remap") and name not in names:
-            names.append(name)
-    return names
 
 
 def cmd_check(target: str, dry_run: bool) -> None:
@@ -299,7 +270,6 @@ def cmd_run(
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", item):
             raise DeployError(f"--env {item!r} is not NAME=VALUE with a plain value")
     env_prefix = "env " + " ".join(env) + " " if env else ""
-    remaps = remap_names(config.read_text(encoding="utf-8", errors="replace"))
     verbose_flag = " --verbose" if verbose else ""
     guard = f"""
 set -e
@@ -311,20 +281,6 @@ if systemctl is-active --quiet camera-argus-sender.service 2>/dev/null; then
 fi
 if pgrep -x argus_sender >/dev/null; then
     echo "note: another camera process is running" >&2
-fi
-"""
-    if remaps:
-        # The sender opens a relative remap path from its config's directory; test the same path here.
-        guard += f"""
-pointers=""
-for f in {shlex.join(remaps)}; do
-    [[ $f == /* ]] || f=$d/{RUN_CONFIG.rpartition("/")[0]}/$f
-    if [[ -f $f ]] && grep -q -a '{LFS_POINTER_LINE}' "$f" 2>/dev/null; then pointers+="$f"$'\\n'; fi
-done
-if [[ -n $pointers ]]; then
-    echo "the config names these remap files, which are Git LFS pointers, not data; run 'git lfs install && git lfs pull' here, deploy again under a new --name and run that release:" >&2
-    printf '%s' "$pointers" >&2
-    exit 1
 fi
 """
     upload = ssh_command(target, f"cat > {directory}/{RUN_CONFIG}")
@@ -403,14 +359,14 @@ def cmd_deploy(target: str, with_sipl: bool, name: str | None, dry_run: bool) ->
             raise DeployError(message)
 
     # Without Git LFS set up here, or with GIT_LFS_SKIP_SMUDGE=1, `git archive` writes pointer text in place of the
-    # remap files. The build and the unit tests do not read them, so this only names them; `run` refuses a config that
-    # needs one.
+    # remap files. The build and the unit tests do not read them, so this only names them; the sender's own error
+    # names a pointer when a config needs one.
     remote(
         target,
         f"""
-bad=$(find {directory}/src -name '*.remap' -print0 | xargs -0 -r grep -l -a '{LFS_POINTER_LINE}' || true)
+bad=$(find {directory}/src -name '*.remap' -print0 | xargs -0 -r grep -l -a -F 'version https://git-lfs.github.com/spec/v1' || true)
 if [[ -n "$bad" ]]; then
-    echo "note: these remap files are Git LFS pointers, not data; a config that names one of them cannot be run from this release. To run one, run 'git lfs install && git lfs pull' here and deploy again under a new --name:" >&2
+    echo "note: these remap files are Git LFS pointers, not data; a config that names one of them will fail to start, and the sender's error will say so. To run one, run 'git lfs install && git lfs pull' here and deploy again under a new --name:" >&2
     echo "$bad" >&2
 fi
 """,
