@@ -144,28 +144,14 @@ of Isaac Capture applies to neither.
 
 .. dropdown:: If the release has no files for your CUDA version and system
 
-   Build cuVSLAM yourself, following its `build instructions
-   <https://github.com/nvidia-isaac/cuVSLAM/tree/v17.0.1#building-from-source>`__, and install
-   its Python package into the Televiz environment. Televiz only imports that package, so it
-   does not matter how it was installed. The license above applies the same.
+   Build cuVSLAM ``v17.0.1`` with `its own instructions
+   <https://github.com/nvidia-isaac/cuVSLAM/tree/v17.0.1#building-from-source>`__, then install
+   its Python package into the Televiz environment in place of step 2:
 
    .. code-block:: bash
 
-      sudo apt install g++ cmake git git-lfs python3-dev
-      # Jetson with JetPack 7: sudo apt install libcublas-dev-13-0 libcusolver-dev-13-0
-      # Jetson with JetPack 6: sudo apt install libcublas-dev-12-6 libcusolver-dev-12-6
-
-      git clone --branch v17.0.1 https://github.com/nvidia-isaac/cuVSLAM.git ~/cuvslam/src
-      cmake -S ~/cuvslam/src -B ~/cuvslam/src/build
-      cmake --build ~/cuvslam/src/build --parallel $(nproc)
-
-      # with the Televiz environment active
-      CUVSLAM_BUILD_DIR=$HOME/cuvslam/src/build uv pip install --reinstall-package cuvslam ~/cuvslam/src/python/
-      python -c "import cuvslam; print(cuvslam.__version__)"
-
-   Use tag ``v17.0.1``: a later version may have a different Python API, which Televiz refuses
-   at start. The CuPy in the environment must be for the same CUDA major version as the CUDA
-   toolkit cuVSLAM was built with.
+      # with the Televiz environment active; <cuvslam> is your cuVSLAM checkout
+      CUVSLAM_BUILD_DIR=<cuvslam>/build uv pip install --reinstall-package cuvslam <cuvslam>/python/
 
 .. _televiz-jetson:
 
