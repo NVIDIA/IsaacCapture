@@ -64,7 +64,8 @@ export function tallyRows(tally: Tally): TallyRow[] {
 export interface TakeUpload {
   /** `uploaded`, `waiting` (it will be, or will be again after a correction), `never` (a pending, rejected,
    * discarded or calibration take) or `mock` (recorded with mock capture, so never uploaded), or a word this page
-   * does not know. `practice` is a take of a practice batch, which is never uploaded either. */
+   * does not know. `practice` is a take of a practice batch, which is never uploaded either, and `held_back` one
+   * not uploaded while an operator holds its batch back. */
   state: string;
   /** When it was uploaded, as the backend stored it; null for a take that was not. */
   at: string | null;

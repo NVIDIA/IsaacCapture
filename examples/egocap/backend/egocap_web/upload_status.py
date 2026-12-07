@@ -162,6 +162,8 @@ class Snapshot:
     state_unreadable: bool = False
     #: Whether the batch being recorded is a practice batch, as the recorder says.
     practice: bool = False
+    #: Whether a batch's hold could not be looked at when the batches were last read.
+    holds_unreadable: bool = False
 
 
 def _comes_back(snap: Snapshot) -> bool:
@@ -252,6 +254,10 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         began = f"Started at {text.clock(row.started_at)}. " if row.started_at else ""
         sentence = f"{began}{text.BATCH_JUST_ENDED}"
         word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
+        if row.held:
+            # Its button reads Release and it is counted as held back: the row says so too.
+            sentence += f" {text.HELD_BACK_ROW}"
+            word, word_state = "Held back", "held_back"
     elif row.ended is False:
         # Open: it is never sent as it is. One that holds no real take while the capture side serves its mock
         # is a batch of mock capture, and one started as practice a practice batch: each is said so, rather
@@ -864,9 +870,9 @@ def _test_part(snap: Snapshot) -> dict[str, Any]:
 REMOTE_NOTICE = {
     "headline": "Upload is set up and changed at the station computer only.",
     "detail": (
-        "This page is open on another device. From here you can watch uploads, pause and start them, test the "
-        "connection and forget the key. Keys and storage settings are typed at the station, so they never travel "
-        "over the network."
+        "This page is open on another device. From here you can watch uploads, pause and start them, hold a "
+        "batch back and release it, test the connection and forget the key. Keys and storage settings are typed "
+        "at the station, so they never travel over the network."
     ),
 }
 ADDRESS_NOTICE = {
@@ -903,6 +909,17 @@ def _open_to_upload(snap: Snapshot) -> bool:
     return any(row.ended is False and not _only(row, "practice") and not row.held for row in snap.rows)
 
 
+def _end_of_day(snap: Snapshot, on: bool, ready: bool) -> str | None:
+    """What End of day says before its report is saved: that saving ends the open batch, or that it leaves
+    one open for its hold. None while saving does nothing to say."""
+    if not (on and ready):
+        return None
+    if _open_to_upload(snap):
+        return text.END_OF_DAY_WILL_END
+    held_open = any(row.ended is False and row.held and _holdable(row, snap) for row in snap.rows)
+    return text.END_OF_DAY_LEAVES_HELD if held_open else None
+
+
 def describe(snap: Snapshot, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
     """The whole answer for the page. ``at_station`` is whether the request came from the station computer's
     own page, which is where a key or a setting may be typed and the switch switched on; when it did not,
@@ -928,6 +945,9 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
         detail = f"{text.TAKES_HELD_DETAIL} {text.TAKES_HELD_WHAT_TO_DO}"
         notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
+    if snap.holds_unreadable:
+        # Beside the count of batches held back, which then holds batches nobody held: this points at the disk.
+        notices.append({"id": "holds_unreadable", **text.HOLDS_UNREADABLE_NOTICE})
     back = _held_back_totals(snap)
     if back["batches"] and state != HELD_BACK:
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
@@ -971,7 +991,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
             "held": _switch_held(on, ready, at_station, station_problem),
         },
         # Said before the day's report is saved, by the rule the end-of-day command goes by.
-        "end_of_day": text.END_OF_DAY_WILL_END if on and ready and _open_to_upload(snap) else None,
+        "end_of_day": _end_of_day(snap, on, ready),
         "paused": bool(snap.state["paused"]),
         # When a stop is tried again by itself, as the backend stored it; None for every other state and stop.
         "again_at": snap.stopped["again_at"] if state == STOPPED and _comes_back(snap) else None,

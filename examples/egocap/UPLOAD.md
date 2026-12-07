@@ -215,22 +215,30 @@ Upload sends every finished batch. To keep one back, for example a batch someone
   each of its takes that is not uploaded.
 - **What was uploaded before stays uploaded.** A hold stops what has not gone yet. If a take of the batch is
   being sent when you press Hold back, that take is finished, with the batch's own files beside it, and
-  nothing after it is started. Its time-aligned copy is not sent until the batch is released.
+  nothing after it is started. Its time-aligned copy is not sent until the batch is released. Takes that went
+  before a pause, a stop or a restart are not left without the batch's own files either: when uploading
+  carries on, those files are sent for them once, though the batch is held. A file of the batch that changes
+  while it is held is not sent again until the release.
 - **Release** makes it a batch like every other: it is uploaded with the next run, by the switch or by Upload
   now, and only what had not been uploaded is sent.
 - **A hold is never left unsaid.** While other batches wait or are sent, the header's line ends with
   "; 1 batch held back" and the tab, and End of day's Upload card, show a notice ("1 batch is held back on
-  this station: not uploaded until released."). When nothing else is left to send, the station does not say
+  this station: nothing more of it is uploaded until released."). When nothing else is left to send, the station does not say
   "up to date": the header says "Upload: 1 batch held back" and the tab's state line says the same. A batch of
   an earlier day stays on the list for as long as it is held back.
 - **An open batch that is held back is not ended by End of day.** Saving the day's report ends the open batch
-  so that it is uploaded; ending one that is held back would send nothing, so it is left as it is.
+  so that it is uploaded; ending one that is held back would send nothing, so it is left as it is. It stays
+  open, so the takes recorded the next day go into it and are held back with it. End of day says so before the
+  report is saved and again after ("The open batch is held back, so End of day leaves it open: ..."). To keep
+  the hold to the takes the batch has now, start a new batch before recording more, or release it first.
 - **The hold is written to the recordings disk**, so it lasts through a restart. If the station cannot write
-  it, it refuses to hold the batch and says so ("The batch could not be held back: ..."): the batch is then
-  still uploaded like every other. If it cannot remove it, it refuses to release the batch and says so: the
+  it, it refuses to hold the batch and says so ("The batch could not be held back: ..."): no hold was written. If it cannot remove it, it refuses to release the batch and says so: the
   batch then stays held back. Either answer is given by what the disk holds after the attempt, so the page
   never says one thing while the disk says another. A hold the station cannot look at counts as one that is
-  there.
+  there: if the folder that keeps the holds cannot be looked into, every batch reads "Held back" and nothing is
+  uploaded. The tab and End of day's Upload card then show a notice of their own ("This station cannot read
+  which batches are held back."), which points at the recordings disk; uploading carries on once the folder
+  can be read again.
 
 ### Practice batches
 
@@ -804,14 +812,18 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
 - A practice take is time-aligned like any kept take. Its aligned copy is never uploaded either: copies are
   sent only for takes the plan lists.
 - A batch held back is a fact about the batch, not about a take: it is not in a take's record, so it is no part
-  of `stays_on_station` or of the plan. It has one reading, `upload_hold.BatchHolds.is_held`, asked of the disk
-  in two places: where the worker lists what waits of each batch (`UploadService._look`, the list every send
-  starts from) and before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
-  the batch after the take in flight. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
+  of `stays_on_station` or of the plan. What a send goes by has one reading, `upload_hold.BatchHolds.is_held`, asked of the disk
+  and never kept: where the worker lists what waits of each batch (`UploadService._look`, the list every send
+  starts from), before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
+  the batch after the take in flight, after a hold or a release for its row, and for the day's report
+  (`take_states`). A second reading, `is_marked`, is only what a hold is acknowledged by; the two are not one.
+  A held batch that has takes at the storage is still visited by a send, for the files beside them that have no
+  record of being sent there (`_group_files_never_sent`); a file that changed stays held. A look that a hold or
+  a release overtakes is made again, a few times at most, and then left for the next wake with nothing sent. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
   reads back what it holds and puts that on the row, one command at a time; when the disk does not say what was
   asked for, the command is refused (`hold_not_noted`, `hold_not_cleared`). A hold whose write failed is
   acknowledged only by a mark that was seen: a folder that cannot be looked into keeps the batch on the station,
-  and is not taken for a hold that was noted. The status itself reads no disk: it is put together on the
+  is said in the notice `holds_unreadable`, and is not taken for a hold that was noted. The status itself reads no disk: it is put together on the
   event loop, from the rows the worker and these two commands keep. Whether the open batch is a practice batch
   or one of mock capture is what the application tells the uploader (`observe`), and such a batch is not held. The status counts held batches apart from what waits (`held_back`: batches and their
   takes not yet uploaded): beside another state the header's line ends with "; n batches held back" and the

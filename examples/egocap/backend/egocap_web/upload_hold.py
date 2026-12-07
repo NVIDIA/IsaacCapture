@@ -5,10 +5,9 @@
 """Which batches an operator holds back from upload, kept in upload's own files outside every session.
 
 One small private file per held batch under the hidden ``.egocap/held-batches/`` directory of the recording
-output, named after the batch's session. It is there for as long as the batch is held back and holds nothing
-else: nothing is written into a session, so a recording that is copied or shared says nothing of it. A change
-that fails part-way raises with the disk in either state: the caller asks :meth:`BatchHolds.is_held` afterwards
-and answers by what is there, so that what the page shows and what a restart finds never differ.
+output, named after the batch's session; nothing is written into a session. There are two readings, and they
+are not one: :meth:`BatchHolds.is_held` is what a send goes by (a mark that cannot be looked at counts as
+there), :meth:`BatchHolds.is_marked` what a hold is acknowledged by (only a mark that was seen).
 """
 
 from __future__ import annotations
@@ -31,8 +30,13 @@ class BatchHolds:
     def __init__(self, output_root: Path) -> None:
         """The marks live under ``output_root``, beside the sessions and never inside one."""
         self._directory = output_root / HOLD_DIR
-        #: The batches whose mark could not be looked at, each said once in the log.
+        #: The batches whose mark could not be looked at when last asked, each said once in the log.
         self._unread: set[str] = set()
+
+    @property
+    def unreadable(self) -> bool:
+        """Whether a mark asked for could not be looked at, so that a batch counts as held back unseen."""
+        return bool(self._unread)
 
     def is_held(self, session_id: str) -> bool:
         """Whether a batch is held back, by its mark on disk.
@@ -43,11 +47,14 @@ class BatchHolds:
         try:
             os.lstat(self._directory / session_id)
         except (FileNotFoundError, NotADirectoryError):
+            self._unread.discard(session_id)
             return False
         except OSError as error:
             if session_id not in self._unread:
                 self._unread.add(session_id)
                 logger.warning("whether a batch is held back could not be read (%s)", type(error).__name__)
+            return True
+        self._unread.discard(session_id)
         return True
 
     def is_marked(self, session_id: str) -> bool:

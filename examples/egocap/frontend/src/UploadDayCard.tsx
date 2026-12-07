@@ -35,7 +35,10 @@ export interface UploadDayCardProps {
 }
 
 /** What telling upload that the day is ending came to; `before` until the report is first saved. */
-type Ending = { kind: "before" } | { kind: "asking" } | { kind: "told"; sentence: string | null } | { kind: "refused"; sentence: string };
+/** The backend's notices that the day's card repeats: what keeps takes on the station at the end of a day. */
+const DAY_NOTICES: readonly string[] = ["takes_held", "held_back", "holds_unreadable"];
+
+type Ending = { kind: "before" } | { kind: "asking" } | { kind: "told"; sentence: string | null; ended: boolean } | { kind: "refused"; sentence: string };
 
 /** Show how upload stands and offer its commands; once the report is saved, tell upload the day is ending. */
 export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: UploadDayCardProps) {
@@ -51,7 +54,8 @@ export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: Up
         (answer) => {
           if (!alive()) return;
           adopt(answer);
-          setEnding({ kind: "told", sentence: answer.ended_open_batch ? answer.ended_sentence : null });
+          // The sentence is the backend's, also when the batch was left open for its hold.
+          setEnding({ kind: "told", sentence: answer.ended_sentence, ended: answer.ended_open_batch });
         },
         (error: unknown) => {
           // The backend's own sentence: a take is being recorded, or upload is not there to be told.
@@ -94,13 +98,13 @@ export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: Up
           <div className={`upload-state upload-state--compact upload-state--${markShape(status.line.shape)}`}>
             <UploadStateText status={status} />
           </div>
-          {/* Takes that are held, and batches an operator holds back, while others wait or are sent: the
-              backend's notices, as the Upload tab shows them. */}
+          {/* Takes that are held, batches an operator holds back and holds that cannot be read, while others
+              wait or are sent: the backend's notices, as the Upload tab shows them. */}
           {status.notices
-            .filter((notice) => notice.id === "takes_held" || notice.id === "held_back")
+            .filter((notice) => DAY_NOTICES.includes(notice.id))
             .map((notice) => (
               <p key={notice.id} className="settings-note" role="note">
-                <UploadMark shape={notice.id === "takes_held" ? "attention" : "paused"} />{" "}
+                <UploadMark shape={notice.id === "held_back" ? "paused" : "attention"} />{" "}
                 <strong>{notice.headline}</strong> {notice.detail}
               </p>
             ))}
@@ -108,7 +112,7 @@ export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: Up
           {ending.kind === "before" && status.end_of_day !== null && <p className="settings-note">{status.end_of_day}</p>}
           {ending.kind === "told" && ending.sentence !== null && (
             <p className="settings-note" role="status">
-              <UploadMark shape="ok" /> {ending.sentence}
+              <UploadMark shape={ending.ended ? "ok" : "paused"} /> {ending.sentence}
             </p>
           )}
           <UploadBatchList status={status}>{status.never_note !== "" && <p className="settings-note">{status.never_note}</p>}</UploadBatchList>

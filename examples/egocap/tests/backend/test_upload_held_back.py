@@ -36,7 +36,7 @@ from tests.backend.upload_fakes import Station, add_take, make_session, session_
 from tests.support.s3_stand_in import StandIn
 
 BUCKET = "example-bucket"
-ONE_HELD_BACK = "1 batch is held back on this station: not uploaded until released."
+ONE_HELD_BACK = "1 batch is held back on this station: nothing more of it is uploaded until released."
 
 
 @pytest.fixture
@@ -188,6 +188,75 @@ def test_a_hold_that_comes_while_a_take_is_being_sent_lets_that_take_finish_and_
     assert [station.puts(f"episode_{index}/head.mp4") for index in range(3)] == [1, 1, 1]
 
 
+def test_takes_sent_before_a_pause_get_the_files_beside_them_when_the_batch_is_then_held_back(station: Station):
+    session = make_session(station.out)
+    for index in range(3):
+        add_take(session, index, "kept")
+    station.set_up()
+    beside = (BUCKET, f"incoming/bench/{session.name}/config.yaml")
+
+    def pause_once(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_1/" in path:
+            station.store.on_request = None
+            station.service.pause()
+
+    # Pause once the first take is at the storage, before the files beside the takes are sent.
+    station.store.on_request = pause_once
+    station.service.upload_now()
+    station.service.round()
+    assert _batch(station, session)["takes_uploaded"] == 1 and beside not in station.store.objects
+    # Hold back, then Carry on: the take that is there gets the batch's own files, and no take follows it.
+    station.service.hold_batch(session.name)
+    later = [station.puts(f"episode_{index}/") for index in (1, 2)]
+    station.service.resume()
+    station.service.upload_now()
+    station.service.round()
+    assert beside in station.store.objects and station.puts(f"{session.name}/config.yaml") == 1
+    assert [station.puts(f"episode_{index}/") for index in (1, 2)] == later
+    row = _batch(station, session)
+    assert row["takes_uploaded"] == 1 and row["word"] == "Held back" and station.state() == "held_back"
+    # Sent once: a file that changes while the batch is held back stays held, as a correction does.
+    (session / "config.yaml").write_text("meta: {corrected: true}\n")
+    station.service.upload_now()
+    station.service.round()
+    station.service.round()
+    assert station.puts(f"{session.name}/config.yaml") == 1
+    # Released, the rest goes, with the file as it now is.
+    station.service.release_batch(session.name)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts(f"{session.name}/config.yaml") == 2
+
+
+def test_a_batch_held_back_before_anything_of_it_was_sent_gets_no_file_at_the_storage(station: Station):
+    held = make_session(station.out)
+    add_take(held, 0, "kept")
+    station.set_up()
+    station.service.hold_batch(held.name)
+    station.service.upload_now()
+    station.service.round()
+    station.service.round()
+    assert station.sent() == []
+
+
+def test_a_look_that_holds_and_releases_keep_overtaking_gives_up_for_the_round(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.round()
+    looks = []
+    monkeypatch.setattr(station.service, "_looked", lambda: looks.append(1) is not None and False)
+    station.service._wake.clear()
+    station.service.upload_now()
+    station.service.round()
+    # Not read without end, nothing sent from the older list, and Upload now is still asked for at the next wake.
+    assert 0 < len(looks) <= 3 and station.sent() == []
+    assert station.service._wake.is_set() and station.service.describe(True)["state"] != "up_to_date"
+    monkeypatch.undo()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts(session.name, "head.mp4") == 1
+
+
 def test_a_hold_found_only_at_the_send_sends_nothing_of_the_batch(station: Station, monkeypatch):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -258,8 +327,8 @@ def test_an_open_batch_held_back_is_not_uploaded_when_it_ends(station: Station):
     row = _batch(station, session)
     assert row["open"] is True and (row["word"], row["state"]) == ("Held back", "held_back")
     assert row["sentence"].endswith(text.HELD_BACK_OPEN)
-    # End of day would end it to no purpose, so it promises nothing.
-    assert told["end_of_day"] is None and told["state"] == "held_back"
+    # End of day would end it to no purpose: it says that it leaves it open, and what that means.
+    assert told["end_of_day"] == text.END_OF_DAY_LEAVES_HELD and told["state"] == "held_back"
     station.service.observe(recording=False, open_session=None)
     station.service.round()
     station.service.round()
@@ -447,16 +516,21 @@ def test_a_hold_is_not_acknowledged_by_a_folder_that_cannot_be_looked_into(stati
             # Nothing was written, and nothing can be seen: the hold is not said to have been noted.
             assert _refused(station.service.hold_batch, session.name) == HOLD_NOT_NOTED
         assert "a batch's hold could not be written (PermissionError)" in caplog.text
-        # While nobody can vouch for the batch it stays on the station, as before.
+        # While nobody can vouch for the batch it stays on the station, and a notice points at the disk.
         station.service.upload_now()
         station.service.round()
         assert station.sent() == [] and _batch(station, session)["held"] is True
+        notices = {notice["id"]: notice for notice in station.service.describe(True)["notices"]}
+        assert notices["holds_unreadable"]["headline"] == text.HOLDS_UNREADABLE_NOTICE["headline"]
     finally:
         folder.chmod(0o700)
+    # The refusal claims nothing about an upload, which the row would have contradicted.
+    assert "uploaded like every other" not in text.REFUSALS[HOLD_NOT_NOTED]
     assert os.listdir(folder) == [] and BatchHolds(station.out).is_marked(session.name) is False
     station.service.upload_now()
     station.service.round()
     assert station.state() == "up_to_date" and station.puts(session.name, "head.mp4") == 1
+    assert "holds_unreadable" not in [notice["id"] for notice in station.service.describe(True)["notices"]]
 
 
 def test_a_release_and_upload_now_that_land_while_the_station_looks_send_the_batch(station: Station, monkeypatch):
@@ -570,7 +644,10 @@ def test_batches_held_back_are_said_at_the_end_of_whatever_the_header_is_about()
         "text": "Upload: 2 batches held back",
         "shape": "waiting",
     }
-    assert told["headline"] == "2 batches are held back on this station: not uploaded until released."
+    assert (
+        told["headline"]
+        == "2 batches are held back on this station: nothing more of them is uploaded until released."
+    )
     assert told["held_back"] == {"batches": 2, "takes": 44} and told["ready"] is True
     # Beside takes that are held for a file: both are said, the takes first.
     odd = _row("three", number=3, takes=1, takes_uploaded=1, never={"odd": 2})
@@ -589,6 +666,21 @@ def test_batches_held_back_are_said_at_the_end_of_whatever_the_header_is_about()
     # Not while the station could not upload anyway: that line is about what has to be done first.
     assert _told(_snap(held, state=_state(key=None)))["line"]["text"] == "Upload waiting: no access key"
     assert _told(_snap(held, state=_state(key=None)))["held_back"]["batches"] == 2
+
+
+def test_a_batch_not_yet_seen_to_have_ended_says_its_hold():
+    row = _told(_snap([_row(ended=None, held=True)]))["batches"][0]
+    assert (row["word"], row["state"]) == ("Held back", "held_back")
+    assert text.BATCH_JUST_ENDED in row["sentence"] and row["sentence"].endswith(text.HELD_BACK_ROW)
+    plain = _told(_snap([_row(ended=None)]))["batches"][0]
+    assert plain["word"] == "Not yet" and text.HELD_BACK_ROW not in plain["sentence"]
+
+
+def test_holds_that_cannot_be_read_have_a_notice_of_their_own():
+    told = _told(_snap([_row(held=True)], holds_unreadable=True))
+    assert [notice["id"] for notice in told["notices"]] == ["holds_unreadable"]
+    assert "recordings disk" in told["notices"][0]["detail"]
+    assert _told(_snap([_row(held=True)]))["notices"] == []
 
 
 def test_a_hold_left_on_a_batch_that_never_leaves_the_station_is_not_counted():

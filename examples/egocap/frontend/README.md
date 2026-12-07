@@ -432,7 +432,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       is drawn for a batch the backend says `can_hold` of, and always for one that is `held`. The row's word,
       its sentence and the paused mark are the backend's `held_back`; the state `held_back` and the notice of
       that name are drawn as sent, and End of day's Upload card shows the notice and the rows without the
-      button.
+      button. The notice `holds_unreadable` is drawn with the attention mark in both, and the card shows the
+      backend's sentence after saving also when it left a held open batch open, with the paused mark.
     - *Forget key* asks first in a dialog of the page (`ForgetKeyDialog.tsx`), opened over Settings, with "Keep
       the key" focused; Escape and a click beside it keep the key. The question says that the station is asked
       and promises no removal; the tab then shows the station's answer.

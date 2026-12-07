@@ -685,7 +685,7 @@ describe("the Upload tab on another device", () => {
     const { backend, onQuestionChange } = await renderTab(uploadAnswer("remote", { state: "test_failed", actions: ["change_settings", "replace_key", "test"] }));
     const notice = screen.getByRole("note");
     expect(notice.textContent).toBe(
-      "Upload is set up and changed at the station computer only. This page is open on another device. From here you can watch uploads, pause and start them, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network.",
+      "Upload is set up and changed at the station computer only. This page is open on another device. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network.",
     );
     const entry = [...within(stateLine()).getAllByRole("button", { name: /Change settings|Replace key/ }), within(card("Set-up")).getByRole("button", { name: "Change" }), within(card("Set-up")).getByRole("button", { name: "Replace key" })];
     expect(entry).toHaveLength(4);
@@ -745,7 +745,7 @@ describe("the Upload tab on another device", () => {
     const { backend, onQuestionChange } = await renderTab(uploadAnswer("waiting", { actions: ["change_settings", "replace_key", "upload_now"] }), { pageHost });
     const notice = screen.getByRole("note");
     expect(notice.textContent).toBe(
-      "Upload is set up and changed at the station computer only. This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, test the connection and forget the key.",
+      "Upload is set up and changed at the station computer only. This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key.",
     );
     const entry = [...within(stateLine()).getAllByRole("button", { name: /Change settings|Replace key/ }), within(card("Set-up")).getByRole("button", { name: "Change" }), within(card("Set-up")).getByRole("button", { name: "Replace key" })];
     for (const button of entry) {
@@ -933,7 +933,7 @@ describe("holding a batch back", () => {
     expect(within(stateLine()).getByRole("heading", { name: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB." })).toBeTruthy();
     const notice = screen.getByRole("note");
     expect(notice.textContent?.trim()).toBe(`${raw.notices[0].headline} ${raw.notices[0].detail}`);
-    expect(notice.textContent).toMatch(/^1 batch is held back on this station: not uploaded until released\./);
+    expect(notice.textContent).toMatch(/^1 batch is held back on this station: nothing more of it is uploaded until released\./);
     expect(notice.className).toBe("upload-notice upload-notice--held_back");
     const row = rows()[0];
     expect(within(row).getByText(/Held back: nothing more of it is uploaded until it is released\.$/)).toBeTruthy();
@@ -944,7 +944,7 @@ describe("holding a batch back", () => {
   it("says that a batch is held back when nothing else is left to send, and never reads as up to date", async () => {
     await renderTab("held_back");
     const line = stateLine();
-    expect(within(line).getByRole("heading", { name: "1 batch is held back on this station: not uploaded until released." })).toBeTruthy();
+    expect(within(line).getByRole("heading", { name: "1 batch is held back on this station: nothing more of it is uploaded until released." })).toBeTruthy();
     expect(within(line).getByText(/^Nothing else is waiting to be uploaded\. Nothing more of a batch that is held back is uploaded/)).toBeTruthy();
     expect(within(line).queryAllByRole("button")).toEqual([]);
     // The state line says it, so no notice repeats it.
@@ -954,9 +954,17 @@ describe("holding a batch back", () => {
     expect(rows().map((row) => within(row).getByRole("button").textContent)).toEqual(["Release", "Hold back", "Hold back"]);
   });
 
+  it("draws the notice of holds that cannot be read with the attention mark, as the backend worded it", async () => {
+    const notice = { id: "holds_unreadable", headline: "This station cannot read which batches are held back.", detail: "The folder on its recordings disk that keeps the holds cannot be looked into." };
+    await renderTab(uploadAnswer("held_back", { notices: [notice] }));
+    const drawn = screen.getByRole("note");
+    expect(drawn.textContent?.trim()).toBe(`${notice.headline} ${notice.detail}`);
+    expect(drawn.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+  });
+
   it("shows the backend's sentence when the hold could not be written, and leaves the batch as it was", async () => {
     const { backend } = await renderTab("waiting");
-    const refusal = "The batch could not be held back: the hold could not be written to this station's recordings disk. Nothing was changed, and the batch is uploaded like every other. This station's log says why.";
+    const refusal = "The batch could not be held back: the hold could not be written to this station's recordings disk. No hold was written for it. This station's log says why.";
     backend.next.holdBatch = new UploadHttpError(refusal, 503, null, "hold_not_noted");
     const button = within(rows()[0]).getByRole("button");
     button.focus();

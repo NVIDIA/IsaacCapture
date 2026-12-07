@@ -56,7 +56,7 @@ const NOT_AT_OWN_ADDRESS: UploadNotice = {
   id: "remote",
   headline: "Upload is set up and changed at the station computer only.",
   detail:
-    "This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, test the connection and forget the key.",
+    "This page was not opened at the station computer's own address, so a key or a storage setting typed here could travel over a network. To type them, open this page in a browser on the station computer, at its localhost address. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key.",
 };
 
 /** Whether a notice is the one that says this page is not the station computer's own: from another device, or at
@@ -67,7 +67,7 @@ function saysElsewhere(notice: UploadNotice): boolean {
 
 /** The notices that ask for something to be done, drawn with the attention mark as well as their own edge, so
  * that neither is told by colour alone. */
-const ATTENTION_NOTICES: readonly string[] = ["takes_held", "state_unreadable"];
+const ATTENTION_NOTICES: readonly string[] = ["takes_held", "state_unreadable", "holds_unreadable"];
 
 /** The form to open for an action of the state line. */
 const ENTRY_MODE: Partial<Record<UploadAction, UploadEntryMode>> = { set_up: "first", enter_settings: "first", change_settings: "change", enter_key: "key", replace_key: "key" };

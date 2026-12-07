@@ -693,7 +693,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     detail: "1.7 GB to go, then today's batch 1. Recording can carry on: uploading waits while a take is being recorded.",
     actions: ["pause"],
     notices: [
-      { id: "remote", headline: "Upload is set up and changed at the station computer only.", detail: "This page is open on another device. From here you can watch uploads, pause and start them, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network." },
+      { id: "remote", headline: "Upload is set up and changed at the station computer only.", detail: "This page is open on another device. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network." },
     ],
     line: { text: "Uploading: 22 of 38 takes", shape: "active" },
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
@@ -1006,7 +1006,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   remote_off: {
     at_station: false,
     notices: [
-      { id: "remote", headline: "Upload is set up and changed at the station computer only.", detail: "This page is open on another device. From here you can watch uploads, pause and start them, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network." },
+      { id: "remote", headline: "Upload is set up and changed at the station computer only.", detail: "This page is open on another device. From here you can watch uploads, pause and start them, hold a batch back and release it, test the connection and forget the key. Keys and storage settings are typed at the station, so they never travel over the network." },
     ],
     auto: { on: false, sentence: "Off, and it stays off until someone switches it on.", held: "Upload automatically is switched on at the station computer. From here it can be switched off, and uploads can be paused, started and tested." },
     setup: SETUP_REMOTE,
@@ -1227,7 +1227,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   },
   batch_held_back: {
     headline: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB.",
-    notices: [{ id: "held_back", headline: "1 batch is held back on this station: not uploaded until released.", detail: HELD_BACK_DETAIL }],
+    notices: [{ id: "held_back", headline: "1 batch is held back on this station: nothing more of it is uploaded until released.", detail: HELD_BACK_DETAIL }],
     line: { text: "Upload off: 1 batch waiting; 1 batch held back", shape: "waiting" },
     batches: [HELD_BACK_BATCH, ...WAITING_BATCHES.slice(1)],
     waiting: { batches: 1, takes: 37, bytes: 3900000000 },
@@ -1235,7 +1235,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   },
   held_back: {
     state: "held_back",
-    headline: "1 batch is held back on this station: not uploaded until released.",
+    headline: "1 batch is held back on this station: nothing more of it is uploaded until released.",
     detail: `Nothing else is waiting to be uploaded. ${HELD_BACK_DETAIL}`,
     actions: [],
     line: { text: "Upload: 1 batch held back", shape: "waiting" },

@@ -316,7 +316,8 @@ export interface UploadStatus {
 export interface UploadEndOfDay extends UploadStatus {
   /** Whether End of day ended the open batch so that it is uploaded. */
   ended_open_batch: boolean;
-  /** The backend's sentence for that; null when nothing was ended. */
+  /** The backend's sentence for what it did with the open batch: that it ended it, or that it left it open
+   * because it is held back. Null when there is nothing to say. */
   ended_sentence: string | null;
 }
 

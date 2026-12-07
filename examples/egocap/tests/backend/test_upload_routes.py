@@ -545,9 +545,11 @@ def test_end_of_day_leaves_an_open_batch_that_is_held_back_open(station: Station
     recorder.open = session.name
     station.service.observe(recording=False, open_session=session.name)
     station.service.round()
-    assert client.post("/api/upload/hold", json={"batch": session.name}).json()["end_of_day"] is None
+    held = client.post("/api/upload/hold", json={"batch": session.name}).json()
+    assert held["end_of_day"] == text.END_OF_DAY_LEAVES_HELD
     left = client.post("/api/upload/end-of-day", json={}).json()
-    assert left["ended_open_batch"] is False and left["ended_sentence"] is None
+    # Left open, and said to be: takes recorded into it later join the hold.
+    assert left["ended_open_batch"] is False and left["ended_sentence"] == text.END_OF_DAY_LEAVES_HELD
     assert recorder.ended == 0 and recorder.open == session.name
     # Released, it is ended and uploaded like every other open batch.
     client.post("/api/upload/release", json={"batch": session.name})

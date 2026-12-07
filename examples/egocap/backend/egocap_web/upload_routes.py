@@ -14,7 +14,7 @@ the network in the clear. A request is taken for that page's when its connection
 it carries no header a proxy adds, the host it names is a loopback name, and the page that sent it says it is
 open at a loopback address (its ``Origin``, else its ``Referer``); the three entry requests must carry an
 ``Origin``, which a browser always sends with them. From any other device the page can watch, pause, start,
-test, switch the switch off and forget the key.
+hold a batch back and release it, test, switch the switch off and forget the key.
 
 What this cannot tell apart is a forwarder on the station that hides the other device completely: a tunnel
 through which a far browser opens its own ``localhost``, or a proxy that adds no forwarding header and
@@ -318,8 +318,8 @@ async def _end_of_day(request: Request, service: Any) -> JSONResponse:
     # day would end, and must not keep this one open.
     own = coordinator.open_session_id()
     held_back = any(batch["id"] == own and batch["held"] for batch in described["batches"])
-    sends = own is not None and not coordinator.practice and not held_back
-    if described["auto"]["on"] and described["ready"] and sends:
+    could = described["auto"]["on"] and described["ready"] and own is not None and not coordinator.practice
+    if could and not held_back:
         try:
             await coordinator.new_batch()
         except (CoordinatorBusyError, StateError, ConfigurationError) as error:
@@ -329,5 +329,7 @@ async def _end_of_day(request: Request, service: Any) -> JSONResponse:
         # The recorder has let go of the session: the worker is told now, not at its next look.
         service.observe(recording=False, open_session=coordinator.open_session_id())
     # The sentence is sent with the fact, so the page words nothing about upload itself.
-    said = {"ended_open_batch": ended, "ended_sentence": text.END_OF_DAY_ENDED if ended else None}
+    # A batch left open for its hold is said too: the takes recorded into it later join the hold.
+    left = text.END_OF_DAY_LEAVES_HELD if could and held_back else None
+    said = {"ended_open_batch": ended, "ended_sentence": text.END_OF_DAY_ENDED if ended else left}
     return _reply({**_described(service, request), **said})
