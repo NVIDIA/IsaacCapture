@@ -20,7 +20,7 @@ import os
 import re
 import threading
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -30,6 +30,7 @@ from egocap.recording.episode_layout import fsync_dir
 
 from . import provenance
 from .files import (
+    CAMERA_LATENCY,
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
     LEFT_WRIST_INTRINSICS,
@@ -50,6 +51,7 @@ CALIBRATION_FILES = (
     LEFT_WRIST_INTRINSICS,
     RIGHT_WRIST_INTRINSICS,
     WRIST_OFFSETS,
+    CAMERA_LATENCY,
 )
 #: The ledger of the last calibration of each kind, hidden so nothing mistakes it for a calibration file.
 LEDGER_NAME = ".calibration_log.json"
@@ -63,6 +65,8 @@ CAMERA_RUN_TOOL = "camera"
 #: The ledger kind each camera role's files are installed under. The page and the command line both install
 #: through here, so one station's ledger never splits a camera in two.
 ROLE_KINDS = {"ego": "headset", "wrist_left": "wrist_left_camera", "wrist_right": "wrist_right_camera"}
+#: The ledger kind the camera latency measurement is installed under: one file holds every role's figure.
+CAMERA_LATENCY_KIND = "camera_latency"
 #: The longest operator name: the bound the recording controls put on the name a take carries.
 MAX_OPERATOR_LENGTH = 128
 #: The note a move of lens files after a change of the camera roles leaves here until it is whole. The backend
@@ -415,13 +419,7 @@ def install(
     already installed writes no file and only notes the ledger, where the entry names the file as unchanged.
     ``StationStoreError`` (``INSTALL_HELD``), with nothing written, while a move of lens files is not finished.
     """
-    # Reachable from a web route: only the station's own file names are ever joined to the directory, and
-    # what was sent is not echoed back.
-    if name not in CALIBRATION_FILES:
-        raise StationStoreError("that is not a calibration file a station keeps")
-    # The kind becomes a key of the ledger, which arbitrary text from a request must not be able to grow.
-    if not isinstance(kind, str) or _KIND.fullmatch(kind) is None:
-        raise StationStoreError("a calibration kind is a short lower-case name")
+    _checked_target(name, kind)
     # Any other value would be written as valid JSON that no reader of a calibration file accepts.
     if not isinstance(record, dict):
         raise StationStoreError(f"{name} must hold a JSON object")
@@ -430,36 +428,105 @@ def install(
     # The page and the command line both install here. What the archive and the ledger hold is read and
     # then added to, so one install finishes before the next begins.
     with _exclusive(directory):
-        # Asked once the directory is held: a move holds it from before its note is written until it is whole,
-        # so a note seen here is one a stopped backend left, and only a backend start ends that move.
-        if os.path.lexists(directory / ROLE_CHANGE_JOURNAL):
-            raise StationStoreError(INSTALL_HELD)
-        # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
-        # own day. With none given it is read once the directory is held, so an install that waited its turn
-        # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken
-        # before the wait (several files stamped alike) can precede an install that went in meanwhile.
-        moment = now or datetime.now().astimezone()
-        # The record that is already installed stays as it is: sessions hold the file's hash, and a file that
-        # superseded its own earlier install would say the calibration changed when it did not. Who installed
-        # it again, and when, is the ledger's to say.
-        if _is_installed(directory, name, record):
-            return _note(directory, kind, name, operator, moment, changed=False)
-        # Stated before either copy is written, so the archive and the live file say the same.
-        record = provenance.with_validity(
-            record, valid_from=moment.isoformat(timespec="seconds"), supersedes=_superseded(directory, name)
-        )
-        if archive:
-            day = directory / HISTORY_DIR / moment.strftime("%Y-%m-%d")
-            day.mkdir(parents=True, exist_ok=True)
-            # One prefix for the copy kept and the copy installed, so the two of one install stay together.
-            prefix = _free_prefix(day, moment.strftime("%H%M%S"), name)
-            # A file this store did not archive (placed by hand, or by another tool) would be lost here.
-            _keep_replaced(directory, name, day / f"{prefix}_replaced_{name}")
-            # Archived before it goes live, so a calibration in use has a copy that outlasts its replacement.
-            write_json(day / f"{prefix}_{name}", record)
-        # Replaced by one rename, so a recorder copying the calibration never reads half a file.
-        write_json(directory / name, record)
-        return _note(directory, kind, name, operator, moment)
+        _refuse_standing_move(directory)
+        return _install_held(directory, name, record, kind, operator, now, archive)
+
+
+def _checked_target(name: str, kind: str) -> None:
+    """Refuse a file name or a ledger kind an install may not take, before anything is touched."""
+    # Reachable from a web route: only the station's own file names are ever joined to the directory, and
+    # what was sent is not echoed back.
+    if name not in CALIBRATION_FILES:
+        raise StationStoreError("that is not a calibration file a station keeps")
+    # The kind becomes a key of the ledger, which arbitrary text from a request must not be able to grow.
+    if not isinstance(kind, str) or _KIND.fullmatch(kind) is None:
+        raise StationStoreError("a calibration kind is a short lower-case name")
+
+
+def _refuse_standing_move(directory: Path) -> None:
+    """Refuse an install while a move of lens files is not finished; the caller holds the directory."""
+    # Asked once the directory is held: a move holds it from before its note is written until it is whole,
+    # so a note seen here is one a stopped backend left, and only a backend start ends that move.
+    if os.path.lexists(directory / ROLE_CHANGE_JOURNAL):
+        raise StationStoreError(INSTALL_HELD)
+
+
+def _install_held(
+    directory: Path,
+    name: str,
+    record: dict[str, Any],
+    kind: str,
+    operator: str,
+    now: datetime | None,
+    archive: bool,
+) -> dict[str, Any]:
+    """Install ``record`` as ``name`` and note the ledger; the caller holds the directory and has found no
+    move of lens files standing."""
+    # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
+    # own day. With none given it is read once the directory is held, so an install that waited its turn
+    # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken
+    # before the wait (several files stamped alike) can precede an install that went in meanwhile.
+    moment = now or datetime.now().astimezone()
+    # The record that is already installed stays as it is: sessions hold the file's hash, and a file that
+    # superseded its own earlier install would say the calibration changed when it did not. Who installed
+    # it again, and when, is the ledger's to say.
+    if _is_installed(directory, name, record):
+        return _note(directory, kind, name, operator, moment, changed=False)
+    # Stated before either copy is written, so the archive and the live file say the same.
+    record = provenance.with_validity(
+        record, valid_from=moment.isoformat(timespec="seconds"), supersedes=_superseded(directory, name)
+    )
+    if archive:
+        day = directory / HISTORY_DIR / moment.strftime("%Y-%m-%d")
+        day.mkdir(parents=True, exist_ok=True)
+        # One prefix for the copy kept and the copy installed, so the two of one install stay together.
+        prefix = _free_prefix(day, moment.strftime("%H%M%S"), name)
+        # A file this store did not archive (placed by hand, or by another tool) would be lost here.
+        _keep_replaced(directory, name, day / f"{prefix}_replaced_{name}")
+        # Archived before it goes live, so a calibration in use has a copy that outlasts its replacement.
+        write_json(day / f"{prefix}_{name}", record)
+    # Replaced by one rename, so a recorder copying the calibration never reads half a file.
+    write_json(directory / name, record)
+    return _note(directory, kind, name, operator, moment)
+
+
+def _installed_record(directory: Path, name: str) -> dict[str, Any] | None:
+    """The installed ``name`` as the record it was installed from, without what the install added; None when
+    no such file is installed or it cannot be read as a JSON object."""
+    try:
+        current = json.loads((directory / name).read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return None
+    return provenance.without_validity(current) if isinstance(current, dict) else None
+
+
+def install_changed(
+    directory: Path,
+    name: str,
+    change: Callable[[dict[str, Any] | None], dict[str, Any]],
+    *,
+    kind: str,
+    operator: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Install as ``name`` what ``change`` makes of the record installed now, and return the ledger entry.
+
+    For a file that several installs each change a part of. ``change`` is handed the installed record without
+    what its install added (None when there is none that can be read) and answers the record to install,
+    while the directory is held: two installs cannot each write back what the other had not yet added.
+    ``change`` may read the directory's other files, and refuses with ``StationStoreError``, with nothing
+    written. Everything else is as ``install`` does it, the archive of the file replaced included.
+    """
+    _checked_target(name, kind)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    with _exclusive(directory):
+        _refuse_standing_move(directory)
+        record = change(_installed_record(directory, name))
+        # Held to the same rule as a record handed to ``install``.
+        if not isinstance(record, dict):
+            raise StationStoreError(f"{name} must hold a JSON object")
+        return _install_held(directory, name, record, kind, operator, now, True)
 
 
 def _headline(name: str, record: dict[str, Any]) -> dict[str, int | float]:

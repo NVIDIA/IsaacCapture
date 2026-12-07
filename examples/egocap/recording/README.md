@@ -53,7 +53,12 @@ The files are made and installed by the calibration tools
 (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md)).
 
 `video_sources`/`numeric_sources` declare the *recorded dataset*, not how to open a device — no
-device handle, index, or launcher path belongs in them. See
+device handle, index, or launcher path belongs in them. A video source's `latency` there is a
+declared value for other tooling: the recorder takes nothing off a camera's times for it and the
+time aligner does not read it. How far apart a station's cameras stamp their frames is measured
+instead of typed: `tools/measure_camera_latency.py` reads a take in which the cameras filmed a
+time code and installs `camera_latency.json` into the calibration directory, which every later
+session copies (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-latency)). See
 `egocap/config/data_recording/pico_manus_config.yaml` and
 `egocap/stations/ego_stations.example.yaml` for populated templates.
 
@@ -105,7 +110,13 @@ the file it was read from and the values it was made from (`camera_latency_s`,
 `tracking_latency_s` and the latency the take was recorded under) are written to the aligner's log
 at INFO. Its `valid_timestamps` are then the index frames' recorded times less `camera_lag`, the
 moments the pictures show on the tracking's time base, while each camera's own `capture_time`
-stays as recorded. An episode whose `latency` has no `camera_lag` was aligned on its recorded
+stays as recorded. When the session also carries `camera_latency.json` with a figure for the
+head camera and, from the same run, one for another camera of the take, and the session's own
+`camera_roles.json` names the first as its head camera and the other in a wrist role, the
+difference of the two comes off that camera's times besides, and the episode's `latency` gains `camera_lag/<camera>`,
+all that came off that camera; `camera_lag` is then stated even when it is zero. The head
+camera's own measured figure is never taken off: its lag against the tracking is the extrinsics
+file's alone. A session without `camera_latency.json` is aligned as it always was. An episode whose `latency` has no `camera_lag` was aligned on its recorded
 times: its session had no such file, or one that cannot be read, states no usable lag, or does not
 say it was made with this project's tracking; the aligner's log says which, as a warning. Such an
 episode stays as it is when the session's file is repaired afterwards: an aligned episode is never

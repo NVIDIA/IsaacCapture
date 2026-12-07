@@ -220,14 +220,26 @@ _STATION_CALIBRATION_FILES = (
     "wrist_calibration_offsets.json",
     "left_wrist_camera_intrinsics.json",
     "right_wrist_camera_intrinsics.json",
+    "camera_latency.json",
 )
+# Those of them whose name is no part of the configuration a take is held to when it is finished later. The
+# latency file changes nothing about how a session's data is read, and a station upgraded to a build that names
+# it must still recover the takes it left waiting. A file added to the list above after takes were recorded
+# without it belongs here too, or every such take is stranded.
+_OUTSIDE_CONFIGURATION = frozenset({"camera_latency.json"})
 
 
 def _station_calibration_assets() -> tuple[CalibrationAsset, ...]:
     """The station's calibration files, resolved fresh from EGOCAP_CALIBRATION_DIR each call."""
     source_dir = calibration_dir()
     return tuple(
-        CalibrationAsset(name=name, path=source_dir / name, required=False) for name in _STATION_CALIBRATION_FILES
+        CalibrationAsset(
+            name=name,
+            path=source_dir / name,
+            required=False,
+            in_configuration=name not in _OUTSIDE_CONFIGURATION,
+        )
+        for name in _STATION_CALIBRATION_FILES
     )
 
 
