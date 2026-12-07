@@ -314,7 +314,8 @@ def test_with_the_switch_on_each_batch_is_sent_when_it_ends(station: Station):
     station.service.set_auto(True)
     add_take(make_session(station.out), 0, "kept")
     station.service.round()
-    assert station.state() == "up_to_date" and len(station.sent()) == 5
+    # The take's files, its record, the file beside it, and the batch's own record.
+    assert station.state() == "up_to_date" and len(station.sent()) == 6
     station.service.set_auto(False)
     assert station.service.describe(True)["auto"]["on"] is False
 
@@ -352,7 +353,7 @@ def test_uploading_waits_while_a_take_is_being_recorded(tmp_path: Path, stand_in
         )
         station.service.observe(recording=False, open_session=None)
         station.wait_for(lambda: station.state() == "up_to_date")
-        assert len(station.sent()) == 5
+        assert len(station.sent()) == 6
     finally:
         station.service.close()
 

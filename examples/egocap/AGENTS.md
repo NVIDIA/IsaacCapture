@@ -136,6 +136,10 @@ before any file is written. An existing derived episode is refused, never replac
   starts from the batch's plan, and a new reason to keep one local is added to that rule, never beside it.
   Whether a take is a practice take has one reading, `egocap.analytics.day_report.is_practice`: only a record
   that says exactly no is a real take.
+- That a batch is not yet complete at the storage has one statement, `UploadService._still_open`. Its record
+  is made from the ledger, never from the disk, and whatever makes a take go again does so through
+  `Ledger.send_again`, which forgets the record. What is still owed is asked at the send itself, not taken
+  from the look. A batch held back is not complete, and its record is neither due nor sent.
 - Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
   the session before is released, and frozen into each take's record at its start. Do not add a way to set or
   clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a

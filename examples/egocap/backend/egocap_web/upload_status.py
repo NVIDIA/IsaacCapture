@@ -112,6 +112,8 @@ class BatchRow:
     bytes: int = 0
     bytes_uploaded: int = 0
     uploaded_at: str | None = None
+    #: Whether its takes are all at the storage and its own record, which says so there, is still to send.
+    record_due: bool = False
     #: Whether an operator holds the batch back: no more takes of it are sent until it is released.
     held: bool = False
     #: Whether takes of it are at this destination while a file beside them was never sent there.
@@ -124,9 +126,10 @@ class BatchRow:
 
     @property
     def waits(self) -> bool:
-        """Whether it has ended and something of it is still to send: a take, a copy, or the files beside
-        takes already sent. No take of a batch held back is; see :attr:`owes_files` for its files."""
-        return self.ended is True and not self.held and (self.unsent or self.files_owed)
+        """Whether it has ended and something of it is still to send: a take, a copy, the files beside
+        takes already sent, or its own record. No take of a batch held back is, nor its record; see
+        :attr:`owes_files` for its files."""
+        return self.ended is True and not self.held and (self.unsent or self.files_owed or self.record_due)
 
     @property
     def owes_files(self) -> bool:
@@ -141,7 +144,9 @@ class BatchRow:
     @property
     def done(self) -> bool:
         """Whether it has ended, had something to send, and all of it was sent."""
-        return self.ended is True and self.takes > 0 and not self.unsent and not self.files_owed
+        owes_record = self.record_due and not self.held
+        sent = not self.unsent and not self.files_owed and not owes_record
+        return self.ended is True and self.takes > 0 and sent
 
 
 @dataclass
@@ -562,14 +567,24 @@ def _waiting_totals(rows: list[BatchRow]) -> dict[str, int]:
     }
 
 
-def _waiting_sentence(waiting: dict[str, int]) -> str:
+def _files_wait(rows: list[BatchRow]) -> int:
+    """How many of the batches that wait do so for the files beside takes already uploaded."""
+    return sum(row.waits and row.files_owed for row in rows)
+
+
+def _waiting_sentence(waiting: dict[str, int], files: int) -> str:
     """ "2 batches are waiting to be uploaded: 75 takes, 7.9 GB." """
     verb = "is" if waiting["batches"] == 1 else "are"
     takes = f"{text.count(waiting['takes'], 'take')}, " if waiting["takes"] else ""
     batches = text.count(waiting["batches"], "batch", "batches")
     if not waiting["takes"] and not waiting["bytes"]:
-        # Every take is at the storage; what waits is the files that describe them.
-        return f"{batches} {verb} waiting to be uploaded: the files beside takes already uploaded."
+        if not files:
+            # Only a batch's own record is still to send: there is no take and no size to name.
+            return f"{batches} {verb} waiting to be uploaded."
+        # Every take is at the storage; what waits is the files that describe them, and where that is so of
+        # some batches only, of how many.
+        some = "" if files == waiting["batches"] else f", for {files} of them"
+        return f"{batches} {verb} waiting to be uploaded: the files beside takes already uploaded{some}."
     return f"{batches} {verb} waiting to be uploaded: {takes}{text.size(waiting['bytes'])}."
 
 
@@ -723,8 +738,15 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             headline = f"{text.STOPPED_UNTIL_FIXED}: {cause}."
         if row is not None:
             name = text.batch_name(row.day, row.number, today, possessive=True)
+            # With every take there, what stopped is sent after them: a copy, a file beside the takes, or the
+            # batch's own record. There is no next take to name.
+            where = (
+                f"at take {row.takes_uploaded + 1} of {row.takes}"
+                if row.takes_uploaded < row.takes
+                else "after its last take, at what is sent after the takes"
+            )
             detail = (
-                f"{name[0].upper()}{name[1:]} stopped at take {row.takes_uploaded + 1} of {row.takes}, after "
+                f"{name[0].upper()}{name[1:]} stopped {where}, after "
                 f"{text.count(stopped['tries'], 'try', 'tries')}. The {text.count(row.takes_uploaded, 'take')} "
                 "already uploaded are safe and are not sent again. Recording is not affected."
             )
@@ -761,14 +783,14 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             if carries_on
             else "Nothing is sent. Upload automatically is off: press Carry on, then Upload now."
         )
-        detail += f" {_waiting_sentence(waiting)}" if waiting["batches"] else ""
+        detail += f" {_waiting_sentence(waiting, _files_wait(snap.rows))}" if waiting["batches"] else ""
         actions = ["resume"]
     elif state == WAITING:
-        headline = _waiting_sentence(waiting)
+        headline = _waiting_sentence(waiting, _files_wait(snap.rows))
         detail = "Upload automatically is off, so nothing leaves this station until you press Upload now."
         actions = ["upload_now"]
     elif state == QUEUED:
-        headline = _waiting_sentence(waiting)
+        headline = _waiting_sentence(waiting, _files_wait(snap.rows))
         detail = (
             "Uploading starts by itself. Recording can carry on: uploading waits while a take is being recorded."
         )

@@ -11,7 +11,8 @@ into a session, so a recording that is copied or shared carries no trace of havi
 here holds an address, a bucket or a folder. An uploaded take names the random revision of the settings that
 were in force. Files sent part-way, and the files beside a batch's takes, name the destination they were sent to
 by the settings' digest of it (``sent_to``), which is keyed with a random value kept elsewhere and confirms no
-guess: what was sent to one destination is never counted for another.
+guess: what was sent to one destination is never counted for another. A batch whose own record was sent to the
+storage (its takes are all there) keeps that record's digest under ``complete``, so that it is sent once.
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ UPLOADED = "uploaded"
 PARTIAL = "partial"
 #: Under this name a part-way take and a group's record keep the digest of the destination their files went to.
 SENT_TO = "sent_to"
+#: Under this name a batch keeps what was last sent as its own record at the storage: the one that says the
+#: batch is complete there.
+COMPLETE = "complete"
 
 
 def part_way(episode_id: str, done: dict[str, list[Any]], destination: str) -> dict[str, Any]:
@@ -71,6 +75,13 @@ class Ledger:
         self._directory = output_root / LEDGER_DIR
         self._guard = threading.Lock()
         self._batches: dict[str, dict[str, Any]] = {}
+        #: How often each batch's record changed in this run, and how often a take that was recorded as
+        #: uploaded was forgotten: what a reader keeps beside something it worked out from the record.
+        self._versions: dict[str, int] = {}
+        self._unlisted: dict[str, int] = {}
+        #: The batches whose record in memory says a take goes again and could not be written: see
+        #: :meth:`write_unsaved`.
+        self._unsaved: set[str] = set()
 
     def _path(self, session_id: str) -> Path:
         """The record file of one batch."""
@@ -97,6 +108,28 @@ class Ledger:
                     found[section] = {}
             self._batches[session_id] = found
         return found
+
+    def version(self, session_id: str) -> int:
+        """A number that is another after every change to a batch's record in this run: what was worked out
+        from the record still holds while it is the same."""
+        with self._guard:
+            return self._versions.get(session_id, 0)
+
+    def _changed(self, session_id: str) -> None:
+        """Note that a batch's record changed. The guard is held by the caller."""
+        self._versions[session_id] = self._versions.get(session_id, 0) + 1
+
+    def uploaded(self, session_id: str, section: str) -> dict[str, dict[str, Any]]:
+        """A copy of every record of a section that says uploaded whole, by location: also of a take whose
+        data is no longer on this computer."""
+        with self._guard:
+            held = self._batch(session_id)[section]
+            found = {
+                location: entry
+                for location, entry in held.items()
+                if isinstance(entry, dict) and entry.get("state") == UPLOADED
+            }
+            return json.loads(json.dumps(found))
 
     def entry(self, session_id: str, section: str, location: str) -> dict[str, Any] | None:
         """A copy of what is recorded for one take (``TAKES``) or its aligned copy (``ALIGNED``), or None."""
@@ -127,6 +160,7 @@ class Ledger:
             held = self._batch(session_id)[section]
             before = held.get(location)
             held[location] = entry
+            self._changed(session_id)
             if save:
                 self._save_or_undo(session_id, held, location, before)
 
@@ -147,6 +181,7 @@ class Ledger:
                 return False
             before = batch[section].get(location)
             batch[section][location] = entry
+            self._changed(session_id)
             self._save_or_undo(session_id, batch[section], location, before)
             return True
 
@@ -163,13 +198,48 @@ class Ledger:
             files = held.get("files")
             return dict(files) if isinstance(files, dict) else {}
 
+    def group_sent(self, session_id: str, name: str, destination: str) -> bool:
+        """Whether the files of one group of a batch are recorded as sent to ``destination``, a group that has
+        no file among them: what :meth:`group` cannot tell from a group nothing was recorded for."""
+        with self._guard:
+            held = self._batch(session_id)["groups"].get(name)
+            return isinstance(held, dict) and bool(destination) and held.get(SENT_TO) == destination
+
     def record_group(self, session_id: str, name: str, destination: str, digests: dict[str, str]) -> None:
         """Replace the digests of one group's files, as sent to ``destination``, and write the record."""
         with self._guard:
             held = self._batch(session_id)["groups"]
             before = held.get(name)
             held[name] = {SENT_TO: destination, "files": dict(digests)}
+            self._changed(session_id)
             self._save_or_undo(session_id, held, name, before)
+
+    def unlisted(self, session_id: str) -> int:
+        """How often, in this run, a take or copy that was recorded as uploaded was forgotten because its
+        files were reported as rewritten (see :meth:`send_again`)."""
+        with self._guard:
+            return self._unlisted.get(session_id, 0)
+
+    def completed(self, session_id: str) -> dict[str, Any] | None:
+        """What is recorded of the batch's own record as it was last sent to the storage, or None when none
+        was sent, or none since a take it lists was last reported as rewritten."""
+        with self._guard:
+            found = self._batch(session_id).get(COMPLETE)
+            return dict(found) if isinstance(found, dict) else None
+
+    def record_completed(self, session_id: str, entry: dict[str, Any], unlisted_seen: int) -> bool:
+        """Record that the batch's own record was sent, unless an uploaded take of the batch was forgotten
+        since the sender read ``unlisted_seen`` (:meth:`unlisted`): what was sent then lists a take that goes
+        again, nothing is recorded, and False is returned. Asked and written under one lock, as for a take."""
+        with self._guard:
+            batch = self._batch(session_id)
+            if self._unlisted.get(session_id, 0) != unlisted_seen:
+                return False
+            before = batch.get(COMPLETE)
+            batch[COMPLETE] = entry
+            self._changed(session_id)
+            self._save_or_undo(session_id, batch, COMPLETE, before)
+            return True
 
     def save(self, session_id: str) -> None:
         """Write a batch's record now."""
@@ -192,20 +262,46 @@ class Ledger:
         """Write one record whole, private to this login. The guard is held by the caller."""
         self._directory.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
         write_private_json(self._path(session_id), self._batches[session_id])
+        # Whole, so whatever of it had not reached the disk has now.
+        self._unsaved.discard(session_id)
+
+    def write_unsaved(self) -> int:
+        """Write the records that :meth:`send_again` changed and could not write, and return how many still
+        could not be. Until one lands, a restart would read back that its takes are uploaded and its batch
+        complete: the worker asks every round."""
+        with self._guard:
+            for session_id in sorted(self._unsaved):
+                try:
+                    self._save(session_id)
+                except OSError:
+                    continue
+            return len(self._unsaved)
 
     def send_again(self, session_id: str, locations: set[str]) -> int:
         """Forget that these takes and their aligned copies were uploaded, because their files changed since;
         returns how many records that dropped.
 
         Each take's count of changes is raised too, also when nothing was recorded for it yet: a take that is
-        being sent at this moment is then not recorded as uploaded when its sending ends.
+        being sent at this moment is then not recorded as uploaded when its sending ends. The batch's own
+        record is forgotten too when one of them was recorded as uploaded, so that it is sent again once
+        that take is; a take it never listed costs no second sending of it.
+
+        When the record cannot be written the change is kept in memory, unlike every other change, and the
+        error is raised: the takes are sent again by this run, and the write is tried again
+        (:meth:`write_unsaved`) so that a later run sends them again too.
         """
         with self._guard:
             batch = self._batch(session_id)
-            dropped = sum(
-                batch[section].pop(location, None) is not None for section in SECTIONS for location in locations
-            )
+            forgotten = [batch[section].pop(location, None) for section in SECTIONS for location in locations]
+            dropped = sum(entry is not None for entry in forgotten)
             for location in locations:
                 batch["changes"][location] = _count(batch, location) + 1
+            self._changed(session_id)
+            if any(isinstance(entry, dict) and entry.get("state") == UPLOADED for entry in forgotten):
+                # What the storage holds as the batch's record lists such a take as it was.
+                batch.pop(COMPLETE, None)
+                self._unlisted[session_id] = self._unlisted.get(session_id, 0) + 1
+            # Marked first and cleared by the write itself, so a write that fails leaves it marked.
+            self._unsaved.add(session_id)
             self._save(session_id)
             return dropped
