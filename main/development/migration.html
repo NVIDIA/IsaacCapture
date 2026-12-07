@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -184,6 +184,7 @@
     <option value="../../release/1.5.x/index.html" >release/1.5.x</option>
     <option value="../../release/1.6.x/development/migration.html" >release/1.6.x</option>
     <option value="../../release/1.7.x/development/migration.html" >release/1.7.x</option>
+    <option value="../../release/1.8.x/development/migration.html" >release/1.8.x</option>
     <option value="../../v1.7.135/development/migration.html" >v1.7.135</option>
     <option value="../../v1.6.152/development/migration.html" >v1.6.152</option>
     <option value="../../v1.5.175/index.html" >v1.5.175</option>
@@ -305,6 +306,7 @@
     <option value="../../release/1.5.x/index.html" >release/1.5.x</option>
     <option value="../../release/1.6.x/development/migration.html" >release/1.6.x</option>
     <option value="../../release/1.7.x/development/migration.html" >release/1.7.x</option>
+    <option value="../../release/1.8.x/development/migration.html" >release/1.8.x</option>
     <option value="../../v1.7.135/development/migration.html" >v1.7.135</option>
     <option value="../../v1.6.152/development/migration.html" >v1.6.152</option>
     <option value="../../v1.5.175/index.html" >v1.5.175</option>
@@ -506,33 +508,33 @@
   <section id="migrating-to-isaaccapture">
 <h1>Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code><a class="headerlink" href="#migrating-to-isaaccapture" title="Link to this heading">#</a></h1>
 <p>In 1.6 the Python import package and the distribution were both renamed from
-<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>. <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> keeps working for now
-through an alias shipped inside the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel, which <strong>will be
-removed in 1.9</strong>.</p>
-<p>Depend on <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> and pin <code class="docutils literal notranslate"><span class="pre">isaaccapture&lt;1.9</span></code> if you need the alias
-to stay available while you migrate imports.</p>
+<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>. Releases 1.6 through 1.8 kept
+<code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> working through an alias shipped inside the
+<code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel. <strong>The alias was removed in 1.9</strong>: <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code>
+now fails with <code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code>.</p>
+<p>Pin <code class="docutils literal notranslate"><span class="pre">isaaccapture&lt;1.9</span></code> if you need the alias while you migrate imports.</p>
 <p>Isaac Capture is the umbrella library; Isaac Teleop remains its teleoperation
 component. The package migration does not deprecate the Isaac Teleop brand.</p>
 <section id="in-short">
 <h2>In short<a class="headerlink" href="#in-short" title="Link to this heading">#</a></h2>
 <ol class="arabic simple">
-<li><p>Upgrade with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaaccapture[...]</span></code> – see
-<a class="reference internal" href="#migration-upgrading"><span class="std std-ref">Upgrading an existing install</span></a>.</p></li>
+<li><p>Uninstall <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> and upgrade with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaaccapture[...]</span></code>
+– see <a class="reference internal" href="#migration-upgrading"><span class="std std-ref">Upgrading an existing install</span></a>.</p></li>
 <li><p>Rewrite <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> in imports, <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> commands
 and dependency pins; <code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>.</p></li>
 </ol>
 </section>
 <section id="upgrading-an-existing-install">
 <span id="migration-upgrading"></span><h2>Upgrading an existing install<a class="headerlink" href="#upgrading-an-existing-install" title="Link to this heading">#</a></h2>
-<p>Installing <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> replaces the old <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> distribution with
-a small transition package that contains no code. Pip removes the legacy
-implementation automatically:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>-U<span class="w"> </span><span class="s2">"isaaccapture[cloudxr]"</span>
+<p><code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> no longer depends on an <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> distribution, so pip
+leaves an installed one in place. Remove it, then upgrade:</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>pip<span class="w"> </span>uninstall<span class="w"> </span>isaacteleop
+<span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>-U<span class="w"> </span><span class="s2">"isaaccapture[cloudxr]"</span>
 </pre></div>
 </div>
-<p>The same command works on a fresh environment. Both import names resolve to
-<code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>. Existing <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaacteleop[...]</span></code> commands also
-install <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> and forward the requested extras.</p>
+<p><code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaaccapture</span></code> raises <code class="docutils literal notranslate"><span class="pre">ImportError</span></code> while a 1.5 or earlier
+<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> is installed beside it. <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaacteleop[...]</span></code> stops
+at the 1.8 transition package, which requires <code class="docutils literal notranslate"><span class="pre">isaaccapture&lt;1.9</span></code>.</p>
 </section>
 <section id="imports">
 <h2>Imports<a class="headerlink" href="#imports" title="Link to this heading">#</a></h2>
@@ -542,26 +544,16 @@ install <code class="docutils literal notranslate"><span class="pre">isaaccaptur
 <span class="gi">+from isaaccapture.teleop_session_manager import DeviceState</span>
 </pre></div>
 </div>
-<p>Every submodule keeps its name; only the top-level package changes. Both names
-resolve to the same module objects until 1.9, so a partially migrated process
-shares state, singletons and extension registrations rather than loading two
-copies.</p>
+<p>Every submodule keeps its name; only the top-level package changes.</p>
 <p>The same rename applies to <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> entry points, for example
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture.cloudxr.service</span> <span class="pre">run</span></code>.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
-<p><code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> became <code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>, and the alias
-does <strong>not</strong> cover it – it serves <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> alone. Every
+<p><code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> became <code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>. Every
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaacteleop_examples.*</span></code> command fails with a bare
-<code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code> and no notice attached. The example distributions
-renamed with it: <code class="docutils literal notranslate"><span class="pre">isaacteleop-examples-*</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture-examples-*</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code>. The example distributions renamed with it:
+<code class="docutils literal notranslate"><span class="pre">isaacteleop-examples-*</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture-examples-*</span></code>.</p>
 </div>
-</section>
-<section id="what-importing-the-old-name-does">
-<h2>What importing the old name does<a class="headerlink" href="#what-importing-the-old-name-does" title="Link to this heading">#</a></h2>
-<p>Until 1.9 the old name emits a standard <code class="docutils literal notranslate"><span class="pre">DeprecationWarning</span></code> on first import.
-Python’s warning filters control its visibility; use <code class="docutils literal notranslate"><span class="pre">-W</span> <span class="pre">default</span></code> to see it.
-With <code class="docutils literal notranslate"><span class="pre">-W</span> <span class="pre">error::DeprecationWarning</span></code>, the import raises until migrated or filtered.</p>
 </section>
 <section id="installing">
 <h2>Installing<a class="headerlink" href="#installing" title="Link to this heading">#</a></h2>
@@ -574,20 +566,13 @@ With <code class="docutils literal notranslate"><span class="pre">-W</span> <spa
 <span class="gi">+isaaccapture[retargeters,ui,cloudxr]~=1.6.0</span>
 </pre></div>
 </div>
-<p>The <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel ships the <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> alias inside it, so
-<code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> keeps working after the requirement is renamed. Pip
-installs the transition dependency automatically.</p>
-<p>A <code class="docutils literal notranslate"><span class="pre">sys.meta_path</span></code> finder is invisible to a type checker, so everything under
-<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> is typed <code class="docutils literal notranslate"><span class="pre">Any</span></code> and <strong>pyright reports every submodule import as
-unresolved</strong> (<code class="docutils literal notranslate"><span class="pre">reportMissingImports</span></code>). The alias promises runtime identity only.</p>
 </section>
 <section id="logging">
 <h2>Logging<a class="headerlink" href="#logging" title="Link to this heading">#</a></h2>
-<p>Loggers are named after the module they live in, and the alias hands back the
-real module, so the whole hierarchy moved to <code class="docutils literal notranslate"><span class="pre">isaaccapture.*</span></code> even for code
-that still imports the old name. No alias can reach a string key, so a
-<code class="docutils literal notranslate"><span class="pre">dictConfig</span></code> or <code class="docutils literal notranslate"><span class="pre">getLogger</span></code> call naming <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> silently stops
-matching – the logger is created, and nothing ever logs to it:</p>
+<p>Loggers are named after the module they live in, so the whole hierarchy moved
+to <code class="docutils literal notranslate"><span class="pre">isaaccapture.*</span></code>. A <code class="docutils literal notranslate"><span class="pre">dictConfig</span></code> or <code class="docutils literal notranslate"><span class="pre">getLogger</span></code> call naming
+<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> silently stops matching – the logger is created, and nothing
+ever logs to it:</p>
 <div class="highlight-diff notranslate"><div class="highlight"><pre><span></span><span class="gd">-logging.getLogger("isaacteleop.cloudxr").setLevel(logging.DEBUG)</span>
 <span class="gi">+logging.getLogger("isaaccapture.cloudxr").setLevel(logging.DEBUG)</span>
 </pre></div>
@@ -652,7 +637,6 @@ matching – the logger is created, and nothing ever logs to it:</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#in-short">In short</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#upgrading-an-existing-install">Upgrading an existing install</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#imports">Imports</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-importing-the-old-name-does">What importing the old name does</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installing">Installing</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#logging">Logging</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-asset-cache">The asset cache</a></li>
