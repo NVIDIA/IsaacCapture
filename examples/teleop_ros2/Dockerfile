@@ -206,7 +206,6 @@ ENV VK_DRIVER_FILES=/etc/vulkan/icd.d/nvidia_icd.json
 
 # Pre-install heavy Python dependencies so they are cached independently of C++ builds.
 # Copy requirements from the context, avoiding any files from the 'builder' stage.
-# Base requirements include the local transition package; final uv sync installs them.
 COPY src/core/python/requirements-retargeters.txt \
      src/core/python/requirements-grounding.txt \
      src/core/python/requirements-wuji.txt \

@@ -60,9 +60,7 @@ jobs:
         lfs: true
 
     # Artifacts are stamped with this, so it has to be a property of the commit
-    # and not of when a job happened to run. Without it a `py3-none-any` wheel,
-    # which every matrix entry builds, comes out different from each entry --
-    # same filename, different bytes.
+    # and not of when a job happened to run.
     - name: Pin the build clock to the commit
       run: echo "SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)" >> "$GITHUB_ENV"
 
@@ -339,9 +337,8 @@ jobs:
         for wheel in "${wheels[@]}"; do
           echo "Repairing ${wheel}"
           # Exclude GPU driver/runtime libs so wheels stay portable across systems without bundling host-specific binaries.
-          # Allow the metadata-only isaacteleop transition wheel through unchanged.
           uv run --python ${{ matrix.python_version }} --with "auditwheel==6.6.0" \
-            auditwheel repair --allow-pure-python-wheel --exclude libcuda.so.1 --exclude libvulkan.so.1 --wheel-dir install/wheels-repaired "${wheel}"
+            auditwheel repair --exclude libcuda.so.1 --exclude libvulkan.so.1 --wheel-dir install/wheels-repaired "${wheel}"
         done
 
         rm -f install/wheels/*.whl
@@ -387,10 +384,8 @@ jobs:
         set -euo pipefail
         shopt -s nullglob
         wheels=(install/wheels/*.whl)
-        # --find-links resolves the sibling transition wheel from this build.
         uv venv --python ${{ matrix.python_version }} .venv-wheel-check
-        uv pip install --python .venv-wheel-check \
-          --find-links install/wheels "${wheels[@]}"
+        uv pip install --python .venv-wheel-check "${wheels[@]}"
         .venv-wheel-check/bin/python -c "import isaaccapture; print('imported', isaaccapture.__version__)"
         # Exercise standalone verification without build evidence or a manifest.
         for wheel in "${wheels[@]}"; do
@@ -630,27 +625,20 @@ jobs:
         missing = [m for m in expected if importlib.util.find_spec(m) is None]
         assert not missing, f"subpackages missing from the wheel: {missing}"
 
-        # (3) The editable redirect serves the old name. Only check of the
-        # `isaacteleop.py` entry in wheel.packages; ctest reads the staged tree,
-        # which resolves through the normal PathFinder instead.
-        import isaacteleop
-        assert isaacteleop is isaaccapture, "the alias did not resolve to isaaccapture"
-
         print("isaaccapture", isaaccapture.__version__, "imported OK;",
-              "all expected subpackages present; isaacteleop alias resolves")
+              "all expected subpackages present")
         PY
         # Run the editable install directly with the venv's interpreter -- NOT via
         # `uv run`, which (with [tool.uv] package = false) would use the project's
         # own .venv without isaaccapture, rather than .venv-skbuild.
         .venv-skbuild/bin/python "${RUNNER_TEMP}/skbuild_smoke.py"
 
-    - name: Wheel contents (the pip wheel ships both names)
+    - name: Wheel contents of the pip wheel
       run: |
         set -euo pipefail
         # ctest's packaging suite reads the classic uv-built wheels; this is the
         # only thing that reaches a wheel built by the pip config, which has its
         # own wheel.packages mapping.
-        uv build --wheel --python 3.11 --out-dir dist-wheel src/compat
         uv build --wheel --python 3.11 --out-dir dist-wheel
         ISAAC_TELEOP_WHEELS_DIR="${PWD}/dist-wheel" \
           uv run --python 3.11 --directory tests/python/packaging --extra dev \
@@ -1817,7 +1805,6 @@ jobs:
       env:
         KITMAKER_API_ENDPOINT: ${{ secrets.KITMAKER_API_ENDPOINT }}
         IC_KITMAKER_PROJECT_ID: ${{ secrets.IC_KITMAKER_PROJECT_ID }}
-        KITMAKER_PROJECT_ID: ${{ secrets.KITMAKER_PROJECT_ID }}
         KITMAKER_TOKEN: ${{ secrets.KITMAKER_TOKEN }}
         KITMAKER_PIC_EMAIL: ${{ secrets.KITMAKER_PIC_EMAIL }}
         ARTIFACTORY_URL: ${{ secrets.ARTIFACTORY_URL }}
@@ -1830,8 +1817,8 @@ jobs:
       run: |
         set -euo pipefail
 
-        if [[ -z "${KITMAKER_API_ENDPOINT}" || -z "${IC_KITMAKER_PROJECT_ID}" || -z "${KITMAKER_PROJECT_ID}" || -z "${KITMAKER_TOKEN}" || -z "${KITMAKER_PIC_EMAIL}" || -z "${ARTIFACTORY_URL}" || -z "${ARTIFACTORY_REPO}" ]]; then
-          echo "Missing one or more required secrets: KITMAKER_API_ENDPOINT, IC_KITMAKER_PROJECT_ID, KITMAKER_PROJECT_ID, KITMAKER_TOKEN, KITMAKER_PIC_EMAIL, ARTIFACTORY_URL, ARTIFACTORY_REPO"
+        if [[ -z "${KITMAKER_API_ENDPOINT}" || -z "${IC_KITMAKER_PROJECT_ID}" || -z "${KITMAKER_TOKEN}" || -z "${KITMAKER_PIC_EMAIL}" || -z "${ARTIFACTORY_URL}" || -z "${ARTIFACTORY_REPO}" ]]; then
+          echo "Missing one or more required secrets: KITMAKER_API_ENDPOINT, IC_KITMAKER_PROJECT_ID, KITMAKER_TOKEN, KITMAKER_PIC_EMAIL, ARTIFACTORY_URL, ARTIFACTORY_REPO"
           exit 1
         fi
 
@@ -1854,11 +1841,10 @@ jobs:
 
         declare -A project_ids=(
           [isaaccapture]="${IC_KITMAKER_PROJECT_ID}"
-          [isaacteleop]="${KITMAKER_PROJECT_ID}"
         )
         declare -A payloads
         # Kitmaker requires every wheel in a release to match its project name.
-        for project_name in isaaccapture isaacteleop; do
+        for project_name in isaaccapture; do
           payload_items=()
           while IFS= read -r wheel_path; do
             [[ -z "${wheel_path}" ]] && continue
@@ -1885,7 +1871,7 @@ jobs:
         done
 
         releases='[]'
-        for project_name in isaaccapture isaacteleop; do
+        for project_name in isaaccapture; do
           api_url="${KITMAKER_API_ENDPOINT%/}/v0/projects/${project_ids[${project_name}]}/releases"
           echo "Posting ${project_name} wheels to Kitmaker"
           response_json="$(curl --fail-with-body --show-error --silent --location --connect-timeout 10 --max-time 120 \
@@ -1925,7 +1911,7 @@ jobs:
     - name: Monitor Kitmaker release status
       env:
         KITMAKER_API_ENDPOINT: ${{ secrets.KITMAKER_API_ENDPOINT }}
-        KITMAKER_PROJECT_ID: ${{ matrix.project_name == 'isaaccapture' && secrets.IC_KITMAKER_PROJECT_ID || secrets.KITMAKER_PROJECT_ID }}
+        KITMAKER_PROJECT_ID: ${{ secrets.IC_KITMAKER_PROJECT_ID }}
         KITMAKER_RELEASE_UUID: ${{ matrix.release_uuid }}
         ARTIFACTORY_URL: ${{ secrets.ARTIFACTORY_URL }}
         ARTIFACTORY_REPO: ${{ secrets.ARTIFACTORY_REPO }}

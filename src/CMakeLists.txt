@@ -16,9 +16,6 @@ add_subdirectory(core)
 # Stage the isaaccapture Python tree. Must follow core (defines BUILD_PYTHON_BINDINGS).
 add_subdirectory(python)
 
-# The isaacteleop compatibility shim, staged into the tree above. Must follow python.
-add_subdirectory(compat)
-
 # The visualization module, a sibling of core.
 # viz/CMakeLists.txt orchestrates its own sub-modules and tests.
 if(BUILD_VIZ)

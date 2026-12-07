@@ -237,7 +237,7 @@ fi
 
 log_success "Found $WHEEL_COUNT isaaccapture wheel(s) in install/wheels/"
 
-# Select the exact CI wheel while resolving its transition dependency locally.
+# Select the exact CI wheel.
 WHEEL_PATH=$(find install/wheels -name "isaaccapture-*.whl")
 export ISAACTELEOP_PIP_SPEC="/workspace/${WHEEL_PATH}[cloudxr]"
 export ISAACTELEOP_PIP_FIND_LINKS="/workspace/install/wheels"
