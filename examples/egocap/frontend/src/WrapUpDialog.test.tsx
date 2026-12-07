@@ -1368,7 +1368,7 @@ describe("upload at the end of the day", () => {
   it("names in the card the batches that are held back: as the state when nothing else is left, as the backend's notice beside what waits", async () => {
     renderDialog({ uploadBackend: fakeUploadBackend("held_back") });
     let card = await uploadCard();
-    expect(await within(card).findByRole("heading", { name: "1 batch is held back on this station: nothing more of it is uploaded until released." })).toBeTruthy();
+    expect(await within(card).findByRole("heading", { name: "1 batch is held back on this station: no more takes of it are uploaded until released." })).toBeTruthy();
     expect(within(card).queryByRole("note")).toBeNull();
     // The batch is named by its row, with the backend's word; holding and releasing is the Upload tab's.
     const rows = within(within(card).getByRole("list", { name: "Batches" })).getAllByRole("listitem");

@@ -204,7 +204,7 @@ class _Batch:
     trees: list[_Tree]
     waiting: list[_Tree]
     row: status.BatchRow
-    #: Held back with takes at the storage whose group has files that were never sent there.
+    #: Whether takes of it are at this destination while a file beside them was never sent there.
     files_owed: bool = False
 
 
@@ -394,6 +394,9 @@ class UploadService:
         self._look_given_up = False
         #: Whether a hold could not be looked at when the batches were last read.
         self._holds_unreadable = False
+        #: The held batches whose own files could not be sent, and when each is tried again, on the worker's
+        #: clock: a failure there must neither stop the batches behind it nor be tried in a tight loop.
+        self._files_again: dict[str, float] = {}
         self._open_session: str | None = None
         self._settings: UploadSettings | None = None
         self._settings_problem: str | None = None
@@ -632,6 +635,8 @@ class UploadService:
             self._requested = True
             self._requested_until = time.monotonic() + self._settle_seconds
             self._lift_stop()
+            # A press tries at once what a failure had put off.
+            self._files_again = {}
         self._invalidate()
 
     def pause(self) -> None:
@@ -671,7 +676,7 @@ class UploadService:
         self._invalidate()
 
     def hold_batch(self, session_id: Any) -> None:
-        """Hold a listed batch back: nothing more of it is sent until :meth:`release_batch`.
+        """Hold a listed batch back: no more takes of it are sent until :meth:`release_batch`.
 
         Refused (``NO_SUCH_BATCH``) for a batch that is not listed or never leaves the station anyway, and
         (``HOLD_NOT_NOTED``) when the mark is not seen on the disk afterwards. Touches the disk: call it off
@@ -819,6 +824,8 @@ class UploadService:
                 state_unreadable=self._state.unreadable,
                 practice=self._practice,
                 holds_unreadable=self._holds_unreadable,
+                open_session=self._open_session,
+                open_known=True,
             )
 
     def _stopped_now(self) -> dict[str, Any] | None:
@@ -1139,6 +1146,7 @@ class UploadService:
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
         switch = self._auto_alignment() if with_copies else None
         alignment_off, self._aligning = switch is False, switch is True
+        here = settings.destination_digest() if settings is not None else ""
         today = datetime.date.today()
         numbers: dict[datetime.date, int] = {}
         batches: list[_Batch] = []
@@ -1169,9 +1177,10 @@ class UploadService:
             # held back waits: this list is what every send starts from.
             row.held = self._holds.is_held(plan.session_id)
             waiting = [] if row.held else unsent
-            # Takes of it that went before the hold are not left without the files beside them.
-            owed = row.held and len(unsent) < len(trees) and settings is not None
-            owed = owed and any(self._group_files_never_sent(plan, trees, settings.destination_digest()))
+            # Takes that are at this destination are not left without the files beside them, held or not:
+            # a run can end between the last take and those files.
+            owed = bool(trees) and bool(here) and any(self._group_files_never_sent(plan, trees, here))
+            row.files_owed = owed
             # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
             row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
             # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
@@ -1190,11 +1199,13 @@ class UploadService:
                 and not row.held
                 and self._due_record(batch, settings) is not None
             )
-            if ended and not waiting and not row.record_due and old and not never.get(ODD) and not row.held:
+            sent_whole = not waiting and not row.record_due and not owed
+            if ended and sent_whole and old and not never.get(ODD) and not row.held:
                 older += bool(trees)
                 continue
             batches.append(batch)
-        unreadable = self._holds.unreadable
+        # Of the batches listed now: a name asked about once and never listed says nothing of this look.
+        unreadable = self._holds.unread_among(batch.plan.session_id for batch in batches)
         with self._guard:
             if hold_changes != self._hold_changes:
                 return False
@@ -1527,12 +1538,16 @@ class UploadService:
             # stays asked for until the next look.
             return False
         with self._guard:
-            # A batch held back is visited only for the files its uploaded takes still lack at the storage,
-            # never for its own record.
+            # A batch with nothing waiting is visited for the files its uploaded takes still lack at the
+            # storage, and not before its time when sending them failed; or, unless it is held back, for
+            # its own record.
+            due = self._clock()
             work = [
                 batch
                 for batch in self._batches
-                if batch.waiting or batch.files_owed or (batch.row.record_due and not batch.row.held)
+                if batch.waiting
+                or (batch.files_owed and self._files_again.get(batch.plan.session_id, due) <= due)
+                or (batch.row.record_due and not batch.row.held)
             ]
             settings, open_session = self._settings, self._open_session
         if not work:
@@ -1567,8 +1582,13 @@ class UploadService:
             self._abandon_left_over(storage, epoch)
             for current in work:
                 # Asked again now, not taken from the look: a batch the recorder reopened since is not sent.
-                if self._ended.ended(current.plan.session_path, open_session)[0] is True:
+                if self._ended.ended(current.plan.session_path, open_session)[0] is not True:
+                    continue
+                try:
                     self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)
+                except (client.StorageError, _LocalFailure) as failure:
+                    if not self._put_off(current, failure.kind):
+                        raise
             # A run that came through says nothing of the storage by itself: every batch may have been left
             # alone. The row of stops ends where something was sent (``_sent``).
             return True
@@ -1583,6 +1603,16 @@ class UploadService:
         finally:
             with self._guard:
                 self._running, self._retry = None, None
+
+    def _put_off(self, batch: _Batch, kind: str) -> bool:
+        """Whether a failure is one of sending a held batch's own files that only trying again may cure: it
+        is then logged and put off, so that the batches behind it are sent. Anything else stops the run."""
+        only_files = not batch.waiting and batch.files_owed and self._holds.is_held(batch.plan.session_id)
+        if not only_files or not (kind in client.RETRYABLE or kind in (DISK, RECORD)):
+            return False
+        logger.warning("the files beside a held batch's uploaded takes could not be sent (%s)", kind)
+        self._files_again[batch.plan.session_id] = self._clock() + _COME_BACK_SECONDS
+        return True
 
     def _failed(self, kind: str, batch: _Batch | None, failure: client.StorageError | None) -> None:
         """Note why sending ended: stopped for what trying again may cure, held for the rest.
@@ -1770,8 +1800,9 @@ class UploadService:
             "sha256": hashlib.sha256(manifest).hexdigest(),
             "uploaded_at": _now(),
             "destination": settings.revision,
-            # Where it lies, as the digest the records keep, and what became of it: the batch's own record
-            # is made from these, also once the take's data is gone from this computer.
+            # Where it lies, as the digest the files beside it and the batch's own record keep, and what
+            # became of it: files are owed only where a take is, and the record is made from these, also
+            # once the take's data is gone from this computer.
             SENT_TO: here,
             "outcome": tree.outcome,
         }
@@ -1942,12 +1973,13 @@ class UploadService:
     ) -> Iterator[tuple[str, str, str, dict[str, str], list[tuple[str, Path]]]]:
         """Each group of a batch that is on this computer: its name in the record, its folder and location,
         the digests last sent to ``here`` and its files on disk. They are those of :meth:`_groups`;
-        ``with_uploads_only`` takes only the groups of what there is to send that hold an uploaded take or copy."""
+        ``with_uploads_only`` takes only the groups of what there is to send that hold a take or copy
+        recorded as uploaded to ``here``."""
         if with_uploads_only:
             groups = {
                 (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
                 for tree in trees
-                if self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
+                if self._ledger.uploaded_to(plan.session_id, tree.section, tree.location, here)
             }
         else:
             groups = self._groups(plan, trees, self._listed(plan.session_id, here))
@@ -1963,7 +1995,7 @@ class UploadService:
             yield name, folder, location, self._ledger.group(plan.session_id, name, here), files
 
     def _group_files_never_sent(self, plan: BatchPlan, trees: list[_Tree], here: str) -> Iterator[str]:
-        """The files beside a batch's uploaded takes that have no record of being sent to ``here``."""
+        """The files beside the takes a batch has at ``here`` that have no record of being sent there."""
         for _name, _folder, _location, sent, files in self._group_states(plan, trees, here, True):
             yield from (file for file, _path in files if file not in sent)
 

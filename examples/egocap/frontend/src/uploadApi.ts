@@ -169,7 +169,7 @@ export interface UploadBatch {
    * `practice` (recorded in a practice batch), `odd` (held: one of the take's files cannot be sent as it is),
    * `missing`. */
   never: Record<string, number>;
-  /** Whether an operator holds it back: nothing more of it is uploaded until it is released. */
+  /** Whether an operator holds it back: no more takes of it are uploaded until it is released. */
   held: boolean;
   /** Whether it can be held back: false for a batch whose takes never leave the station anyway. */
   can_hold: boolean;
@@ -705,7 +705,7 @@ export function resumeUpload(controlToken: string): Promise<UploadStatus> {
   return command(controlToken, "resume");
 }
 
-/** Hold a batch back: nothing more of it is uploaded until it is released. `batch` is the batch's `id`. */
+/** Hold a batch back: no more takes of it are uploaded until it is released. `batch` is the batch's `id`. */
 export function holdUploadBatch(controlToken: string, batch: string): Promise<UploadStatus> {
   return command(controlToken, "hold", { batch });
 }

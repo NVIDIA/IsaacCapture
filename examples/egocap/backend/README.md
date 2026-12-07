@@ -1066,7 +1066,9 @@ verified against a real storage. What matters at this level:
   batches and their takes not yet uploaded, and the notice `held_back`), the state is `held_back`, never
   `up_to_date`, when nothing else is left, and a take not yet uploaded of such a batch reads `held_back` in the
   day's report. The notice `holds_unreadable` says that the folder of the holds cannot be looked into, and
-  `ended_sentence` of `end-of-day` also says when the open batch was left open because it is held back. See "Holding a batch back" in [`../UPLOAD.md`](../UPLOAD.md).
+  `ended_sentence` of `end-of-day` also says when the open batch was left open because it is held back. A
+  batch whose takes are at this destination while a file beside them was never sent there still owes that
+  file, held or not: the state line then offers `upload_now` where nothing sends it by itself. See "Holding a batch back" in [`../UPLOAD.md`](../UPLOAD.md).
 - **A recording is only read.** What was uploaded is kept in `.egocap/uploads/` under the recording output,
   and which batches are held back in `.egocap/held-batches/`, both outside every session.
 - **Two things change for the whole process, not for upload alone.** Importing the storage client

@@ -299,10 +299,10 @@ const WAITING_UPLOADING = { batches: 2, takes: 53, bytes: 5584210527 };
 const WAITING_UP_TO_DATE = { batches: 0, takes: 0, bytes: 0 };
 
 /** What the backend says under the count of batches held back. */
-const HELD_BACK_DETAIL = "Nothing more of a batch that is held back is uploaded, by Upload automatically, Upload now or a retry. What was uploaded of it before stays uploaded. Press Release on the batch when it may be uploaded.";
+const HELD_BACK_DETAIL = "No more takes of a batch that is held back are uploaded, by Upload automatically, Upload now or a retry. What was uploaded of it before stays uploaded, and the batch's own files still go with those takes. Press Release on the batch when it may be uploaded.";
 
 /** The first batch of the base answer, held back by an operator. */
-const HELD_BACK_BATCH = { ...WAITING_BATCHES[0], sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB. Held back: nothing more of it is uploaded until it is released.", word: "Held back", state: "held_back", held: true };
+const HELD_BACK_BATCH = { ...WAITING_BATCHES[0], sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB. Held back: no more takes of it are uploaded until it is released.", word: "Held back", state: "held_back", held: true };
 
 const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   not_set_up: {
@@ -1227,7 +1227,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   },
   batch_held_back: {
     headline: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB.",
-    notices: [{ id: "held_back", headline: "1 batch is held back on this station: nothing more of it is uploaded until released.", detail: HELD_BACK_DETAIL }],
+    notices: [{ id: "held_back", headline: "1 batch is held back on this station: no more takes of it are uploaded until released.", detail: HELD_BACK_DETAIL }],
     line: { text: "Upload off: 1 batch waiting; 1 batch held back", shape: "waiting" },
     batches: [HELD_BACK_BATCH, ...WAITING_BATCHES.slice(1)],
     waiting: { batches: 1, takes: 37, bytes: 3900000000 },
@@ -1235,7 +1235,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   },
   held_back: {
     state: "held_back",
-    headline: "1 batch is held back on this station: nothing more of it is uploaded until released.",
+    headline: "1 batch is held back on this station: no more takes of it are uploaded until released.",
     detail: `Nothing else is waiting to be uploaded. ${HELD_BACK_DETAIL}`,
     actions: [],
     line: { text: "Upload: 1 batch held back", shape: "waiting" },

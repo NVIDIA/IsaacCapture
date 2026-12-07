@@ -23,6 +23,7 @@ import pytest
 from egocap_web import upload_status as st
 from egocap_web import upload_text as text
 from egocap_web.upload_hold import HOLD_DIR, BatchHolds
+from egocap_web.upload_ledger import LEDGER_DIR, SENT_TO, TAKES, Ledger
 from egocap_web.upload_service import UploadRefused
 from egocap_web.upload_unavailable import (
     HOLD_NOT_CLEARED,
@@ -36,7 +37,7 @@ from tests.backend.upload_fakes import Station, add_take, make_session, session_
 from tests.support.s3_stand_in import StandIn
 
 BUCKET = "example-bucket"
-ONE_HELD_BACK = "1 batch is held back on this station: nothing more of it is uploaded until released."
+ONE_HELD_BACK = "1 batch is held back on this station: no more takes of it are uploaded until released."
 
 
 @pytest.fixture
@@ -226,6 +227,172 @@ def test_takes_sent_before_a_pause_get_the_files_beside_them_when_the_batch_is_t
     station.service.upload_now()
     station.service.round()
     assert station.state() == "up_to_date" and station.puts(f"{session.name}/config.yaml") == 2
+
+
+def _pause_at(station: Station, marker: str) -> None:
+    """Have Pause pressed at the first file whose name holds ``marker``."""
+
+    def pause_once(method: str, path: str) -> None:
+        if method == "PUT" and marker in path:
+            station.store.on_request = None
+            station.service.pause()
+
+    station.store.on_request = pause_once
+
+
+def _partly_sent_then_held(station: Station) -> Path:
+    """A batch of three takes: the first at the storage, the batch's own files not, then held back."""
+    session = make_session(station.out)
+    for index in range(3):
+        add_take(session, index, "kept")
+    station.set_up()
+    _pause_at(station, "/episode_1/")
+    station.service.upload_now()
+    station.service.round()
+    assert _batch(station, session)["takes_uploaded"] == 1
+    station.service.hold_batch(session.name)
+    station.service.resume()
+    return session
+
+
+def _own_file_puts(station: Station, session: Path) -> int:
+    return station.puts(f"{session.name}/config.yaml")
+
+
+def test_a_held_batch_gets_no_file_where_none_of_its_takes_is(station: Station):
+    session = make_session(station.out)
+    for index in range(2):
+        add_take(session, index, "kept")
+    station.set_up()
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and _own_file_puts(station, session) == 1
+    # Held back, a file of it corrected, and the kept takes' folder changed: nothing of it is at the new place.
+    station.service.hold_batch(session.name)
+    (session / "config.yaml").write_text("meta: {corrected: true}\n")
+    station.set_up(kept_folder="incoming/elsewhere")
+    station.service.upload_now()
+    station.service.round()
+    station.service.round()
+    assert [name for name in station.sent() if "elsewhere" in name and session.name in name] == []
+    assert _own_file_puts(station, session) == 1 and station.service.describe(True)["actions"] == []
+
+
+def test_a_record_that_names_no_place_does_not_make_a_held_batch_send_its_files_again(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.upload_now()
+    station.service.round()
+    # As a record written before places were noted: the takes name none, and neither do the files beside them.
+    record = station.out / LEDGER_DIR / f"{session.name}.json"
+    kept = json.loads(record.read_text())
+    assert all(entry.pop(SENT_TO) for entry in kept[TAKES].values())
+    kept["groups"] = {name: files["files"] for name, files in kept["groups"].items()}
+    record.write_text(json.dumps(kept))
+    station.service = station.new_service()
+    station.service.round()
+    station.service.hold_batch(session.name)
+    station.service.upload_now()
+    station.service.round()
+    station.service.round()
+    told = station.service.describe(True)
+    assert _own_file_puts(station, session) == 1 and told["state"] == "held_back" and told["actions"] == []
+    ledger = Ledger(station.out)
+    assert ledger.is_uploaded(session.name, TAKES, f"{session.name}/episode_0") is True
+    assert ledger.uploaded_to(session.name, TAKES, f"{session.name}/episode_0", "any place") is False
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator reads every file")
+def test_a_held_batch_whose_own_file_cannot_be_read_does_not_stop_the_batches_behind_it(station: Station, caplog):
+    session = _partly_sent_then_held(station)
+    other = make_session(station.out, session_name(clock="100000", tail="other0"))
+    add_take(other, 0, "kept")
+    (session / "config.yaml").chmod(0)
+    try:
+        station.service.upload_now()
+        with caplog.at_level(logging.WARNING):
+            station.service.round()
+        # The batch behind it went, nothing stopped, and nothing reads "stopped at take".
+        told = station.service.describe(True)
+        assert station.puts(other.name, "head.mp4") == 1 and told["state"] == "held_back"
+        assert "stopped" not in told["detail"] and _own_file_puts(station, session) == 0
+        assert "the files beside a held batch's uploaded takes could not be sent (disk)" in caplog.text
+        # Put off, not tried round after round: the file is read again only when its time has come.
+        before = len(station.store.requests)
+        station.service.set_auto(True)
+        for _ in range(3):
+            station.service.round()
+        assert len(station.store.requests) == before and station.state() == "held_back"
+    finally:
+        (session / "config.yaml").chmod(0o600)
+    # A press tries at once.
+    station.service.upload_now()
+    station.service.round()
+    assert _own_file_puts(station, session) == 1
+
+
+def test_files_owed_by_a_held_batch_are_offered_after_a_restart_with_the_switch_off(station: Station):
+    session = _partly_sent_then_held(station)
+    station.service = station.new_service()
+    for _ in range(2):
+        station.service.round()
+    told = station.service.describe(True)
+    # Nothing sends them by itself, so the page says that they wait and offers the press.
+    assert _own_file_puts(station, session) == 0 and told["state"] == "held_back"
+    assert told["actions"] == ["upload_now"] and text.HELD_BACK_NOTHING_ELSE not in told["detail"]
+    assert told["detail"].startswith(f"{text.HELD_BACK_FILES_OWED} {text.HELD_BACK_FILES_PRESS}")
+    station.service.upload_now()
+    station.service.round()
+    told = station.service.describe(True)
+    assert _own_file_puts(station, session) == 1 and told["actions"] == []
+    assert told["detail"].startswith(text.HELD_BACK_NOTHING_ELSE)
+
+
+def test_only_the_batchs_own_files_are_said_to_be_sent_while_a_held_batch_gets_them(station: Station):
+    session = _partly_sent_then_held(station)
+    seen = []
+
+    def watch(method: str, path: str) -> None:
+        if method == "PUT" and "config.yaml" in path:
+            told = station.service.describe(True)
+            seen.append((told["state"], told["headline"], told["detail"], told["line"]["text"]))
+
+    station.store.on_request = watch
+    station.service.upload_now()
+    station.service.round()
+    assert seen == [
+        (
+            "uploading",
+            "Sending the files beside the uploaded takes of today's batch 1.",
+            text.SENDING_OWN_FILES,
+            "Uploading: a batch's own files; 1 batch held back",
+        )
+    ]
+    assert _batch(station, session)["word"] == "Held back"
+
+
+def test_takes_sent_before_a_pause_get_the_files_beside_them_when_the_batch_is_not_held(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    # Pause between the last take and the files beside it: the take is recorded, the files are not.
+    _pause_at(station, "episode_0.json")
+    station.service.upload_now()
+    station.service.round()
+    assert _batch(station, session)["takes_uploaded"] == 1
+    station.service.resume()
+    station.service = station.new_service()
+    station.service.round()
+    told = station.service.describe(True)
+    # Not "up to date": the files still wait, and the page offers the press.
+    assert told["state"] == "waiting" and told["actions"] == ["upload_now"]
+    assert told["headline"] == "1 batch is waiting to be uploaded: the files beside takes already uploaded."
+    before = _own_file_puts(station, session)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and _own_file_puts(station, session) == before + 1
+    assert station.puts("episode_0/head.mp4") == 1
 
 
 def test_a_batch_held_back_before_anything_of_it_was_sent_gets_no_file_at_the_storage(station: Station):
@@ -522,6 +689,8 @@ def test_a_hold_is_not_acknowledged_by_a_folder_that_cannot_be_looked_into(stati
         assert station.sent() == [] and _batch(station, session)["held"] is True
         notices = {notice["id"]: notice for notice in station.service.describe(True)["notices"]}
         assert notices["holds_unreadable"]["headline"] == text.HOLDS_UNREADABLE_NOTICE["headline"]
+        # A name that is asked about once and is no batch: it must not keep the notice up afterwards.
+        assert _refused(station.service.release_batch, "session_of_nobody") == HOLD_NOT_CLEARED
     finally:
         folder.chmod(0o700)
     # The refusal claims nothing about an upload, which the row would have contradicted.
@@ -646,7 +815,7 @@ def test_batches_held_back_are_said_at_the_end_of_whatever_the_header_is_about()
     }
     assert (
         told["headline"]
-        == "2 batches are held back on this station: nothing more of them is uploaded until released."
+        == "2 batches are held back on this station: no more takes of them are uploaded until released."
     )
     assert told["held_back"] == {"batches": 2, "takes": 44} and told["ready"] is True
     # Beside takes that are held for a file: both are said, the takes first.
@@ -674,6 +843,35 @@ def test_a_batch_not_yet_seen_to_have_ended_says_its_hold():
     assert text.BATCH_JUST_ENDED in row["sentence"] and row["sentence"].endswith(text.HELD_BACK_ROW)
     plain = _told(_snap([_row(ended=None)]))["batches"][0]
     assert plain["word"] == "Not yet" and text.HELD_BACK_ROW not in plain["sentence"]
+
+
+def test_end_of_day_speaks_of_the_batch_this_recorder_has_open():
+    on = {"state": _state(auto=True), "open_known": True}
+    own_held = _row("own", ended=False, held=True)
+    other = _row("other", number=2, ended=False)
+    # Its own batch is held back: left open, whatever another recorder has open.
+    assert _told(_snap([own_held, other], open_session="own", **on))["end_of_day"] == text.END_OF_DAY_LEAVES_HELD
+    # Another recorder's batch is held back: its own is ended.
+    other_held = _row("other", number=2, ended=False, held=True)
+    own = _row("own", ended=False)
+    assert _told(_snap([own, other_held], open_session="own", **on))["end_of_day"] == text.END_OF_DAY_WILL_END
+    # Nothing open here, or a practice batch: nothing is said, as nothing is done.
+    assert _told(_snap([other_held], open_session=None, **on))["end_of_day"] is None
+    assert _told(_snap([own_held], open_session="own", practice=True, **on))["end_of_day"] is None
+
+
+def test_files_beside_uploaded_takes_wait_and_are_said():
+    full = {"takes_uploaded": 37, "bytes_uploaded": 3_900_000_000}
+    waiting = _told(_snap([_row(files_owed=True, **full)]))
+    assert waiting["state"] == "waiting" and waiting["batches"][0]["state"] != "uploaded"
+    assert waiting["headline"] == "1 batch is waiting to be uploaded: the files beside takes already uploaded."
+    held = _told(_snap([_row(files_owed=True, held=True, takes_uploaded=1)]))
+    assert held["state"] == "held_back" and held["actions"] == ["upload_now"]
+    assert held["waiting"] == {"batches": 0, "takes": 0, "bytes": 0}
+    by_itself = _told(_snap([_row(files_owed=True, held=True, takes_uploaded=1)], state=_state(auto=True)))
+    assert by_itself["actions"] == [] and text.HELD_BACK_FILES_BY_THEMSELVES in by_itself["detail"]
+    # A batch held back with nothing at the storage owes nothing, whatever its row says.
+    assert _told(_snap([_row(held=True)]))["actions"] == []
 
 
 def test_holds_that_cannot_be_read_have_a_notice_of_their_own():
