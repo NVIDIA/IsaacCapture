@@ -79,32 +79,46 @@ def ssh_command(target: str, remote: str) -> list[str]:
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, remote]
 
 
+def _stalled(target: str, limit: float) -> DeployError:
+    return DeployError(
+        f"the ssh session to {target} did not finish within {limit:.0f} s"
+    )
+
+
 def remote(
     target: str, script: str, dry_run: bool, timeout: float | None = None
 ) -> None:
-    """Run a bash script on the target; its output goes straight to this terminal."""
+    """Run a bash script on the target; its output goes straight to this terminal.
+
+    With ``timeout`` a session that connects and then stalls fails the call; the script on the target is left to
+    its own limits.
+    """
     command = ssh_command(target, "bash -lc " + shlex.quote(script))
     if dry_run:
         print("DRY-RUN", shlex.join(command))
         return
     try:
         result = subprocess.run(command, check=False, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        raise DeployError(
-            f"remote command did not finish within {timeout:.0f} s"
-        ) from exc
+    except subprocess.TimeoutExpired as error:
+        raise _stalled(target, timeout or 0) from error
     if result.returncode != 0:
         raise DeployError(f"remote command failed with exit code {result.returncode}")
 
 
-def remote_capture(target: str, script: str) -> tuple[int, str]:
+def remote_capture(
+    target: str, script: str, timeout: float | None = None
+) -> tuple[int, str]:
     """Run a bash script on the target and return its exit status and combined output instead of printing it."""
-    result = subprocess.run(
-        ssh_command(target, "bash -lc " + shlex.quote(script)),
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ssh_command(target, "bash -lc " + shlex.quote(script)),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise _stalled(target, timeout or 0) from error
     return result.returncode, result.stdout + result.stderr
 
 
@@ -457,6 +471,14 @@ echo "__EXIT=$?"
 """
 
 
+def _left(deadline: float, what: str) -> float:
+    """Seconds of the detection budget that remain; running out of it fails the deploy."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise DeployError(f"camera detection ran out of time before {what}")
+    return left
+
+
 def detect_camera(
     target: str,
     directory: str,
@@ -485,7 +507,10 @@ def detect_camera(
         route = camera_detect.Route("<platform file>", "<config>", "<module>", 0, 2, 2)
         remote(target, _probe_script(route), True)
         return
-    remote(target, stale, False)
+    deadline = time.monotonic() + DETECT_BUDGET_SECONDS
+    remote(
+        target, stale, False, timeout=_left(deadline, "clearing the previous detection")
+    )
 
     _, text = remote_capture(
         target,
@@ -496,6 +521,7 @@ command -v nvsipl_camera >/dev/null || echo "NO_TOOL"
 find {directory}/src/configs /opt /usr/share /var/nvidia ~ -maxdepth 6 \\( -iname 'shw5g*.json' -o -iname 'camera-platform*.json' \\) 2>/dev/null
 cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
 """,
+        timeout=_left(deadline, "listing the platform files"),
     )
     if "BUSY_PROCESS" in text:
         raise DeployError("another camera process is running; stop it and deploy again")
@@ -525,7 +551,11 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
                 preferred = None
     routes, digests = [], {}
     for path in dict.fromkeys(paths):
-        read_status, body = remote_capture(target, f"cat {shlex.quote(path)}")
+        read_status, body = remote_capture(
+            target,
+            f"cat {shlex.quote(path)}",
+            timeout=_left(deadline, f"reading {path}"),
+        )
         if read_status != 0:
             continue
         digests[path] = camera_detect.file_digest(body)
@@ -534,7 +564,7 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
     if not candidates:
         raise DeployError("no platform file on the target declares a camera route")
 
-    results, deadline = [], time.monotonic() + DETECT_BUDGET_SECONDS
+    results = []
     for route in candidates:
         if time.monotonic() >= deadline:
             raise DeployError(
@@ -545,15 +575,16 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
             f" ({route.platform_path})",
             flush=True,
         )
-        exit_status, output = remote_capture(target, _probe_script(route))
+        # A probe is bounded on the target by its own timeout; the local limit is what remains of the budget.
+        exit_status, output = remote_capture(
+            target, _probe_script(route), timeout=_left(deadline, "the next probe")
+        )
         marker = re.search(r"__EXIT=(\d+)", output)
         result = camera_detect.classify_probe(
             output, int(marker.group(1)) if marker else exit_status
         )
         results.append((route, result))
         print(f"      {result.outcome.value}: {result.frames} frames", flush=True)
-        if result.outcome is camera_detect.Outcome.DETECTED and preferred is not None:
-            break  # the remembered route still works; nothing else needs probing
     try:
         chosen = camera_detect.choose(results)
     except LookupError as error:
@@ -572,20 +603,35 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
         (DETECTED_CONFIG, config_text),
         (DETECTED_EVIDENCE, json.dumps(record, indent=2) + "\n"),
     ):
-        upload = subprocess.run(
-            ssh_command(
-                target,
-                f"cat > {directory}/.{name}.tmp && mv {directory}/.{name}.tmp {directory}/{name}",
-            ),
-            input=content,
-            text=True,
-            check=False,
-        )
+        limit = _left(deadline, f"writing {name}")
+        try:
+            upload = subprocess.run(
+                ssh_command(
+                    target,
+                    f"cat > {directory}/.{name}.tmp && mv {directory}/.{name}.tmp {directory}/{name}",
+                ),
+                input=content,
+                text=True,
+                check=False,
+                timeout=limit,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise _stalled(target, limit) from error
         if upload.returncode != 0:
             raise DeployError(f"writing {name} on the target failed")
-    remote_capture(
-        target, f"cat > {LAST_ROUTE} <<'EOF'\n{json.dumps(_last_route(chosen))}\nEOF"
-    )
+    try:
+        remote_capture(
+            target,
+            f"cat > {LAST_ROUTE} <<'EOF'\n{json.dumps(_last_route(chosen))}\nEOF",
+            timeout=_left(deadline, "remembering the route"),
+        )
+    except DeployError as error:
+        # The remembered route only orders the next probe; losing it does not undo a completed detection.
+        print(
+            f"warning: the detected route was not remembered: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
     if detected_out is not None:
         detected_out.write_text(config_text)
     print(

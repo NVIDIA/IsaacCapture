@@ -4,6 +4,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 from types import SimpleNamespace
 
 import pytest
@@ -243,9 +244,11 @@ class Target:
 
     def __init__(self, files, outputs, preflight=""):
         self.files, self.outputs, self.preflight = files, outputs, preflight
-        self.probes, self.uploads, self.commands = [], {}, []
+        self.probes, self.uploads, self.commands, self.timeouts = [], {}, [], []
+        self.remembered = None
 
-    def capture(self, target, script):
+    def capture(self, target, script, timeout=None):
+        self.timeouts.append(timeout)
         if "BUSY_PROCESS" in script:
             return 0, self.preflight + "".join(f"{path}\n" for path in self.files)
         if script.startswith("cat >"):
@@ -265,7 +268,7 @@ class Target:
         self.uploads[command[-1]] = kwargs.get("input")
         return SimpleNamespace(returncode=0)
 
-    def remote(self, target, script, dry_run):
+    def remote(self, target, script, dry_run, timeout=None):
         self.commands.append(script)
 
 
@@ -346,6 +349,42 @@ def test_detection_refuses_to_pick_between_two_routes_that_both_produce_frames(
     assert target.uploads == {}
 
 
+REMEMBERED = 'LAST={"config": "SHW5G_2", "module": "SHW5G_MIX_L2", "transport_index": 1, "link_index": 2}\n'
+STOCK_MASK, INSTALLED_MASK = "0x0000 0x0100", "0x0100 0x0000"
+
+
+def test_a_remembered_route_that_works_does_not_end_probing_so_a_second_working_route_is_refused(
+    monkeypatch, tmp_path
+):
+    target = Target(
+        FILES,
+        {INSTALLED_MASK: FRAMES, STOCK_MASK: FRAMES, "0x0000 0x1000": NO_FRAMES},
+        preflight=REMEMBERED,
+    )
+    with pytest.raises(deploy_sender.DeployError, match="more than one route"):
+        detect(monkeypatch, tmp_path, target)
+    assert target.probes[0] == STOCK_MASK  # remembered goes first
+    assert sorted(target.probes) == sorted(
+        [INSTALLED_MASK, STOCK_MASK, "0x0000 0x1000"]
+    )
+    assert target.uploads == {} and target.remembered is None
+
+
+def test_a_remembered_route_that_no_longer_produces_frames_yields_to_the_one_that_does(
+    monkeypatch, tmp_path
+):
+    target = Target(
+        FILES,
+        {INSTALLED_MASK: FRAMES, STOCK_MASK: NO_FRAMES, "0x0000 0x1000": NO_FRAMES},
+        preflight=REMEMBERED,
+    )
+    out = detect(monkeypatch, tmp_path, target)
+    assert target.probes[0] == STOCK_MASK and INSTALLED_MASK in target.probes
+    import yaml
+
+    assert yaml.safe_load(out.read_text())["sipl"]["link_masks"] == [256, 0]
+
+
 @pytest.mark.parametrize(
     ("marker", "message"),
     [
@@ -390,3 +429,135 @@ def test_the_deploy_command_line_reaches_detection(monkeypatch, tmp_path, capsys
     assert "detecting the camera route" in capsys.readouterr().out
     assert deploy_sender.main(argv) == 0
     assert "detecting the camera route" not in capsys.readouterr().out
+
+
+# -- the single detection budget and stalled ssh sessions ---------------------------------------------------------
+
+
+def test_remote_capture_and_remote_fail_with_a_deploy_error_when_the_session_stalls(
+    monkeypatch,
+):
+    seen = []
+
+    def stalled(command, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        raise deploy_sender.subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(deploy_sender.subprocess, "run", stalled)
+    with pytest.raises(deploy_sender.DeployError, match="did not finish within 7 s"):
+        deploy_sender.remote_capture("user@host", "true", timeout=7)
+    with pytest.raises(deploy_sender.DeployError, match="user@host did not finish"):
+        deploy_sender.remote("user@host", "true", False, timeout=7)
+    assert seen == [7, 7]
+
+
+def test_remote_and_remote_capture_pass_no_limit_by_default(monkeypatch):
+    seen = []
+
+    def fine(command, **kwargs):
+        seen.append(kwargs.get("timeout", "absent"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy_sender.subprocess, "run", fine)
+    deploy_sender.remote_capture("user@host", "true")
+    deploy_sender.remote("user@host", "true", False)
+    assert seen == [None, None]
+
+
+def detect_over_ssh(monkeypatch, tmp_path, target, run_hook):
+    """Run detect_camera through the real remote()/remote_capture(); only subprocess.run is replaced."""
+
+    def run(command, **kwargs):
+        if command[-1].startswith("bash -lc "):
+            script = shlex.split(command[-1])[2]
+            run_hook(script, kwargs)
+            _, output = target.capture("user@host", script)
+            return SimpleNamespace(returncode=0, stdout=output, stderr="")
+        run_hook(command[-1], kwargs)
+        return target.run(command, **kwargs)
+
+    pytest.importorskip("yaml")
+    template = tmp_path / "template.yaml"
+    template.write_text("sipl: {}\n")
+    monkeypatch.setattr(deploy_sender.subprocess, "run", run)
+    out = tmp_path / "detected.yaml"
+    deploy_sender.detect_camera("user@host", "~/rel/x", template, out, False)
+    return out
+
+
+PROBE_OUTPUTS = {
+    INSTALLED_MASK: FRAMES,
+    STOCK_MASK: NO_FRAMES,
+    "0x0000 0x1000": NO_FRAMES,
+}
+
+
+def test_an_established_but_stalled_ssh_during_a_probe_fails_the_deploy_and_writes_nothing(
+    monkeypatch, tmp_path
+):
+    target = Target(FILES, PROBE_OUTPUTS)
+
+    def hook(script, kwargs):
+        if "nvsipl_camera" in script and "flock" in script:
+            raise deploy_sender.subprocess.TimeoutExpired(script, kwargs["timeout"])
+
+    with pytest.raises(deploy_sender.DeployError, match="did not finish within"):
+        detect_over_ssh(monkeypatch, tmp_path, target, hook)
+    assert target.uploads == {} and target.remembered is None
+    assert not (tmp_path / "detected.yaml").exists()
+
+
+def test_every_ssh_call_in_detection_is_bounded_by_the_remaining_budget(
+    monkeypatch, tmp_path
+):
+    target = Target(FILES, PROBE_OUTPUTS)
+    limits = []
+    detect_over_ssh(
+        monkeypatch,
+        tmp_path,
+        target,
+        lambda script, kwargs: limits.append(kwargs.get("timeout")),
+    )
+    assert limits and all(
+        limit is not None and 0 < limit <= deploy_sender.DETECT_BUDGET_SECONDS
+        for limit in limits
+    )
+
+
+def test_a_budget_that_runs_out_between_calls_fails_with_ran_out_of_time(
+    monkeypatch, tmp_path
+):
+    now = [1000.0]
+    monkeypatch.setattr(
+        deploy_sender, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
+    target = Target(FILES, PROBE_OUTPUTS)
+    plain_capture = target.capture
+
+    def slow_capture(host, script, timeout=None):
+        if script.startswith(
+            "cat /opt"
+        ):  # reading the first platform file eats the budget
+            now[0] += deploy_sender.DETECT_BUDGET_SECONDS + 1
+        return plain_capture(host, script, timeout)
+
+    target.capture = slow_capture
+    with pytest.raises(deploy_sender.DeployError, match="ran out of time"):
+        detect(monkeypatch, tmp_path, target)
+    assert target.probes == [] and target.uploads == {}
+
+
+def test_failing_to_remember_the_route_warns_and_still_writes_the_detected_config(
+    monkeypatch, tmp_path, capsys
+):
+    target = Target(FILES, PROBE_OUTPUTS)
+
+    def hook(script, kwargs):
+        if script.startswith("cat > ") and "EOF" in script:
+            raise deploy_sender.subprocess.TimeoutExpired(script, kwargs["timeout"])
+
+    out = detect_over_ssh(monkeypatch, tmp_path, target, hook)
+    captured = capsys.readouterr()
+    assert "not remembered" in captured.err and "did not finish" in captured.err
+    assert out.is_file() and "camera detected" in captured.out
+    assert any("detected-camera.json" in key for key in target.uploads)
