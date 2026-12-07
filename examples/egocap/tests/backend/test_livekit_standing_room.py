@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from capture_server.clock_exchange import ClockMapping
 from egocap_web import livekit_recording as lrec
-from egocap_web.clock_exchange import ClockMapping
 from egocap_web.livekit_recording import LiveKitRecordingSource
 from tests.backend.test_livekit_recording_source import FakeIngress, FakeReceiver, frame, livekit_stream
 

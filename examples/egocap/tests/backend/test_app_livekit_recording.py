@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as p
-from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from capture_server.livekit_receiver import RECEIVER_FRAMES_PER_STREAM
+from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap_web import app as app_module
 from egocap_web.recording_adapter import RecordingIngress
 from recording_service import ConfigurationError, PixelFormat, RecordingService, VideoSample

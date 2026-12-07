@@ -816,7 +816,9 @@ class RecordingSessionCoordinator:
             await self._livekit_source.stop()
             raise
 
-    def _require_network_ready(self, when: str, refusal: type[CoordinatorBusyError] = CoordinatorBusyError) -> None:
+    def _require_network_ready(
+        self, when: str, refusal: type[CoordinatorBusyError] = CoordinatorBusyError
+    ) -> None:
         """Refuse the start while the server's delivery check does not allow it; ``when`` prefixes the reason."""
         reason = self._network_gate() if self._network_gate is not None else None
         if reason is not None:

@@ -79,8 +79,8 @@ from .livekit_recording import (
     unrecordable_reason,
 )
 from .livekit_sightings import LiveKitSightings
-from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
 from .network_gate import network_check_block, tested_tracks
+from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
