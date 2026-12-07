@@ -189,7 +189,9 @@ async def test_a_camera_rejection_is_sent_with_the_camera_its_rate_and_the_limit
     )
     assert result["reasons"] == [CAMERA_SLOW] and result["media_removed"] is True and result["location"] is None
     assert (snapshot["saved_count"], snapshot["rejected_count"]) == (1, 1)
-    assert changed(before, tree(root)) == (set(), {f"{session}/.recording/episode_1.json"}, set())
+    # The rejected take's manifest, and the session's failure log with its line.
+    new = {f"{session}/.recording/episode_1.json", f"{session}/errors.jsonl"}
+    assert changed(before, tree(root)) == (set(), new, set())
     await context.coordinator.close()
 
 
@@ -372,8 +374,11 @@ async def test_a_rejection_whose_removal_failed_part_way_is_listed_and_recover_f
     assert (after["last_result"]["outcome"], after["last_result"]["media_removed"]) == ("rejected", True)
     assert after["last_result"]["reasons"] == [CAMERA_SLOW]
     assert after["pending_takes"] == [] and after["ready_to_record"] is True and after["rejected_count"] == 1
-    # Against the output before the take started, only the rejected take's manifest is new.
-    assert changed(before_take, tree(root)) == (set(), {f"{session}/.recording/episode_1.json"}, set())
+    # Against the output before the take started, only the rejected take's manifest and the session's failure
+    # log, with one line for the take, are new.
+    new = {f"{session}/.recording/episode_1.json", f"{session}/errors.jsonl"}
+    assert changed(before_take, tree(root)) == (set(), new, set())
+    assert len((root / session / "errors.jsonl").read_text().splitlines()) == 1
     await context.coordinator.close()
 
 

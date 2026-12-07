@@ -22,6 +22,7 @@ from synthetic import changed, make_config, record, submit_all, take_samples, tr
 
 import recording_service.recording_service as impl
 from egocap.recording import episode_layout
+from egocap.recording.episode_error_log import ERROR_LOG_FILENAME
 from egocap.recording.episode_layout import read_manifest
 from recording_service import Disposition, QcConfig, QcDecision, RecordingPhase, RecordingService, StateError
 
@@ -50,6 +51,11 @@ async def _populated(tmp_path, own):
 
 def _manifest(session, index):
     return read_manifest(session.session_path / ".recording" / f"episode_{index}.json")
+
+
+def _log(session):
+    """The session's failure log, which gains a line when a take of the session is refused."""
+    return f"{session.session_id}/{ERROR_LOG_FILENAME}"
 
 
 def _under(session, index):
@@ -83,9 +89,10 @@ async def test_a_camera_rejection_removes_the_rejected_takes_own_media_and_nothi
     assert removed and all(path.startswith(pending) for path in removed)
     assert f"{pending}cam.mp4" in removed and added == set() and modified == {manifest}
     assert not (session.session_path / "episode_2.pending").exists()
-    # Against the tree as it was before the take started, only the take's manifest is new: no other file of the
-    # session, of the other session, of the quarantine folder or beside them was removed or rewritten.
-    assert changed(before_take, after) == (set(), {manifest}, set())
+    # Against the tree as it was before the take started, only the take's manifest is new and the session's
+    # failure log has its line: no other file of the session, of the other session, of the quarantine folder or
+    # beside them was removed or rewritten.
+    assert changed(before_take, after) == (set(), {manifest}, {_log(session)})
     assert (_manifest(session, 2).storage_phase, _manifest(session, 2).finalization) == ("REJECTED", "REMOVE")
     assert service.snapshot().phase is RecordingPhase.IDLE and service.pending_episodes() == ()
 
@@ -148,7 +155,11 @@ async def test_a_removal_that_fails_part_way_leaves_the_take_pending_and_recover
     assert "zarr.json" in left and len([name for name in left if name in ("cam", "tracker")]) == 1
     assert (_manifest(session, 2).storage_phase, _manifest(session, 2).finalization) == ("CHECKED", "REMOVE")
     removed, added, modified = changed(before_take, tree(root))
-    assert removed == set() and modified == set() and all(p.startswith(pending) or p == manifest for p in added)
+    assert (
+        removed == set()
+        and modified == {_log(session)}
+        and all(p.startswith(pending) or p == manifest for p in added)
+    )
     (listed,) = service.pending_episodes()
     assert listed.recoverable and listed.storage_phase == "CHECKED"
     # A new take is refused until the pending one is resolved.
@@ -157,7 +168,7 @@ async def test_a_removal_that_fails_part_way_leaves_the_take_pending_and_recover
     restore()
     recovered = await service.recover_episode(result.episode_id)
     assert recovered.disposition is Disposition.REJECTED and not pending_dir.exists()
-    assert changed(before_take, tree(root)) == (set(), {manifest}, set())
+    assert changed(before_take, tree(root)) == (set(), {manifest}, {_log(session)})
     assert service.snapshot().phase is RecordingPhase.IDLE and service.pending_episodes() == ()
 
 
@@ -180,7 +191,7 @@ async def test_after_a_restart_the_half_removed_take_is_listed_and_recovery_fini
     recovered = await restarted.recover_episode(result.episode_id)
     assert recovered.disposition is Disposition.REJECTED and recovered.qc_decision is QcDecision.REJECTED_CAMERA
     _pending, manifest = _under(session, 2)
-    assert changed(before_take, tree(root)) == (set(), {manifest}, set())
+    assert changed(before_take, tree(root)) == (set(), {manifest}, {_log(session)})
     # The session records again.
     assert (await record(restarted)).disposition is Disposition.KEPT
 
@@ -207,7 +218,7 @@ async def test_a_removal_interrupted_after_the_last_file_is_finished_from_the_em
     recovered = await service.recover_episode(result.episode_id)
     assert recovered.disposition is Disposition.REJECTED and not pending_dir.exists()
     _pending, manifest = _under(session, 2)
-    assert changed(before_take, tree(root)) == (set(), {manifest}, set())
+    assert changed(before_take, tree(root)) == (set(), {manifest}, {_log(session)})
 
 
 async def test_a_removal_that_finished_without_its_last_checkpoint_is_closed_by_recovery(
@@ -231,7 +242,7 @@ async def test_a_removal_that_finished_without_its_last_checkpoint_is_closed_by_
     recovered = await service.recover_episode(result.episode_id)
     assert recovered.disposition is Disposition.REJECTED
     _pending, manifest = _under(session, 2)
-    assert changed(before_take, tree(root)) == (set(), {manifest}, set())
+    assert changed(before_take, tree(root)) == (set(), {manifest}, {_log(session)})
 
 
 async def test_a_half_removed_take_can_also_be_discarded_and_only_its_own_remains_go(tmp_path, own, monkeypatch):
@@ -243,7 +254,7 @@ async def test_a_half_removed_take_can_also_be_discarded_and_only_its_own_remain
     discarded = await service.discard_pending(result.episode_id)
     assert discarded.disposition is Disposition.DISCARDED
     _pending, manifest = _under(session, 2)
-    assert changed(before_take, tree(root)) == (set(), {manifest}, set())
+    assert changed(before_take, tree(root)) == (set(), {manifest}, {_log(session)})
     assert _manifest(session, 2).storage_phase == "DISCARDED"
 
 

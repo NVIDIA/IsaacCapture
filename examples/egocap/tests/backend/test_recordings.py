@@ -190,6 +190,18 @@ def test_hidden_entries_are_excluded_from_listings_and_downloads(monkeypatch, tm
     assert client.get("/recordings/files/episode_0/cam.mp4").status_code == 200
 
 
+@pytest.mark.parametrize("name", ["errors.jsonl", "ERRORS.JSONL"])
+def test_a_sessions_failure_log_is_neither_listed_nor_downloaded(monkeypatch, tmp_path, name):
+    session = tmp_path / "session_a"
+    (session / "episode_0").mkdir(parents=True)
+    (session / name).write_text('{"episode_id": 1, "reasons": ["camera rate"]}\n')
+    client = _client(monkeypatch, enabled=True, root=tmp_path)
+    listed = client.get("/recordings/api/list", params={"path": "session_a"}).json()["entries"]
+    assert [entry["name"] for entry in listed] == ["episode_0"]
+    assert client.get(f"/recordings/files/session_a/{name}").status_code == 404
+    assert recordings_module._hidden(name) and not recordings_module._hidden("errors.json")
+
+
 def test_path_traversal_is_rejected_on_both_routes(monkeypatch, tmp_path):
     # Real siblings of the root, not a nonexistent path like /etc/passwd --
     # a nonexistent target passes these assertions even with the
