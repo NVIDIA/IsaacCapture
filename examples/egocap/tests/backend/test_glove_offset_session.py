@@ -1082,9 +1082,10 @@ def test_a_hand_at_the_nominal_is_searched_for_from_many_starts_at_every_fit_unt
     }
 
     session.fit(second + some_clicks("right", 1, sample=5))
-    # That search rested on enough clicks, so the left hand is settled and fitted from one start. The right
+    # That search rested on enough clicks, so the left hand is settled and fitted from one start; its clicks
+    # all weigh as earlier ones now, which that search did not try, so it is searched once more. The right
     # hand's four clicks on one frame settled nothing.
-    assert fits.starts("left") == [True, True, False] and fits.starts("right") == [True, True, True]
+    assert fits.starts("left") == [True, True, False, True] and fits.starts("right") == [True, True, True]
     assert fits.last("left")["start"] == offset_of(summary, "left")
     assert fits.last("right")["start"] == offset_of(summary, "right")
     assert fits.last("right")["earlier"] == keys_of(second)
@@ -1133,8 +1134,14 @@ def test_a_hand_with_installed_offsets_is_fitted_from_them_and_searched_for_once
     # The search's answer is the one kept.
     assert offset_of(fitted, "left") == WristOffset(rot_deg=(float(len(fits.calls) - 1), 0.0, 0.0))
 
+    # The same clicks weigh as earlier ones now, which the search did not try: searched once more, and from
+    # then on the fit is the one the search vouches for.
     session.fit(some_clicks("left", PINNING))
-    assert fits.starts("left") == [False, False, True, False] and fits.starts("right") == [False, False, False]
+    assert fits.starts("left") == [False, False, True, False, True]
+    assert fits.last("left")["earlier"] == keys_of(some_clicks("left", PINNING))
+    session.fit(some_clicks("left", PINNING))
+    assert fits.starts("left") == [False, False, True, False, True, False]
+    assert fits.starts("right") == [False, False, False, False]
 
 
 def test_a_settled_hand_is_searched_for_again_only_when_it_cannot_explain_clicks_that_pin_it_down(
@@ -1144,23 +1151,23 @@ def test_a_settled_hand_is_searched_for_again_only_when_it_cannot_explain_clicks
     monkeypatch.setattr(glove_offset_session, "optimize", fits)
     session = _build(recorded, station)
     session.fit(some_clicks("left", PINNING))
-    assert fits.starts("left") == [True]
+    session.fit(some_clicks("left", PINNING))
+    assert fits.starts("left") == [True, False, True]
     # The picture is 320 px wide, and an RMS above a hundredth of that is taken not to explain the clicks.
-    fits.rms_px = 3.3
-    # Too few clicks to say anything of the orientation, however badly they fit.
-    session.fit(some_clicks("left", 5))
-    assert fits.starts("left") == [True, False]
     fits.rms_px = 3.1
     session.fit(some_clicks("left", PINNING))
-    assert fits.starts("left") == [True, False, False]
+    assert fits.starts("left") == [True, False, True, False]
     fits.rms_px = 3.3
     summary = session.fit(some_clicks("left", PINNING))
-    assert fits.starts("left") == [True, False, False, False, True]
+    assert fits.starts("left") == [True, False, True, False, False, True]
     assert offset_of(summary, "left") == WristOffset(rot_deg=(float(len(fits.calls) - 1), 0.0, 0.0))
     # Above the limit of this picture (3.2 px), the fit is also the one to review.
     assert summary["fits"]["left"] == fit_entry(
         clicks=PINNING, frames=PINNED_FRAMES, rms_px=3.3, review=REVIEW_POOR
     )
+    # Too few clicks to say anything of the orientation, however badly they fit.
+    session.fit(some_clicks("left", 5))
+    assert fits.starts("left")[6:] == [False]
 
 
 def test_a_search_the_library_declines_leaves_the_fit_from_one_start_standing_and_not_installed(
@@ -1196,15 +1203,18 @@ def test_a_settled_hand_is_searched_for_again_when_its_clicks_are_not_the_ones_t
     session = _build(recorded, station)
     assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
     assert fits.starts("left") == [False, True]
-    # The very clicks a search found one answer to: one start, whose answer still counts as the only one.
+    # The same clicks, all weighed as earlier ones now: the search did not try those weights.
+    session.fit(some_clicks("left", PINNING))
+    assert fits.starts("left") == [False, True, False, True]
+    # The very fit a search found one answer to: one start, whose answer still counts as the only one.
     assert session.fit(some_clicks("left", PINNING))["fits"]["left"]["grade"] == "pass"
-    assert fits.starts("left") == [False, True, False]
+    assert fits.starts("left") == [False, True, False, True, False]
     # Other clicks, which fit the hand turned another way as well. One start would not say so, and its low
     # error would let an orientation these clicks never tested be installed.
     fits.ambiguous = True
     others = some_clicks("left", PINNING, sample=1)
     summary = session.fit(others)
-    assert fits.starts("left") == [False, True, False, False, True]
+    assert fits.starts("left")[5:] == [False, True]
     assert (summary["fits"]["left"]["ambiguous"], summary["fits"]["left"]["review"]) == (True, REVIEW_AMBIGUOUS)
     held = REVIEW_AMBIGUOUS.replace("this hand", "the left hand")
     assert summary["install"] == {"allowed": False, "reason": held}
@@ -1217,7 +1227,37 @@ def test_a_settled_hand_is_searched_for_again_when_its_clicks_are_not_the_ones_t
     session.fit(others)
     moved = [{**others[0], "u": others[0]["u"] + 1.0}, *others[1:]]
     session.fit(moved)
-    assert fits.starts("left")[5:] == [False, True, False, False, True]
+    assert fits.starts("left")[7:] == [False, True, False, False, True]
+
+
+def test_a_settled_search_does_not_vouch_for_its_clicks_fitted_from_where_other_clicks_left_the_hand(
+    recorded, station, monkeypatch
+):
+    install_wrist_offsets(station, near_truth())
+    fits = FakeFits()
+
+    def no_search(*arguments, multi_start=False, **options):
+        return None if multi_start else fits(*arguments, multi_start=multi_start, **options)
+
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    settled = some_clicks("left", PINNING)
+    session.fit(settled)
+    assert session.fit(settled)["install"] == {"allowed": True, "reason": None}
+    # Other clicks with a second answer move the hand and settle nothing.
+    fits.ambiguous = True
+    assert session.fit(some_clicks("left", PINNING, sample=1))["install"]["allowed"] is False
+    # Back to the settled clicks, from where the other clicks left the hand: the search that settled them
+    # started elsewhere, so one start is as untested as any, and a search that cannot be made holds the install.
+    monkeypatch.setattr(glove_offset_session, "optimize", no_search)
+    untested = REVIEW_UNTESTED.replace("this hand", "the left hand")
+    assert session.fit(settled)["install"] == {"allowed": False, "reason": untested}
+    assert refusal_of(lambda: session.install("alex", station)) == (409, untested)
+    # A search that answers is made, and lets the hand pass.
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    fits.ambiguous = False
+    assert session.fit(settled)["install"] == {"allowed": True, "reason": None}
+    assert fits.starts("left")[-2:] == [False, True]
 
 
 #: A mounting whose thumb, middle and little fingertips in the first frame are matched exactly by an offset
@@ -1795,7 +1835,8 @@ def test_a_fit_whose_clicks_have_a_second_answer_says_so_is_not_installed_and_is
     fits.ambiguous = False
     cleared = session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
     # Each fit asks for both hands: the left was declined once for want of clicks, then searched for twice.
-    assert fits.starts("left") == [True, True, True] and fits.starts("right") == [True, False, False]
+    # The right hand's clicks weigh as earlier ones now, so its one start is followed by a search.
+    assert fits.starts("left") == [True, True, True] and fits.starts("right") == [True, False, False, True]
     assert cleared["fits"]["left"] == fit_entry(clicks=PINNING, frames=PINNED_FRAMES)
     assert cleared["install"] == {"allowed": True, "reason": None}
     assert session.fit(some_clicks("left", PINNING))["install"]["allowed"] is True

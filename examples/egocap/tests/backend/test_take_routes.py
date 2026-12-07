@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -322,10 +321,11 @@ def test_the_real_application_has_the_recorder_hold_a_copy_and_the_glove_tools_w
         # which tells the copy and the glove tool's preparation and fit alike that one is about to start.
         told: list[str] = []
         monkeypatch.setattr(copies, "hold_for_a_take", lambda: told.append("copy"))
-        working = threading.Event()
-        monkeypatch.setattr(glove_offset_routes, "_WORKING", {working})
+        working = glove_offset_routes._TakeSignal()
         coordinator.on_episode_starting()
-        assert told == ["copy"] and working.is_set()
+        assert told == ["copy"] and working.coming()
+        working.release()
+        assert glove_offset_routes._WORKING == set()
         # And the glove tool's routes ask the application's one answer before they begin either.
         assert client.app.state.take_holds_background_work() is False
         # And the job is held to the recording output the application records into.

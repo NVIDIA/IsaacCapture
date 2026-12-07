@@ -2474,6 +2474,32 @@ describe("what an install means for the takes recorded next", () => {
     await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
   });
 
+  it("keeps an unknown outcome open when the next attempt is refused before it writes, until an install answers", async () => {
+    const { backend } = await installable();
+    backend.session.mockRejectedValueOnce(new SettingsHttpError(NO_ANSWER));
+    failAfterInstalling(backend, new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    await screen.findByRole("alert");
+    // A refusal settles the attempt it answers, never the one before it; a second refusal changes nothing either.
+    const refusal = "finish the take being recorded first";
+    for (const _attempt of [1, 2]) {
+      backend.install.mockRejectedValueOnce(new SettingsHttpError(refusal, 409));
+      fireEvent.click(button("Install"));
+      await waitFor(() =>
+        expect(installNotes()).toEqual([`Not installed this time, and it is still not known whether the install before was carried out: ${refusal}`, INSTALL_OUTCOME_UNKNOWN]),
+      );
+      expect(screen.getByRole("alert").textContent).toBe(INSTALL_OUTCOME_UNKNOWN);
+    }
+    expect(backend.session).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
+    // The doubt went with that install: a refusal after it is only a refusal.
+    backend.install.mockRejectedValueOnce(new SettingsHttpError(refusal, 409));
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()[0]).toBe(`Not installed: ${refusal}`));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says the offsets were not installed when no answer arrived and the session read says they are not", async () => {
     const { backend, changes } = await installable();
     backend.install.mockRejectedValueOnce(new SettingsHttpError(NO_ANSWER));

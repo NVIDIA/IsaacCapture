@@ -80,8 +80,54 @@ _NO_HEAD_CAMERA = "The station in use has no head camera assigned."
 
 #: Installs under way, held here because the event loop keeps only weak references to tasks.
 _INSTALLS: set[asyncio.Future[Any]] = set()
-#: Preparations and fits under way: each one's flag, which tells its worker thread that a take is coming.
-_WORKING: set[threading.Event] = set()
+#: Preparations and fits under way: each one's signal, which tells its worker thread that a take is coming.
+_WORKING: set["_TakeSignal"] = set()
+#: Their worker threads, held here because the event loop keeps only weak references to tasks.
+_THREADS: set[asyncio.Future[Any]] = set()
+
+
+class _TakeSignal:
+    """Tells one preparation or fit that a take is coming. Listed in ``_WORKING`` from the event loop until
+    its request has ended and every worker thread it started has returned: a thread cannot be stopped, so
+    it outlives a request that was cancelled and must still hear of a take."""
+
+    def __init__(self) -> None:
+        self._coming = threading.Event()
+        #: The request, and each worker thread that has not returned.
+        self._holders = 1
+        _WORKING.add(self)
+
+    def announce(self) -> None:
+        """Say that a take is coming."""
+        self._coming.set()
+
+    def coming(self) -> bool:
+        """Whether a take was announced; asked from the worker thread."""
+        return self._coming.is_set()
+
+    def release(self) -> None:
+        """One holder has ended; the last one takes the signal off the list."""
+        self._holders -= 1
+        if not self._holders:
+            _WORKING.discard(self)
+
+    async def in_thread(self, work: Callable[[], Any]) -> Any:
+        """Run ``work`` in a worker thread and hold the signal until the thread returns, whatever becomes
+        of the request that waits for it."""
+        self._holders += 1
+        thread = asyncio.ensure_future(asyncio.to_thread(work))
+        _THREADS.add(thread)
+        thread.add_done_callback(self._returned)
+        # Shielded: cancelling the request must not end the wait for the thread, which runs on regardless.
+        return await asyncio.shield(thread)
+
+    def _returned(self, thread: asyncio.Future[Any]) -> None:
+        """A worker thread has returned, on the event loop."""
+        _THREADS.discard(thread)
+        # Read so that a failure nobody waits for any more is not reported as never retrieved.
+        if not thread.cancelled():
+            thread.exception()
+        self.release()
 
 
 def hold_for_a_take() -> None:
@@ -91,18 +137,18 @@ def hold_for_a_take() -> None:
     a preparation given up leaves the session there was, a fit the offsets there were, and the reply says to
     ask again once the take has ended.
     """
-    for coming in _WORKING:
-        coming.set()
+    for signal in _WORKING:
+        signal.announce()
 
 
 @contextlib.contextmanager
-def _aside_for_a_take(request: Request, host: CalibrationHost, held: str) -> Iterator[Callable[[], bool]]:
+def _aside_for_a_take(request: Request, host: CalibrationHost, held: str) -> Iterator[_TakeSignal]:
     """Admit work that competes with a take for the processor, on the event loop: refused (409) while a take
     is being written or was asked for, by the application's one answer, in ``held`` where the recorder has no
-    sentence of its own. Gives what the work's thread asks to learn that a take was announced meanwhile."""
-    coming = threading.Event()
+    sentence of its own. Gives the signal the work's thread is run under (``_in_worker``) and asks to learn
+    that a take was announced meanwhile."""
     # Listed before the recorder is asked, so no take announced from here on is missed.
-    _WORKING.add(coming)
+    signal = _TakeSignal()
     try:
         writing = host.take_in_progress()
         if writing is not None:
@@ -110,9 +156,9 @@ def _aside_for_a_take(request: Request, host: CalibrationHost, held: str) -> Ite
         # A take that was asked for is not being written yet, and may be a moment away from it.
         if request.app.state.take_holds_background_work():
             raise CalibrationRefusal(409, held)
-        yield coming.is_set
+        yield signal
     finally:
-        _WORKING.discard(coming)
+        signal.release()
 
 
 def _current(request: Request) -> GloveOffsetSession | None:
@@ -165,10 +211,13 @@ async def _session_for_change(
     return host, session, body, None
 
 
-async def _in_worker(work: Callable[[], Any], failure: str) -> tuple[Any, JSONResponse | None]:
-    """Run blocking work in a worker thread: its result, or the reply saying why there is none."""
+async def _in_worker(
+    work: Callable[[], Any], failure: str, signal: _TakeSignal | None = None
+) -> tuple[Any, JSONResponse | None]:
+    """Run blocking work in a worker thread: its result, or the reply saying why there is none. Work that
+    stands aside for a take is run under its ``signal``."""
     try:
-        return await asyncio.to_thread(work), None
+        return await (asyncio.to_thread(work) if signal is None else signal.in_thread(work)), None
     except CalibrationRefusal as refusal:
         return None, refused(refusal)
     except Exception:
@@ -204,7 +253,7 @@ def _head_camera(episode_dir: Path, assigned: str | None) -> str:
 
 
 async def _prepared(
-    request: Request, host: CalibrationHost, take: str | None, n_samples: int, take_coming: Callable[[], bool]
+    request: Request, host: CalibrationHost, take: str | None, n_samples: int, signal: _TakeSignal
 ) -> JSONResponse:
     """Build the session of the take a request names and put it in the earlier one's place; the reply."""
     # With no station in use the head camera comes from the stored settings, which another page can have
@@ -227,10 +276,10 @@ async def _prepared(
             camera=_head_camera(episode_dir, assigned),
             calibration_dir=directory,
             n_samples=n_samples,
-            take_coming=take_coming,
+            take_coming=signal.coming,
         )
 
-    session, failed = await _in_worker(build, _BUILD_FAILED)
+    session, failed = await _in_worker(build, _BUILD_FAILED, signal)
     if failed is not None:
         return failed
     # Only now: a build that fails leaves the operator the session they were labelling.
@@ -251,8 +300,8 @@ async def create_session(request: Request) -> JSONResponse:
         if take is not None and not isinstance(take, str):
             raise CalibrationRefusal(400, "take must be a take's path under the recording output, or null")
         # A take still being written has no finalized episode to read, and decoding one competes with it.
-        with _aside_for_a_take(request, host, BUILD_STOOD_ASIDE) as take_coming:
-            return await _prepared(request, host, take, n_samples, take_coming)
+        with _aside_for_a_take(request, host, BUILD_STOOD_ASIDE) as signal:
+            return await _prepared(request, host, take, n_samples, signal)
     except CalibrationRefusal as refused_build:
         return refused(refused_build)
 
@@ -306,9 +355,9 @@ async def fit_session(request: Request) -> JSONResponse:
     directory = host.calibration_dir()
     try:
         # A hand that is searched for from many starts takes a noticeable part of a second of the processor.
-        with _aside_for_a_take(request, host, FIT_STOOD_ASIDE) as take_coming:
+        with _aside_for_a_take(request, host, FIT_STOOD_ASIDE) as signal:
             summary, failed = await _in_worker(
-                lambda: session.fit(body.get("clicks"), directory, take_coming), _FIT_FAILED
+                lambda: session.fit(body.get("clicks"), directory, signal.coming), _FIT_FAILED, signal
             )
     except CalibrationRefusal as held:
         return refused(held)

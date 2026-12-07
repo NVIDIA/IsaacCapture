@@ -591,8 +591,9 @@ def test_a_hand_at_the_nominal_is_searched_for_until_enough_clicks_settle_it_and
     assert _refusal(_post(client, "install", operator="alex")) == (409, "Fit the right hand first")
 
     summary = _fit(client, first + some_clicks("right", 3, sample=5)).json()
-    # The left hand's search rested on enough clicks, so it is fitted from one start now.
-    assert fits.starts("left") == [True, False] and fits.last("left")["earlier"] == keys_of(
+    # The left hand's search rested on enough clicks, so it is fitted from one start now, and searched once
+    # more since its clicks weigh as earlier ones, which that search did not try.
+    assert fits.starts("left") == [True, False, True] and fits.last("left")["earlier"] == keys_of(
         some_clicks("left", PINNING)
     )
     assert fits.last("left")["start"] == WristOffset(rot_deg=(1.0, 0.0, 0.0))
@@ -662,7 +663,7 @@ def test_a_reset_takes_the_offsets_back_and_a_later_fit_or_reset_ends_installed(
     assert client.get(SESSION, headers=AUTH).json() == start
     # The clicks the earlier fits used are forgotten with them, and the hand is searched for again.
     _fit(client, both)
-    assert fits.last("left")["earlier"] == set() and fits.starts("left") == [True, False, True]
+    assert fits.last("left")["earlier"] == set() and fits.starts("left") == [True, False, True, True]
 
 
 def test_a_hand_is_turned_by_hand_through_its_route_until_it_is_fitted(tmp_path, recorded, monkeypatch):
@@ -1339,3 +1340,36 @@ def test_the_install_stamps_the_ledger_with_the_name_the_takes_carry(tmp_path, r
     _fit_a_hand(client)
     assert _post(client, "install", operator=" Alex  Kim ").status_code == 200
     assert json.loads((host.calibration / LEDGER_NAME).read_text())["wrist"]["operator"] == "Alex_Kim"
+
+
+async def test_a_worker_whose_request_was_cancelled_still_hears_of_a_take_until_it_returns():
+    state = SimpleNamespace(take_holds_background_work=lambda: False)
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    host = SimpleNamespace(take_in_progress=lambda: None)
+    started, released, signals, heard = threading.Event(), threading.Event(), [], []
+
+    def work():
+        started.set()
+        released.wait(10)
+        heard.append(signals[0].coming())
+
+    async def asked():
+        with glove_offset_routes._aside_for_a_take(request, host, "held") as signal:
+            signals.append(signal)
+            await glove_offset_routes._in_worker(work, "failed", signal)
+
+    asking = asyncio.ensure_future(asked())
+    await asyncio.to_thread(started.wait, 10)
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    # The request is gone and its thread is not: a take announced now still reaches it.
+    assert glove_offset_routes._WORKING == set(signals)
+    glove_offset_routes.hold_for_a_take()
+    released.set()
+    for _ in range(500):
+        if not glove_offset_routes._WORKING:
+            break
+        await asyncio.sleep(0.01)
+    assert heard == [True]
+    assert glove_offset_routes._WORKING == set() and glove_offset_routes._THREADS == set()

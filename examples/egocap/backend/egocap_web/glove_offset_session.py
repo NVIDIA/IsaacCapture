@@ -286,6 +286,25 @@ def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
 
 
 @dataclasses.dataclass(frozen=True)
+class _Settled:
+    """What a search from many starts found one answer to. It vouches for a later fit from one start only
+    when that fit is given all three: other clicks, other weights or another start were not searched."""
+
+    #: The hand's clicks, pixel included.
+    clicks: frozenset[Click]
+    #: The ones among them weighed as earlier clicks.
+    earlier: frozenset[ClickKey]
+    #: Where the search left the hand, which is where a fit it vouches for starts.
+    offset: WristOffset
+
+    @classmethod
+    def of(cls, side: str, clicks: Sequence[Click], earlier: set[ClickKey], offset: WristOffset) -> "_Settled":
+        """One hand's part of a fit's clicks and weights, with the offset the fit starts from or ends at."""
+        mine = frozenset(click for click in clicks if click[1] == side)
+        return cls(mine, frozenset(key for key in earlier if key[1] == side), offset)
+
+
+@dataclasses.dataclass(frozen=True)
 class _Progress:
     """Where a session's fit stands. Replaced whole, so a reader on another thread never sees half a change."""
 
@@ -296,9 +315,8 @@ class _Progress:
     #: unchanged as earlier ones.
     used: frozenset[Click]
     #: Hands whose orientation a search from many starts has settled in this session, over enough clicks and
-    #: frames (``_MIN_CLICKS_TO_SEARCH``, ``_MIN_FRAMES_TO_SEARCH``) and with one answer: the clicks the
-    #: last such search was given. Other clicks have not been searched for a second answer.
-    settled: Mapping[str, frozenset[Click]]
+    #: frames (``_MIN_CLICKS_TO_SEARCH``, ``_MIN_FRAMES_TO_SEARCH``) and with one answer.
+    settled: Mapping[str, _Settled]
     #: Whether these offsets are the ones this session wrote to the station's file.
     installed: bool
 
@@ -737,8 +755,8 @@ class GloveOffsetSession:
         One start cannot cross a half turn, and many starts over a few clicks can turn a good offset to a
         wrong one that suits those clicks. So a hand at the nominal is searched for at every fit until a search has
         settled it; a hand with installed offsets is fitted from them, and searched for once its clicks are
-        enough to; and a settled hand is searched for again when its clicks are not the ones that settled it,
-        or when it cannot explain them. At most two fits a hand.
+        enough to; and a settled hand is searched for again when the fit is not the one its search vouches
+        for (``_Settled``), or when it cannot explain its clicks. At most two fits a hand.
         """
         settled_on = progress.settled.get(side)
         # The nominal says nothing of this station's mounting, so there is no good offset for a search to lose.
@@ -761,10 +779,10 @@ class GloveOffsetSession:
         if result is None:
             return None
         # One start compares its answer with itself: it is known to be the only one just when a search of
-        # these very clicks, pixel included, found no other.
-        mine = frozenset(click for click in clicks if click[1] == side)
+        # these very clicks and weights found no other and left the hand where this fit started.
+        vouched = _Settled.of(side, clicks, earlier, start) == settled_on
         # The frames are the ones the fit says its clicks lie on: a click it left out brings no frame.
-        fit = _HandFit(result, result.n_frames, searched or mine == settled_on)
+        fit = _HandFit(result, result.n_frames, searched or vouched)
         # Installed offsets may be for another mounting than the take's, a search can settle on a wrong
         # orientation when its frames show one pose, and other clicks than the settled ones may have a second
         # answer: enough clicks say so, and only they may.
@@ -814,8 +832,9 @@ class GloveOffsetSession:
                 mine = {click for click in clicks if click[1] == side}
                 # A search over enough clicks and frames has found the hand's orientation; over fewer, or
                 # over clicks with a second answer, one that suits those clicks, and the next fit looks again.
+                # A fit the search vouched for stays vouched for from where it ended.
                 if fit.tested and fit.searchable and not fit.result.ambiguous:
-                    settled[side] = frozenset(mine)
+                    settled[side] = _Settled.of(side, clicks, earlier, fit.result.offset)
                 # Only this hand's remembered clicks are replaced: the other hand's stand until it is
                 # fitted again.
                 used = {click for click in used if click[1] != side} | mine

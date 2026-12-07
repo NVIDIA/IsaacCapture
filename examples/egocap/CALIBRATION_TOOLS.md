@@ -2030,7 +2030,9 @@ takes").
      axis-aligned orientation, which takes longer, at each fit until one over
      enough clicks (8 clicks over 3 frames, less than a pass needs) has settled it. A hand with installed offsets is fitted from
      them, and searched for once when its clicks are enough. After that a hand is searched for again when its
-     clicks are not the very ones the search found one answer to (one added, removed or placed again), or when its
+     clicks are not the very ones the search found one answer to (one added, removed or placed again), when
+     they weigh otherwise than in that search or the hand is no longer where it left it (the first Fit after
+     the search, and any Fit after other clicks moved the hand), or when its
      offset leaves such clicks further off than 1% of the picture's longer side. A fit from one start says
      nothing of a second answer, so one whose search could not be made is not installed: *Fit this hand again:
      whether these clicks fit it turned another way as well was not tested.*
@@ -2054,7 +2056,9 @@ takes").
    an install that is logged. When neither the install's answer nor the session could be read, the tool does
    not say *Not installed*: *This install failed, and it is not known whether it was carried out*, with *Press
    Install again to be sure the offsets are installed. If they went in the first time, the batch that is open
-   does not carry them: start a new batch on the recording page before recording.*
+   does not carry them: start a new batch on the recording page before recording.* An Install refused after
+   that (*Not installed this time, and it is still not known whether the install before was carried out*)
+   leaves the doubt and the advice standing, until an Install answers.
    Nothing is installed once the head camera role is filled by another camera than the one the hands were
    labelled in, or by none: *These offsets were fitted through camera 'a', and the head role is filled by 'b'
    now; nothing was installed. Prepare the frames of a take of the camera now in the role, or give the role back

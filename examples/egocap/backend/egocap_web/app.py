@@ -1112,9 +1112,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     def take_holds_background_work() -> bool:
-        """Whether a take is coming or being written, so that the uploader stands aside. A take that was
-        asked for can wait on the gloves before the recorder calls it under way, and holds the uploader from
-        then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
+        """Whether a take is coming or being written, so that work in the background stands aside. A take
+        that was asked for can wait on the gloves before the recorder calls it under way, and holds that work
+        from then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
         second half itself, so it is passed only the first."""
         return coordinator.take_asked_for or calibration.take_in_progress() is not None
 
