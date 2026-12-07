@@ -77,6 +77,7 @@ import type { ReplayPacing } from './xrInputRecorder';
 /** Full config: CloudXR connection settings + React UI options. */
 type AppConfig = CloudXRConfig &
   ReactUIConfig & {
+    controllerVideoPriority: boolean;
     showTrace: boolean;
     showRecordingControls: boolean;
     replayPacing: ReplayPacing;
@@ -187,6 +188,7 @@ export class CloudXR2DUI {
   private streamTestDurationSecondsInput!: HTMLInputElement;
   /** Dropdown for controller model visibility (show / hide) */
   private controllerModelVisibilitySelect!: HTMLSelectElement;
+  private controllerVideoPrioritySelect!: HTMLSelectElement;
   private showTraceInXRSelect!: HTMLSelectElement;
   private showRecordingControlsSelect!: HTMLSelectElement;
   private replayPacingSelect!: HTMLSelectElement;
@@ -512,6 +514,8 @@ export class CloudXR2DUI {
     this.controllerModelVisibilitySelect = this.getElement<HTMLSelectElement>(
       'controllerModelVisibility'
     );
+    this.controllerVideoPrioritySelect =
+      this.getElement<HTMLSelectElement>('controllerVideoPriority');
     this.showTraceInXRSelect = this.getElement<HTMLSelectElement>('showTraceInXR');
     this.showRecordingControlsSelect = this.getElement<HTMLSelectElement>('showRecordingControls');
     this.replayPacingSelect = this.getElement<HTMLSelectElement>('replayPacing');
@@ -587,6 +591,7 @@ export class CloudXR2DUI {
       enableTexSubImage2D: false,
       useQuestColorWorkaround: false,
       hideControllerModel: false,
+      controllerVideoPriority: false,
       showTrace: false,
       showRecordingControls: false,
       replayPacing: 'time',
@@ -649,6 +654,7 @@ export class CloudXR2DUI {
       { el: this.streamTestModeSelect, key: 'streamTestMode' },
       { el: this.streamTestDurationSecondsInput, key: 'streamTestDurationSeconds' },
       { el: this.controllerModelVisibilitySelect, key: 'controllerModelVisibility' },
+      { el: this.controllerVideoPrioritySelect, key: 'controllerVideoPriority' },
       { el: this.showTraceInXRSelect, key: 'showTraceInXR' },
       { el: this.showRecordingControlsSelect, key: 'showRecordingControls' },
       { el: this.replayPacingSelect, key: 'replayPacing' },
@@ -913,6 +919,7 @@ export class CloudXR2DUI {
     addListener(this.streamTestDurationSecondsInput, 'input', updateConfig);
     addListener(this.streamTestDurationSecondsInput, 'change', updateConfig);
     addListener(this.controllerModelVisibilitySelect, 'change', updateConfig);
+    addListener(this.controllerVideoPrioritySelect, 'change', updateConfig);
     addListener(this.showTraceInXRSelect, 'change', updateConfig);
     addListener(this.showRecordingControlsSelect, 'change', updateConfig);
     addListener(this.replayPacingSelect, 'change', updateConfig);
@@ -1155,6 +1162,7 @@ export class CloudXR2DUI {
         return !isNaN(v) ? v : this.getDefaultConfiguration().streamTestDurationSeconds;
       })(),
       hideControllerModel: this.controllerModelVisibilitySelect.value === 'hide',
+      controllerVideoPriority: this.controllerVideoPrioritySelect.value === 'true',
       showTrace: this.showTraceInXRSelect.value === 'true',
       showRecordingControls: this.showRecordingControlsSelect.value === 'true',
       replayPacing: this.replayPacingSelect.value === 'frame' ? 'frame' : 'time',

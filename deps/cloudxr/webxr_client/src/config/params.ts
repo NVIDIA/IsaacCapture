@@ -205,6 +205,13 @@ export const URL_PARAMS: UrlParam[] = [
     description: 'Show or hide controller model meshes in XR.',
   },
   {
+    key: 'controllerVideoPriority',
+    elementId: 'controllerVideoPriority',
+    isValid: isBool,
+    description:
+      'Hide controller models and pointer rays wherever the streamed video has content (true/false).',
+  },
+  {
     key: 'showTraceInXR',
     elementId: 'showTraceInXR',
     isValid: isBool,

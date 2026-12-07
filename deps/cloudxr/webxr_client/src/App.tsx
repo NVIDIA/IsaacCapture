@@ -32,6 +32,7 @@
 
 import * as CloudXR from '@nvidia/cloudxr';
 import { getResolutionValidationError } from '@nvidia/cloudxr';
+import { PointerRayMaterial } from '@pmndrs/xr';
 import { computed, signal } from '@preact/signals-react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { setPreferredColorScheme } from '@react-three/uikit';
@@ -42,6 +43,7 @@ import { v5 } from 'uuid';
 
 import { checkCapabilities } from '@helpers/BrowserCapabilities';
 import { HeadsetControlChannel, streamPhaseForStatus } from '@helpers/controlChannel';
+import { CONTROLLER_POINTER_VIDEO_MASK } from '@helpers/ControllerVideoMask';
 import { getDeviceProfile, resolveDeviceProfileId } from '@helpers/DeviceProfiles';
 import { loadIWERIfNeeded } from '@helpers/LoadIWER';
 import { MetricsAccumulator } from '@helpers/metricsAccumulator';
@@ -177,6 +179,14 @@ const DEFAULT_CONTROL_PANEL_LAYOUT = {
 overridePressureObserver();
 
 setPreferredColorScheme('dark');
+
+// XR ray visuals live outside the controller model's scene subtree.
+class VideoMaskedPointerRayMaterial extends PointerRayMaterial {
+  constructor() {
+    super();
+    this.userData[CONTROLLER_POINTER_VIDEO_MASK] = true;
+  }
+}
 
 const TELEOP_CHANNEL_UUID: Uint8Array = v5('teleop_command', v5.DNS, new Uint8Array(16));
 
@@ -415,6 +425,7 @@ function AppContent() {
           model: false, // Disable hand models but keep pointer functionality
         },
         controller: {
+          rayPointer: { rayModel: { materialClass: VideoMaskedPointerRayMaterial } },
           model: !hideControllerModel, // Allow UI to hide controller models while keeping input active
         },
         // Request optional WebXR features - use property names, not optionalFeatures array!
@@ -438,7 +449,11 @@ function AppContent() {
   // Apply controller model visibility when the option changes. store.setController() updates
   // at runtime without recreating the store, so the change takes effect immediately (including in XR).
   useEffect(() => {
-    store.setController({ model: !hideControllerModel });
+    // setController replaces the whole configuration, including the ray material.
+    store.setController({
+      model: !hideControllerModel,
+      rayPointer: { rayModel: { materialClass: VideoMaskedPointerRayMaterial } },
+    });
   }, [store, hideControllerModel]);
 
   // Initialize CloudXR2DUI
@@ -1250,6 +1265,7 @@ function AppContent() {
               />
               <TraceVisualization showTrace={config.showTrace ?? false} />
               <CloudXRComponent
+                controllerVideoPriority={config.controllerVideoPriority ?? false}
                 config={config}
                 applicationName={`Isaac Teleop Web Client (${config.teleopPath})`}
                 trackingFrameAdapter={recorder.adaptTrackingFrame}

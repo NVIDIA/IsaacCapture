@@ -35,11 +35,12 @@
 
 import * as CloudXR from '@nvidia/cloudxr';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useXR } from '@react-three/xr';
+import { useXR, useXRInputSourceState } from '@react-three/xr';
 import { useCallback, useEffect, useRef } from 'react';
 import type { WebGLRenderer } from 'three';
 import { Color } from 'three';
 
+import { controllerVideoLayerSize, ControllerVideoMask } from '@helpers/ControllerVideoMask';
 import { MetricsTracker } from '@helpers/Metrics';
 import type {
   FrameMetricsUpdate,
@@ -131,6 +132,8 @@ export interface IdleStatus {
  * Props for the CloudXRComponent.
  */
 interface CloudXRComponentProps {
+  /** Keep local controller meshes behind visible streamed pixels; input remains independent. */
+  controllerVideoPriority?: boolean;
   /** CloudXR configuration including server address, resolution, and XR settings. */
   config: CloudXRConfig;
 
@@ -327,9 +330,28 @@ export default function CloudXRComponent({
   headless = false,
   trackingFrameAdapter,
   iceServers,
+  controllerVideoPriority = false,
 }: CloudXRComponentProps) {
   const threeRenderer: WebGLRenderer = useThree().gl;
   const { session } = useXR();
+  const leftController = useXRInputSourceState('controller', 'left');
+  const rightController = useXRInputSourceState('controller', 'right');
+  const videoMaskRef = useRef<ControllerVideoMask | null>(null);
+  const videoMaskUnsupportedRef = useRef(false);
+  useEffect(() => {
+    if (!controllerVideoPriority) return;
+    const mask = new ControllerVideoMask();
+    videoMaskRef.current = mask;
+    const reset = () => mask.reset();
+    threeRenderer.domElement.addEventListener('webglcontextlost', reset);
+    session?.addEventListener('end', reset);
+    return () => {
+      threeRenderer.domElement.removeEventListener('webglcontextlost', reset);
+      session?.removeEventListener('end', reset);
+      videoMaskRef.current = null;
+      mask.dispose();
+    };
+  }, [controllerVideoPriority, threeRenderer, session]);
   // React reference to the CloudXR session that persists across re-renders.
   const cxrSessionRef = useRef<CloudXR.Session | null>(null);
   const onExitImmersiveXRRef = useRef(onExitImmersiveXR);
@@ -1185,6 +1207,10 @@ export default function CloudXRComponent({
   // Custom render loop - runs every frame
   useFrame((state, delta) => {
     const webXRManager = threeRenderer.xr;
+    const videoMask = videoMaskRef.current;
+    videoMask?.reset();
+    videoMask?.setModels([leftController?.object, rightController?.object]);
+    videoMask?.setPointerScene(state.scene);
 
     if (webXRManager.isPresenting && session) {
       // Access the current WebXR XRFrame
@@ -1243,8 +1269,43 @@ export default function CloudXRComponent({
           cxrSession.sendTrackingStateToServer(timestamp, trackingFrame);
 
           if (!headless) {
-            const layer: XRWebGLLayer = webXRManager.getBaseLayer() as XRWebGLLayer;
-            cxrSession.render(timestamp, xrFrame, layer);
+            const layer = webXRManager.getBaseLayer()!;
+            let videoFramebuffer: WebGLFramebuffer | null = null;
+            if (videoMask) {
+              if ('textureWidth' in layer) {
+                // A projection layer hands out textures, not a framebuffer. Both eyes
+                // share one texture unless the layer is a texture array.
+                const referenceSpace = webXRManager.getReferenceSpace();
+                const view = referenceSpace && xrFrame.getViewerPose(referenceSpace)?.views[0];
+                const binding = webXRManager.getBinding();
+                if (layer.textureArrayLength !== 1 || !binding) {
+                  if (!videoMaskUnsupportedRef.current) {
+                    videoMaskUnsupportedRef.current = true;
+                    console.warn(
+                      'controllerVideoPriority: this XR projection layer cannot be read ' +
+                        '(texture array, or no WebGL binding); controllers stay visible'
+                    );
+                  }
+                } else if (view) {
+                  videoFramebuffer = videoMask.projectionFramebuffer(
+                    gl,
+                    binding.getViewSubImage(layer, view).colorTexture
+                  );
+                }
+              } else {
+                videoFramebuffer = layer.framebuffer;
+              }
+              if (videoFramebuffer) videoMask.clearVideoTarget(gl, trackedGL, videoFramebuffer);
+            }
+            // The SDK accepts projection layers but declares only the legacy type.
+            cxrSession.render(timestamp, xrFrame, layer as XRWebGLLayer);
+            if (videoMask && videoFramebuffer) {
+              videoMask.capture(
+                threeRenderer,
+                videoFramebuffer,
+                ...controllerVideoLayerSize(layer)
+              );
+            }
           } else {
             // Connected but the frame blit is suppressed - this is the one case where,
             // non-headless, the client would actually be rendering a scene. Clear to the dark

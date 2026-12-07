@@ -176,10 +176,14 @@ const RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_ATTEMPTS = 3;
 
 function Scene({ streamTestEnabled }: { streamTestEnabled: boolean }) {
+  useEffect(() => appendLog('[scene] ready'), []);
   return (
     <XR store={store}>
       <XROrigin />
       <CloudXRComponent
+        controllerVideoPriority={
+          new URLSearchParams(window.location.search).get('controllerVideoPriority') === 'true'
+        }
         config={config}
         applicationName="CloudXRComponentTest"
         metricsSettings={metricsSettings}
@@ -229,6 +233,7 @@ function Scene({ streamTestEnabled }: { streamTestEnabled: boolean }) {
             loggedOnce = new Set();
           }
           if (activeSession) {
+            activeSession.setEmitRenderFramerate(true);
             if (alwaysConnectWaitMs !== null) {
               activeSession.connectWait(alwaysConnectWaitMs);
             } else if (pendingConnectWaitMs !== null) {
@@ -245,9 +250,10 @@ function Scene({ streamTestEnabled }: { streamTestEnabled: boolean }) {
         onLog={entries =>
           appendLog(`[event] onLog ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`)
         }
-        onRenderPerformanceMetrics={() =>
-          logOnce('renderMetrics', '[event] onRenderPerformanceMetrics (first occurrence)')
-        }
+        onRenderPerformanceMetrics={metrics => {
+          logOnce('renderMetrics', '[event] onRenderPerformanceMetrics (first occurrence)');
+          if (metrics.framerate !== undefined) logOnce('videoRendered', '[event] video rendered');
+        }}
         onStreamingPerformanceMetrics={() =>
           logOnce('streamingMetrics', '[event] onStreamingPerformanceMetrics (first occurrence)')
         }
@@ -335,8 +341,8 @@ async function runStep3(): Promise<void> {
   );
   const firstAttemptOk = reconnectingAttempts.length === 1 && reconnectingAttempts[0] === 1;
 
-  // A second, unrelated failure after the successful reconnect: if onStreamStarted actually reset
-  // the attempt counter, this also reports attempt 1 (not 2).
+  // Connection alone does not reset retries; wait for the real video metric before failing again.
+  await waitUntil(() => loggedOnce.has('videoRendered'), 3000);
   reconnectingAttempts = [];
   activeSession?.triggerFailure({
     name: 'StreamingError',
