@@ -287,7 +287,9 @@ def test_a_record_that_names_no_place_does_not_make_a_held_batch_send_its_files_
     # As a record written before places were noted: the takes name none, and neither do the files beside them.
     record = station.out / LEDGER_DIR / f"{session.name}.json"
     kept = json.loads(record.read_text())
-    assert all(entry.pop(SENT_TO) for entry in kept[TAKES].values())
+    for entry in kept[TAKES].values():
+        named = entry.pop(SENT_TO)
+        assert named
     kept["groups"] = {name: files["files"] for name, files in kept["groups"].items()}
     record.write_text(json.dumps(kept))
     station.service = station.new_service()
