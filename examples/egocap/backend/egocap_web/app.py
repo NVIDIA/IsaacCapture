@@ -1175,6 +1175,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # So that upload can say why kept takes go without an aligned copy; a station that aligns
             # nothing has no switch to speak of.
             auto_align=app.state.operator_settings_store.auto_align_on if aligner is not None else None,
+            # So that a batch waits only for the copies the aligner will make: it passes by a take recorded
+            # without the timing it goes by.
+            timing_evidence=(
+                (lambda final: alignment_state.timing_evidence(final, resolved_station.alignment_index))
+                if aligner is not None
+                else None
+            ),
         )
 
     # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,

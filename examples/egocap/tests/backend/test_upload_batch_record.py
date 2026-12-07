@@ -9,14 +9,15 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import logging
 import os
 import shutil
-import time
+import threading
 from pathlib import Path
 
 import pytest
 
-from egocap_web import upload_ledger
+from egocap_web import alignment_state, upload_ledger
 from egocap_web.upload_ledger import ALIGNED as COPIES
 from egocap_web.upload_ledger import LEDGER_DIR, TAKES, UPLOADED, Ledger
 from tests.backend.conftest import STAND_IN_BUCKET, STAND_IN_KEY_ID
@@ -298,6 +299,11 @@ def test_a_station_stopped_between_the_last_take_and_the_record_sends_it_once_at
     station.service.round()
     assert station.state() == "stopped" and _batch_records(station) == []
     assert station.service._ledger.is_uploaded(session.name, TAKES, f"{session.name}/episode_1")
+    # No take is named as the one it stopped at: both are there.
+    assert station.service.describe(True)["detail"].startswith(
+        "Today's batch 1 stopped after its last take, at what is sent after the takes, after 5 tries. The 2 "
+        "takes already uploaded are safe and are not sent again. Recording is not affected."
+    )
     # The backend starts again: nothing of the takes is sent a second time, and the record goes, once.
     said: list[str] = []
 
@@ -344,15 +350,18 @@ def test_carry_on_takes_up_a_run_that_was_paused_while_only_a_record_was_on_its_
     station.set_up()
     _stopped_before_its_record(station)
 
+    left = threading.Event()
+
     def pause(method: str, path: str) -> None:
         if _record_put(method, path):
             station.store.on_request = None
             station.service.pause()
-            # Long enough for the worker to see the pause before this request is answered.
-            time.sleep(0.5)
+            # Answered only once the worker saw the pause and left the request behind.
+            left.wait(30)
 
     station.store.on_request = pause
     _upload(station)
+    left.set()
     assert station.state() == "paused" and station.service._ledger.completed(session.name) is None
     # No second press: the pause and its Carry on belong to one run.
     station.service.resume()
@@ -546,9 +555,9 @@ def test_the_record_is_worked_out_again_only_when_something_it_is_made_from_chan
     made: list[str] = []
     real = station.service._batch_record
 
-    def counted(batch, settings):
+    def counted(batch, listed):
         made.append(batch.plan.session_id)
-        return real(batch, settings)
+        return real(batch, listed)
 
     monkeypatch.setattr(station.service, "_batch_record", counted)
     for _ in range(3):
@@ -614,7 +623,7 @@ def _one_pass(station: Station) -> None:
 
 
 def test_a_correction_the_ledger_could_not_write_is_written_later_and_survives_a_restart(
-    station: Station, monkeypatch
+    station: Station, monkeypatch, caplog
 ):
     session = make_session(station.out)
     add_take(session, 0, "kept")
@@ -627,14 +636,19 @@ def test_a_correction_the_ledger_could_not_write_is_written_later_and_survives_a
 
     monkeypatch.setattr(upload_ledger, "write_private_json", full)
     station.service.takes_changed(session, ["episode_0"])
-    station.service.round()
+    with caplog.at_level(logging.ERROR):
+        station.service.round()
+    assert "a correction is still to be written to the upload record of 1 batch(es)" in caplog.text
+    caplog.clear()
     # Only this run knows: the file still says the take is uploaded and the batch complete.
     saved = json.loads(_ledger_file(station, session).read_text())
     assert saved["takes"][f"{session.name}/episode_0"]["state"] == UPLOADED and "complete" in saved
     assert station.state() == "waiting"
     # The disk takes writes again: the next round writes what the correction changed.
     monkeypatch.setattr(upload_ledger, "write_private_json", real)
-    station.service.round()
+    with caplog.at_level(logging.ERROR):
+        station.service.round()
+    assert "still to be written" not in caplog.text
     saved = json.loads(_ledger_file(station, session).read_text())
     assert saved["takes"] == {} and "complete" not in saved
     assert station.service._ledger.write_unsaved() == 0
@@ -665,7 +679,7 @@ def test_the_files_beside_the_takes_go_before_the_record_also_when_their_take_le
 
 
 def test_a_group_that_left_the_station_before_its_files_were_sent_leaves_the_batch_without_a_record(
-    station: Station,
+    station: Station, tmp_path: Path
 ):
     session = make_session(station.out)
     add_take(session, 0, "kept", studio="Studio")
@@ -675,7 +689,7 @@ def test_a_group_that_left_the_station_before_its_files_were_sent_leaves_the_bat
     )
     _upload(station)
     assert station.state() == "stopped"
-    shutil.rmtree(station.out / "Studio")
+    shutil.move(station.out / "Studio", tmp_path / "elsewhere")
     before = len(station.store.requests)
     station.service = station.new_service()
     station.service.set_auto(True)
@@ -684,6 +698,10 @@ def test_a_group_that_left_the_station_before_its_files_were_sent_leaves_the_bat
     # Nothing can say the group's files arrived, and nothing is tried in a loop.
     assert station.state() == "up_to_date" and len(station.store.requests) == before
     assert _batch_records(station) == []
+    # The disk's answer is not kept: a group that is back has its files sent, and the record after them.
+    shutil.move(tmp_path / "elsewhere", station.out / "Studio")
+    station.service.round()
+    assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
 
 
 def test_a_take_whose_group_left_the_station_stays_in_the_record_when_another_take_is_corrected(station: Station):
@@ -719,10 +737,9 @@ def test_a_copy_still_on_the_station_holds_the_record_back_though_its_take_was_r
     _upload(station)
     assert station.state() == "up_to_date" and len(station.store.requests) == before
     assert _batch_records(station) == [] and (station.out / f"{session.name}_aligned" / "episode_0").is_dir()
-    # With the copy gone too, nothing of the batch is owed any more.
+    # With the copy gone too, nothing of the batch is owed any more: seen by the same run.
     shutil.rmtree(station.out / f"{session.name}_aligned")
-    station.service = station.new_service()
-    _upload(station)
+    station.service.round()
     assert _batch_records(station) == [_name(KEPT, session)]
     assert station.puts(f"{KEPT}/{session.name}/episode_0/head.mp4") == 1
     record = json.loads(station.store.objects[(STAND_IN_BUCKET, _name(KEPT, session))])
@@ -833,3 +850,104 @@ def test_a_ledger_record_under_a_name_that_is_no_plain_location_is_not_listed(st
     station.service = station.new_service()
     _upload(station)
     assert station.state() == "up_to_date" and len(station.store.requests) == before
+
+
+def _aligning(tmp_path: Path, stand_in: StandIn, **options) -> tuple[Station, Path]:
+    """A station that aligns by itself, with an ended batch of one kept take that has no copy yet."""
+    station = Station(tmp_path, stand_in, **{"auto_align": lambda: True, **options})
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.set_auto(True)
+    station.service.round()
+    return station, session
+
+
+def test_a_kept_take_whose_copy_is_still_to_be_made_holds_the_record_back_until_the_copy_is_sent(
+    tmp_path: Path, stand_in: StandIn
+):
+    station, session = _aligning(tmp_path, stand_in)
+    # The take is there, and nothing of the batch waits: only the aligner still owes it something.
+    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.state() == "up_to_date"
+    station.service.round()
+    assert _batch_records(station) == []
+    shutil.copytree(session / "episode_0", station.out / f"{session.name}_aligned" / "episode_0")
+    station.service.round()
+    assert _batch_records(station) == [_name(ALIGNED, session), _name(KEPT, session)]
+    assert _puts(station).count(_name(KEPT, session)) == 1
+    record = json.loads(station.store.objects[(STAND_IN_BUCKET, _name(KEPT, session))])
+    assert record["counts"]["aligned_copies"] == 1
+
+
+def test_a_failure_recorded_for_the_copy_releases_the_batchs_record(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    station.service.round()
+    assert _batch_records(station) == []
+    # The aligner gave the take up: the same run, with nothing else changed, calls the batch complete.
+    alignment_state.note_failure(session / "episode_0", alignment_state.TOOK_TOO_LONG)
+    station.service.round()
+    assert _batch_records(station) == [_name(KEPT, session)]
+    record = json.loads(station.store.objects[(STAND_IN_BUCKET, _name(KEPT, session))])
+    assert record["counts"]["aligned_copies"] == 0
+
+
+def test_a_switch_that_cannot_be_read_holds_the_record_back_like_one_that_is_on(tmp_path: Path, stand_in: StandIn):
+    def unreadable() -> bool:
+        raise OSError(f"cannot read {tmp_path}")
+
+    station, _session = _aligning(tmp_path, stand_in, auto_align=unreadable)
+    assert _batch_records(station) == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        # Switched off, and a station that aligns nothing: no copy is coming.
+        {"auto_align": lambda: False},
+        {"auto_align": None},
+        # Recorded without the timing the aligner goes by, or with timing that cannot be read: it passes the
+        # take by, and records nothing for it.
+        {"timing_evidence": lambda _take: False},
+        {"timing_evidence": lambda _take: None},
+    ],
+)
+def test_a_take_no_copy_is_coming_for_does_not_hold_the_record_back(tmp_path: Path, stand_in: StandIn, options):
+    station, session = _aligning(tmp_path, stand_in, **options)
+    assert _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_a_take_with_the_aligners_timing_holds_the_record_back_and_is_asked_of_once(
+    tmp_path: Path, stand_in: StandIn
+):
+    asked: list[Path] = []
+
+    def evidence(take: Path) -> bool:
+        asked.append(take)
+        return True
+
+    station, session = _aligning(tmp_path, stand_in, timing_evidence=evidence)
+    station.service.round()
+    assert _batch_records(station) == [] and asked == [session / "episode_0"]
+
+
+def test_a_station_that_uploads_no_copies_waits_for_none(tmp_path: Path, stand_in: StandIn):
+    station = Station(tmp_path, stand_in, auto_align=lambda: True)
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up(aligned_folder="")
+    _upload(station)
+    assert _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_alignment_switched_on_after_the_look_holds_the_record_back_at_the_send(tmp_path: Path, stand_in: StandIn):
+    on: list[bool] = [False]
+    station = Station(tmp_path, stand_in, auto_align=lambda: on[0])
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    station.service.upload_now()
+    station.service._look()
+    on[0] = True
+    station.service._send(station.service._epoch)
+    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []

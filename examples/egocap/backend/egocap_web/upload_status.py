@@ -631,8 +631,15 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             headline = f"{text.STOPPED_UNTIL_FIXED}: {cause}."
         if row is not None:
             name = text.batch_name(row.day, row.number, today, possessive=True)
+            # With every take there, what stopped is sent after them: a copy, a file beside the takes, or the
+            # batch's own record. There is no next take to name.
+            where = (
+                f"at take {row.takes_uploaded + 1} of {row.takes}"
+                if row.takes_uploaded < row.takes
+                else "after its last take, at what is sent after the takes"
+            )
             detail = (
-                f"{name[0].upper()}{name[1:]} stopped at take {row.takes_uploaded + 1} of {row.takes}, after "
+                f"{name[0].upper()}{name[1:]} stopped {where}, after "
                 f"{text.count(stopped['tries'], 'try', 'tries')}. The {text.count(row.takes_uploaded, 'take')} "
                 "already uploaded are safe and are not sent again. Recording is not affected."
             )

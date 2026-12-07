@@ -245,11 +245,15 @@ def _left_unaligned(take: PlannedTake) -> bool:
         return False
 
 
+#: What :meth:`UploadService._still_open` answers for a batch that is not complete: by what the ledger, the
+#: plan and what was looked at say, or by a question that only the disk answers, which may change unseen.
+_OPEN, _OPEN_ON_DISK = "open", "open on disk"
+
+
 def _counts_as_listed(section: str, location: str, entry: dict[str, Any], here: str) -> bool:
     """Whether a ledger record of an uploaded take or copy is one a batch's record may be made from: sent to
     the destination whose digest is ``here``, under a location of plain names inside a group, and for a take
-    with what became of it and its episode as text. The ledger is a file's word: a record of any other shape
-    counts for nothing, and one written before takes noted where they lie counts for nowhere."""
+    with its outcome and episode as text. The ledger is a file's word: any other shape counts for nothing."""
     plain = "/" in location and all(is_plain_name(piece) for piece in location.split("/"))
     if not plain or entry.get(SENT_TO) != here:
         return False
@@ -308,15 +312,21 @@ class UploadService:
         come_back: Callable[[int], float] = _come_back_after,
         clock: Callable[[], float] = time.monotonic,
         auto_align: Callable[[], bool] | None = None,
+        timing_evidence: Callable[[Path], bool | None] | None = None,
     ) -> None:
         """``output_root`` is the recording output. ``megabyte`` is what the settings' megabytes are counted
         in, which a test makes small so that a small file is sent in parts. ``come_back`` is how long after a
         stop uploading is tried again by itself, and ``clock`` the clock that wait is measured on.
         ``auto_align`` reads whether the station time-aligns its takes by itself (None on a station that aligns
-        nothing); it is asked on the worker's thread and only so that the page can say why takes go without an
-        aligned copy."""
+        nothing), asked on the worker's thread. ``timing_evidence`` reads whether a take's data carries the
+        timing the aligner goes by, without which it makes no copy of the take; None takes every take to."""
         self._root = output_root
         self._auto_align = auto_align
+        self._timing_evidence = timing_evidence
+        #: What ``timing_evidence`` said of a take's directory: frozen with the take, so asked once.
+        self._evidence: dict[Path, bool] = {}
+        #: Whether copies are uploaded and the station aligns by itself, as the worker last read it.
+        self._aligning = False
         self._settings_store = settings
         self._state = StateStore(settings)
         self._keys = keys if keys is not None else KeyStore()
@@ -779,7 +789,9 @@ class UploadService:
         """One round of the worker: look at the batches, run a test that was asked for, send what may be sent."""
         # A correction the ledger could not write is written as soon as it can be: until then only this run
         # knows that its takes go again.
-        self._ledger.write_unsaved()
+        unsaved = self._ledger.write_unsaved()
+        if unsaved:
+            logger.error("a correction is still to be written to the upload record of %d batch(es)", unsaved)
         self._load_settings()
         self._keep_key_for_its_server()
         self._tidy_keychain()
@@ -963,16 +975,31 @@ class UploadService:
                 )
         return takes + copies
 
-    def _alignment_off(self) -> bool:
-        """Whether the station has automatic time alignment switched off. A station that aligns nothing, and
-        a setting that cannot be read, say no: nothing is then said about a switch."""
+    def _auto_alignment(self) -> bool | None:
+        """The station's switch for automatic time alignment; None on a station that aligns nothing. A
+        setting that cannot be read is taken as on: nothing is then said about a switch, and a copy may come."""
         if self._auto_align is None:
-            return False
+            return None
         try:
-            return not self._auto_align()
+            return bool(self._auto_align())
         except Exception as exc:  # noqa: BLE001 -- whatever the settings' file does
             logger.error("Whether time alignment is switched on could not be read: %s", type(exc).__name__)
+            return True
+
+    def _awaits_copy(self, take: PlannedTake) -> bool:
+        """Whether the aligner still owes a kept take its copy: it has none, no failure or refusal is
+        recorded for it, and its data carries the timing the aligner needs. Reads files."""
+        if not _without_copy(take):
             return False
+        if self._timing_evidence is None:
+            return True
+        if take.directory not in self._evidence:
+            said = self._timing_evidence(take.directory)
+            if said is None:
+                # Not readable now: the aligner's own scan passes such a take by, and it is asked again.
+                return False
+            self._evidence[take.directory] = said
+        return self._evidence[take.directory]
 
     def _copy_is_held(self, take: PlannedTake, copy: Path) -> bool:
         """Whether a time-aligned copy holds a file that is not sent as it is: looked at once, then kept, and
@@ -992,7 +1019,8 @@ class UploadService:
             settings, open_session = self._settings, self._open_session
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
-        alignment_off = with_copies and self._alignment_off()
+        switch = self._auto_alignment() if with_copies else None
+        alignment_off, self._aligning = switch is False, switch is True
         today = datetime.date.today()
         numbers: dict[datetime.date, int] = {}
         batches: list[_Batch] = []
@@ -1752,11 +1780,9 @@ class UploadService:
     ) -> None:
         """Send the files beside a batch's takes that describe them all, to each folder its takes went to.
 
-        They are sent after the takes and again whenever they changed: a batch that has ended has its final
-        totals, and a corrected task rewrites them. What was sent is remembered for the destination it was sent
-        to, so after a change of bucket, folder or storage they go to the new place with the takes that do.
-        The groups are those of what there is to send and of every take already at the destination, so the
-        files of a group whose takes left this computer since still go while the group itself is here.
+        They go after the takes and again whenever they changed, and what was sent is remembered for the
+        destination it went to. The groups are those of :meth:`_groups`: also one whose takes left this
+        computer since, while the group itself is here.
         """
         # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
         # aligner carries over. A note or any other file someone put there is not sent.
@@ -1818,44 +1844,47 @@ class UploadService:
 
     def _still_open(
         self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]], settings: UploadSettings
-    ) -> bool:
-        """Whether a batch may not be called complete: something of it may still come, or nothing of it is
-        at the destination ``listed`` was read for. The one statement of it; a new reason is one more line.
-
-        A take that is listed is at the storage whatever became of its data here since, and holds nothing.
-        """
+    ) -> str | None:
+        """Why a batch may not be called complete, None when it may: something of it may still come, or
+        nothing of it is at the destination ``listed`` was read for. The one statement of it: a new reason is
+        one more line, before the questions asked of the disk. A listed take holds nothing."""
         plan = batch.plan
-        root = plan.session_path.parent
+        # Open, or not yet seen to have ended: a take may still be recorded into it.
+        if batch.ended is not True:
+            return _OPEN
+        # A record that cannot be read is a take nobody can account for.
+        if plan.unreadable:
+            return _OPEN
+        # Nothing of it is there: such a batch, a practice batch among them, has no record.
+        if not listed[TAKES]:
+            return _OPEN
+        # A pending take may be recovered, a held one is sent once its file is put right, and one whose
+        # data is not where its record says may be found again.
         sent = {entry["episode_id"] for entry in listed[TAKES].values()}
-        unsent = [why for episode, why in plan.skipped.items() if episode not in sent]
-        return any(
-            (
-                # Open, or not yet seen to have ended: a take may still be recorded into it.
-                batch.ended is not True,
-                # A record that cannot be read is a take nobody can account for.
-                bool(plan.unreadable),
-                # A pending take may be recovered, a held one is sent once its file is put right, and one
-                # whose data is not where its record says may be found again.
-                any(why in (PENDING, ODD, MISSING) for why in unsent),
-                # Held since the batch was planned: a take found so at its send, or a copy.
-                any(
-                    self._odd.get((section, take.location)) and take.location not in listed[section]
-                    for take in plan.takes
-                    for section in SECTIONS
-                ),
-                # Still to send, part-way, or lying at an earlier destination.
-                any(tree.location not in listed[tree.section] for tree in batch.trees),
-                # A copy that is on this computer and not at the storage, asked of the disk: one made since
-                # the batch was looked at, and one of a take whose own data is gone, are in no list above.
-                bool(settings.folder(ALIGNED_FOLDER))
-                and any(
-                    entry["outcome"] == KEPT and location not in listed[ALIGNED] and _copy_on_disk(root, location)
-                    for location, entry in listed[TAKES].items()
-                ),
-                # Nothing of it is there: such a batch, a practice batch among them, has no record.
-                not listed[TAKES],
-            )
-        )
+        if any(why in (PENDING, ODD, MISSING) for episode, why in plan.skipped.items() if episode not in sent):
+            return _OPEN
+        # Held since the batch was planned: a take found so at its send, or a copy.
+        if any(
+            self._odd.get((section, take.location)) and take.location not in listed[section]
+            for take in plan.takes
+            for section in SECTIONS
+        ):
+            return _OPEN
+        # Still to send, part-way, or lying at an earlier destination.
+        if any(tree.location not in listed[tree.section] for tree in batch.trees):
+            return _OPEN
+        # A copy the aligner still owes a kept take; a failure or a refusal recorded for it releases the batch.
+        if self._aligning and any(self._awaits_copy(take) for take in plan.takes):
+            return _OPEN
+        # A copy on this computer that is not at the storage: one made since the batch was looked at, and
+        # one of a take whose own data is gone, are in no list above.
+        root = plan.session_path.parent
+        if settings.folder(ALIGNED_FOLDER) and any(
+            entry["outcome"] == KEPT and location not in listed[ALIGNED] and _copy_on_disk(root, location)
+            for location, entry in listed[TAKES].items()
+        ):
+            return _OPEN_ON_DISK
+        return None
 
     def _batch_record(
         self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]]
@@ -1899,17 +1928,19 @@ class UploadService:
 
     def _record_now(
         self, batch: _Batch, settings: UploadSettings
-    ) -> tuple[bytes, list[str], dict[str, Any], bool] | None:
-        """What :meth:`_due_record` answers, worked out from the ledger and the disk as they are now."""
+    ) -> tuple[tuple[bytes, list[str], dict[str, Any], bool] | None, bool]:
+        """What :meth:`_due_record` answers, worked out from the ledger and the disk as they are now, and
+        whether that answer holds until something it is kept by changes."""
         session_id, here = batch.plan.session_id, settings.destination_digest()
         listed = self._listed(session_id, here)
-        if self._still_open(batch, listed, settings):
-            return None
+        why = self._still_open(batch, listed, settings)
+        if why is not None:
+            return None, why != _OPEN_ON_DISK
         content, folders = self._batch_record(batch, listed)
         entry = {"sha256": hashlib.sha256(content).hexdigest(), SENT_TO: here, "folders": folders}
         noted = self._ledger.completed(session_id) or {}
         if all(noted.get(name) == value for name, value in entry.items()):
-            return None
+            return None, True
         # The files beside the takes are part of what the record vouches for: every group's must be noted
         # as sent. One that is not goes first while its directory is here; once only groups whose directory
         # is gone are left, nothing can say their files arrived, and the batch is not called complete.
@@ -1919,47 +1950,44 @@ class UploadService:
             if not self._ledger.group_sent(session_id, f"{folder}:{group}", here)
         ]
         if owed and not any(directory.is_dir() for directory in owed):
-            return None
-        return content, folders, entry, not owed
+            return None, False
+        return (content, folders, entry, not owed), not owed
 
     def _due_record(
         self, batch: _Batch, settings: UploadSettings, *, fresh: bool = False
     ) -> tuple[bytes, list[str], dict[str, Any], bool] | None:
-        """What a complete batch still owes the storage of its own record: the record's content, the folders
-        it goes to, what the ledger is to keep of it, and whether it may be sent now. It may not while the
-        files of a group are still to go, which the send before it sees to. None for a batch that is not
-        complete, and for one whose record was sent with this content to these folders of this destination.
+        """What a complete batch still owes the storage of its own record: its content, the folders it goes
+        to, what the ledger keeps of it, and whether it may go now (not while a group's files are to go).
+        None for a batch that is not complete, or whose record is at these folders with this content.
 
-        Kept, and worked out again only when something it is made from changed: the batch's upload record,
-        its plan, the destination, whether it ended, what there is to send, and what was found held.
-        ``fresh`` works it out now whatever is kept, as a send does: the disk may hold a copy made since.
-        An answer that waits for a group's files hangs on the disk and is never kept.
+        Kept while what it is made from (``seen``) is the same; an answer only the disk decided is never
+        kept, and ``fresh`` works it out now, as a send does.
         """
         session_id = batch.plan.session_id
-        trees = tuple((tree.section, tree.location) for tree in batch.trees)
         seen = (
             self._ledger.version(session_id),
             settings.destination_digest(),
             batch.ended,
             self._odd_changes,
-            trees,
+            tuple((tree.section, tree.location) for tree in batch.trees),
+            # A failure recorded for a take releases its batch, and changes nothing else that is seen here.
+            self._aligning and sum(self._awaits_copy(take) for take in batch.plan.takes),
         )
         kept = self._records.get(session_id)
         if not fresh and kept is not None and kept[0] is batch.plan and kept[1] == seen:
             return kept[2]
-        due = self._record_now(batch, settings)
-        if due is not None and not due[3]:
-            self._records.pop(session_id, None)
-        else:
+        due, holds = self._record_now(batch, settings)
+        if holds:
             # Also what a send found: a look that kept another answer would hand the batch over again.
             self._records[session_id] = (batch.plan, seen, due)
+        else:
+            self._records.pop(session_id, None)
         return due
 
     def _may_publish(self, batch: _Batch, unlisted: int) -> bool:
         """Whether a batch's record worked out a moment ago may still go: no take it lists was reported as
         rewritten since ``unlisted`` was read, the batch is still ended, and its plan is the one the record
-        was made from. Asked before each folder's request, since a correction, a recorder that reopens the
-        session and a record written into it can all come while an earlier request is on its way."""
+        was made from. Asked before each folder's request: any of these can change while one is on its way."""
         with self._guard:
             open_session = self._open_session
         path = batch.plan.session_path
@@ -1981,6 +2009,8 @@ class UploadService:
         session_id = batch.plan.session_id
         # Read before the takes' records are: a correction reported from here on is seen before a request.
         unlisted = self._ledger.unlisted(session_id)
+        # Read now, like all the record is made from: the switch may have changed since the look.
+        self._aligning = bool(settings.folder(ALIGNED_FOLDER)) and self._auto_alignment() is True
         due = self._due_record(batch, settings, fresh=True)
         if due is None or not due[3]:
             return
