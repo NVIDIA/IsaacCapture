@@ -54,6 +54,10 @@ ROLE_LENS_INTRINSICS = {
     "wrist_right": RIGHT_WRIST_LENS_INTRINSICS,
 }
 
+#: How far each camera's recorded frame times lag a time code it filmed, by camera role, as the camera latency
+#: measurement installs it (``camera_latency.py``).
+CAMERA_LATENCY = "camera_latency.json"
+
 #: The record a session carries of which camera filled each camera role when it was opened. It is no
 #: calibration: it says whose the role-named files beside it are, which they cannot all say themselves.
 SESSION_CAMERA_ROLES = "camera_roles.json"

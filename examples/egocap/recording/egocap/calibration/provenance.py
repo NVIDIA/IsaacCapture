@@ -41,7 +41,8 @@ SOFTWARE = "egocap"
 #: The solvers that make calibration files, as a file names them.
 CAMERA_CALIBRATION = "camera_calibration"
 WRIST_OFFSET_FIT = "wrist_offset_fit"
-_TOOLS = (CAMERA_CALIBRATION, WRIST_OFFSET_FIT)
+CAMERA_LATENCY_MEASUREMENT = "camera_latency_measurement"
+_TOOLS = (CAMERA_CALIBRATION, WRIST_OFFSET_FIT, CAMERA_LATENCY_MEASUREMENT)
 #: The grades a solve is given (grading.py); a kind of calibration that is not graded states a null.
 _GRADES = ("excellent", "acceptable", "bad")
 #: What a statement's ``evidence`` may hold: per hand, the figures an install rule was held against. A closed

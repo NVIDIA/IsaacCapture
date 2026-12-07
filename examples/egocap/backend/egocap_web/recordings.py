@@ -45,6 +45,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from egocap.calibration.rectification_files import TakeRecordError, knows_how_recorded, recorded_rectification
+from egocap.recording.episode_error_log import ERROR_LOG_FILENAME
 
 from .preview_routes import configured_allowed_origins, trusted_hostnames
 from .recording_command import control_token_valid
@@ -73,9 +74,12 @@ def _hidden(name: str) -> bool:
     downloading a growing file either aborts mid-transfer or serves
     something unplayable; a dot-prefixed name is also just not meant for
     browsing. Finalized episodes still appear live, which is the point.
+    A session's failure log grows the same way, and its reasons are the
+    recorder's own words, for the station and not for the browser.
     Compared without regard to case: on a disk that ignores it, another
     spelling of ``episode_N.pending`` names the same growing take."""
-    return name.startswith(".") or name.casefold().endswith(".pending")
+    folded = name.casefold()
+    return name.startswith(".") or folded.endswith(".pending") or folded == ERROR_LOG_FILENAME
 
 
 def enabled() -> bool:

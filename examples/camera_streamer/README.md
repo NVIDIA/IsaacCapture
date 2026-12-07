@@ -63,8 +63,11 @@ Stereo SOF TSC deltas and local processing durations use their own clock domains
 
 ## Transfer the example
 
-Fetch Git LFS assets before copying; the remaps must be binary RMAP files rather
-than pointer text:
+The remaps are Git LFS assets, needed only for a config that names a remap, as
+the default `argus_sender/configs/cameras.yaml` does. For such a config, fetch
+them before copying, so that the remaps are binary RMAP files rather than pointer
+text; the sender reports a pointer it is asked to load as a Git LFS pointer. For
+a config without a remap, the `git lfs pull` line can be left out:
 
 ```bash
 # From the repository root on the machine that holds this checkout:

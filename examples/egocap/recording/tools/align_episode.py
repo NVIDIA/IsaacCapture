@@ -84,7 +84,12 @@ def main(argv: list[str] | None = None) -> int:
     kept, total = int(aligned.valid_indices.sum()), len(aligned.valid_indices)
     # Said either way: a take aligned without the lag looks the same in every other respect.
     lag = f"{aligned.camera_lag_s * 1000.0:.1f} ms of" if aligned.camera_lag_s else "no"
-    print(f"aligned episode_{args.episode}: {kept} of {total} frames, {lag} camera lag taken off")
+    # Named only when a measurement placed a camera against the head camera.
+    offsets = "".join(
+        f", {offset * 1000.0:+.1f} ms more off {camera}"
+        for camera, offset in sorted(aligned.camera_offsets_s.items())
+    )
+    print(f"aligned episode_{args.episode}: {kept} of {total} frames, {lag} camera lag taken off{offsets}")
     return 0
 
 
