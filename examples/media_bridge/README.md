@@ -58,6 +58,12 @@ cmake --build build-media-bridge --parallel 4 --target \
 
 For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
 The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
+Install `pkg-config libavcodec-dev libavutil-dev` as well: FFmpeg's `h264_metadata`
+bitstream filter normalizes encoded colour signalling without decoding video.
+
+```bash
+sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev
+```
 
 ```bash
 source /etc/os-release
@@ -479,3 +485,63 @@ Implement the factories and session interfaces in a selected shared library; mat
 the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation stay
 outside the provider. Video handles with the same URL/token share a LiveKit room;
 use unique track names and one process per identity.
+
+## Recorder compatibility
+
+The sender can answer egocap's `isaaccapture.clock-sync` protocol on the same
+LiveKit participant that publishes video. Add `--clock-peer RECORDER_ID`, using
+the **identity in the recorder's join token**, not its track name or room name.
+Repeat this option for distinct recorder identities (up to eight). The publisher
+needs permission to publish data as well as video. A dedicated worker services
+clock requests without waiting for capture or encoding. The recorder must still
+qualify the resulting clock mapping and refuse stale or uncertain mappings;
+clock replies alone do not establish accurate synchronization.
+
+For a prepared client, after starting its camera plugin and sourcing the client
+bundle as above:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --clock-peer "$RECORDER_ID" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+Set `RECORDER_ID` to the identity provisioned by your egocap deployment first.
+Colour settings in this command retain the example's defaults: select the values
+that actually describe your camera's NV12 output. For SIPL output known to be
+full-range BT.709, use `--color-range full --color-matrix bt709`. NV12 input is
+not recoloured: these flags describe its samples and control H.264 VUI signalling.
+On V4L2, a compressed-bitstream filter ensures those flags are present even when
+the JetPack driver accepts a colour control but emits different flags. This adds
+compressed-packet processing, not a decoded-frame CPU copy; its high-resolution
+performance still needs validation.
+For RGB/BGRA/gray input they also select the conversion into encoded YUV. Camera
+exposure, gain and white balance remain camera-plugin settings.
+
+`--idr-frames N` sets the encoder's keyframe interval in frames (1–36000);
+omitting it retains one second at the camera frame rate. Transport keyframe
+requests and encoder reconfiguration can create additional keyframes. Bitrate is
+per track and remains subject to transport feedback. The one-frame V4L2
+rate-control buffer and direct NV12 DMA-BUF path remain enabled.
+
+| Sender option | Frame metadata time | egocap `timestamp_basis` |
+| --- | --- | --- |
+| `--timestamp sdk-ready` (default) | CameraReader `sdk_ready_ns`, converted to microseconds | `PUBLISHER_MONOTONIC_US` |
+| `--timestamp capture` | CameraReader `capture_ns`, converted to microseconds | `SENSOR_CAPTURE_MONOTONIC_US` |
+
+Both times use the **sender machine's monotonic clock**. Capture mode rejects
+unknown, invalid or non-advancing times; it never silently substitutes SDK-ready
+time. The camera plugin defines which exposure moment `capture_ns` represents;
+this mode does not establish hardware stereo synchronization or add a camera
+clock-accuracy guarantee. Configure egocap's stream basis to match the sender;
+this selection is not automatically advertised to the recorder. Frame ID and time
+remain shared by all eyes of one CameraReader frame set. The recorder must map
+these timestamps using clock replies from the same publisher identity.
+
+This adds recorder protocol compatibility, not the full egocap migration:
+rectification/downscaling, deployment integration and automatic restart remain
+separate work. Test the recorder's actual SDK metadata support before recording a
+take. No additional LiveKit SDK patches are required for these options.

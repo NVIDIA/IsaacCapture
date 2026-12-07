@@ -5,3 +5,9 @@ name = "test-media-bridge-stereo"
 version = "0.0.0"
 requires-python = ">=3.11"
 dependencies = ["pytest>=8"]
+
+[project.optional-dependencies]
+livekit = ["livekit", "livekit-api", "PyYAML"]
+
+[tool.pytest.ini_options]
+pythonpath = ["../.."]

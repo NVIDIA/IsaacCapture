@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Encode real CameraReader frames without CUDA and decode the resulting H.264."""
+"""Encode CameraReader frames and inspect H.264; optionally select the V4L2 backend."""
 
 import json
 import os
@@ -13,7 +13,10 @@ import pytest
 
 
 @pytest.mark.parametrize("format_name", ["nv12", "gray8", "bgra8", "rgba8"])
-def test_software_access_units(tmp_path, format_name):
+@pytest.mark.parametrize(
+    "color_range,color_matrix", [("limited", "bt601"), ("full", "bt709")]
+)
+def test_encoded_access_units(tmp_path, format_name, color_range, color_matrix):
     sender = os.environ.get("MEDIA_BRIDGE_SENDER_TEST")
     camera = os.environ.get("MEDIA_BRIDGE_SYNTHETIC_TEST")
     if not sender or not camera:
@@ -62,7 +65,13 @@ def test_software_access_units(tmp_path, format_name):
                     "--stream",
                     "encode/0",
                     "--encoder",
-                    "software",
+                    os.environ.get("MEDIA_BRIDGE_ENCODER_TEST", "software"),
+                    "--idr-frames",
+                    "15",
+                    "--color-range",
+                    color_range,
+                    "--color-matrix",
+                    color_matrix,
                     "--seconds",
                     "3",
                     "--output",
@@ -95,7 +104,14 @@ def test_software_access_units(tmp_path, format_name):
             assert decoded["streams"][0]["height"] == 240
             frames = decoded["frames"]
             assert len(frames) > 30
-            assert sum(frame["key_frame"] for frame in frames) >= 2
+            keyframes = [i for i, frame in enumerate(frames) if frame["key_frame"]]
+            assert len(keyframes) >= 4
+            assert all(b - a == 15 for a, b in zip(keyframes, keyframes[1:]))
+            stream = decoded["streams"][0]
+            assert stream["color_range"] == ("pc" if color_range == "full" else "tv")
+            assert stream["color_space"] == (
+                "bt709" if color_matrix == "bt709" else "smpte170m"
+            )
             assert not any(frame["pict_type"] == "B" for frame in frames)
         finally:
             plugin.terminate()

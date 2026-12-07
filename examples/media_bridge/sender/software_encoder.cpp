@@ -47,9 +47,10 @@ struct SoftwareEncoder::Impl
     SwsContext* converter = nullptr;
     int width, height, fps;
     std::uint32_t bitrate;
+    EncoderOptions options;
     bool reconfigure = true, copied = false;
-    Impl(std::uint32_t w, std::uint32_t h, std::uint32_t rate, std::uint32_t b)
-        : width(static_cast<int>(w)), height(static_cast<int>(h)), fps(static_cast<int>(rate)), bitrate(b)
+    Impl(std::uint32_t w, std::uint32_t h, std::uint32_t rate, std::uint32_t b, EncoderOptions opts)
+        : width(static_cast<int>(w)), height(static_cast<int>(h)), fps(static_cast<int>(rate)), bitrate(b), options(opts)
     {
     }
     ~Impl()
@@ -74,19 +75,23 @@ struct SoftwareEncoder::Impl
         context->time_base = AVRational{ 1, 1000000 };
         context->framerate = AVRational{ fps, 1 };
         context->bit_rate = bitrate;
-        context->gop_size = fps;
+        context->gop_size = options.idr_frames ? options.idr_frames : fps;
+        context->color_range = options.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+        context->colorspace = options.bt709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
         context->max_b_frames = 0;
         context->thread_count = 1;
         check(av_opt_set(context->priv_data, "preset", "ultrafast", 0), "x264 preset");
         check(av_opt_set(context->priv_data, "tune", "zerolatency", 0), "x264 tune");
         check(av_opt_set(context->priv_data, "profile", "baseline", 0), "x264 profile");
+        check(av_opt_set_int(context->priv_data, "forced-idr", 1, 0), "x264 forced IDR");
         check(av_opt_set(context->priv_data, "x264-params", "annexb=1:repeat-headers=1:scenecut=0", 0), "x264 framing");
         check(avcodec_open2(context, codec, nullptr), "Open software encoder");
         reconfigure = false;
     }
 };
-SoftwareEncoder::SoftwareEncoder(std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate)
-    : impl(std::make_unique<Impl>(width, height, fps, bitrate))
+SoftwareEncoder::SoftwareEncoder(
+    std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate, EncoderOptions options)
+    : impl(std::make_unique<Impl>(width, height, fps, bitrate, options))
 {
     if (!width || !height || width % 2 || height % 2 || width > 8192 || height > 8192 || !fps || fps > 240 || !bitrate)
         throw std::invalid_argument("Invalid software encoder dimensions/rate/bitrate");
@@ -143,6 +148,12 @@ void SoftwareEncoder::prepare_input(const core::camera::ImageView& image)
                              AV_PIX_FMT_YUV420P, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
     if (!impl->converter)
         throw std::runtime_error("Cannot create software pixel converter");
+    const auto* coefficients = sws_getCoefficients(impl->options.bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
+    const bool rgb =
+        pixel_format == AV_PIX_FMT_BGRA || pixel_format == AV_PIX_FMT_RGBA || pixel_format == AV_PIX_FMT_GRAY8;
+    check(sws_setColorspaceDetails(impl->converter, coefficients, rgb || impl->options.full_range, coefficients,
+                                   impl->options.full_range, 0, 1 << 16, 1 << 16),
+          "Set colour conversion");
     if (sws_scale(impl->converter, planes, pitches, 0, impl->height, impl->frame->data, impl->frame->linesize) !=
         impl->height)
         throw std::runtime_error("Incomplete software pixel conversion");

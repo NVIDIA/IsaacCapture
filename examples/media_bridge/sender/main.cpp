@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+#include "clock_responder.hpp"
 #include "encoder.hpp"
 
 #include <camera/camera_reader.hpp>
@@ -58,7 +59,9 @@ int main(int argc, char** argv)
 #else
         std::string encoder_backend = "software";
 #endif
-        std::vector<std::string> groups, stream_names;
+        std::vector<std::string> groups, stream_names, clock_peers;
+        EncoderOptions encoder_options;
+        bool capture_timestamp = false;
         bool all_streams = false, explicit_track = false;
         double seconds = 15, camera_timeout = 5;
         std::uint32_t bitrate = 4000000;
@@ -71,6 +74,8 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_sender --list\n"
                        "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software]\n"
+                       "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
+                       "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url wss://HOST:8443 --token-file FILE --track cam]\n"
                        "One H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
@@ -121,6 +126,34 @@ int main(int argc, char** argv)
                 if (used != value.size() || !std::isfinite(camera_timeout) || camera_timeout <= 0 || camera_timeout > 15)
                     throw std::invalid_argument("camera-timeout must be in (0, 15] seconds");
             }
+            else if (arg == "--clock-peer")
+                clock_peers.push_back(value);
+            else if (arg == "--timestamp")
+            {
+                if (value != "sdk-ready" && value != "capture")
+                    throw std::invalid_argument("timestamp must be sdk-ready or capture");
+                capture_timestamp = value == "capture";
+            }
+            else if (arg == "--color-range")
+            {
+                if (value != "limited" && value != "full")
+                    throw std::invalid_argument("color-range must be limited or full");
+                encoder_options.full_range = value == "full";
+            }
+            else if (arg == "--color-matrix")
+            {
+                if (value != "bt601" && value != "bt709")
+                    throw std::invalid_argument("color-matrix must be bt601 or bt709");
+                encoder_options.bt709 = value == "bt709";
+            }
+            else if (arg == "--idr-frames")
+            {
+                std::size_t used = 0;
+                const auto parsed = std::stoull(value, &used);
+                if (used != value.size() || parsed < 1 || parsed > 36000)
+                    throw std::invalid_argument("idr-frames must be 1..36000");
+                encoder_options.idr_frames = static_cast<std::uint32_t>(parsed);
+            }
             else if (arg == "--bitrate")
             {
                 std::size_t used = 0;
@@ -145,6 +178,11 @@ int main(int argc, char** argv)
         }
         if (groups.empty() || (output.empty() && url.empty()) || (url.empty() != token_file.empty()))
             throw std::invalid_argument("Supply --group and --output and/or --url with --token-file");
+        if (!clock_peers.empty() && url.empty())
+            throw std::invalid_argument("--clock-peer requires a transport connection");
+        if (clock_peers.size() > 8 ||
+            std::set<std::string>(clock_peers.begin(), clock_peers.end()).size() != clock_peers.size())
+            throw std::invalid_argument("Choose at most eight distinct clock peers");
         if (all_streams && !stream_names.empty())
             throw std::invalid_argument("Choose --all-streams or explicit --stream selections");
         if (std::set<std::string>(groups.begin(), groups.end()).size() != groups.size() ||
@@ -168,7 +206,7 @@ int main(int argc, char** argv)
             std::vector<Track> tracks;
             std::uint64_t count = 0, skipped = 0, previous_count = 0, last_frame = now_ns();
             std::uint32_t generation = 0;
-            std::uint64_t sequence = 0, completed = 0, empty_reads = 0, last_wait_report = 0;
+            std::uint64_t sequence = 0, completed = 0, empty_reads = 0, last_wait_report = 0, last_timestamp_us = 0;
         };
         std::vector<std::unique_ptr<Group>> inputs;
         std::set<std::string> found;
@@ -228,11 +266,15 @@ int main(int argc, char** argv)
                     track.name = track_name;
                 track.encoder = make_encoder(encoder_backend, stream.width, stream.height, track.fps, bitrate,
                                              stream.memory == core::camera::MemoryKind::DMABUF &&
-                                                 stream.pixel_format == core::camera::PixelFormat::NV12);
+                                                 stream.pixel_format == core::camera::PixelFormat::NV12,
+                                             encoder_options);
                 if (plugin)
                     track.source =
                         plugin->publisher(connection, { track.name, stream.width, stream.height, track.fps, bitrate });
             }
+        std::unique_ptr<ClockResponder> clock;
+        if (!clock_peers.empty())
+            clock = std::make_unique<ClockResponder>(*plugin, connection, clock_peers);
         const auto close_file = [](std::FILE* stream) { std::fclose(stream); };
         std::unique_ptr<std::FILE, decltype(close_file)> file(nullptr, close_file);
         if (!output.empty())
@@ -259,6 +301,10 @@ int main(int argc, char** argv)
             if (elapsed > 250000000ULL)
                 logger->warn("Slow sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
         };
+        logger->info(
+            "Recorder timestamp={} on sender CLOCK_MONOTONIC; colour={}/{}; IDR={} (0=one second); clock peers={}",
+            capture_timestamp ? "sensor-capture" : "sdk-ready", encoder_options.full_range ? "full" : "limited",
+            encoder_options.bt709 ? "bt709" : "bt601", encoder_options.idr_frames, clock_peers.size());
         const auto start = now_ns();
         auto report = start;
         double previous_report_ms = 0;
@@ -268,6 +314,8 @@ int main(int argc, char** argv)
                      std::uint64_t(bitrate) * track_count);
         while (!stopped && (now_ns() - start) / 1e9 < seconds)
         {
+            if (clock)
+                clock->check();
             for (auto& input : inputs)
             {
                 const auto read_begin = now_ns();
@@ -308,14 +356,23 @@ int main(int argc, char** argv)
                 const auto timeline = frames->timeline();
                 if (timeline.sdk_ready_ns <= 0 || static_cast<std::uint64_t>(timeline.sdk_ready_ns) > input->last_frame)
                     throw std::runtime_error("Invalid camera SDK-ready clock");
-                const auto stamp = timeline.sdk_ready_ns / 1000;
+                const auto timestamp = capture_timestamp ? timeline.capture_ns : timeline.sdk_ready_ns;
+                if (timestamp <= 0 || timestamp > timeline.sdk_ready_ns)
+                    throw std::runtime_error(
+                        "Camera capture timestamp unavailable or outside the host monotonic timeline; use --timestamp sdk-ready for frame-ready recording");
+                const auto stamp = static_cast<std::uint64_t>(timestamp / 1000);
+                if (stamp <= input->last_timestamp_us)
+                    throw std::runtime_error(
+                        "Camera timestamp did not advance; restart sender after checking camera clock");
+                input->last_timestamp_us = stamp;
                 const auto frame_id = static_cast<std::uint32_t>(frames->sequence());
                 // Keep both eyes leased until the encoders finish reading their DMA-BUFs.
                 for (auto& track : input->tracks)
                     timed("prepare_input", track.name, [&] { track.encoder->prepare_input(frames->image(track.index)); });
                 for (auto& track : input->tracks)
                 {
-                    bool key = force || input->count % track.fps == 0;
+                    bool key = force ||
+                               input->count % (encoder_options.idr_frames ? encoder_options.idr_frames : track.fps) == 0;
                     if (track.source)
                     {
                         const auto feedback = track.source->feedback();

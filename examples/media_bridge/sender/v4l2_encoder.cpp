@@ -55,11 +55,14 @@ void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
 }
 }
-V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate, bool dmabuf)
+V4L2Encoder::V4L2Encoder(
+    std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate, bool dmabuf, EncoderOptions options)
     : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_h264", O_NONBLOCK)),
       width(w),
       height(h),
-      direct_dmabuf(dmabuf)
+      direct_dmabuf(dmabuf),
+      options(options),
+      metadata(options.full_range, options.bt709)
 {
     if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
         throw std::runtime_error("NV12 encoding requires positive even dimensions up to 8192");
@@ -73,17 +76,23 @@ V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, st
     if (!direct_dmabuf)
         configure_input_memory(*encoder);
 #endif
-    check(encoder->setOutputPlaneFormat(V4L2_PIX_FMT_NV12M, w, h), "NV12 input");
+    check(encoder->setOutputPlaneFormat(
+              V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
+          "NV12 input");
     check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
     set_bitrate(bitrate);
     // The V4L2 control uses bits. Bound the reservoir to one frame to limit IDR bursts.
     check(encoder->setVirtualBufferSize(bitrate / fps), "one-frame rate-control buffer");
     check(encoder->setFrameRate(fps, 1), "frame rate");
-    check(encoder->setIDRInterval(fps), "IDR interval");
-    check(encoder->setIFrameInterval(fps), "I frame interval");
+    check(encoder->setIDRInterval(options.idr_frames ? options.idr_frames : fps), "IDR interval");
+    check(encoder->setIFrameInterval(options.idr_frames ? options.idr_frames : fps), "I frame interval");
     check(encoder->setNumBFrames(0), "disable frame reordering");
     check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
+    // JetPack 6.2 accepts the range control but can still emit limited-range VUI.
+    // Normalize the compressed SPS with h264_metadata; verify emitted flags, not ioctl success.
+    check(encoder->setInsertVuiEnabled(true), "insert colour VUI");
+    check(encoder->setExtendedColorFormat(options.full_range), "colour range");
     check(encoder->output_plane.setupPlane(
               direct_dmabuf ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP, 2, !direct_dmabuf, false),
           "input buffers");
@@ -154,7 +163,7 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         if (image.stream->on_gpu() && image.cuda_device_index != 0)
             throw std::runtime_error("Jetson sender currently requires camera buffers on CUDA device 0");
         if (!converter)
-            converter = std::make_unique<PixelConverter>(width, height);
+            converter = std::make_unique<PixelConverter>(width, height, options.full_range, options.bt709);
         const void* source[2]{};
         std::size_t pitches[2]{};
         const auto format = image.stream->pixel_format;
@@ -319,7 +328,7 @@ try
         {
             // A late joiner must receive the referenced SPS before the cached PPS.
             bytes.insert(bytes.begin() + sps_end, pps.begin(), pps.end());
-            return bytes;
+            return metadata.apply(bytes);
         }
         std::vector<std::uint8_t> complete;
         if (!has_sps)
@@ -327,9 +336,9 @@ try
         if (!has_pps)
             complete.insert(complete.end(), pps.begin(), pps.end());
         complete.insert(complete.end(), bytes.begin(), bytes.end());
-        return complete;
+        return metadata.apply(complete);
     }
-    return bytes;
+    return metadata.apply(bytes);
 }
 
 catch (...)

@@ -142,9 +142,45 @@ public:
                     result->request(participant.get(), entry.second);
         return result;
     }
+    std::shared_ptr<mt::MessageInbox> messages(const mt::MessageConfig& config)
+    {
+        auto result = std::make_shared<mt::MessageInbox>(config);
+        std::lock_guard lock(mutex);
+        if (ended)
+            throw std::runtime_error("LiveKit room has ended");
+        inboxes.push_back(result);
+        return result;
+    }
+    bool finished()
+    {
+        std::lock_guard lock(mutex);
+        return ended;
+    }
     livekit::Room room;
 
 private:
+    void onUserPacketReceived(livekit::Room&, const livekit::UserDataPacketEvent& event) override
+    {
+        if (!event.participant)
+            return;
+        std::lock_guard lock(mutex);
+        for (auto it = inboxes.begin(); it != inboxes.end();)
+            if (auto inbox = it->lock())
+            {
+                inbox->push(
+                    event.participant->identity(), event.topic, event.data,
+                    event.kind == livekit::DataPacketKind::Reliable ? mt::Delivery::Reliable : mt::Delivery::Lossy);
+                ++it;
+            }
+            else
+                it = inboxes.erase(it);
+    }
+    void onRoomEos(livekit::Room&, const livekit::RoomEosEvent&) override
+    {
+        std::lock_guard lock(mutex);
+        ended = true;
+    }
+    std::vector<std::weak_ptr<mt::MessageInbox>> inboxes;
     std::vector<std::shared_ptr<Selection>> snapshot()
     {
         std::lock_guard lock(mutex);
@@ -407,7 +443,7 @@ public:
     }
     bool finished() override
     {
-        return selection->finished() || (reader && reader->finished());
+        return connection->finished() || selection->finished() || (reader && reader->finished());
     }
     mt::ReceiveStats stats() override
     {
@@ -442,81 +478,47 @@ private:
     std::string decoder;
     std::optional<std::future<std::vector<livekit::RtcStats>>> pending;
 };
-class Messages final : public mt::MessageSession, private livekit::RoomDelegate
+class Messages final : public mt::MessageSession
 {
 public:
-    Messages(const mt::Connection& c, const mt::MessageConfig& config) : inbox(config), config(config)
+    Messages(std::shared_ptr<VideoRoom> room_connection, const mt::MessageConfig& config)
+        : connection(std::move(room_connection)), inbox(connection->messages(config)), config(config)
     {
-        validate(c);
-        room.setDelegate(this);
-        livekit::RoomOptions options;
-        options.auto_subscribe = false;
-        if (!room.connect(c.url, c.token, options))
-            throw std::runtime_error("LiveKit message connection failed");
-    }
-    ~Messages() override
-    {
-        try
-        {
-            room.disconnect();
-        }
-        catch (const std::exception& e)
-        {
-            isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("Message shutdown: {}", e.what());
-        }
-        room.setDelegate(nullptr);
     }
     void send(const std::vector<std::uint8_t>& payload, mt::Delivery delivery) override
     {
         mt::validate_payload(payload, delivery);
-        if (room.connectionState() != livekit::ConnectionState::Connected)
+        if (connection->room.connectionState() != livekit::ConnectionState::Connected)
             throw std::runtime_error("LiveKit message room is not connected");
-        auto participant = room.localParticipant().lock();
+        auto participant = connection->room.localParticipant().lock();
         if (!participant)
             throw std::runtime_error("No local message participant");
         participant->publishData(payload, delivery == mt::Delivery::Reliable, { config.peer }, config.topic);
     }
     std::optional<mt::Message> take() override
     {
-        return inbox.take();
+        return inbox->take();
     }
     mt::MessageStats stats() override
     {
-        return inbox.stats();
+        return inbox->stats();
     }
     bool finished() override
     {
-        return ended.load();
+        return connection->finished();
     }
 
 private:
-    void onUserPacketReceived(livekit::Room&, const livekit::UserDataPacketEvent& event) override
-    {
-        // The callback only copies bounded packets; application code never runs on the SDK thread.
-        if (!event.participant)
-            return;
-        inbox.push(event.participant->identity(), event.topic, event.data,
-                   event.kind == livekit::DataPacketKind::Reliable ? mt::Delivery::Reliable : mt::Delivery::Lossy);
-    }
-    void onDisconnected(livekit::Room&, const livekit::DisconnectedEvent&) override
-    {
-        ended = true;
-    }
-    void onRoomEos(livekit::Room&, const livekit::RoomEosEvent&) override
-    {
-        ended = true;
-    }
-    mt::MessageInbox inbox;
+    std::shared_ptr<VideoRoom> connection;
+    std::shared_ptr<mt::MessageInbox> inbox;
     mt::MessageConfig config;
-    std::atomic<bool> ended{ false };
-    livekit::Room room;
 };
 class Transport final : public mt::Transport
 {
 public:
     std::unique_ptr<mt::MessageSession> messages(const mt::Connection& c, const mt::MessageConfig& config) override
     {
-        return std::make_unique<Messages>(c, config);
+        return std::make_unique<Messages>(video_room(c), config);
     }
     std::unique_ptr<mt::Publisher> publisher(const mt::Connection& c, const mt::VideoConfig& v) override
     {

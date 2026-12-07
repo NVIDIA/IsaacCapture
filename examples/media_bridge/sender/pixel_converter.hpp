@@ -16,7 +16,7 @@ public:
         NV12 = 3,
         GRAY = 4
     };
-    PixelConverter(unsigned width, unsigned height);
+    PixelConverter(unsigned width, unsigned height, bool full_range = false, bool bt709 = false);
     ~PixelConverter();
     void copy(const void* const source[2],
               const std::size_t pitches[2],

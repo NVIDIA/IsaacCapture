@@ -25,6 +25,7 @@ struct VideoConfig
 struct EncodedFrame
 {
     // Owns one Annex-B H.264 access unit. Timestamp uses the sender's monotonic clock.
+    // Applications agree whether it marks capture or frame-ready time; providers do not qualify clocks.
     std::vector<std::uint8_t> data;
     std::uint64_t timestamp_us = 0;
     std::uint32_t frame_id = 0;
