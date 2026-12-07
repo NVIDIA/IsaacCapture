@@ -156,12 +156,11 @@ of Isaac Capture applies to neither.
       # Jetson with JetPack 6: sudo apt install libcublas-dev-12-6 libcusolver-dev-12-6
 
       git clone --branch v17.0.1 https://github.com/nvidia-isaac/cuVSLAM.git ~/cuvslam/src
-      cd ~/cuvslam/src
-      cmake -S . -B build
-      cmake --build build --parallel $(nproc)
+      cmake -S ~/cuvslam/src -B ~/cuvslam/src/build
+      cmake --build ~/cuvslam/src/build --parallel $(nproc)
 
       # with the Televiz environment active
-      CUVSLAM_BUILD_DIR=$PWD/build uv pip install --reinstall-package cuvslam python/
+      CUVSLAM_BUILD_DIR=$HOME/cuvslam/src/build uv pip install --reinstall-package cuvslam ~/cuvslam/src/python/
       python -c "import cuvslam; print(cuvslam.__version__)"
 
    Use tag ``v17.0.1``: a later version may have a different Python API, which Televiz refuses
