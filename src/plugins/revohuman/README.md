@@ -17,7 +17,7 @@ contract.
 
 | Directory | Contents |
 | --- | --- |
-| `core/` | `HandModel` (SDK hand points to OpenXR joints, TactileMetadata; the fitted keypoint offsets are in `hand_fit.inc`) and `HandPipeline` (what each hand pushes and when); unit-tested without a runtime |
+| `core/` | `HandModel` (SDK link poses to OpenXR joints and `TactileMetadata`, with kinematic calibration constants in `anatomical_calibration.inc`) and `HandPipeline` (what each hand pushes and when); unit-tested without a runtime |
 | `app/` | `GloveSource` (gloves through the SDK), the OpenXR outputs, device status and `main` |
 
 ## Build and install
@@ -77,105 +77,116 @@ Started by hand, the plugin publishes `<id>/device_status` only with
 
 ## Hand mapping
 
-Each glove's mechanical model follows its identified product through
-`rh_variant_hand_model`, and `rh_hand_model_info` gives the model's URDF
-SHA-256. Every sample's angles go to `rh_hand_points`, the SDK's link poses and
-fingertip points. The plugin is fitted to the PTV1 and P1 models, pinned by
-URDF hash in `core/hand_fit.inc` (`kFittedModelHashes`), and fails a glove of
-any other model. It places the keypoints at the OpenXR joints (wrist, joint
-centres inside the fingers, tips and palm) by fixed offsets in the frames of
-the SDK link poses (`kFingerFits`, `kPalmPad`, `kWristPad`, one table for
-both products); the palm frame is a fixed basis in `palm_link` (`kPalmBasis`).
+The plugin uses a single anatomical hand mapping across both PTV1 and
+P1 gloves, driven by the SDK link rotations from `rh_hand_points`. Each glove's
+SDK model follows its identified product through `rh_variant_hand_model`, and
+`rh_hand_model_info` gives the model's URDF SHA-256. The plugin pins the PTV1
+and P1 model hashes in `core/anatomical_calibration.inc`
+(`kSupportedSdkModelHashes`) and fails a glove of any other model. Because PTV1
+and P1 share identical exoskeleton link rotations in `palm_link` in C SDK 0.1.3,
+the same fitted constants map both products (P1 has no tactile sensors).
 
-An SDK release that changes either pinned model's URDF moves it off the fitted
-table, so refit and update `kFittedModelHashes` together with the SDK pin in
-`CMakeLists.txt`. The glove's open log line names the hand model and its hash.
+An SDK release that changes either pinned model's URDF needs new fitted
+constants: refit them and update the pinned hashes together with the SDK pin in
+`CMakeLists.txt`. The glove's open log line names the mapping, hand model and
+hash.
 
-`core/hand_model.cpp` re-expresses the keypoints from WRIST and orients the
-finger joints from the SDK link poses; WRIST and PALM keep fixed axes in
-`palm_link`. The four non-thumb metacarpals are placeholders and never valid;
-the four non-thumb proximal joints ride on the MCP link like the taxels bound
-to it.
+WRIST is a model point, not the anatomical wrist: the wrist keypoint of the SDK
+hand model at the flat pose q* (`rh_hand_keypoints`), with OpenXR
+X = -palm Y, Y = -palm X, Z = -palm Z. The anatomical wrist centre is nominally
+about 4 cm towards the fingers. The plugin puts this WRIST at the host's wrist
+pose, so with optical hand tracking the injected hand sits that far off the
+tracked one; with a controller, set `--aim-to-wrist-left/right` to end at the
+glove's WRIST.
 
-WRIST is a model point, not the anatomical wrist: `palm_link` moved along its
-+X (towards the palm) by a depth `w`, with OpenXR X = -palm Y, Y = -palm X,
-Z = -palm Z. `w` is `kWristPad` in `core/hand_fit.inc`.
-The anatomical wrist centre is nominally about 4 cm towards the fingers. The
-plugin puts this WRIST at the host's wrist pose, so with optical hand tracking
-the injected hand sits that far off the tracked one; with a controller, set
-`--aim-to-wrist-left/right` to end at the glove's WRIST. In the Tactile Metadata
-Editor (`scripts/tactile_metadata`), a model rooted at `palm_link` needs URDF
-Alignment Position `(0, 0, -w)`; the editor does not save it.
+### Anatomical skeleton and tactile binding
 
-### Reviewed rigid-v5 mapping for PTV1
+A fixed human skeleton driven by the exo link rotations, so the injected hand
+keeps the properties of a hand: every bone has one constant length, all 26
+OpenXR joints are valid, the four MCPs and the thumb CMC stay fixed in the palm,
+and the flat pose q* is four straight, coplanar fingers.
 
-`--hand-mapping=anatomical-rigid-v5` selects the reviewed
-`anatomical_rigid_tips_v5` skeleton, including its moving thumb root, calibrated
-interior joints and original mechanical fingertip positions. All joint constants
-are compiled into the plugin; runtime needs neither Python nor a URDF file.
-PTV1 has separate left/right profiles; P1 is rejected for this mapping. The SDK
-model hash is checked at runtime.
+- Index to little: each phalanx turns with the exo link riding it (MCP, PIP,
+  DIP link) relative to q*; the MCP is fixed in the finger plane. Nothing is
+  placed at a point fixed on an exo link, so no inter-joint distance follows
+  the hinge geometry of the glove.
+- Thumb: the CMC is a fixed centre of rotation in the palm. The metacarpal is
+  the rigid bone from that CMC towards the MCP point the exo PIP link carries;
+  the proximal phalanx is rigid in the PIP link frame and the distal phalanx in
+  the DIP link frame.
+- Tactile: each taxel binds statically to the joint at the base of the bone its
+  SDK link rides (one segment, weight 1), at q*, with a per-link static bind
+  offset aligning the skeleton-bound taxels with the SDK taxels across flat,
+  fist and pinch poses. The anatomical joint centres do not coincide with the
+  exoskeleton hinge axes, so in flexion the skinned taxels do not follow the
+  SDK taxels exactly.
+
+The constants of the mapping fall into three groups;
+`tools/anatomical_fit/README.md` gives each group's generator, recordings
+and scope:
+
+- Read from the SDK hand model at q* when the plugin starts: the exo link
+  rotations at q*, the thumb link offsets and dorsal directions, and WRIST.
+- Fitted from paired recordings, directly in `core/anatomical_calibration.inc`
+  (single source of truth): q*, the finger roots, directions and bone lengths,
+  the thumb CMC, bone offsets and metacarpal length, and the taxel bind offsets.
+  `tools/anatomical_fit/calibrate_anatomical.py` fits them
+  mirror-symmetrically (shared bone lengths and mirrored palm-plane roots) from
+  four independent paired recordings (~90 s each; two left-hand and two
+  right-hand sessions across two adult wearers and four PTV1 glove units, two
+  left and two right) pairing 200 Hz raw 21D glove encoder angles with OpenXR
+  26-joint hand tracking on a shared monotonic clock. The four paired
+  calibration recordings are published alongside the CTS submission archive. The
+  constants are fitted to reference trajectories, not to ground truth. The
+  references come from OpenXR hand tracking on a Meta Quest headset, which
+  tracks the bare hand (the other hand, mirrored) as it performs guided
+  calibration steps (flat hand, fist, single-finger flexion, thumb
+  circumduction, thumb pad pinches). No hand-capture certification takes are
+  used in the fit. The fit runs offline: at runtime the skeleton is a fixed
+  function of each frame's glove joint angles, with no per-frame constraint.
+- Chosen nominal adult values in the source: the finger plane, the fit priors
+  and bounds, the flat thumb shape, the metacarpal lengths and the joint radii.
+
+**Scope**: each glove's joint angles drive the pinned SDK link rotations, and
+the structural skeleton properties above hold by construction for every wearer
+and unit of the pinned PTV1 and P1 SDK hand models (whose URDF SHA-256 hashes
+are checked at start-up). The fitted constants are one nominal adult set shared
+across wearers and glove units; bone lengths and palm width do not rescale with
+the wearer's hand. Across flexion, the
+static-LBS taxel drift relative to the C SDK taxels is 2.2–2.9 mm median
+(6.2–7.3 mm P95) on the paired calibration recordings and 3.2–4.7 mm median
+(7.5–9.3 mm P95) on held-out multi-unit PTV1 recordings. For a markedly
+different hand size or new hardware, collect paired recordings in the format
+documented in `tools/anatomical_fit/README.md` and rerun
+`calibrate_anatomical.py`. `tools/anatomical_fit/anatomical_model.py` is
+the numpy reference and reads `core/anatomical_calibration.inc` directly. From
+`src/plugins/revohuman/tools/anatomical_fit`:
 
 ```bash
-REVOHUMAN_HAND_MAPPING=anatomical-rigid-v5 REVOHUMAN_WRIST_SOURCE=controller \
-  src/python/isaaccapture/cts/hand/capture/record.sh revohuman \
-  --plugin revohuman --note 'PTV1 anatomical-rigid-v5; static LBS'
+# Refit core/anatomical_calibration.inc and the C++ test fixture from paired recordings:
+python3 calibrate_anatomical.py --calib-dir <dir> --export
+# Check the committed C++ calibration constants and test fixture against a fresh fit:
+python3 calibrate_anatomical.py --calib-dir <dir> --check
 ```
 
-Run from the repository root after building and installing the plugin and
-following the CTS prerequisites. Choose a wrist source available in the test
-setup. The glove-open log identifies `anatomical-rigid-v5` and the SDK model hash.
-The default remains `mechanical`; the environment selects v5 for the launched
-plugin and conflicting command-line choices are refused.
-
-In this profile, tactile metadata uses the same v5 joints and WRIST as the
-injected hand. Each taxel binds statically to the joint riding its SDK link;
-standard LBS reproduces the SDK mechanical positions and normals through motion,
-up to float32 rounding. No dynamic correction or protocol extension is needed.
-The SDK supplies normals but no measured tangent axes; taxel bind orientations
-retain the mechanical mapping's shortest-arc tangent convention. A measured
-physical tangent calibration is not provided.
-
-The moving roots and variable bone lengths are part of this profile; they are
-not pinned or normalized to the fixed-root `anatomical-v4` skeleton.
-
-### Fixed-root anatomical-v4 mapping for PTV1
-
-`--hand-mapping=anatomical-v4` selects the calibrated human skeleton instead of
-the default `mechanical` mapping. It uses SDK link rotations relative to the
-flat-hand calibration, fixed finger and thumb bone lengths, palm-fixed MCP/CMC
-centres, valid metacarpals, and anatomical joint radii. WRIST remains the origin
-with the fixed basis described above; the normal wrist source places the whole
-hand in the session. This profile was fitted to PTV1 recordings, separately for
-each hand; it is not a per-user calibration and is rejected for P1.
-
-The calibration is compiled into the plugin; no Python or URDF files are read
-at runtime.
-
-The CTS launcher can select the mapping through the environment:
+`export_fixture.py` writes and checks the C++ parity fixture from
+`core/anatomical_calibration.inc` (both require the installed C SDK). A
+certification take is recorded separately with the hand capture script:
 
 ```bash
-REVOHUMAN_HAND_MAPPING=anatomical-v4 REVOHUMAN_WRIST_SOURCE=controller \
+REVOHUMAN_WRIST_SOURCE=controller \
   src/python/isaaccapture/cts/hand/capture/record.sh revohuman \
-  --plugin revohuman --note 'PTV1 anatomical-v4; built-in left/right calibration'
+  --plugin revohuman --note 'PTV1 anatomical'
 ```
 
-Run that command from the repository root, after building and installing the
-plugin and following the hand CTS prerequisites. The capture records the
-injected hand. The plugin's glove-open log identifies `anatomical-v4` and the
-SDK model hash.
-Conflicting environment and command-line mapping choices are refused.
-
-The `anatomical-v4` mode refuses tactile metadata: the mechanical LBS binding
-does not follow the retargeted skeleton. Hand and encoder streams continue;
-tactile status reports failure rather than publishing a misplaced layout.
+The glove-open log identifies `anatomical`, the SDK model name and its hash.
 
 ## Tactile
 
 | Collection | Contract |
 | --- | --- |
 | `<prefix>_<side>_tactile` | `TactileDataArray`: taxel-local forces in newtons along +Z (outward normal) |
-| `<prefix>_<side>_tactile/metadata` | bare `TactileMetadata`: LBS bound at zero angles, each taxel rigid on one OpenXR joint |
+| `<prefix>_<side>_tactile/metadata` | bare `TactileMetadata`: static LBS, each taxel rigid on one OpenXR joint (see the mapping) |
 
 The metadata is built when a glove opens, from the SDK taxel layout of its model
 (`rh_hand_model_taxel_layout`); a glove without tactile sensors (P1) gets no

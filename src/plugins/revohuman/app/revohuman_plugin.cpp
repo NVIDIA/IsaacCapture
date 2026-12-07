@@ -230,7 +230,7 @@ private:
     std::size_t shape_size_ = 0;
 };
 
-RevoHumanPlugin::RevoHumanPlugin(const RevoHumanPluginConfig& config) : source_(config.hand_mapping)
+RevoHumanPlugin::RevoHumanPlugin(const RevoHumanPluginConfig& config)
 {
     auto requirements = plugin_utils::WristPoseSource::collect_requirements(config.wrist.mode);
     session_ = std::make_shared<core::OpenXRSession>("RevoHumanPlugin", required_extensions(requirements));

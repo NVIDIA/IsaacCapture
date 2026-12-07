@@ -149,13 +149,13 @@ GloveSample glove(std::int64_t t_ns)
     return s;
 }
 
-// Newtons per taxel.
+// Per-taxel tactile values as reported by the SDK.
 const std::vector<float> kTwoTaxels{ 1.5f, 0.0f };
 const std::vector<float> kOneTaxel{ 0.001f };
 
-GloveSample with_tactile(GloveSample s, std::uint32_t tick, std::int64_t t_ns, std::vector<float> newtons = kTwoTaxels)
+GloveSample with_tactile(GloveSample s, std::uint32_t tick, std::int64_t t_ns, std::vector<float> values = kTwoTaxels)
 {
-    s.tactile = TactileSample{ tick, t_ns, true, true, std::move(newtons) };
+    s.tactile = TactileSample{ tick, t_ns, true, true, std::move(values) };
     return s;
 }
 
@@ -248,7 +248,7 @@ TEST_CASE("pipeline: a held hand is released when no glove streams in time", "[u
     CHECK(f.sink.of("create").size() == 2);
 }
 
-TEST_CASE("pipeline: forces go out in newtons after their TactileMetadata, once per tick", "[unit]")
+TEST_CASE("pipeline: tactile values go out as reported by the SDK after their TactileMetadata, once per tick", "[unit]")
 {
     Fixture f;
     f.pipeline.set_meta(meta());

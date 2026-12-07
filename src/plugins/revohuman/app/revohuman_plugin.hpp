@@ -24,7 +24,6 @@ namespace revohuman
 
 struct RevoHumanPluginConfig
 {
-    HandMapping hand_mapping = HandMapping::Mechanical;
     //! Collections are <prefix>_<side>_<stream>, e.g. revohuman_left_tactile.
     std::string collection_prefix = "revohuman";
     //! The aim-to-wrist offsets end at the glove's WRIST; identity until a glove mount is calibrated.

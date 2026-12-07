@@ -89,14 +89,14 @@ TactileSample to_sample(const RhTactile& t)
     TactileSample sample{ .device_tick = t.device_tick,
                           .sample_mono_ns = t.has_sample_time ? std::optional(t.sample_mono_ns) : std::nullopt,
                           .valid = t.valid != 0 };
-    std::array<float, RH_TACTILE_MAX_POINTS> newtons;
-    const RhStatus status = rh_tactile_newtons(&t, newtons.data(), newtons.size());
+    std::array<float, RH_TACTILE_MAX_POINTS> values;
+    const RhStatus status = rh_tactile_newtons(&t, values.data(), values.size());
     if (status == RH_OK)
     {
         sample.calibrated = true;
-        sample.values.assign(newtons.begin(), newtons.begin() + t.point_count);
+        sample.values.assign(values.begin(), values.begin() + t.point_count);
     }
-    else if (status != RH_ERR_UNSUPPORTED) // Raw counts, not forces.
+    else if (status != RH_ERR_UNSUPPORTED) // Raw uncalibrated counts.
         throw std::runtime_error("rh_tactile_newtons failed: " + sdk_error());
     return sample;
 }
@@ -127,7 +127,7 @@ GloveSource::Sdk::~Sdk()
     rh_set_log_callback(nullptr, nullptr); // The SDK no longer calls into a plugin that may be unloading.
 }
 
-GloveSource::GloveSource(HandMapping mapping) : mapping_(mapping)
+GloveSource::GloveSource()
 {
     RhAutoKitOptions options;
     rh_autokit_options_init(&options);
@@ -253,7 +253,7 @@ std::optional<HandMeta> GloveSource::adopt(Hand hand, const Opened& opened)
     meta.device_id = std::string("revohuman_") + hand_name(hand) + (sn.empty() ? "" : "_" + sn);
     try
     {
-        HandModel model(meta.product_code, mapping_);
+        HandModel model(meta.product_code);
         for (std::size_t i = 0; i < kGloveJointCount; ++i)
         {
             char name[RH_ID_MAX + 16];

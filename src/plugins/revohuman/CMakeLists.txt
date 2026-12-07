@@ -8,8 +8,8 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     return()
 endif()
 
-# The pinned RevoHuman C SDK release. The hand fits in core/hand_fit.inc are for the hand models of this
-# release, so the version, the hashes and the fits change together.
+# The pinned RevoHuman C SDK release. The hand calibration in core/anatomical_calibration.inc is for the hand models
+# of this release, so the version, the hashes and the calibration change together.
 set(_revohuman_sdk_version "0.1.3")
 set(_revohuman_sdk_sha256_x86_64 "63fea7abb7e046dc3aa8ce7e8033e53605c22f00e1aaded0ecf3650cdc62d29a")
 set(_revohuman_sdk_sha256_aarch64 "af828815a89431c09b6cfd5fff137d52df25709f7f1f64b419e9f387d73588ba")

@@ -6,8 +6,8 @@ RevoHuman Glove
 
 A Linux-only plugin for BrainCo RevoHuman exoskeleton gloves. It reads each
 glove's 21 encoder angles and its tactile forces through the RevoHuman C SDK,
-maps the SDK's hand points to the 26 OpenXR hand joints and injects them into
-the OpenXR hand-tracking layer. It also pushes the encoder angles as joint
+drives an anatomical hand skeleton with the SDK's hand points to give the 26
+OpenXR hand joints and injects them into the OpenXR hand-tracking layer. It also pushes the encoder angles as joint
 states and the forces with the common tactile contract, laid out with the SDK's
 taxel layout.
 
@@ -25,9 +25,12 @@ Data flow
    Optical hand / controller ─────────────────┘   (hand points,        (hand joints, joint states,
                                                    wrist-pose fusion)   tactile forces)
 
-The plugin computes no kinematics of its own: the SDK turns the angles into hand
-points for the glove's mechanical model, and the plugin maps those points to
-OpenXR order with corrections reviewed for that model. No URDF is loaded.
+The SDK turns the angles into hand points for the glove's mechanical model. The
+plugin maps them with one anatomical hand skeleton: each bone keeps one length
+and turns with the exoskeleton link that rides it. The skeleton's fitted
+constants are built into the plugin for the hand models it pins; the rest of its
+geometry is read from the SDK hand model when the plugin starts. No URDF is
+loaded.
 
 Outputs
 -------
@@ -133,9 +136,9 @@ From start-up until a hand's first glove sample, for at most 5 s
 no valid joints. A client reading OpenXR hand tracking then gets no joints while the
 gloves open, not the headset's optical hand followed by the glove's.
 
-Each glove's mechanical model follows the product the SDK identifies: a PTV1
-glove uses the DV1 model and a P1 glove the P model. A P1 glove has no tactile
-sensors, so it streams the hand and joint states without tactile outputs. A
+Each glove's SDK hand model follows the product the SDK identifies (PTV1 or
+P1). A P1 glove has no tactile sensors, so it streams the hand and joint states
+without tactile outputs. A
 glove of the wrong product, with incompatible firmware or with a hand model the
 plugin is not fitted to is reported as failed; the plugin keeps running. The
 plugin is fitted to the models of the C SDK release that its CMake pins.
@@ -185,9 +188,9 @@ Tactile layout
 
 When a glove opens, the plugin builds its hand's ``TactileMetadata`` from the C
 SDK's taxel layout for the glove's model (``rh_hand_model_taxel_layout``); there
-is no layout file or option. Each taxel is bound rigidly to the OpenXR joint its
-SDK link moves with, with its +Z along the outward normal. That joint is rigid
-on the link, so the skinned taxels stay on the SDK's taxels as the fingers bend.
+is no layout file or option. Each taxel is bound rigidly to the OpenXR joint at
+the base of the bone its SDK link rides, at a fixed offset per link, with its +Z
+along the outward normal.
 The log names the taxel count and whether the metadata was built; the debug log
 names the SDK's layout source. When the SDK has no layout for the glove's taxel
 count, the plugin warns why, pushes no tactile data and reports the hand's

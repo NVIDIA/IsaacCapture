@@ -6,12 +6,8 @@ add_library(revohuman_core STATIC
     anatomical.cpp
     anatomical.hpp
     anatomical_calibration.inc
-    anatomical_rigid.cpp
-    anatomical_rigid.hpp
-    anatomical_rigid_calibration.inc
     hand_math.hpp
     hand_model.cpp
-    hand_fit.inc
     hand_points.hpp
     inc/revohuman_plugin/hand_model.hpp
     inc/revohuman_plugin/pipeline.hpp

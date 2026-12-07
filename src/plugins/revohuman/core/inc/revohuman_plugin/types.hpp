@@ -23,11 +23,6 @@ namespace revohuman
 constexpr std::size_t kGloveJointCount = RH_JOINT_COUNT;
 //! OpenXR hand joints.
 constexpr std::size_t kHandJointCount = core::HandJoint_NUM_JOINTS;
-//! Mechanical mapping: the four non-thumb metacarpals are placeholders and never valid.
-constexpr std::uint32_t kMappedHandMask =
-    ((1u << kHandJointCount) - 1u) &
-    ~((1u << core::HandJoint_INDEX_METACARPAL) | (1u << core::HandJoint_MIDDLE_METACARPAL) |
-      (1u << core::HandJoint_RING_METACARPAL) | (1u << core::HandJoint_LITTLE_METACARPAL));
 //! Protocol upper bound on taxels per glove.
 constexpr std::size_t kMaxTaxels = RH_TACTILE_MAX_POINTS;
 
@@ -68,8 +63,8 @@ struct TactileSample
     std::uint32_t device_tick = 0; //!< Tactile sampling tick, 1 ms, wraps at 2^32.
     std::optional<std::int64_t> sample_mono_ns;
     bool valid = false;
-    bool calibrated = false; //!< The SDK reports forces, not raw counts.
-    std::vector<float> values; //!< Newtons per taxel when calibrated.
+    bool calibrated = false; //!< The SDK reports calibrated tactile values, not raw counts.
+    std::vector<float> values; //!< Per-taxel values as reported by the SDK when calibrated.
 };
 
 struct GloveSample

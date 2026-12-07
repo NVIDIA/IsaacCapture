@@ -3,7 +3,8 @@
 
 add_executable(revohuman_core_tests
     test_hand_model.cpp
-    ptv1_neutral_points.inc
+    test_anatomical.cpp
+    anatomical_expected.inc
     test_pipeline.cpp
 )
 
