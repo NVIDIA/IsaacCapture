@@ -150,8 +150,8 @@ of Isaac Capture applies to neither.
 
    .. code-block:: bash
 
-      # with the Televiz environment active; <cuvslam> is your cuVSLAM checkout
-      CUVSLAM_BUILD_DIR=<cuvslam>/build uv pip install --reinstall-package cuvslam <cuvslam>/python/
+      # with the Televiz environment active; <src> is your cuVSLAM checkout, <build> its build directory
+      CUVSLAM_BUILD_DIR=<build> uv pip install --reinstall-package cuvslam <src>/python/
 
 .. _televiz-jetson:
 
@@ -171,8 +171,8 @@ added (:ref:`camera-streaming-jetson-cuda`):
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
 - **An Orin with JetPack 7** has no cuVSLAM files in the release. Build cuVSLAM yourself
-  (:ref:`how <televiz-cuvslam-from-source>`), or skip that command and the tracked first run
-  and start with :ref:`recorded-camera-streaming`.
+  (:ref:`how <televiz-cuvslam-from-source>`; not yet run on such a board), or skip that
+  command and the tracked first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
   builtin`` in a tracked config, ``compositor: builtin`` on every camera of a camera list, as
   :code-file:`cameras/configs/synthetic_orin.yaml
