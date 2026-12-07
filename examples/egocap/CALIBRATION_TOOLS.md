@@ -12,7 +12,8 @@ controller strapped to it. The tools on the recording page make those calibratio
 and install them into the station's calibration directory. A further tool chooses how each camera's picture is
 corrected into the picture of an ideal pinhole camera (rectified); the capture stack applies that choice to the
 video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
-offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
+offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with. A second
+one measures how far each camera's frame times lag what the camera saw (see "Camera latency").
 
 This guide is for the operator calibrating a station, and after that for whoever maintains the code. The glove
 maker's own calibration (the finger tracking itself) is a separate thing, made for each operator: the Glove
@@ -152,6 +153,7 @@ roles change"). The page's tools write nowhere else, and never inside a recordin
 | `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Wrist camera calibration, left wrist camera |
 | `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Wrist camera calibration, right wrist camera |
 | `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist, and the tracking its controller poses came from (`pose_source`). The file's `note` says how a reader applies it. | Controller–glove offset |
+| `camera_latency.json` | Per camera role (`roles`), the camera measured (`camera`), how far its frame times lag the time code it filmed (`measured_s`: the camera's latency plus the display's lag), its stated uncertainty (`uncertainty_s`), how much of a refresh period the readings covered (`spread_s` of `refresh_s`), the display lag the operator stated (`display_lag_s`, null for none) with the latency left once it is off (`latency_s`), and the run the figure was made in (`run`). | Camera latency measurement, from the command line |
 
 **The tracking a pose file was made with.** The head camera's position and the wrist offsets are transforms between
 tracked poses, right only for the poses they were made with, so both files state `"pose_source": "openxr"`. A file
@@ -1036,7 +1038,9 @@ before it aligns. It reads the copy of the file the take's session carries:
 
 An aligned episode that had a lag taken off says so in its `latency` attribute, under `camera_lag` (see
 [`recording/README.md`](recording/README.md)); one without that entry was aligned on its recorded times. The one
-lag is taken off every camera of the take, the wrist cameras included: nothing measures a lag for each camera.
+lag is taken off every camera of the take, the wrist cameras included. A wrist camera that the camera latency
+measurement placed against the head camera has that difference taken off besides (see "Camera latency");
+without that measurement nothing states a lag for each camera.
 On a station whose extrinsics file does not state `tracking_latency_s`, calibrate the headset again after changing
 `alignment.tracking_latency_s`.
 
@@ -2947,6 +2951,266 @@ a take recorded corrected, a lens solve of such a take is refused (see "A camera
 and the offline `rectify` leaves such a video out. The offline `rectify` finds a role's lens under its lens name
 where the session holds one, and under the role's own name otherwise.
 
+## Camera latency
+
+A camera stamps each frame with a time, and the frame shows a slightly earlier moment: the camera's latency. The
+headset calibration finds the head camera's lag against the tracking (see "Camera lag in aligned takes"). Nothing
+there says how the wrist cameras stand against the head camera, and a wrist camera on another port, driver or
+sensor mode can stamp its frames several milliseconds apart from it. This measurement finds that, with no extra
+hardware: the station's own display shows the recording clock as a time code, the cameras film it in an ordinary
+take, and a command-line tool reads the code back out of the take's video.
+
+It is a command-line tool, `recording/tools/measure_camera_latency.py`; the calibration page has no entry for it.
+
+### When to run it
+
+- Once a station's cameras are assigned, and again after a camera, its cable, port, sensor mode or frame rate
+  changed, after the camera roles changed, and after the software on the camera sender was updated.
+- Before or after the headset calibration, in either order: the two do not depend on each other.
+
+A station that never runs it is aligned exactly as before.
+
+### Showing the time code
+
+On the station computer, the one that records:
+
+```sh
+uv run python recording/tools/measure_camera_latency.py display
+```
+
+and open the address it prints (`http://127.0.0.1:8791/`) in a browser on that same computer. Press F for full
+screen. The page shows a grid of black and white cells in a black frame, and one line of text under it with the
+display's refresh rate and how closely the page knows the station's clock.
+
+The code states the time of the clock the recorder stamps every frame with: the station computer's monotonic
+clock, which every program on that computer reads alike. The page asks the tool for that clock twice a second and
+keeps the answer of the fastest round trip. While the fastest round trip of the last five seconds took more than
+4 ms, the page shows no code and says so: the clock is placed to half a round trip, and a code that may be
+2 ms off is the most that is shown. An answer older than five seconds is not built on, whether or not another
+arrived since, and a request that gets no answer within a second is given up and the next one sent: a tool that
+was stopped, or a connection that hangs, takes the code off the screen within five seconds. A browser on the station computer takes about a millisecond. A browser on
+another computer is refused that way unless the network is as fast, and `--host` exists for that case only.
+
+The page times those round trips with the browser's own timer, and shows no code either while that timer moves
+in steps of more than half a millisecond: a round trip timed in whole milliseconds reads shorter than it was,
+and the 4 ms limit would pass trips it should refuse. Browsers coarsen their timers by default, some to a
+millisecond. The tool sends the page with the headers that ask a browser for its finer timer (a page isolated
+from other origins); a browser that still gives a coarse one is told so on the page, and another browser is the
+remedy.
+
+`--host` with any address but this computer's own serves the page and the clock to the network with no login:
+whoever reaches the port reads this computer's monotonic clock, which says how long it has been running. Keep
+the default unless a second computer must show the code, and stop the tool when the take is recorded.
+
+Set the display's refresh rate before recording. The camera must not run in step with the display (see "What the
+numbers mean"): a rate that is no multiple of half the camera's frame rate, such as 144 Hz for cameras at 30 and
+at 60 frames a second. Half, because a display at one and a half or two and a half times the camera's rate (75 Hz
+under 30 frames a second, 90 or 150 Hz under 60) is caught at only two moments of its refresh, half a period
+apart, which reads as covered and places the figure no better than a quarter period. A fast refresh alone does
+not help: a camera in step with a 120 Hz display is refused as one in step with a 60 Hz display is. Two rates
+that are only nearly in step drift apart in a longer take.
+
+### Recording the take
+
+Record one ordinary take (a practice take will do) in which each camera films the page for five seconds or more:
+
+- Hold the camera square to the screen, with the whole code and its white margin in the picture and the code about
+  half the picture's height. Closer is better than farther: a cell must be at least 4 pixels across.
+- Keep the code in the **middle of the picture**. A camera that reads its rows out one after another stamps the
+  frame once, and the figure holds for the rows the code covered.
+- Keep lamps and windows from reflecting in the screen, and turn the screen's brightness up: a bright screen
+  makes an automatic exposure short, and a short exposure is what gives clean readings.
+- Film with **every camera in the same take**, the head camera included, one after another. The figures of one
+  take were made on one display, and only then can they be compared.
+
+### Measuring and installing
+
+```sh
+uv run python recording/tools/measure_camera_latency.py measure EPISODE_DIR \
+    --camera ego=NAME --camera wrist_left=NAME --camera wrist_right=NAME \
+    [--display-lag-ms MS] [--install --operator NAME] [--calibration-dir DIR] [--verbose]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `EPISODE_DIR` | The take. It is read and never written. |
+| `--camera ROLE=NAME` | A camera to measure: the role it fills (`ego`, `wrist_left`, `wrist_right`) and its name in the take, as the other tools take it. Once for each camera. Held against the take's own record of its camera roles (`camera_roles.json` in its session): a role the take gave to another camera, or a camera it gave to another role, is refused before anything is measured. |
+| `--display-lag-ms MS` | The display's own lag, when it is known (see "What the method cannot see"). It is taken off the latency printed and stored for each camera, and changes nothing the aligner does. |
+| `--install` | Install the figures measured into the station's calibration directory. Needs `--operator NAME`. |
+| `--calibration-dir DIR` | The calibration directory to install into; the station's by default. |
+
+For each camera it prints how far the frames' times lag the code they show, the figure's stated uncertainty, how
+many frames it rests on and how much of the display's refresh they cover; then how each wrist camera stands
+against the head camera. It exits 0 when every camera named was measured (and installed, with `--install`), 1
+otherwise, and 2 for an argument error.
+
+`--install` writes `camera_latency.json` into the calibration directory through the same store as every other
+calibration install: one install at a time, the file it replaces kept under `history/`, the install noted in the
+calibration log under `camera_latency` with the operator's name, and the file stamped with what made it and from
+when it stands. A role measured again replaces its own entry and leaves the others. Cameras that gave no figure
+are left out and the rest are installed.
+
+An install of some cameras can leave the file with figures of two runs: the head camera's from today and a wrist
+camera's from last month, or the other way round. The aligner uses a wrist camera's figure only with a head
+camera's figure of the same run, so such a wrist camera is no longer placed against the head camera, and gets
+what the head camera gets. The tool says so after the install, one line for each such entry, beginning *Not
+used:*, with the reason: the two figures are not of one run, the file has no usable figure for the head camera,
+or the entry itself is outside the limits a figure is installed under. Film both cameras in one take and install
+again.
+
+**A figure belongs to the camera it was measured for.** Each entry names its camera, and the aligner uses an
+entry only for the camera it names: one camera's figure is never applied to another. An install is refused, with
+nothing written, when a calibration file of the role (its lens file; for the head camera also its position
+file) is stamped for another camera than the one measured: *left_wrist_camera_intrinsics.json names camera 'A'
+as the station's left wrist camera, and the latency was measured for 'B' in that role, so nothing was installed*.
+That is what a change of the camera roles between the take and the install looks like. Where no file of the role
+is stamped for a camera, the take's own record of its roles is what catches roles swapped on the command line;
+a take whose session carries no such record, on a station with no stamped file, is taken at the operator's word.
+A camera installed under a new role loses the entry of the role it had. The file does not move when the roles
+change, since its entries name their cameras. **Measure again after a change of the camera roles.** Until then
+the file names the earlier head camera, and the aligner uses none of it for a session recorded with another
+head camera (see "Which figure wins in an aligned take").
+
+### What the numbers mean
+
+A display shows one picture per refresh. A frame that shows one code was exposed at some moment while that code
+was on screen, so
+
+    frame time - time the code states = camera latency + display lag + where in the refresh the exposure fell
+
+The last part lies between zero and one refresh period, and over frames that fall all over the refresh it
+averages to half a period, which the tool takes off. What it prints as *frames are stamped N ms after the time
+code they show* is therefore **the camera's latency plus the display's lag**.
+
+- **The difference between two cameras** filmed in one take is free of the display's lag. It is what the aligner
+  uses, and the figure to trust.
+- **A single camera's figure** holds the display's lag, which is tens of milliseconds, and is an upper bound of
+  the camera's latency unless `--display-lag-ms` states that lag.
+- **Uncertain by about N ms** is the figure's stated uncertainty, and no bound. A clean frame was exposed
+  somewhere inside one refresh period; the readings cover some part of that period, and the uncertainty is half
+  of the part they did not cover plus one standard deviation of the middle of the readings there are. It holds
+  nothing of what "What the method cannot see" lists, the placing of the clock among it.
+- **Covering N% of the refresh** is how much of one refresh period the readings fell over, told from the middle
+  four fifths of them so that a few frames stamped late do not count. A camera that runs in step with the display
+  catches the same moment of every refresh: its readings cover nothing, where in the refresh that moment lies
+  cannot be told, and the figure would be off by up to half a period however well the readings agree. Less than
+  half is refused at every refresh rate. That is why the display's refresh rate matters, and why a longer take
+  helps: two rates that are nearly in step drift across the refresh in time.
+
+A frame exposed while the display changed shows two codes, in time (the exposure spans the change) or in space
+(a rolling shutter, or the display's own top-to-bottom update, puts one code in the upper rows and the next in
+the lower). Such a frame is refused, never averaged: a cell that changed is neither black nor white, the code is
+stated twice (once inverted) one above the other, and each statement carries a checksum.
+
+### The limits a figure is held to
+
+| Limit | Why that number |
+| --- | --- |
+| At least 60 frames that each show one code | Readings lie anywhere within one refresh period, so the middle of n of them is known to about the period over twice the root of n: with 60, one second of a 60 fps camera, about 1 ms on a 60 Hz display, which is the step the code counts in. |
+| At most one reading in ten apart from the rest | One exposure of one code lies within half a refresh period of the middle. A reading further out than that, with 3 ms allowed for the code's 1 ms step and the jitter of a frame's stamp, saw a code that stayed up too long or carries a stamp that jumped. A page that misses a refresh now and then leaves a few; more means the display or the stamps are not steady. |
+| Readings that cover at least half of a refresh period | Sixty exposures that fall anywhere in the period cover nearly all of it: the chance that all land in one half is under 2 to the power of -58. Less than half therefore says the camera runs in step with the display, or a long exposure spoils most of each period, and the figure could be off by more than a quarter period with nothing in the readings to show it. |
+| A stated uncertainty of at most 5 ms | The recorder already holds a take whose camera clock is mapped more loosely than 5 ms (`EGOCAP_CLOCK_UNCERTAINTY_BUDGET_MS`), and a latency blurs the same pairing of frame and tracking. With half a period covered this limit is reached only on a display slower than about 56 Hz. |
+| A cell at least 4 pixels across | Lens blur and video compression smear an edge over a pixel or two, and the middle half of a cell is what is sampled. |
+| White at least 40 grey levels above black | A cell counts as changed when it lies in the middle half of the way from black to white; at 40 levels each outer quarter is 10 levels, clear of sensor noise and compression. |
+| Less than 1 s, and not earlier than one refresh ahead | No camera's latency is outside that. A figure that is means the code shows another clock than the one the frames are stamped with. |
+
+The aligner holds an installed file to the same limits when it reads it, since a file can be edited by hand: an
+entry whose figure is outside a camera's latency, or whose uncertainty is missing or over 5 ms, places no camera,
+and neither does a difference from the head camera of more than 1 s. The aligner's log says which entry.
+
+### When no figure is given
+
+| The tool says | Do this |
+| --- | --- |
+| *The time code was read in N of M pictures (60 are needed). Hold the camera so the whole code and its white margin are in the picture* | The code was not found: bring it wholly into the picture with its margin, square to the screen, and remove reflections. |
+| *it is too small in the picture* | Move the camera closer, or make the browser window larger. |
+| *it is too faint in the picture* | Raise the screen's brightness, keep light off the screen, and let the exposure settle before filming. |
+| *The display changed during the exposure in N of the M pictures that show the time code* | The exposure is too long for the display's refresh. Turn the screen's brightness up so the exposure shortens, or record a longer take. |
+| *The readings do not agree* | The page missed refreshes or frames were stamped late: close other programs on the display's computer, keep the page in front, record again. |
+| *The frames' times and the time code they show are N s apart* | The code does not show this station's clock: show it from the tool running on the station computer. |
+| *The pictures caught only N% of the display's refresh period ... the camera takes its pictures in step with the display* | Set the display to a refresh rate that is no multiple of half the camera's frame rate; record longer when the two are nearly in step. |
+| *... so the clean ones all caught the same narrow part of its refresh* | Shorten the exposure. |
+| *The latency is uncertain by about N ms, and 5 ms is the most that is installed* | The display refreshes too slowly for what the pictures covered: set a higher refresh rate that is no multiple of half the camera's frame rate. |
+| *the take's session recorded 'A' as its left wrist camera, and --camera names 'B' in that role* | Name each camera with the role it filled in the take. |
+| *Not used: the left wrist camera's figure ... and the head camera's are not of one run* | Film the code with both cameras in one take and install again. |
+| *Not used: ... has no figure for the head camera to stand against* | The file holds no usable figure for the head camera: film the code with the head camera and that one in one take and install again. |
+| *Not used: ... is outside the limits a figure is installed under* | The entry was changed by hand: measure that camera and the head camera again in one take. |
+| *The head camera was not measured in this run* | The wrist figures are stored and the aligner does not use them: film the code with the head camera in the same take. |
+
+### What the method cannot see
+
+- **The display's lag.** From the moment the page draws a code to the moment the screen shows it there is the
+  browser's own delay, the compositor's, and the panel's: commonly one to three refresh periods and the panel's
+  response on top, tens of milliseconds in all. It is in every figure, the same for every camera filmed on that
+  display, and nothing here measures it. Only an instrument that sees both the screen and a reference (a
+  photodiode, a high-speed camera) can state it; when it is known, pass it with `--display-lag-ms`, at most 500.
+  This is why the aligner uses only differences.
+- **How closely the page placed the clock.** The page places the station's clock to half its fastest round trip,
+  up to 2 ms, and places it anew every few seconds. That error is in every figure and in no stated uncertainty.
+  Cameras filmed one after another can each carry a different share of it, so it does not wholly cancel in a
+  difference: up to 2 ms for each camera at the limit, and an expected half a millisecond with the page on the station
+  computer.
+- **How closely the recorder mapped the camera's clock.** A frame's time reaches the recording through the
+  recorder's mapping of the camera sender's clock onto the station's, which is held to
+  `EGOCAP_CLOCK_UNCERTAINTY_BUDGET_MS` and made anew in every run. Its error on the day of the measurement is in
+  the figure. For cameras on one sender it is the same and cancels in their difference; for cameras on different
+  senders it does not, and a later run maps each sender afresh, so a difference between senders holds only as
+  well as those mappings repeat.
+- **How the panel puts a picture up.** A panel changes its rows from top to bottom over a good part of a
+  refresh period. A frame exposed while that change crosses the code shows one code above and the next below,
+  and is refused as torn, so the moments of a refresh in which the code is clean are fewer than the whole
+  period, the more so the taller the code stands on the screen. The readings then cover less of the refresh,
+  and a take can be refused for coverage with nothing wrong with the camera: make the browser window less
+  tall, so that the change crosses the code in less time, and move the camera closer to keep the cells large.
+  How much of a refresh a real panel leaves clean has not been measured here.
+- **A display at one and a half times the camera's rate.** Two moments of the refresh half a period apart read
+  as covered (see "Showing the time code"). The tool does not tell this from real coverage; the refresh rate is
+  the operator's to set.
+- **A camera in step with the display whose stamps jitter.** Stamps that scatter by a quarter of a refresh period
+  or more look like readings that cover it. The figure is then off by up to half a period, 3.5 ms at 144 Hz, with
+  a small stated uncertainty.
+- **Where the stamp sits in the exposure.** The figure is from the middle of the exposure to the stamp, for the
+  rows the code covered. A sender that stamps the start or the end of the exposure differs from another by a
+  share of the exposure time, which is in the figure as it should be.
+- **The tracking's own delay.** The measurement relates cameras to the station clock, never to the headset. The
+  head camera's lag against the tracking remains the headset calibration's to find.
+- **Anything that changes between the measurement and a take**: another sensor mode, another frame rate, a
+  sender under load.
+
+### Which figure wins in an aligned take
+
+The time aligner reads the copies of `head_camera_extrinsics.json` and `camera_latency.json` the take's session
+carries.
+
+1. **The head camera's lag is the headset calibration's alone.** When the extrinsics file states it, it is taken
+   off every camera exactly as before (see "Camera lag in aligned takes"). The head camera's measured figure is
+   never taken off anything: it holds the display's lag, and the searched lag was found against the tracking
+   itself, which is what a take is aligned to.
+2. **A wrist camera is placed against the head camera** when the session's `camera_latency.json` holds a figure
+   for it and one for the head camera from the same run, each within the limits a figure is installed under, and
+   the session's own record of its camera roles (`camera_roles.json`) has that camera in a wrist role: the
+   difference of the two comes off that camera's times as well. A wrist camera with no figure, one from another
+   run than the head camera's, one outside those limits, one more than 1 s from the head camera's, one the
+   session had in no wrist role or one the file names under two roles gets what the head camera gets, as before.
+3. **Nothing is used** when the file has no figure for the take's head camera, when the camera it names as the
+   head camera is not the one the session's own record of its camera roles names as its head camera, when it is
+   not the camera the extrinsics file is stamped for, or when the file cannot be read; the aligner's log says
+   which. The session's record is what catches a change of roles: after the head camera and a wrist camera
+   swap, the installed file still names the earlier head camera, and its difference would come off the wrong
+   camera with the wrong sign. A session that carries no record of its roles, or one that names no head camera,
+   cannot show that the figures are about its cameras, and none is used. A file of a newer layout than this
+   software reads refuses the take, as a newer extrinsics file does.
+
+So a session with no `camera_latency.json` is aligned exactly as it was before this tool existed, and installing
+figures changes only how wrist cameras are paired, in takes recorded after the install. An aligned episode in
+which a camera had more or less taken off than the head camera says so in its `latency` attribute:
+`camera_lag` is what came off every camera (zero when the session states no head camera lag), and
+`camera_lag/<camera>` is all that came off that camera.
+
+The `latency` a station file may state for a video source is not read by the recorder or the aligner, and this
+tool does not write it; the figures live in the calibration directory, where an install is archived and every
+session gets its copy.
+
 ## Command line
 
 `recording/tools/calibrate_station.py` runs from this example's `egocap/` directory and needs no backend. `camera`
@@ -3242,6 +3506,15 @@ Nothing in this guide was run on a camera, a headset, a glove or a GPU. The egoc
 on synthetic data only: rendered boards, simulated lenses and tracking, and the command lines the launcher would
 start its children with. What that leaves unknown:
 
+- **The camera latency measurement has not been run on a display or a camera, and its page has never been opened
+  in a browser.** Its tests read the time code from rendered pictures put through scale, tilt, blur, noise, video
+  compression and a simulated exposure across a change of the display, and run two parts of the page's script
+  outside a browser: its encoding, held against the reader's cell for cell, and its test of the timer. Nothing
+  else of the page has run: its drawing, its full-screen key, its round trips to the clock, and whether a
+  browser grants the finer timer the page is sent asking for. Not seen either: how a real panel's pixel response
+  and top-to-bottom update look to a real shutter, whether a browser keeps to the display's refresh while it
+  draws the code, how large a display's lag is, and whether a station's cameras and display drift across the
+  refresh fast enough for a short take.
 - **The camera bridge's GPU step has not been compiled or run.** No CUDA host was available, and no CI job builds
   the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
   [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
@@ -3502,9 +3775,12 @@ start its children with. What that leaves unknown:
   step, only when the head moved enough for a wrong lag to set the board wandering, and only inside the range
   searched: a lag found at or next to the end of that range is said to be doubtful. A number can be forced from
   the command line with `--camera-latency-ms`, and the range widened with `--latency-search-ms`.
-- **One camera lag for every camera.** The lag a headset calibration measures is the head camera's. The glove tool
-  and the time aligner take it off every camera of a take, which is right while the station's cameras stamp their
-  pictures the same way; nothing measures a lag for each camera.
+- **One searched lag, and offsets only where measured.** The lag a headset calibration measures is the head
+  camera's. The glove tool and the time aligner take it off every camera of a take, and the aligner adds, for a
+  wrist camera, only the difference the camera latency measurement found (see "Camera latency"). A wrist camera
+  never measured is taken to stamp its pictures as the head camera does.
+- **The camera latency measurement is a command-line tool that reads a recorded take.** The calibration page has
+  no entry for it, nothing guides the operator while filming, and the display's own lag is not measured.
 - **The page's copy asks less than the command line's.** One framing for every camera of a copy, a fitted view
   only (no stated camera matrix), and the copy's default place, which must be a folder of the recording output
   itself (see "Where a copy may land"). A take that is not in the session it was recorded in cannot say how its

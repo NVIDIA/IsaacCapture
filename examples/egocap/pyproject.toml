@@ -22,7 +22,6 @@ dependencies = [
     "zarr==3.1.6",               # episode storage format.
     "PyYAML>=6.0",              # ruamel.yaml's fallback; station/task-library configs
     "ruamel.yaml",              # round-trip YAML preserving operator comments (config_io.py)
-    "loguru>=0.7.3",            # logging (episode_error_log.py)
     "Pillow>=10",                # JPEG decode in client.py's CaptureImage.decode() (no
     # OpenCV) and the mock sources' own JPEG fixtures.
     "scipy==1.17.1",             # used directly by backend/egocap_web/viser_scene.py and

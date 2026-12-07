@@ -127,6 +127,11 @@ before any file is written. An existing derived episode is refused, never replac
 - Upload sends beside a take only what the recorder's own record of a session's files names. Give a session a
   new file through `calibration_assets`, never by writing it there, and it is recorded and uploaded with it.
   Copies made from a recording, other than the time-aligned ones, are not uploaded.
+- A file a station's sessions gain after takes were recorded without it is declared `in_configuration=False`
+  (`app.py`'s `_OUTSIDE_CONFIGURATION`): a name added to the configuration strands every take waiting to be
+  finished. Test that a take left waiting before the name existed is recovered after.
+- What the time aligner takes from a calibration file is held, where it is read, to the limits the file was
+  installed under: a session's copy can have been edited by hand.
 - What keeps a take on the station whatever became of it has one rule, `upload_plan.stays_on_station`, read
   from the take's own record: a practice take, or one recorded with mock capture. A new way to send a take
   starts from the batch's plan, and a new reason to keep one local is added to that rule, never beside it.

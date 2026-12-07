@@ -99,8 +99,10 @@ async def test_a_camera_with_a_one_second_hole_in_a_two_second_take_is_rejected_
     assert result.final_path is None and result.pending_path is None and result.quarantine_path is None
     session = kept.final_path.parent
     assert not (session / "episode_1.pending").exists() and not (session / "episode_1").exists()
-    # Nothing but the rejected take's own manifest is new, and no other file was removed or rewritten.
-    assert changed(before, tree(root)) == (set(), {f"{session.name}/.recording/episode_1.json"}, set())
+    # Nothing but the rejected take's own manifest and the session's failure log is new, and no other file was
+    # removed or rewritten.
+    new = {f"{session.name}/.recording/episode_1.json", f"{session.name}/errors.jsonl"}
+    assert changed(before, tree(root)) == (set(), new, set())
     manifest = read_manifest(session / ".recording" / "episode_1.json")
     assert (manifest.storage_phase, manifest.finalization) == ("REJECTED", "REMOVE")
     # Slow over its own frames, and short of the frames a take of two seconds holds.
