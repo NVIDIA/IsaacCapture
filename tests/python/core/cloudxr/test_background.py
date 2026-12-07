@@ -79,14 +79,16 @@ class TestReadPid:
             other.kill()
             other.wait()
 
-    @pytest.mark.parametrize(
-        "module", [background._MODULE, *background._LEGACY_MODULES]
-    )
-    def test_recognises_a_service_under_any_shipped_module_name(self, tmp_path, module):
-        """An upgrade meets a detached service whose cmdline predates the rename;
-        not recognising it makes `service stop` report success, exit 0."""
+    def test_recognises_a_service_by_its_module_name(self, tmp_path):
+        """Not recognising it makes `service stop` report success, exit 0."""
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)", module, "run"]
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                background._MODULE,
+                "run",
+            ]
         )
         try:
             _await_exec(proc.pid)

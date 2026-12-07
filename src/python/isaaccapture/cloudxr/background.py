@@ -37,10 +37,6 @@ STOP_TIMEOUT_SEC = 15.0
 
 _MODULE = "isaaccapture.cloudxr.service"
 
-#: Recognised, never spawned: a detached service outlives the shell, so an upgrade
-#: meets a /proc cmdline no import alias rewrites.  TODO(1.9): drop with isaacteleop.
-_LEGACY_MODULES = ("isaacteleop.cloudxr.service",)
-
 
 #: Refusal shown wherever a start meets a runtime that is already serving.
 ALREADY_SERVING = (
@@ -95,7 +91,7 @@ def _is_our_service(pid: int) -> bool:
     # that merely names the module -- a log path, a `tail`, a `pkill` pattern --
     # would otherwise be mistaken for the service and survive `stop`.
     argv = cmdline.decode(errors="replace").split("\0")
-    return any(arg in (_MODULE, *_LEGACY_MODULES) for arg in argv)
+    return _MODULE in argv
 
 
 def read_run_flags(run_dir: str) -> list[str]:
