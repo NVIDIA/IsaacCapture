@@ -119,8 +119,9 @@ before any file is written. An existing derived episode is refused, never replac
   coordinator calls before the first thing a start waits for (`before_take`), and stays aside while
   `take_asked_for` says a start is not answered yet. Do not move a wait in front of that call.
 - Room on the recordings disk has one limit and one wording, the checklist's: `setup_checks.short_of_room`.
-- Work in the background that must stand aside for a take (the corrected copy, upload) asks the application's
-  one answer, `take_holds_background_work` in `app.py`. A new job of that kind asks it too.
+- Work in the background that must stand aside for a take (the corrected copy, upload, the glove offset tool's
+  preparation and fit) asks the application's one answer, `take_holds_background_work` in `app.py`. A new job
+  of that kind asks it too.
 - Whatever rewrites a recorded take's files after it was finalized (a label correction of either kind) tells
   the uploader with `takes_changed`, on success and when it failed leaving a file changed.
 - Upload sends beside a take only what the recorder's own record of a session's files names. Give a session a

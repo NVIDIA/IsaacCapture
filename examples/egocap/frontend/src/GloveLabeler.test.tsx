@@ -2261,6 +2261,9 @@ describe("installing", () => {
 
 describe("what an install means for the takes recorded next", () => {
   const installedLine = () => screen.queryByText("✓ wrist_calibration_offsets.json was installed.");
+  /** What the page says to do when neither the install's reply nor a read of the session says what became of it. */
+  const INSTALL_OUTCOME_UNKNOWN =
+    "Press Install again to be sure the offsets are installed. If they went in the first time, the batch that is open does not carry them: start a new batch on the recording page before recording.";
   const installNotes = () => Array.from(within(screen.getByRole("region", { name: "Install" })).getByRole("button", { name: "Install" }).parentElement!.querySelectorAll(".settings-note")).map((note) => note.textContent);
 
   /** The surface over a session that may be installed as it stands, with its first frame's hands drawn. */
@@ -2452,16 +2455,57 @@ describe("what an install means for the takes recorded next", () => {
     expect(backend.session).not.toHaveBeenCalled();
   });
 
-  it("lets the failure stand when the session cannot be read either, or is another one by now", async () => {
+  it("says the outcome is not known, and what to do, when the session cannot be read either, or is another one by now", async () => {
     const { backend, changes } = await installable();
     for (const read of [() => Promise.reject(new SettingsHttpError(NO_ANSWER)), async () => ({ ...GLOVE_SESSION_FROM_INSTALLED, id: "another-session", installed: true })]) {
       backend.session.mockImplementationOnce(read);
-      backend.install.mockRejectedValueOnce(new SettingsHttpError(BATCH_NOT_ENDED, 500));
+      // Carried out, for all the page can tell: neither the reply nor the read says.
+      failAfterInstalling(backend, new SettingsHttpError(NO_ANSWER));
       fireEvent.click(button("Install"));
-      await waitFor(() => expect(button("Install").getAttribute("aria-busy")).toBe("false"));
-      expect(installNotes()).toEqual([`Not installed: ${BATCH_NOT_ENDED}`]);
+      const warning = await screen.findByRole("alert");
+      expect(warning.textContent).toBe(INSTALL_OUTCOME_UNKNOWN);
+      expect(installNotes()).toEqual([`This install failed, and it is not known whether it was carried out: ${NO_ANSWER}`, INSTALL_OUTCOME_UNKNOWN]);
+      expect(screen.queryByText(/^Not installed/)).toBeNull();
     }
     expect(backend.session).toHaveBeenCalledTimes(2);
+    expect(changes).toEqual([]);
+    // An install that answers is the newer word, and takes the doubt away.
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
+  });
+
+  it("keeps an unknown outcome open when the next attempt is refused before it writes, until an install answers", async () => {
+    const { backend } = await installable();
+    backend.session.mockRejectedValueOnce(new SettingsHttpError(NO_ANSWER));
+    failAfterInstalling(backend, new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    await screen.findByRole("alert");
+    // A refusal settles the attempt it answers, never the one before it; a second refusal changes nothing either.
+    const refusal = "finish the take being recorded first";
+    for (const _attempt of [1, 2]) {
+      backend.install.mockRejectedValueOnce(new SettingsHttpError(refusal, 409));
+      fireEvent.click(button("Install"));
+      await waitFor(() =>
+        expect(installNotes()).toEqual([`Not installed this time, and it is still not known whether the install before was carried out: ${refusal}`, INSTALL_OUTCOME_UNKNOWN]),
+      );
+      expect(screen.getByRole("alert").textContent).toBe(INSTALL_OUTCOME_UNKNOWN);
+    }
+    expect(backend.session).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
+    // The doubt went with that install: a refusal after it is only a refusal.
+    backend.install.mockRejectedValueOnce(new SettingsHttpError(refusal, 409));
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()[0]).toBe(`Not installed: ${refusal}`));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says the offsets were not installed when no answer arrived and the session read says they are not", async () => {
+    const { backend, changes } = await installable();
+    backend.install.mockRejectedValueOnce(new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText(`Not installed: ${NO_ANSWER}`)).toBeTruthy();
+    expect(installNotes()).toEqual([`Not installed: ${NO_ANSWER}`]);
     expect(changes).toEqual([]);
   });
 });

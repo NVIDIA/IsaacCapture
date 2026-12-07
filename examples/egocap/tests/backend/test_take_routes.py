@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from egocap.calibration.files import HEAD_INTRINSICS
-from egocap_web import rectification_routes
+from egocap_web import glove_offset_routes, rectification_routes
 from egocap_web.recordings import BROWSING_OFF
 from egocap_web.rectification_service import RectificationService
 from egocap_web.rectified_copy import (
@@ -304,7 +304,7 @@ def test_the_tool_holds_the_take_tools_and_stops_them_with_the_application(tmp_p
     assert shown["frame"] == 2 and tool.takes._video is None and job["state"] in ("done", "cancelled")
 
 
-def test_the_real_application_has_the_recorder_hold_a_copy_as_a_take_is_about_to_start(
+def test_the_real_application_has_the_recorder_hold_a_copy_and_the_glove_tools_work_as_a_take_is_about_to_start(
     monkeypatch, unused_tcp_port, tmp_path
 ):
     from egocap_web import app as app_module
@@ -317,8 +317,17 @@ def test_the_real_application_has_the_recorder_hold_a_copy_as_a_take_is_about_to
     with TestClient(app_module.app) as client:
         coordinator = client.app.state.recording_context.coordinator
         copies = client.app.state.rectification.copies
-        # Every take, the recording page's and a calibration tool's alike, starts through this coordinator.
-        assert coordinator.on_episode_starting == copies.hold_for_a_take
+        # Every take, the recording page's and a calibration tool's alike, starts through this coordinator,
+        # which tells the copy and the glove tool's preparation and fit alike that one is about to start.
+        told: list[str] = []
+        monkeypatch.setattr(copies, "hold_for_a_take", lambda: told.append("copy"))
+        working = glove_offset_routes._TakeSignal()
+        coordinator.on_episode_starting()
+        assert told == ["copy"] and working.coming()
+        working.release()
+        assert glove_offset_routes._WORKING == set()
+        # And the glove tool's routes ask the application's one answer before they begin either.
+        assert client.app.state.take_holds_background_work() is False
         # And the job is held to the recording output the application records into.
         assert copies._output_root == tmp_path / "recordings"
 

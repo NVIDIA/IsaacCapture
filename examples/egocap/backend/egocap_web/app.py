@@ -63,6 +63,7 @@ from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
+from .glove_offset_routes import hold_for_a_take as hold_glove_work_for_a_take
 from .glove_offset_routes import router as glove_offset_router
 from .glove_routes import router as glove_router
 from .glove_service import GloveService
@@ -1111,11 +1112,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     def take_holds_background_work() -> bool:
-        """Whether a take is coming or being written, so that the uploader stands aside. A take that was
-        asked for can wait on the gloves before the recorder calls it under way, and holds the uploader from
-        then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
+        """Whether a take is coming or being written, so that work in the background stands aside. A take
+        that was asked for can wait on the gloves before the recorder calls it under way, and holds that work
+        from then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
         second half itself, so it is passed only the first."""
         return coordinator.take_asked_for or calibration.take_in_progress() is not None
+
+    # The glove tool's routes ask it before they prepare a session or fit one.
+    app.state.take_holds_background_work = take_holds_background_work
 
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(
@@ -1124,9 +1128,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         output_root=recording_output_root,
         take_asked=lambda: coordinator.take_asked_for,
     )
-    # A corrected copy being written stands aside for any take before the first thing its start waits for:
-    # the gloves' look-up and their restart of capture, and then the recorder's own opening.
-    coordinator.on_episode_starting = app.state.rectification.copies.hold_for_a_take
+
+    def stand_aside_for_a_take() -> None:
+        """Tell the work that competes with a take for the processor that one is about to start: a corrected
+        copy being written, and a glove labelling session being prepared or fitted."""
+        try:
+            app.state.rectification.copies.hold_for_a_take()
+        finally:
+            # Told whatever the copy's hold raised: one job's fault must not leave the other running.
+            hold_glove_work_for_a_take()
+
+    # Before the first thing a take's start waits for: the gloves' look-up and their restart of capture, and
+    # then the recorder's own opening.
+    coordinator.on_episode_starting = stand_aside_for_a_take
     # A calibration take records under a task text of its own; the recording page has the operator's put back
     # before it publishes the task or starts a take.
     app.state.recording_context.settle_tools = calibration.settle

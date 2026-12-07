@@ -91,7 +91,7 @@ from egocap_web.recording_command import (
     normalize_operator,
     parse_recording_command,
 )
-from egocap_web.recording_session import CoordinatorBusyError, RecordingSessionCoordinator
+from egocap_web.recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TakeHeld
 from egocap_web.rectification_service import (
     RECTIFIED_NOW,
     RECTIFIED_UNKNOWN,
@@ -211,6 +211,21 @@ async def refused(work, status: int, detail: str | None = None) -> str:
     return caught.value.detail
 
 
+def replaced_after_its_first_read(monkeypatch, path: Path, replacement: dict) -> None:
+    """Have another install replace a calibration file the moment it was first read: whoever reads it twice
+    gets two files."""
+    real, done = files._file_bytes, []
+
+    def reading(read: Path) -> bytes:
+        data = real(read)
+        if Path(read) == path and not done:
+            done.append(True)
+            path.write_text(json.dumps(replacement))
+        return data
+
+    monkeypatch.setattr(files, "_file_bytes", reading)
+
+
 class Recorder:
     """The recording coordinator as the service uses it: one take at a time, every call noted."""
 
@@ -238,6 +253,8 @@ class Recorder:
         self.qc_decision: QcDecision | None = None
         #: Why no take would be admitted now, as the readiness check words it; None while one would.
         self.not_ready: str | None = None
+        #: What is done before a take, as the coordinator does it ahead of asking readiness.
+        self.before_take = lambda: None
         #: Whether each take was started exempt from the capture checks, in the order they were started.
         self.exempt: list[bool] = []
         #: The tracking devices each take was said to record with, in the same order.
@@ -277,6 +294,11 @@ class Recorder:
         self.calls.append(("start", operator, self.context.task_text))
         self.exempt.append(exempt_from_capture_checks)
         self.devices.append(devices)
+        # In the coordinator's order: what is done before a take may change the readiness asked after it.
+        self.before_take()
+        ready, reason = self.readiness()
+        if not ready:
+            raise TakeHeld(reason or "required sources are not ready")
         if self.start_error is not None:
             raise self.start_error
         self.started += 1
@@ -675,8 +697,8 @@ async def test_a_take_the_recorder_is_not_ready_for_is_refused_in_the_readiness_
     # The reason Record on the recording page is refused with, as the backend's readiness check words it.
     world.recorder.not_ready = "camera 'head_camera' is stale or has no sample yet"
     await refused(world.service.start_recording(CAMERA_TAKE), 409, world.recorder.not_ready)
-    # The recorder was not asked for anything: no task text was put in the operator's place.
-    assert world.recorder.calls == [] and world.context.revision == 0
+    # The recorder held the take itself, and the operator's task text is back in its place.
+    assert world.recorder.started == 0 and world.task() == ("Pour water.", "left hand")
     await refused(world.service.poll_recording(), 404, "no calibration recording has been started")
     world.recorder.not_ready = None
     assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
@@ -685,6 +707,33 @@ async def test_a_take_the_recorder_is_not_ready_for_is_refused_in_the_readiness_
 async def test_a_recorder_that_gives_no_reason_for_not_being_ready_still_refuses_the_take_in_a_sentence(world):
     world.recorder.readiness = lambda: (False, None)
     await refused(world.service.start_recording(CAMERA_TAKE), 409, "required sources are not ready")
+    assert world.recorder.started == 0 and world.task() == ("Pour water.", "left hand")
+
+
+@pytest.mark.parametrize("request_body", [CAMERA_TAKE, GLOVE_TAKE])
+async def test_a_take_is_not_refused_on_a_readiness_that_what_is_done_before_a_take_puts_right(
+    world, request_body
+):
+    world.calibrate_headset()
+    # Not ready as the tool asks for the take, and ready once the recorder has done what it does before one
+    # (the gloves' restart of capture for the take's operator, for one).
+    world.recorder.not_ready = "tracking source is stale or has no sample yet"
+    world.recorder.before_take = lambda: setattr(world.recorder, "not_ready", None)
+    assert (await world.service.start_recording(request_body))["phase"] == "recording"
+    assert world.task()[0].startswith("Calibration: ")
+
+
+async def test_the_glove_takes_camera_position_and_its_stamps_are_read_from_one_file(world, monkeypatch):
+    world.calibrate_headset()
+    position = world.calibration / "head_camera_extrinsics.json"
+    # The position of the camera that had the role before, replaced by the role's own as it is being read.
+    world.install(position.name, {**POSITION, "camera": "cam_a"})
+    replaced_after_its_first_read(monkeypatch, position, {**POSITION, "camera": HEAD})
+    said = await refused(world.service.start_recording(GLOVE_TAKE), 409)
+    # The pose that was read is held to its own stamp, never to the stamp of the file that replaced it.
+    assert said.startswith(
+        "calibrate the headset first: head_camera_extrinsics.json was solved for camera 'cam_a'"
+    )
     assert world.recorder.calls == []
 
 

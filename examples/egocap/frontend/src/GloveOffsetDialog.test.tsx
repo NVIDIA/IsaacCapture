@@ -330,6 +330,33 @@ describe("before you start", () => {
     expect(document.activeElement).toBe(resume);
   });
 
+  it("holds the other actions while the session is read, so no take is started that the labelling would then cover", async () => {
+    const backend = fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, recording: gloveRecording("saved", SAVED_TAKE), session: GLOVE_SESSION_FIXTURE } });
+    let answer: (session: GloveSession) => void = () => undefined;
+    let fail: (reason: Error) => void = () => undefined;
+    backend.session.mockImplementationOnce(() => new Promise<GloveSession>((_resolve, reject) => (fail = reject))).mockImplementationOnce(() => new Promise<GloveSession>((resolve) => (answer = resolve)));
+    renderDialog({}, backend);
+    const others = () => [button("Label the last take"), button("Record a new take")];
+    fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
+    // Held, not disabled: they keep their place in the tab order while the read is on its way.
+    expect(others().map((control) => [control.disabled, control.getAttribute("aria-disabled")])).toEqual([
+      [false, "true"],
+      [false, "true"],
+    ]);
+    others().forEach((control) => fireEvent.click(control));
+    expect(screen.queryByTestId("recorder")).toBeNull();
+    expect(backend.createSession).not.toHaveBeenCalled();
+    // A read that failed gives them back.
+    await act(async () => fail(new SettingsHttpError("there is no labelling session", 404)));
+    expect(others().map((control) => control.getAttribute("aria-disabled"))).toEqual(["false", "false"]);
+    fireEvent.click(button("Continue labelling"));
+    others().forEach((control) => fireEvent.click(control));
+    await act(async () => answer(GLOVE_SESSION_FIXTURE));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    expect(screen.queryByTestId("recorder")).toBeNull();
+    expect(backend.createSession).not.toHaveBeenCalled();
+  });
+
   it("offers to label the take recorded last when no session was built from it", async () => {
     const { backend } = renderDialog({}, fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, recording: gloveRecording("saved", SAVED_TAKE) } }));
     const card = await region("Before you start");
@@ -756,6 +783,15 @@ describe("the camera the hands are projected with", () => {
 });
 
 describe("preparing the frames", () => {
+  /** Have the next build go through on the backend and its answer never arrive, as a long take outlasts the request. */
+  function buildOnUnanswered(backend: FakeBackend) {
+    const carryOut = backend.createSession.getMockImplementation() as FakeBackend["createSession"];
+    backend.createSession.mockImplementationOnce(async (token, take) => {
+      await carryOut(token, take);
+      throw new SettingsHttpError("the backend did not answer in time");
+    });
+  }
+
   it("builds the session from the saved take, says the frames are being prepared, then shows the first frame", async () => {
     const backend = fakeGloveBackend();
     let finish: (session: GloveSession) => void = () => undefined;
@@ -805,7 +841,7 @@ describe("preparing the frames", () => {
   it("goes on to label the session a build left when the build's own answer never arrived", async () => {
     const backend = fakeGloveBackend();
     // The backend built on after the page stopped waiting, and holds the session by the time it is asked.
-    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    buildOnUnanswered(backend);
     renderDialog({}, backend);
     fireEvent.click(await screen.findByRole("button", { name: "Record a take" }));
     fireEvent.click(button("recorder: saved"));
@@ -813,11 +849,33 @@ describe("preparing the frames", () => {
     expect(screen.queryByText(/could not be prepared/)).toBeNull();
     expect(backend.createSession).toHaveBeenCalledTimes(1);
     expect(backend.session).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(`Frames from ${SAVED_TAKE}.`)).toBeTruthy();
+  });
+
+  it("does not open a session of another take after a build that never answered, at once or on the next try", async () => {
+    const backend = fakeGloveBackend();
+    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    // Another browser prepared a session meanwhile: new to this page, and of a take that was not asked for.
+    const other = backend.replaceSession(OTHER_TAKE);
+    renderDialog({}, backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Record a take" }));
+    fireEvent.click(button("recorder: saved"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The frames could not be prepared: the backend did not answer in time");
+    expect(screen.queryByText(`Frames from ${OTHER_TAKE}.`)).toBeNull();
+    // The next try finds the same session, takes it for no sign of the build either, and builds the take asked for.
+    expect((await backend.session("tok")).id).toBe(other.id);
+    fireEvent.click(button("Try again"));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    expect(screen.getByText(`Frames from ${SAVED_TAKE}.`)).toBeTruthy();
+    expect(backend.createSession.mock.calls).toEqual([
+      ["tok", SAVED_TAKE],
+      ["tok", SAVED_TAKE],
+    ]);
   });
 
   it("finds on the next try the session a slow build left meanwhile, and does not build it a second time", async () => {
     const backend = fakeGloveBackend();
-    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    buildOnUnanswered(backend);
     // Still building when the page asks after its failed request: no session yet.
     backend.session.mockRejectedValueOnce(new SettingsHttpError("no labelling session", 404));
     renderDialog({}, backend);
@@ -1081,6 +1139,39 @@ describe("closing over unfinished work", () => {
     fireEvent.click(button("Install"));
     await screen.findByText("✓ wrist_calibration_offsets.json was installed.");
     expect(backend.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Install when a correction that was fitted is undone, since the fit rests on the correction and not on the click put back", async () => {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    await toLabelling(backend);
+    placeThreeLeft();
+    fireEvent.click(button("Fit"));
+    await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
+    placeTip("Left index", 185, 195);
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(button("Install").getAttribute("aria-disabled")).toBe("false"));
+    // Undo puts back the very click the first fit covered; the fit the backend holds is the second one's.
+    fireEvent.click(button("Undo"));
+    expect(button("Install").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them, before installing.")).toBeTruthy();
+    fireEvent.click(button("Close"));
+    expect(question()?.textContent).toBe("Discard the clicks that are not fitted? The fit stays on this station, not installed.DiscardKeep working");
+    fireEvent.click(button("Keep working"));
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(button("Install").getAttribute("aria-disabled")).toBe("false"));
+    expect(backend.fit.mock.calls.map(([, sent]) => sent.find((placed) => placed.finger === 1)?.u)).toEqual([180, 185, 180]);
+  });
+
+  it("lets Install go on when a correction that was never fitted is undone, since the click put back is the one the fit used", async () => {
+    await toLabelling(fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED }));
+    placeThreeLeft();
+    fireEvent.click(button("Fit"));
+    await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
+    placeTip("Left index", 185, 195);
+    expect(button("Install").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button("Undo"));
+    expect(button("Install").getAttribute("aria-disabled")).toBe("false");
+    expect(screen.queryByText(/clicks its fit did not use/)).toBeNull();
   });
 
   it("still asks over clicks placed after the offsets were installed", async () => {

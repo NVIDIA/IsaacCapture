@@ -33,6 +33,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -61,7 +62,7 @@ from egocap.calibration.files import (
     WRIST_OFFSETS,
     CalibrationFileError,
     Intrinsics,
-    load_headset_extrinsics,
+    load_headset_extrinsics_with_record,
     load_intrinsics,
     picture_size_note,
     pose_source_problem,
@@ -182,8 +183,6 @@ TAKE_NEEDS_RESTART = (
     "a video encoder of the interrupted take was still running when the take was stopped; discard the take "
     "again on the recording page, and if that fails restart the backend"
 )
-#: Said in place of a readiness reason the recorder did not give.
-SOURCES_NOT_READY = "required sources are not ready"
 OUTCOME_UNKNOWN = "the take ended outside the calibration tool and its outcome is not known"
 SOLVE_RUNNING = "a solve is already running"
 SOLVE_FAILED = "the solve failed unexpectedly; see the backend log"
@@ -960,6 +959,11 @@ class CalibrationService:
             )
             self._stored_roles, self._stored_camera_type = dict(roles), camera_type
 
+    def roles_held(self) -> AbstractAsyncContextManager[str | None]:
+        """Hold the camera roles as they are while a calibration is installed, as the station service holds
+        them: entered, it answers why nothing may be installed now, or None."""
+        return self._stations.roles_held()
+
     def default_model(self) -> str:
         """The lens model a solve uses when its request names none: the one the lens of the station's camera
         type needs. With no station in use, the stored operator settings name the type."""
@@ -1174,10 +1178,8 @@ class CalibrationService:
             stamps = [other_camera_problem(intrinsics.record, camera, HEAD_INTRINSICS)]
             headset_camera = None
             if glove:
-                headset_camera = load_headset_extrinsics(directory / HEAD_EXTRINSICS)
-                # Read once more for its stamps: the loader gives the pose, not the camera it is of or the
-                # tracking it was measured against.
-                position = read_json_object(directory / HEAD_EXTRINSICS)
+                # One read: the stamps checked are those of the file the pose came from, whatever replaces it.
+                headset_camera, position = load_headset_extrinsics_with_record(directory / HEAD_EXTRINSICS)
                 stamps.append(other_camera_problem(position, camera, HEAD_EXTRINSICS))
                 stamps.append(pose_source_problem(position, HEAD_EXTRINSICS))
         except CalibrationFileError as exc:
@@ -1202,11 +1204,8 @@ class CalibrationService:
         """Put the calibration task text in place and start the take, exempt from the capture checks; the
         operator's text goes back if the start is refused."""
         coordinator = self._context.coordinator
-        # Asked before the task text is changed, so a recorder that is not ready leaves it alone. The
-        # coordinator asks again once it has told whose take this is, and refuses in the same sentence.
-        ready, reason = coordinator.readiness()
-        if not ready:
-            raise CalibrationRefusal(409, bounded(reason or SOURCES_NOT_READY))
+        # Readiness is the coordinator's to ask, after what it does before a take, which may change it. A
+        # take it holds is refused below in its own sentence, and the task text goes back.
         before = coordinator.snapshot().context
         what = GLOVE_PHRASE if request.tool == GLOVE_TOOL else ROLE_PHRASES[request.role]
         swap = _TaskSwap(f"Calibration: {what}", before.task_text, before.task_details)
@@ -1226,7 +1225,9 @@ class CalibrationService:
             )
         except Exception as exc:  # noqa: BLE001 -- a refusal or a full disk: the task text must go back
             self._restore_task()
-            raise CalibrationRefusal(409, self._recorder_refusal(exc, "started", TAKE_NOT_STARTED)) from None
+            raise CalibrationRefusal(
+                409, bounded(self._recorder_refusal(exc, "started", TAKE_NOT_STARTED))
+            ) from None
         # The head track is of the take: what arrived before it began is not handed to its guide.
         newest = self._monitor.preview.tracking()
         return _Recording(
@@ -1962,7 +1963,7 @@ class CalibrationService:
         try:
             # Held against a change of the camera roles for as long as the files are written: a role that
             # changed hands in between would get this camera's calibration under its name.
-            async with self._stations.roles_held() as half_done:
+            async with self.roles_held() as half_done:
                 refusal = half_done or await self._role_changed_hands(job)
                 if refusal is not None:
                     raise CalibrationRefusal(409, bounded(refusal))

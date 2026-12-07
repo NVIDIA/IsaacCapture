@@ -8,7 +8,7 @@ being fitted to the fingertips an operator clicks in them, and installing the re
 A session is built once from a take and then lives in memory, holding each sampled frame as a JPEG and the
 tracking at that frame. The take is read and never written; the one file a session writes is the station's
 wrist-offset file, when the operator installs. A session stands for what it was built from: once the head
-camera's calibration, the offsets it started from, the take or the calibration directory is no longer what
+camera's calibration, the station's wrist-offset file, the take or the calibration directory is no longer what
 was read, it refuses to fit or install and says to prepare the frames again. Hands are projected through the
 camera as the take saw it: the corrected pinhole camera for a take recorded corrected, else the installed
 lens. Every refusal is a ``CalibrationRefusal`` carrying a sentence for the operator, so none of this needs
@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import logging
 import math
 import os
 import secrets
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -44,12 +45,12 @@ from egocap.calibration.files import (
     CalibrationFileError,
     Intrinsics,
     file_sha256,
-    load_headset_extrinsics,
+    load_headset_extrinsics_with_record,
     pose_source_problem,
     read_json_object,
 )
 from egocap.calibration.hand_view import HandViewError, build_samples, joint_order_problems, overlay
-from egocap.calibration.rectification_files import TakeCamera
+from egocap.calibration.rectification_files import TakeCamera, recorded_rectification
 from egocap.calibration.take import CalibrationTake
 from egocap.calibration.wrist_offset import (
     BONES,
@@ -178,6 +179,8 @@ _NEEDS_PREDICTION = (
 _NEEDS_MATCH = (
     "Check for a click on the wrong fingertip of {hand}, and that the controller axes follow the controllers."
 )
+#: Said of a fit that meets every figure and whose clicks were never searched for a second answer.
+_NEEDS_SEARCH = "Fit {hand} again: whether these clicks fit it turned another way as well was not tested."
 #: The name of the requirement that holds a fit one of whose figures is not a number: no figure of the fit's.
 _NO_FIGURE = "figures"
 #: How a sentence names the hand under that hand's own name.
@@ -230,6 +233,9 @@ _TAKE_CHANGED = (
     "The take this session was prepared from has changed or is gone. Prepare the frames of a take again."
 )
 _DIRECTORY_CHANGED = "The calibration directory changed since this session was prepared. Prepare the frames again."
+#: Said of a preparation and of a fit that stood aside for a take, before it began or part of the way through.
+BUILD_STOOD_ASIDE = "A take is starting, so the frames were not prepared. Prepare them again once it has ended."
+FIT_STOOD_ASIDE = "A take is starting, so nothing was fitted. Fit again once it has ended."
 
 #: One build at a time in the whole process: the station is one place with one labelling session, and a
 #: second decode of a take's video would only slow the first.
@@ -243,6 +249,9 @@ class _HandFit:
     result: FitResult
     #: Distinct frames among the hand's clicks, in frames where its glove gave a pose.
     frames: int
+    #: Whether these very clicks were searched from many starts for a second answer. A fit from one start
+    #: compares its answer with itself, so its ``ambiguous`` says nothing and it is never taken for unique.
+    tested: bool = False
 
     @property
     def searchable(self) -> bool:
@@ -277,6 +286,25 @@ def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
 
 
 @dataclasses.dataclass(frozen=True)
+class _Settled:
+    """What a search from many starts found one answer to. It vouches for a later fit from one start only
+    when that fit is given all three: other clicks, other weights or another start were not searched."""
+
+    #: The hand's clicks, pixel included.
+    clicks: frozenset[Click]
+    #: The ones among them weighed as earlier clicks.
+    earlier: frozenset[ClickKey]
+    #: Where the search left the hand, which is where a fit it vouches for starts.
+    offset: WristOffset
+
+    @classmethod
+    def of(cls, side: str, clicks: Sequence[Click], earlier: set[ClickKey], offset: WristOffset) -> "_Settled":
+        """One hand's part of a fit's clicks and weights, with the offset the fit starts from or ends at."""
+        mine = frozenset(click for click in clicks if click[1] == side)
+        return cls(mine, frozenset(key for key in earlier if key[1] == side), offset)
+
+
+@dataclasses.dataclass(frozen=True)
 class _Progress:
     """Where a session's fit stands. Replaced whole, so a reader on another thread never sees half a change."""
 
@@ -287,8 +315,8 @@ class _Progress:
     #: unchanged as earlier ones.
     used: frozenset[Click]
     #: Hands whose orientation a search from many starts has settled in this session, over enough clicks and
-    #: frames (``_MIN_CLICKS_TO_SEARCH``, ``_MIN_FRAMES_TO_SEARCH``).
-    settled: frozenset[str]
+    #: frames (``_MIN_CLICKS_TO_SEARCH``, ``_MIN_FRAMES_TO_SEARCH``) and with one answer.
+    settled: Mapping[str, _Settled]
     #: Whether these offsets are the ones this session wrote to the station's file.
     installed: bool
 
@@ -310,15 +338,20 @@ def _digest(path: Path) -> str | None:
 
 
 def _take_digest(episode_dir: Path, camera: str) -> str | None:
-    """What tells one take from another cheaply: the hash of its head camera's frame times. None when the
-    take, or that camera in it, cannot be read."""
+    """What tells one take from another cheaply: the hash of its head camera's frame times and of what its
+    own records say was done to that camera's video, which is the camera a corrected take is looked through.
+    None when the take, that camera in it or those records cannot be read."""
     try:
         times = CalibrationTake(episode_dir).camera_times(camera)
+        applied = recorded_rectification(episode_dir, camera)
     except Exception:
         # A take that is gone or damaged raises whatever its reader met; any of it means the same here.
-        logger.info("A take's frame times could not be read to tell it by", exc_info=True)
+        logger.info("A take's frame times or its records could not be read to tell it by", exc_info=True)
         return None
-    return hashlib.sha256(times.tobytes()).hexdigest()
+    told = hashlib.sha256(times.tobytes())
+    # As JSON text with its keys in order: the same record reads the same however its file is laid out.
+    told.update(json.dumps(applied, sort_keys=True).encode())
+    return told.hexdigest()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -326,8 +359,9 @@ class _Sources:
     """What a session was built from, as it was then, so that a later change to any of it can be told."""
 
     calibration_dir: Path
-    #: Calibration file -> the hash of its content. The wrist-offset file is among them only when the fit
-    #: started from it: a hand that is not fitted again is installed as that file had it.
+    #: Calibration file -> the hash of its content, None for one that was not there. The wrist-offset file
+    #: is among them whatever the fit started from: an install replaces it, so one that appeared or changed
+    #: since is a calibration the operator was not told this install replaces.
     files: Mapping[str, str | None]
     episode_dir: Path
     camera: str
@@ -339,14 +373,14 @@ class _Sources:
         for name, digest in self.files.items():
             if _digest(self.calibration_dir / name) != digest:
                 return _OFFSETS_CHANGED if name == WRIST_OFFSETS else _HEADSET_CHANGED
-        # A take is written once, so other frame times under its name are another take's.
+        # A take is written once, so other frame times or another record under its name are another take's.
         if _take_digest(self.episode_dir, self.camera) != self.take:
             return _TAKE_CHANGED
         return None
 
     def rewritten(self, name: str) -> _Sources:
         """These sources after the session itself replaced the file ``name``, when it is one they hold."""
-        # A session that took nothing from the file has nothing to compare it with afterwards either.
+        # A session that never held the file has nothing to compare it with afterwards either.
         if name not in self.files:
             return self
         return dataclasses.replace(self, files={**self.files, name: _digest(self.calibration_dir / name)})
@@ -477,9 +511,7 @@ class GloveOffsetSession:
         self._max_held_out_px = _MAX_HELD_OUT_SHARE * max(image_size_wh)
         self._click_error_px = _CLICK_ERROR_SHARE * max(image_size_wh)
         # Kept as it is, to go back to on a reset.
-        self._initial = _Progress(
-            dict(start_offsets), {side: None for side in SIDES}, frozenset(), frozenset(), False
-        )
+        self._initial = _Progress(dict(start_offsets), {side: None for side in SIDES}, frozenset(), {}, False)
         self._progress = self._initial
         self._changing = threading.Lock()
 
@@ -487,6 +519,11 @@ class GloveOffsetSession:
     def id(self) -> str:
         """What tells this session from the one that replaces it; a change that names another is refused."""
         return self._id
+
+    @property
+    def camera(self) -> str:
+        """The camera the hands were labelled in: the take's head camera, which an install is held to."""
+        return self._sources.camera
 
     def _unmet(self, fit: _HandFit) -> tuple[str, str] | None:
         """The first requirement of a pass that one hand's fit does not meet, or None for a fit that passes: the
@@ -496,8 +533,9 @@ class GloveOffsetSession:
 
         A fit passes when it did not stop at the furthest offset the tool fits, has no second answer, rests on
         enough clicks over enough frames that show the hand turned differently enough, is held by its clicks
-        to within ``MAX_FINGERTIP_SIGMA_MM``, predicts frames left out of it within ``_MAX_HELD_OUT_SHARE`` and
-        leaves its own clicks no further off than a sound fit does.
+        to within ``MAX_FINGERTIP_SIGMA_MM``, predicts frames left out of it within ``_MAX_HELD_OUT_SHARE``,
+        leaves its own clicks no further off than a sound fit does, and had these clicks searched for a
+        second answer.
         """
         result = fit.result
         # Every test below holds a figure that exceeds its limit, and one that is not a number exceeds nothing:
@@ -546,6 +584,9 @@ class GloveOffsetSession:
             return "held_out_px", _NEEDS_MATCH
         if result.rms_px > self._poor_rms_px:
             return "rms_px", _NEEDS_MATCH
+        # Last: a fit with enough clicks to pass is searched, so this holds only one whose search was declined.
+        if not fit.tested:
+            return "ambiguous", _NEEDS_SEARCH
         return None
 
     def _install_blocker(self, progress: _Progress) -> str | None:
@@ -649,8 +690,8 @@ class GloveOffsetSession:
 
     def stale_reason(self, calibration_dir: Path | None = None) -> str | None:
         """Why this session can no longer be fitted or installed, or None while it can: the head camera's
-        calibration, the offsets it started from, the take or the calibration directory is not what it was
-        built from. ``calibration_dir`` is the calibration directory as it is now; without it the directory
+        calibration, the station's wrist-offset file, the take or the calibration directory is not what it
+        was built from. ``calibration_dir`` is the calibration directory as it is now; without it the directory
         last named stands.
 
         Reads the files again, so it is for a worker thread; the summary repeats the last answer.
@@ -708,19 +749,18 @@ class GloveOffsetSession:
 
     def _fit_hand(
         self, side: str, clicks: Sequence[Click], progress: _Progress, earlier: set[ClickKey]
-    ) -> tuple[_HandFit, bool] | None:
-        """Fit one hand to its clicks from where it stands: the fit and whether it was searched for from many
-        starts, or None when the library declines the hand.
+    ) -> _HandFit | None:
+        """Fit one hand to its clicks from where it stands, or None when the library declines the hand.
 
         One start cannot cross a half turn, and many starts over a few clicks can turn a good offset to a
         wrong one that suits those clicks. So a hand at the nominal is searched for at every fit until a search has
-        settled it; a hand with installed offsets is fitted from them, and searched for once when its clicks
-        are enough to; and a settled hand is searched for again only when it cannot explain enough clicks.
-        At most two fits a hand.
+        settled it; a hand with installed offsets is fitted from them, and searched for once its clicks are
+        enough to; and a settled hand is searched for again when the fit is not the one its search vouches
+        for (``_Settled``), or when it cannot explain its clicks. At most two fits a hand.
         """
-        unsettled = side not in progress.settled
+        settled_on = progress.settled.get(side)
         # The nominal says nothing of this station's mounting, so there is no good offset for a search to lose.
-        start, searched = progress.offsets[side], unsettled and self._start == START_NOMINAL
+        start, searched = progress.offsets[side], settled_on is None and self._start == START_NOMINAL
 
         def fitted(many_starts: bool) -> FitResult | None:
             """The library's fit of this hand from where it stands, from one start or from many."""
@@ -738,23 +778,35 @@ class GloveOffsetSession:
         result = fitted(searched)
         if result is None:
             return None
+        # One start compares its answer with itself: it is known to be the only one just when a search of
+        # these very clicks and weights found no other and left the hand where this fit started.
+        vouched = _Settled.of(side, clicks, earlier, start) == settled_on
         # The frames are the ones the fit says its clicks lie on: a click it left out brings no frame.
-        fit = _HandFit(result, result.n_frames)
-        # Installed offsets may be for another mounting than the take's, and a search can settle on a
-        # wrong orientation when its frames show one pose: enough clicks say so, and only they may.
-        if not searched and fit.searchable and (unsettled or result.rms_px > self._poor_rms_px):
-            # The search starts from the offset just tried as well, so it is never the worse of the two.
-            again = fitted(True) or result
-            fit, searched = _HandFit(again, again.n_frames), True
-        return fit, searched
+        fit = _HandFit(result, result.n_frames, searched or vouched)
+        # Installed offsets may be for another mounting than the take's, a search can settle on a wrong
+        # orientation when its frames show one pose, and other clicks than the settled ones may have a second
+        # answer: enough clicks say so, and only they may.
+        if not searched and fit.searchable and (not fit.tested or result.rms_px > self._poor_rms_px):
+            # The search starts from the offset just tried as well, so it is never the worse of the two. One
+            # the library declines leaves the fit from one start standing, as untested as it was.
+            again = fitted(True)
+            if again is not None:
+                fit = _HandFit(again, again.n_frames, True)
+        return fit
 
-    def fit(self, raw_clicks: Any, calibration_dir: Path | None = None) -> dict[str, Any]:
+    def fit(
+        self,
+        raw_clicks: Any,
+        calibration_dir: Path | None = None,
+        take_coming: Callable[[], bool] = lambda: False,
+    ) -> dict[str, Any]:
         """Fit each hand to the clicks sent and return the summary; blocking, for a worker thread.
 
         ``raw_clicks`` is the request's whole click list, which the page owns, and ``calibration_dir`` the
         calibration directory as it is now. A hand the library declines for having fewer than three usable
         clicks keeps its offset and its earlier fit. Refused (409) once what the session was built from has
-        changed.
+        changed, and, leaving the session as it was, once ``take_coming`` says a take is starting: it is
+        asked from this thread before each hand.
         """
         clicks = parse_clicks(raw_clicks, len(self._samples), self._image_size_wh)
         with self._exclusive():
@@ -762,31 +814,32 @@ class GloveOffsetSession:
                 self._refuse_if_stale(calibration_dir)
             progress = self._progress
             offsets, fits = dict(progress.offsets), dict(progress.fits)
-            used, settled = set(progress.used), set(progress.settled)
+            used, settled = set(progress.used), dict(progress.settled)
             # Earlier only as the last fit was given it: a click placed again elsewhere, or placed afresh
             # after the page's list was emptied, is a new one and weighs as one.
             earlier = {click[:3] for click in clicks if click in progress.used}
             fitted = False
             for side in SIDES:
-                outcome = self._fit_hand(side, clicks, progress, earlier)
+                # A fit competes with a take for the processor. Between hands nothing is half done: the
+                # progress is replaced whole below, or not at all.
+                if take_coming():
+                    raise CalibrationRefusal(409, FIT_STOOD_ASIDE)
+                fit = self._fit_hand(side, clicks, progress, earlier)
                 # Too few usable clicks for this hand: it keeps what it had.
-                if outcome is None:
+                if fit is None:
                     continue
-                fit, searched = outcome
                 offsets[side], fits[side], fitted = fit.result.offset, fit, True
+                mine = {click for click in clicks if click[1] == side}
                 # A search over enough clicks and frames has found the hand's orientation; over fewer, or
                 # over clicks with a second answer, one that suits those clicks, and the next fit looks again.
-                if searched and fit.searchable and not fit.result.ambiguous:
-                    settled.add(side)
+                # A fit the search vouched for stays vouched for from where it ended.
+                if fit.tested and fit.searchable and not fit.result.ambiguous:
+                    settled[side] = _Settled.of(side, clicks, earlier, fit.result.offset)
                 # Only this hand's remembered clicks are replaced: the other hand's stand until it is
                 # fitted again.
-                used = {click for click in used if click[1] != side} | {
-                    click for click in clicks if click[1] == side
-                }
+                used = {click for click in used if click[1] != side} | mine
             # Offsets that moved are no longer the ones in the station's file.
-            self._progress = _Progress(
-                offsets, fits, frozenset(used), frozenset(settled), progress.installed and not fitted
-            )
+            self._progress = _Progress(offsets, fits, frozenset(used), settled, progress.installed and not fitted)
         return self.summary()
 
     def _turn_refusal(self, side: str, progress: _Progress) -> str | None:
@@ -924,9 +977,8 @@ def _head_camera_calibration(
             needed(HEAD_INTRINSICS)
             raise
         needed(HEAD_EXTRINSICS)
-        T_headset_camera = load_headset_extrinsics(directory / HEAD_EXTRINSICS)
-        # The loader hands back the pose alone, so the file is read once more for what is stored beside it.
-        extrinsics = read_json_object(directory / HEAD_EXTRINSICS)
+        # One read: the stamps and the lag are those of the file the pose came from, whatever replaces it.
+        T_headset_camera, extrinsics = load_headset_extrinsics_with_record(directory / HEAD_EXTRINSICS)
     except CalibrationFileError as exc:
         # The library's message names the file and what is wrong with it, and no directory.
         raise CalibrationRefusal(409, f"{exc}; calibrate the headset first") from None
@@ -1081,8 +1133,23 @@ def _jpeg_bytes(frame: np.ndarray) -> bytes:
     return data.tobytes()
 
 
-def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_samples: int) -> GloveOffsetSession:
-    """Read what a session needs from a take and the station's calibration files."""
+def _build(
+    episode_dir: Path,
+    take: str,
+    camera: str,
+    calibration_dir: Path,
+    n_samples: int,
+    take_coming: Callable[[], bool],
+) -> GloveOffsetSession:
+    """Read what a session needs from a take and the station's calibration files; given up (409) at the next
+    step once ``take_coming`` says a take is starting."""
+
+    def stand_aside() -> None:
+        """Give the preparation up for a take: decoding a video competes with it for the processor."""
+        if take_coming():
+            raise CalibrationRefusal(409, BUILD_STOOD_ASIDE)
+
+    stand_aside()
     # Hashed before anything is read and compared once the session stands, so a file replaced while the
     # take was being decoded is caught whichever side of its read the change fell on.
     digests = {name: _digest(calibration_dir / name) for name in (HEAD_INTRINSICS, HEAD_EXTRINSICS, WRIST_OFFSETS)}
@@ -1090,12 +1157,11 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
     seen, T_headset_camera, extrinsics = _head_camera_calibration(calibration_dir, camera, episode_dir)
     intrinsics = seen.intrinsics
     start, start_offsets, untrusted_offsets = _starting_offsets(calibration_dir)
-    # A fit from the nominal takes nothing from the wrist-offset file: its replacement is nothing to the session.
-    if start != START_INSTALLED:
-        del digests[WRIST_OFFSETS]
-    # Nor does a take recorded corrected take anything from the lens file: its camera is in its own record.
+    # A take recorded corrected takes nothing from the lens file: its camera is in its own record, which the
+    # take's digest covers.
     if seen.rectified:
         del digests[HEAD_INTRINSICS]
+    stand_aside()
     reader = CalibrationTake(episode_dir)
     # Said in the tool's own words: a take recorded with the head camera off simply has no such video.
     if camera not in reader.cameras():
@@ -1113,12 +1179,17 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
     # The stored lag is against the tracking times of the headset calibration's take; this take's can have
     # been recorded under another latency.
     camera_lag_s = _camera_lag_s(extrinsics, reader.tracking_latency_s())
+    stand_aside()
     samples = _samples_of(
         reader, camera, intrinsics, T_headset_camera, frame_size_wh, camera_lag_s, n_samples, start_offsets
     )
     # Samples come in frame order, which is the only order the video is decoded in. Each frame is
     # compressed as it arrives, so no more than one is ever held raw.
-    frames = [_jpeg_bytes(frame) for _, frame in reader.frames(camera, [sample.frame_index for sample in samples])]
+    frames = []
+    for _, frame in reader.frames(camera, [sample.frame_index for sample in samples]):
+        # Asked frame by frame: the decode is most of a preparation, and nothing is kept of one given up.
+        stand_aside()
+        frames.append(_jpeg_bytes(frame))
     # A skeleton whose joints arrive in another order puts fingertips in other slots: said before a click.
     warnings = [*joint_order_problems(samples).values()]
     if untrusted_offsets is not None:
@@ -1150,7 +1221,13 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
 
 
 def build_session(
-    episode_dir: Path, *, take: str, camera: str, calibration_dir: Path, n_samples: int = DEFAULT_SAMPLES
+    episode_dir: Path,
+    *,
+    take: str,
+    camera: str,
+    calibration_dir: Path,
+    n_samples: int = DEFAULT_SAMPLES,
+    take_coming: Callable[[], bool] = lambda: False,
 ) -> GloveOffsetSession:
     """Build a labelling session from a finalized take; blocking, for a worker thread.
 
@@ -1159,13 +1236,14 @@ def build_session(
     behind the tracking, when it was measured) and, when the station has them, the offsets the fit starts
     from. Refused (409) while another build runs, without the head camera's calibration, for a take that
     cannot be read, shows too little of the hands or does not say what a stored lag is to be held against,
-    and when any of it changed while it was being read.
+    when any of it changed while it was being read, and once ``take_coming``, asked from this thread between
+    the steps and the frames of the work, says a take is starting.
     """
     # Never waited for: the page is told at once, and asks again when the first build has answered.
     if not _BUILDING.acquire(blocking=False):
         raise CalibrationRefusal(409, _ALREADY_PREPARING)
     try:
-        return _build(episode_dir, take, camera, calibration_dir, n_samples)
+        return _build(episode_dir, take, camera, calibration_dir, n_samples, take_coming)
     except (HandViewError, CalibrationError) as exc:
         # Both are written for the operator: they name a file or a camera at most, never a directory.
         raise CalibrationRefusal(409, str(exc)) from None
