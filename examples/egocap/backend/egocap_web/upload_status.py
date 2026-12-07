@@ -567,12 +567,12 @@ def _waiting_totals(rows: list[BatchRow]) -> dict[str, int]:
     }
 
 
-def _files_wait(rows: list[BatchRow]) -> bool:
-    """Whether a batch that waits does so for the files beside takes already uploaded."""
-    return any(row.waits and row.files_owed for row in rows)
+def _files_wait(rows: list[BatchRow]) -> int:
+    """How many of the batches that wait do so for the files beside takes already uploaded."""
+    return sum(row.waits and row.files_owed for row in rows)
 
 
-def _waiting_sentence(waiting: dict[str, int], files: bool) -> str:
+def _waiting_sentence(waiting: dict[str, int], files: int) -> str:
     """ "2 batches are waiting to be uploaded: 75 takes, 7.9 GB." """
     verb = "is" if waiting["batches"] == 1 else "are"
     takes = f"{text.count(waiting['takes'], 'take')}, " if waiting["takes"] else ""
@@ -581,8 +581,10 @@ def _waiting_sentence(waiting: dict[str, int], files: bool) -> str:
         if not files:
             # Only a batch's own record is still to send: there is no take and no size to name.
             return f"{batches} {verb} waiting to be uploaded."
-        # Every take is at the storage; what waits is the files that describe them.
-        return f"{batches} {verb} waiting to be uploaded: the files beside takes already uploaded."
+        # Every take is at the storage; what waits is the files that describe them, and where that is so of
+        # some batches only, of how many.
+        some = "" if files == waiting["batches"] else f", for {files} of them"
+        return f"{batches} {verb} waiting to be uploaded: the files beside takes already uploaded{some}."
     return f"{batches} {verb} waiting to be uploaded: {takes}{text.size(waiting['bytes'])}."
 
 

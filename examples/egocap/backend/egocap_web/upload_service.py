@@ -48,7 +48,7 @@ from egocap.recording.episode_layout import BEAT_WATCH_SECONDS, MANIFEST_DIR, RO
 from . import upload_client as client
 from . import upload_status as status
 from . import upload_text as text
-from .alignment_state import left_unaligned
+from .alignment_state import left_unaligned, next_try, read_failure, refused_marker
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
 from .upload_hold import BatchHolds
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
@@ -1098,10 +1098,19 @@ class UploadService:
             return True
 
     def _awaits_copy(self, take: PlannedTake) -> bool:
-        """Whether the aligner still owes a kept take its copy: it has none, no failure or refusal is
-        recorded for it, and its data carries the timing the aligner needs. Reads files."""
-        if not _without_copy(take):
+        """Whether the aligner still owes a kept take its copy: it has none and no refusal, and either its
+        last attempt failed and the aligner says it tries again by itself, or nothing tried it yet and its
+        data carries the timing the aligner needs. Reads files; a folder that cannot be read says no."""
+        try:
+            if take.outcome != KEPT or aligned_copy(take) is not None or refused_marker(take.directory).exists():
+                return False
+            failure = read_failure(take.directory)
+        except OSError:
             return False
+        if failure is not None:
+            # The aligner's own reading of its tries: none is left once they ran out, or for a failure that
+            # waiting does not mend.
+            return next_try(failure) is not None
         if self._timing_evidence is None:
             return True
         if take.directory not in self._evidence:
@@ -1192,7 +1201,8 @@ class UploadService:
             batch = _Batch(plan, ended, trees, waiting, row, owed)
             # Asked only once nothing of it waits: until then it is not complete. A record that is due is
             # something to send like a take, so the batch waits, and stays on the list however old it is.
-            # Never of a batch held back: nothing of it is sent, its record included.
+            # Never of a batch held back: nothing of it is sent, its record included. ``_due_record`` would
+            # say the same of one; here it is only spared the reading.
             row.record_due = (
                 settings is not None
                 and not waiting
@@ -1540,7 +1550,7 @@ class UploadService:
         with self._guard:
             # A batch with nothing waiting is visited for the files its uploaded takes still lack at the
             # storage, and not before its time when sending them failed; or, unless it is held back, for
-            # its own record.
+            # its own record: a hold put on its row since the look spares the visit that would send nothing.
             due = self._clock()
             work = [
                 batch
@@ -2067,11 +2077,17 @@ class UploadService:
         return groups
 
     def _still_open(
-        self, batch: _Batch, listed: dict[str, dict[str, dict[str, Any]]], settings: UploadSettings
+        self,
+        batch: _Batch,
+        listed: dict[str, dict[str, dict[str, Any]]],
+        settings: UploadSettings,
+        held: bool,
+        awaited: int,
     ) -> str | None:
         """Why a batch may not be called complete, None when it may: something of it may still come, or
         nothing of it is at the destination ``listed`` was read for. The one statement of it: a new reason is
-        one more line, before the questions asked of the disk. A listed take holds nothing."""
+        one more line, before the questions asked of the disk. A listed take holds nothing. ``held`` and
+        ``awaited`` (the copies the aligner still owes) are handed in as :meth:`_due_record` read them."""
         plan = batch.plan
         # Open, or not yet seen to have ended: a take may still be recorded into it.
         if batch.ended is not True:
@@ -2098,11 +2114,13 @@ class UploadService:
         if any(tree.location not in listed[tree.section] for tree in batch.trees):
             return _OPEN
         # Held back by an operator, or by a mark nobody can look at: nothing more of it is sent, and a
-        # release makes it whole again.
-        if self._holds.is_held(plan.session_id):
+        # release makes it whole again. The look, the send's list of work and one batch's send each leave a
+        # held batch's record out too, on purpose: none of them is the one that decides it.
+        if held:
             return _OPEN
-        # A copy the aligner still owes a kept take; a failure or a refusal recorded for it releases the batch.
-        if self._aligning and any(self._awaits_copy(take) for take in plan.takes):
+        # A copy the aligner still owes a kept take: one nothing tried yet, or one it tries again by itself.
+        # A refusal, or a failure with no further try, releases the batch.
+        if awaited:
             return _OPEN
         # A copy on this computer that is not at the storage: one made since the batch was looked at, and
         # one of a take whose own data is gone, are in no list above.
@@ -2155,13 +2173,13 @@ class UploadService:
         return json.dumps(record, indent=1, sort_keys=True).encode(), sorted(folders)
 
     def _record_now(
-        self, batch: _Batch, settings: UploadSettings
+        self, batch: _Batch, settings: UploadSettings, held: bool, awaited: int
     ) -> tuple[tuple[bytes, list[str], dict[str, Any], bool] | None, bool]:
         """What :meth:`_due_record` answers, worked out from the ledger and the disk as they are now, and
         whether that answer holds until something it is kept by changes."""
         session_id, here = batch.plan.session_id, settings.destination_digest()
         listed = self._listed(session_id, here)
-        why = self._still_open(batch, listed, settings)
+        why = self._still_open(batch, listed, settings, held, awaited)
         if why is not None:
             return None, why != _OPEN_ON_DISK
         content, folders = self._batch_record(batch, listed)
@@ -2189,24 +2207,27 @@ class UploadService:
         None for a batch that is not complete, or whose record is at these folders with this content.
 
         Kept while what it is made from (``seen``) is the same; an answer only the disk decided is never
-        kept, and ``fresh`` works it out now, as a send does.
+        kept, and ``fresh`` works it out now, as a send does. The hold and the awaited copies are read once,
+        here, and the answer is worked out from those very readings: one read a second time could be kept
+        under a reading it was not made from.
         """
         session_id = batch.plan.session_id
+        held = self._holds.is_held(session_id)
+        # A try that failed, or the last of them, changes this and nothing else that is seen here.
+        awaited = sum(self._awaits_copy(take) for take in batch.plan.takes) if self._aligning else 0
         seen = (
             self._ledger.version(session_id),
             settings.destination_digest(),
             batch.ended,
             self._odd_changes,
             tuple((tree.section, tree.location) for tree in batch.trees),
-            # A failure recorded for a take releases its batch, and changes nothing else that is seen here.
-            self._aligning and sum(self._awaits_copy(take) for take in batch.plan.takes),
-            # As the look read it from the disk: a release is seen at the next look.
-            batch.row.held,
+            awaited,
+            held,
         )
         kept = self._records.get(session_id)
         if not fresh and kept is not None and kept[0] is batch.plan and kept[1] == seen:
             return kept[2]
-        due, holds = self._record_now(batch, settings)
+        due, holds = self._record_now(batch, settings, held, awaited)
         if holds:
             # Also what a send found: a look that kept another answer would hand the batch over again.
             self._records[session_id] = (batch.plan, seen, due)

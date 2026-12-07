@@ -689,10 +689,11 @@ directory, which always lies inside a session or a group, so no take's record li
   batch, one recorded with mock capture, one whose takes were all rejected.
 - **It waits for the copies still to be made.** Where time-aligned copies are uploaded and the station aligns
   by itself (it has an aligner, and the switch in Settings is on, or cannot be read), a kept take that has no
-  copy yet keeps the record back until the copy is uploaded, or until the aligner recorded that it failed on
-  the take or refused it. A take the aligner passes by holds nothing: one recorded without the timing it goes
-  by, or with alignment switched off. While only a copy is awaited nothing waits to be uploaded, and the page
-  says so.
+  copy yet keeps the record back until the copy is uploaded, or until the aligner refused the take or failed
+  on it with no further try of its own to come: while it still tries a failed take again by itself, the
+  record waits. A take the aligner passes by holds nothing: one recorded without the timing it goes by, or
+  with alignment switched off. While only a copy is awaited nothing waits to be uploaded, and the page says
+  so.
 - **A batch held back gets none.** While a batch is held back its record is not sent, also when every take of
   it is uploaded, and the batch does not count as waiting; released, it gets its record with the next run.
 - **What a reader may rely on.** Where the record is, every take it lists under `uploaded` was at the storage
@@ -700,8 +701,8 @@ directory, which always lies inside a session or a group, so no take's record li
   take or copy of that batch still to send and of no copy the aligner still owed it. Each `record_sha256`
   lets a reader check that the record agrees with the take records it lists, and nothing more: matching
   digests do not prove that the record is the newest one, or that no further object will arrive. A copy can
-  still come later: of a take the aligner failed on and is asked for again, or after alignment is switched
-  on. So can a correction, and while one is under way a reader may briefly see a stale record, also a newer
+  still come later: of a take the aligner gave up and is asked for again or takes up at its next start, or
+  after alignment is switched on. So can a correction, and while one is under way a reader may briefly see a stale record, also a newer
   one in one folder than in another: see below.
 - **What holds the record back besides the takes.** The files beside the takes of every group the batch has
   at the storage must be noted as sent; they are sent again, without their takes, while the group's directory

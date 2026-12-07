@@ -18,8 +18,10 @@ from pathlib import Path
 import pytest
 
 from egocap_web import alignment_state, upload_ledger
+from egocap_web import upload_status as status
 from egocap_web.upload_ledger import ALIGNED as COPIES
 from egocap_web.upload_ledger import LEDGER_DIR, TAKES, UPLOADED, Ledger
+from egocap_web.upload_plan import GROUP_METADATA
 from tests.backend.conftest import STAND_IN_BUCKET, STAND_IN_KEY_ID
 from tests.backend.upload_fakes import FOLDERS, TODAY, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
@@ -880,12 +882,12 @@ def test_a_kept_take_whose_copy_is_still_to_be_made_holds_the_record_back_until_
     assert record["counts"]["aligned_copies"] == 1
 
 
-def test_a_failure_recorded_for_the_copy_releases_the_batchs_record(tmp_path: Path, stand_in: StandIn):
+def test_a_failure_the_aligner_does_not_try_again_releases_the_batchs_record(tmp_path: Path, stand_in: StandIn):
     station, session = _aligning(tmp_path, stand_in)
     station.service.round()
     assert _batch_records(station) == []
     # The aligner gave the take up: the same run, with nothing else changed, calls the batch complete.
-    alignment_state.note_failure(session / "episode_0", alignment_state.TOOK_TOO_LONG)
+    alignment_state.note_failure(session / "episode_0", alignment_state.RECORD_UNREADABLE)
     station.service.round()
     assert _batch_records(station) == [_name(KEPT, session)]
     record = json.loads(station.store.objects[(STAND_IN_BUCKET, _name(KEPT, session))])
@@ -981,8 +983,9 @@ def test_a_held_batch_whose_takes_are_all_uploaded_sends_no_record_and_does_not_
     _stopped_before_its_record(station)
     assert station.state() == "waiting"
     station.service.hold_batch(session.name)
-    # Said at once, before the worker looked again.
+    # Said at once, before the worker looked again: held back, and as uploaded as its takes are.
     assert station.state() == "held_back"
+    assert station.service.describe(True)["batches"][0]["state"] == "uploaded"
     before = len(station.store.requests)
     station.service.set_auto(True)
     _upload(station)
@@ -1054,3 +1057,140 @@ def test_a_hold_that_comes_while_one_folders_record_is_sent_keeps_the_next_folde
     _upload(station)
     assert station.state() == "up_to_date"
     assert _batch_records(station) == [_name(KEPT, session), _name(ASIDE, session)]
+
+
+def test_a_failure_the_aligner_tries_again_keeps_the_record_back_until_its_tries_ran_out(
+    tmp_path: Path, stand_in: StandIn
+):
+    station, session = _aligning(tmp_path, stand_in)
+    take = session / "episode_0"
+    for _ in range(alignment_state.MAX_ATTEMPTS - 1):
+        failure = alignment_state.note_failure(take, alignment_state.TOOK_TOO_LONG)
+        assert alignment_state.next_try(failure) is not None
+        station.service.round()
+        assert _batch_records(station) == []
+    # The last try failed too: the same run calls the batch complete, without the copy.
+    assert alignment_state.next_try(alignment_state.note_failure(take, alignment_state.TOOK_TOO_LONG)) is None
+    station.service.round()
+    assert _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_a_take_whose_second_try_made_its_copy_gets_one_record(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    alignment_state.note_failure(session / "episode_0", alignment_state.TOOK_TOO_LONG)
+    station.service.round()
+    station.service.round()
+    assert _batch_records(station) == []
+    shutil.copytree(session / "episode_0", station.out / f"{session.name}_aligned" / "episode_0")
+    alignment_state.clear_failure(session / "episode_0")
+    station.service.round()
+    station.service.round()
+    assert _batch_records(station) == [_name(ALIGNED, session), _name(KEPT, session)]
+    assert _puts(station).count(_name(KEPT, session)) == _puts(station).count(_name(ALIGNED, session)) == 1
+
+
+def test_a_hold_that_lands_while_the_look_works_the_record_out_does_not_outlive_its_release(
+    tmp_path: Path, stand_in: StandIn, monkeypatch
+):
+    station, session = _aligning(tmp_path, stand_in)
+    service = station.service
+    real = service._holds.is_held
+    asked: list[str] = []
+
+    def held_from_the_second_question(name: str) -> bool:
+        asked.append(name)
+        if len(asked) == 2:
+            # After the look read the row's hold, and before the record is worked out.
+            monkeypatch.setattr(service._holds, "is_held", real)
+            service.hold_batch(name)
+        return real(name)
+
+    # The aligner gives the take up, so the next look works the record out anew.
+    alignment_state.note_failure(session / "episode_0", alignment_state.RECORD_UNREADABLE)
+    monkeypatch.setattr(service._holds, "is_held", held_from_the_second_question)
+    service._look()
+    assert len(asked) == 2 and real(session.name)
+    service.round()
+    assert station.state() == "held_back" and _batch_records(station) == []
+    service.release_batch(session.name)
+    service.round()
+    assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
+
+
+def test_a_mark_on_the_disk_alone_keeps_a_batch_from_being_complete(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    _stopped_before_its_record(station)
+    service = station.service
+    (batch,) = service._batches
+    assert service._due_record(batch, service._settings, fresh=True) is not None
+    # Put there by nothing the uploader was told of: no row says it, and the record is still not due.
+    service._holds.hold(session.name)
+    assert batch.row.held is False and service._due_record(batch, service._settings, fresh=True) is None
+    service._holds.release(session.name)
+    assert service._due_record(batch, service._settings) is not None
+
+
+def test_a_batch_of_an_earlier_day_that_owes_the_files_beside_its_takes_stays_listed(station: Station):
+    session = make_session(station.out, session_name(day=TODAY - datetime.timedelta(days=3)))
+    add_take(session, 0, "kept")
+    # A take that may still be recovered: the batch is not complete, so no record is due for it.
+    add_take(session, 1, "pending")
+    station.set_up()
+    beside = f"{KEPT}/{session.name}/config.yaml"
+    station.store.fail(5, matches=lambda method, path: method == "PUT" and path.split("?", 1)[0].endswith(beside))
+    _upload(station)
+    assert station.state() == "stopped" and beside not in station.sent()
+    station.service = station.new_service()
+    station.service.round()
+    told = station.service.describe(True)
+    assert [row["id"] for row in told["batches"]] == [session.name] and told["older_uploaded"] == 0
+    assert told["state"] == "waiting"
+    assert told["headline"] == "1 batch is waiting to be uploaded: the files beside takes already uploaded."
+    _upload(station)
+    assert beside in station.sent() and _batch_records(station) == []
+    assert station.service.describe(True)["older_uploaded"] == 1
+
+
+def test_a_copy_made_since_the_look_holds_the_record_back_when_only_the_record_was_to_go(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    _stopped_before_its_record(station)
+    station.service.upload_now()
+    station.service._look()
+    shutil.copytree(session / "episode_0", station.out / f"{session.name}_aligned" / "episode_0")
+    # Nothing the look kept changed, and the send does not go by what the look kept.
+    tried = _puts(station).count(_name(KEPT, session))
+    station.service._send(station.service._epoch)
+    assert _batch_records(station) == [] and _puts(station).count(_name(KEPT, session)) == tried
+    _upload(station)
+    assert _batch_records(station) == [_name(ALIGNED, session), _name(KEPT, session)]
+    assert _puts(station).count(_name(KEPT, session)) == tried + 1
+
+
+def test_a_held_batch_gets_a_file_that_was_never_sent_and_not_one_that_changed(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    _upload(station)
+    config, metadata = (f"{KEPT}/{session.name}/{name}" for name in ("config.yaml", GROUP_METADATA))
+    assert station.puts(config) == 1 and station.puts(metadata) == 0
+    station.service.hold_batch(session.name)
+    (session / "config.yaml").write_text("meta: {corrected: true}\n")
+    (session / GROUP_METADATA).write_text("{}\n")
+    _upload(station)
+    _upload(station)
+    assert station.puts(metadata) == 1 and station.puts(config) == 1 and station.state() == "held_back"
+
+
+def test_the_sentence_for_batches_that_wait_with_no_take_says_which_wait_for_files():
+    none = {"batches": 2, "takes": 0, "bytes": 0}
+    assert status._waiting_sentence(none, 0) == "2 batches are waiting to be uploaded."
+    assert status._waiting_sentence(none, 2) == (
+        "2 batches are waiting to be uploaded: the files beside takes already uploaded."
+    )
+    assert status._waiting_sentence(none, 1) == (
+        "2 batches are waiting to be uploaded: the files beside takes already uploaded, for 1 of them."
+    )
