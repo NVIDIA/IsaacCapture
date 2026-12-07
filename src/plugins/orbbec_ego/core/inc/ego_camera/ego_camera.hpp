@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -51,15 +52,14 @@ struct CaptureConfig
     uint32_t height = 0;
     uint32_t fps = 0;
     uint32_t bitrate = 0;
-    bool dynamic_bitrate = false;
-    bool dynamic_bitrate_set = false;
+    std::optional<bool> dynamic_bitrate;
     bool preview = false;
     bool enable_imu = false;
     uint32_t imu_rate = 400;
     // These are requests, not a PID contract. start_imu validates them against
     // the profiles enumerated from the selected device.
-    float accel_full_scale_g = 24.0f;
-    float gyro_full_scale_dps = 2000.0f;
+    uint32_t accel_full_scale_g = 24;
+    uint32_t gyro_full_scale_dps = 2000;
     std::vector<PropertySetting> properties;
     bool persist_controls = false;
     uint32_t reconnect_timeout_seconds = 30;

@@ -200,8 +200,8 @@ void EgoCamera::Impl::start()
         std::vector<PropertySetting> settings = config.properties;
         if (config.bitrate != 0)
             settings.push_back({ "OB_PROP_COLOR_BITRATE_INT", static_cast<double>(config.bitrate) });
-        if (config.dynamic_bitrate_set)
-            settings.push_back({ "OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL", config.dynamic_bitrate ? 1.0 : 0.0 });
+        if (config.dynamic_bitrate.has_value())
+            settings.push_back({ "OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL", *config.dynamic_bitrate ? 1.0 : 0.0 });
         if (!settings.empty())
             prepare_controls(settings);
         capture_device_snapshot();

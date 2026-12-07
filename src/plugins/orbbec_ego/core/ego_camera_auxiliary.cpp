@@ -53,7 +53,7 @@ OBIMUSampleRate imu_rate(uint32_t rate)
     throw std::invalid_argument("EGO IMU rate must be 400 or 1000 Hz");
 }
 
-OBAccelFullScaleRange accel_scale(float scale)
+OBAccelFullScaleRange accel_scale(uint32_t scale)
 {
     if (scale == 2)
         return OB_ACCEL_FS_2g;
@@ -74,7 +74,7 @@ OBAccelFullScaleRange accel_scale(float scale)
     throw std::invalid_argument("Unsupported Ego accelerometer full scale");
 }
 
-OBGyroFullScaleRange gyro_scale(float scale)
+OBGyroFullScaleRange gyro_scale(uint32_t scale)
 {
     if (scale == 16)
         return OB_GYRO_FS_16dps;
@@ -318,8 +318,9 @@ void EgoCamera::Impl::flush_imu(core::OrbbecEgoImuSensor sensor)
     batch.sensor = sensor;
     batch.sequence_number = pending.sequence++;
     batch.sample_rate_hz = config_.imu_rate;
-    batch.full_scale =
+    const auto full_scale =
         sensor == core::OrbbecEgoImuSensor_Accel ? config_.accel_full_scale_g : config_.gyro_full_scale_dps;
+    batch.full_scale = static_cast<float>(full_scale);
     batch.capture_epoch = capture_epoch_;
     if (pending.latest_temperature_c)
         batch.temperature_c = *pending.latest_temperature_c;

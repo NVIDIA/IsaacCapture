@@ -5,13 +5,17 @@
 #include <log_bridge/logger.hpp>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace
 {
@@ -51,6 +55,20 @@ bool parse_on_off(const std::string& value)
     if (value == "off" || value == "false" || value == "0")
         return false;
     throw std::runtime_error("Expected on or off, got '" + value + "'");
+}
+
+uint32_t parse_imu_full_scale(const std::string& value, const char* option)
+{
+    uint32_t scale = 0;
+    const auto* end = value.data() + value.size();
+    const auto [suffix, error] = std::from_chars(value.data(), end, scale);
+    const std::string_view decimals(suffix, end);
+    // Keep accepting whole numbers written with a decimal point, such as 24.0.
+    const bool whole_number =
+        decimals.empty() || (decimals.front() == '.' && decimals.find_first_not_of('0', 1) == std::string_view::npos);
+    if (error != std::errc{} || scale == 0 || !whole_number)
+        throw std::invalid_argument(std::string(option) + " requires a positive whole number, got '" + value + "'");
+    return scale;
 }
 
 plugins::ego::StreamConfig parse_stream_arg(const std::string& arg)
@@ -162,10 +180,7 @@ try
         else if (argument.rfind("--bitrate=", 0) == 0)
             capture_config.bitrate = std::stoul(argument.substr(10));
         else if (argument.rfind("--dynamic-bitrate=", 0) == 0)
-        {
             capture_config.dynamic_bitrate = parse_on_off(argument.substr(18));
-            capture_config.dynamic_bitrate_set = true;
-        }
         else if (argument == "--preview")
             capture_config.preview = true;
         else if (argument == "--enable-imu")
@@ -173,9 +188,9 @@ try
         else if (argument.rfind("--imu-rate=", 0) == 0)
             capture_config.imu_rate = std::stoul(argument.substr(11));
         else if (argument.rfind("--accel-full-scale=", 0) == 0)
-            capture_config.accel_full_scale_g = std::stof(argument.substr(19));
+            capture_config.accel_full_scale_g = parse_imu_full_scale(argument.substr(19), "--accel-full-scale");
         else if (argument.rfind("--gyro-full-scale=", 0) == 0)
-            capture_config.gyro_full_scale_dps = std::stof(argument.substr(18));
+            capture_config.gyro_full_scale_dps = parse_imu_full_scale(argument.substr(18), "--gyro-full-scale");
         else if (argument.rfind("--collection-prefix=", 0) == 0)
             collection_prefix = argument.substr(20);
         else if (argument == "--persist-controls")
