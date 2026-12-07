@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# A ZED stereo camera on the desk and a headset: the quickest way to see
+# the view without a robot.
+#
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml
+#
+# An image plane appears 2 m in front of you, its orientation locked to
+# the camera. Turn your head and it stays put in the world; rotate the
+# camera and the plane rotates with it. Lean and it follows you, with no
+# parallax, by design.
+
+display:
+  mode: xr
+
+source:
+  # The camera, as the camera package describes one: its Camera
+  # Streaming guide documents the keys.
+  camera:
+    name: zed
+    type: zed
+    stereo: true
+    width: 1280
+    height: 720
+    fps: 60
+    # The camera keeps the settings of the last application that used it.
+    # These hand exposure, gain and white balance back to it at start.
+    exposure: auto
+    gain: auto
+    white_balance: auto
+
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 2.0   # skipped with a warning on a ZED without an IMU
+
+# Where the picture sits, in the keys of the camera package's `display.placements`.
+placement:
+  lock_mode: gimbal      # it follows your position and turns with the camera
+  distance: 2.0          # metres from you
+  # size: [3.2, 1.8]     # metres; left out, it covers the camera's field of view
+
+render:
+  stereo: true
+
+# What the controllers do: the layout of the camera package. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
+bindings:
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B
+  reset: left_secondary            # Y: back to this file's values
+  stabilization: left_primary      # X: the picture turns with the camera, or not
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads
+
+pipeline:
+  stats_interval_s: 5.0

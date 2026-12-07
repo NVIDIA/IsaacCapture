@@ -16,7 +16,6 @@ This is separate from the browser's own connection: closing the browser does not
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Sequence
@@ -130,6 +129,9 @@ class LiveKitFrameReceiver:
         self._active: dict[int, str] = {}
         # Set once the room connection is lost for good; the SDK's own reconnects do not set it.
         self.failed = asyncio.Event()
+        # Whether frames are queued for a consumer. A receiver that stands in the room between takes has none:
+        # its frames are still decoded, which keeps each stream on its keyframes, and are counted and let go.
+        self._holding = True
 
     async def start(self) -> None:
         """Connect and begin receiving; frames of tracks published before or after joining are both picked up."""
@@ -154,21 +156,35 @@ class LiveKitFrameReceiver:
                     self._attach(participant, publication.track, publication.name)
 
     async def stop(self) -> None:
-        """Leave the room and stop every reader; frames still queued stay available to the consumer."""
+        """Leave the room and stop every reader; frames still queued stay available to the consumer.
+
+        The room is left whatever an earlier step of the leave raises: a caller that was told the receiver
+        stopped must not have a subscriber still in the room. What a step raised is raised once the room is left.
+        """
         room, self._room = self._room, None
-        if self.clock_sync is not None:
-            await self.clock_sync.stop()
-            self.clock_sync = None
-        for task in self._readers.values():
-            task.cancel()
-        for task in list(self._readers.values()):
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        clock_sync, self.clock_sync = self.clock_sync, None
+        readers = list(self._readers.values())
         self._readers.clear()
-        if room is not None:
-            await room.disconnect()
-        for counters in self.counters.values():
-            counters.subscribed = False
+        try:
+            if clock_sync is not None:
+                await clock_sync.stop()
+        finally:
+            await self._leave(room, readers)
+
+    async def _leave(self, room: rtc.Room | None, readers: list[asyncio.Task[None]]) -> None:
+        """Stop the readers and disconnect from the room, the second whatever becomes of the first."""
+        try:
+            for task in readers:
+                task.cancel()
+            # A reader that ended in an error of its own keeps neither the others nor the room from being left.
+            _ = await asyncio.gather(*readers, return_exceptions=True)
+        finally:
+            try:
+                if room is not None:
+                    await room.disconnect()
+            finally:
+                for counters in self.counters.values():
+                    counters.subscribed = False
 
     async def next_frame(self, stream_id: int) -> ReceivedFrame:
         """The oldest queued frame of ``stream_id``, waiting for one if none is queued."""
@@ -196,6 +212,15 @@ class LiveKitFrameReceiver:
             for task in (get, lost):
                 if not task.done():
                     task.cancel()
+
+    def hold(self, holding: bool) -> None:
+        """Queue frames for a consumer from now on, or count them and let them go.
+
+        Between takes nothing consumes the frames: held, they would fill the short queues and read as a
+        consumer that fell behind. The SDK decodes them either way; a stream that was not decoded would have to
+        wait for its next keyframe when a take begins.
+        """
+        self._holding = holding
 
     def clear_queued(self) -> None:
         """Drop every queued frame, so a take starts with frames acquired after it began."""
@@ -297,11 +322,14 @@ class LiveKitFrameReceiver:
             async for event in video:
                 received_at = time.monotonic_ns()
                 frame = event.frame
-                image = np.frombuffer(frame.data, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 metadata = event.metadata
                 has_meta = metadata is not None
                 frame_id = metadata.frame_id if has_meta and metadata.HasField("frame_id") else None
                 self._account(counters, frame_id)
+                if not self._holding:
+                    # Nobody takes frames now: counted as received, so the stream is known to be alive.
+                    continue
+                image = np.frombuffer(frame.data, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 item = ReceivedFrame(
                     stream_id=stream_id,
                     image=image,

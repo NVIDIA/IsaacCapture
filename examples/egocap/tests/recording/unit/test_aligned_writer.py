@@ -14,6 +14,14 @@ import pytest
 import yaml
 import zarr
 
+from egocap.calibration.files import (
+    HEAD_EXTRINSICS,
+    ROLE_INTRINSICS,
+    ROLE_LENS_INTRINSICS,
+    SESSION_CAMERA_ROLES,
+    WRIST_OFFSETS,
+)
+from egocap.calibration.rectification_files import RECORD_NAME
 from egocap.recording import aligned_writer
 from egocap.recording.aligned_writer import AlignedWriteError, validate_aligned_episode, write_aligned_episode
 
@@ -249,6 +257,64 @@ def test_an_existing_aligned_sidecar_is_not_overwritten(tmp_path):
     write_steps(tmp_path / "raw", tmp_path / "aligned", [(0, 1)])
     assert (tmp_path / "aligned" / "head_camera_intrinsics.json").read_text() == "kept: true\n"
     assert any((tmp_path / "aligned" / name).is_file() for name in aligned_writer.ALIGNED_SESSION_SIDECARS)
+
+
+def test_every_calibration_file_a_session_can_hold_is_carried_into_its_aligned_copy_once():
+    carried = aligned_writer.ALIGNED_SESSION_SIDECARS
+    session_files = {
+        *ROLE_INTRINSICS.values(),
+        *ROLE_LENS_INTRINSICS.values(),
+        HEAD_EXTRINSICS,
+        WRIST_OFFSETS,
+        RECORD_NAME,
+    }
+    assert session_files <= set(carried)
+    assert len(set(carried)) == len(carried)
+
+
+def test_a_session_recorded_corrected_has_its_lens_files_carried_byte_for_byte_beside_the_recorded_cameras(
+    tmp_path,
+):
+    raw = tmp_path / "raw"
+    build_raw(raw, META["scenarios"]["basic_ds1"])
+    # In such a session a role's own file describes the corrected picture and the lens file the glass.
+    content = {}
+    for role, lens_file in ROLE_LENS_INTRINSICS.items():
+        content[lens_file] = f'{{"model": "fisheye",\n  "lens of": "{role}"}}\n'.encode()
+        content[ROLE_INTRINSICS[role]] = f'{{"model": "pinhole", "corrected picture of": "{role}"}}'.encode()
+    content[RECORD_NAME] = b'{"version": 1, "cameras": {}}'
+    for name, data in content.items():
+        (raw / name).write_bytes(data)
+    before = raw_listing(raw)
+    write_steps(raw, tmp_path / "aligned", [(0, 1)])
+    assert {name: (tmp_path / "aligned" / name).read_bytes() for name in content} == content
+    assert raw_listing(raw) == before
+
+
+def test_the_sessions_record_of_its_camera_roles_goes_into_the_aligned_copy_with_the_files_it_explains(tmp_path):
+    raw = tmp_path / "raw"
+    build_raw(raw, META["scenarios"]["basic_ds1"])
+    # Which camera filled each role when the session opened: the role-named files do not all say it themselves.
+    assert (
+        SESSION_CAMERA_ROLES == "camera_roles.json"
+        and SESSION_CAMERA_ROLES in aligned_writer.ALIGNED_SESSION_SIDECARS
+    )
+    roles = b'{"version": 1, "camera_roles": {"ego": "cam_a", "wrist_left": "cam_b", "wrist_right": null}}'
+    (raw / SESSION_CAMERA_ROLES).write_bytes(roles)
+    before = raw_listing(raw)
+    write_steps(raw, tmp_path / "aligned", [(0, 1)])
+    assert (tmp_path / "aligned" / SESSION_CAMERA_ROLES).read_bytes() == roles
+    assert raw_listing(raw) == before
+
+
+def test_a_lens_file_already_in_the_aligned_session_is_not_overwritten(tmp_path):
+    build_raw(tmp_path / "raw", META["scenarios"]["basic_ds1"])
+    lens_file = ROLE_LENS_INTRINSICS["ego"]
+    (tmp_path / "raw" / lens_file).write_text('{"model": "fisheye"}')
+    (tmp_path / "aligned").mkdir()
+    (tmp_path / "aligned" / lens_file).write_text("kept: true\n")
+    write_steps(tmp_path / "raw", tmp_path / "aligned", [(0, 1)])
+    assert (tmp_path / "aligned" / lens_file).read_text() == "kept: true\n"
 
 
 def test_an_edited_aligned_config_is_replaced_by_the_raw_one(tmp_path):

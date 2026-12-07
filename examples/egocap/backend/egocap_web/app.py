@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import secrets
 import sys
@@ -25,8 +26,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from egocap.core.data_root import calibration_dir
-from egocap.recording.capture_qc import CaptureQcConfig
+from capture_server.protocol import CaptureMode
+from egocap.core.data_root import calibration_dir, glove_calibration_dir
+from egocap.recording.capture_qc_policy import (
+    CaptureQcPolicy,
+    CaptureQcPolicyError,
+    capture_config_for,
+    load_policy,
+)
 from recording_service import (
     CalibrationAsset,
     ConfigurationError,
@@ -37,11 +44,28 @@ from recording_service import (
     VideoSourceSpec,
 )
 
+from . import alignment_state, readiness_text
 from .auto_align import AutoAligner
+from .calibration_check import LiveCheckService
+from .calibration_check_pictures import VideoRoom
+from .calibration_frames import NewestFrames, WatchedLiveKitSource
+from .calibration_moves import MoveUnfinished
+from .calibration_moves import recover as recover_moves
+from .calibration_routes import router as calibration_router
+from .calibration_service import (
+    TAKE_BEING_WRITTEN,
+    CalibrationService,
+    interrupted_take_waits,
+    stored_camera_roles,
+    stored_camera_type,
+)
 from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
+from .glove_offset_routes import router as glove_offset_router
+from .glove_routes import router as glove_router
+from .glove_service import GloveService
 from .host_addresses import headset_addresses
 from .livekit_preview import API_KEY_ENV, API_SECRET_ENV, subscriber_token
 from .livekit_preview import router as livekit_preview_router
@@ -52,35 +76,53 @@ from .livekit_recording import (
     sensor_capture_names,
     unrecordable_reason,
 )
-from .operator_settings import OperatorSettingsStore, operator_settings_path
+from .livekit_sightings import LiveKitSightings
+from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
+from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
     MANUS_GLOVE_SPEC,
+    MANUS_POSE_STREAMS,
     PICO_CONTROLLER_SPEC,
+    PICO_POSE_STREAMS,
     RecordingAdapterError,
     validate_tracking_descriptor,
 )
-from .recording_command import RecordingContext, interrupted_take
-from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
+from .recording_command import RecordingContext, held_by_encoder, interrupted_take
+from .recording_session import PRACTICE_MARKER, CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
+from .rectification_routes import router as rectification_router
+from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
+from .session_roles import SessionRoles
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
-from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts
+from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts, reported_tracking_devices
 from .station_config import (
     DEFAULT_VIDEO_ENCODER,
     ResolvedStation,
     StationConfigError,
     load_station_config,
+    recording_output_root,
     station_config_path_from_env,
+    tracking_without_latency,
 )
 from .station_routes import router as station_router
-from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
+from .station_service import TAKE_IN_PROGRESS, StationService, journal_saver, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
-from .stations import StationError, StationStore, station_store_path
+from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
+from .streams_state import (
+    STREAMS_UNREAD_HOLDS_RECORDING,
+    SessionFiles,
+    StreamsState,
+    streams_state_from_env,
+    streams_unknown,
+)
 from .task_file_routes import router as task_file_router
+from .upload_routes import router as upload_router
+from .upload_unavailable import started as started_upload
 from .viser_scene import VisualizationScene
 
 logger = logging.getLogger(__name__)
@@ -125,6 +167,10 @@ _ALIGNER_SHUTDOWN_SECONDS = 30.0
 # frames to the ingress queue, and the receiver's queues (see
 # livekit_receiver.RECEIVER_FRAMES_PER_STREAM) are added to the total budget.
 _LIVEKIT_INGRESS_FRAMES_PER_STREAM = 6
+# A take begins at the press, and its ingress holds each stream's decoded frames while the take's files are
+# opened and its encoders start. The ingress is given room for this long of every stream at its own rate; a start
+# that outlasts it is refused, in words, with nothing left recording.
+_LIVEKIT_START_HOLD_SECONDS = 0.5
 
 
 def _livekit_frame_bytes(started: Any) -> list[int]:
@@ -133,8 +179,15 @@ def _livekit_frame_bytes(started: Any) -> list[int]:
 
 
 def _livekit_ingress_bytes(started: Any) -> int:
-    """Extra raw-ingress bytes the recordable LiveKit streams need."""
-    return sum(_livekit_frame_bytes(started)) * _LIVEKIT_INGRESS_FRAMES_PER_STREAM
+    """Extra raw-ingress bytes the recordable LiveKit streams need: a few frames of each for a consumer that
+    stalls a moment, or what each sends while a take's files are opened, whichever is more."""
+    return sum(
+        s.width
+        * s.height
+        * 3
+        * max(_LIVEKIT_INGRESS_FRAMES_PER_STREAM, math.ceil(s.fps * _LIVEKIT_START_HOLD_SECONDS))
+        for s in recordable_livekit_streams(started)
+    )
 
 
 def _livekit_receiver_bytes(started: Any) -> int:
@@ -153,9 +206,7 @@ def _recording_output_root(station_data_dir: Path | None = None) -> Path:
     docstring for the same rule applied to capture configuration). Resolves
     from the station YAML's ``recording.data_dir`` when configured, else the
     fixed development default."""
-    if station_data_dir is not None:
-        return station_data_dir
-    return Path("./recordings").expanduser()
+    return recording_output_root(station_data_dir)
 
 
 # Per-station calibration files copied into every new session (and, once there, into each
@@ -169,15 +220,158 @@ _STATION_CALIBRATION_FILES = (
     "wrist_calibration_offsets.json",
     "left_wrist_camera_intrinsics.json",
     "right_wrist_camera_intrinsics.json",
+    "camera_latency.json",
 )
+# Those of them whose name is no part of the configuration a take is held to when it is finished later. The
+# latency file changes nothing about how a session's data is read, and a station upgraded to a build that names
+# it must still recover the takes it left waiting. A file added to the list above after takes were recorded
+# without it belongs here too, or every such take is stranded.
+_OUTSIDE_CONFIGURATION = frozenset({"camera_latency.json"})
 
 
 def _station_calibration_assets() -> tuple[CalibrationAsset, ...]:
     """The station's calibration files, resolved fresh from EGOCAP_CALIBRATION_DIR each call."""
     source_dir = calibration_dir()
     return tuple(
-        CalibrationAsset(name=name, path=source_dir / name, required=False) for name in _STATION_CALIBRATION_FILES
+        CalibrationAsset(
+            name=name,
+            path=source_dir / name,
+            required=False,
+            in_configuration=name not in _OUTSIDE_CONFIGURATION,
+        )
+        for name in _STATION_CALIBRATION_FILES
     )
+
+
+def _session_calibration_assets(
+    session_files: SessionFiles | None = None, *, opens_sessions: bool = True
+) -> tuple[CalibrationAsset, ...]:
+    """The calibration files a new session copies: the station's, and in a run that corrects a camera's video
+    the run's own (``session_files``): its record of what was done to each camera's picture and, for each
+    corrected camera's role, the corrected camera and the lens it was built from.
+
+    A run's file takes the place of the station's file of the same name, in that file's place in the order: a
+    corrected role's intrinsics file then describes the recorded video. The run's files are required, unlike
+    the station's: a session of corrected video that did not say so would be taken for raw video by everything
+    that reads it later.
+
+    ``opens_sessions`` says which configuration asks (see ``_recording_config_factory``). Both are answered
+    the same, from memory: the files are written by the coordinator before it opens a session, never here.
+    """
+    station = _station_calibration_assets()
+    if session_files is None:
+        return station
+    # From memory: the coordinator has the copies written again, in a thread, before it asks for this
+    # (``before_session_opens``). What cannot be had is the recorder's to refuse this session over, and holds
+    # every take after it in the tools' own words (``_held_without_session_files``).
+    run = {
+        file.name: CalibrationAsset(name=file.name, path=file.source, required=True)
+        for file in session_files.files
+    }
+    return tuple(run.pop(asset.name, asset) for asset in station) + tuple(run.values())
+
+
+def _held_while_streams_unknown(
+    streams: StreamsState, check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check for a run whose launcher named a report of the camera streams that could
+    not be used: no take is ready, with the reason, since a take recorded then could not say whether its video
+    is corrected. Any other run is checked as it was."""
+    if not streams_unknown(streams):
+        return check
+
+    def held() -> tuple[bool, str | None]:
+        """Never ready, for the whole run: what the bridge does cannot change under a running backend."""
+        return False, STREAMS_UNREAD_HOLDS_RECORDING
+
+    return held
+
+
+def _held_without_session_files(
+    session_files: SessionFiles, check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check for a run whose sessions carry files of its own: no take is ready while
+    one of those files could not be had, with the sentence that says so. The recorder would refuse the session
+    too, in words that name the file's directory. A run that corrects nothing is checked as it was."""
+    if not session_files.files:
+        return check
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while the last look for the run's files found one missing; from memory."""
+        problem = session_files.problem
+        return check() if problem is None else (False, problem)
+
+    return held
+
+
+#: Names another capture-QC defaults file for a site; unset reads the one shipped with the recording package.
+QC_CONFIG_ENV = "EGOCAP_QC_CONFIG"
+#: The public reason new recordings are blocked while the capture-QC thresholds cannot be read. The cause, which
+#: can hold a file name and parser text, stays in the backend log.
+QC_CONFIG_INVALID = "quality-check configuration is invalid; see backend logs"
+
+
+def _qc_config_path_from_env() -> Path | None:
+    """The capture-QC defaults file a site configured, or None for the shipped one."""
+    raw = os.environ.get(QC_CONFIG_ENV)
+    return Path(raw).expanduser() if raw else None
+
+
+def _load_qc_policy(station: ResolvedStation | None) -> tuple[CaptureQcPolicy | None, str | None]:
+    """The station's capture-QC policy and, when it cannot be read, the public reason recording is blocked.
+
+    A bad file is never replaced by the built-in values: thresholds decide what happens to recorded media, so a
+    take must not be judged by numbers nobody chose.
+    """
+    try:
+        return load_policy(_qc_config_path_from_env(), station.data_check if station is not None else None), None
+    except CaptureQcPolicyError as exc:
+        logger.error("capture-QC configuration failed; new recording is blocked: %s", exc)
+        return None, QC_CONFIG_INVALID
+
+
+def _held_while_video_not_ready(
+    video_problem: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check with the recorder's place in the video room: a take is not ready while
+    the recorder is joining the room, reconnecting to it, or a camera's video has stopped arriving. Capture's
+    own reason comes first: the room is joined only for a session that runs."""
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while the video is not; from memory."""
+        ready, reason = check()
+        if not ready:
+            return ready, reason
+        problem = video_problem()
+        return (True, None) if problem is None else (False, problem)
+
+    return held
+
+
+def _held_while_capture_changes(
+    note: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check while the backend itself keeps capture from running (it restarts with
+    another operator's glove calibration, or the gloves are being calibrated): no take is ready, and the
+    reason is what the backend is doing, not the missing tracking that follows from it."""
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while ``note`` says the backend is at it; from memory."""
+        doing = note()
+        return check() if doing is None else (False, doing)
+
+    return held
+
+
+def _capture_change_blocked(coordinator: RecordingSessionCoordinator) -> str | None:
+    """Why capture may not be restarted or given up now, in the calibration tools' own words: a take is being
+    recorded, a recording command is still running, or an interrupted take waits to be dealt with."""
+    waits = interrupted_take_waits(coordinator)
+    if waits is not None:
+        return waits
+    snapshot = coordinator.snapshot()
+    writing = snapshot.service is not None and snapshot.service.episode is not None
+    return TAKE_BEING_WRITTEN if writing or snapshot.active_operation is not None else None
 
 
 def _recorder_livekit_token(room: str) -> str:
@@ -195,6 +389,11 @@ def _recording_config_factory(
     on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None = None,
     video_encoder: str = DEFAULT_VIDEO_ENCODER,
     video_encoder_options: dict[str, Any] | None = None,
+    session_files: SessionFiles | None = None,
+    qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
+    opens_sessions: bool = True,
+    glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
+    roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -211,9 +410,29 @@ def _recording_config_factory(
     Every camera is written with ``video_encoder`` / ``video_encoder_options`` (the station's recording writer).
 
     ``station_label`` may be a callable, read at each session open, so a session opened after the operator
-    changes the station in use carries the new station's name."""
+    changes the station in use carries the new station's name.
+
+    ``session_files`` are the files a session carries because this run corrects a camera's video; see
+    ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
+    calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
+    same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
+    record of which camera filled each role (session_roles.py).
+
+    ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
+    arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
+    policy switches the checks off. None means the policy could not be read: no configuration is built, since
+    one built from other thresholds would judge takes by numbers nobody chose.
+
+    ``opens_sessions`` False is for the configuration that looks at, and resolves, the takes earlier sessions
+    left pending. It names the run's files, so a take of a corrected run is found recorded under this
+    configuration. Neither configuration writes them: this one is built every few seconds, during a take too,
+    and a file found missing then would hold recording in the middle of that take, so the copies are written
+    only where the coordinator is about to open a session (``before_session_opens``). A session reopened to
+    resolve a take reads its own copies, never the run's."""
 
     def factory() -> ServiceConfig:
+        if qc_policy is None:
+            raise ConfigurationError(QC_CONFIG_INVALID)
         livekit_streams = recordable_livekit_streams(monitor.native.started)
         video_sources = tuple(
             VideoSourceSpec(
@@ -248,23 +467,30 @@ def _recording_config_factory(
             )
         # A supported profile must record actual tracking AND the
         # selected cameras -- pico_controller and every configured camera
-        # are required for a KEPT result. manus_glove is NOT required:
-        # a hand legitimately going briefly untracked (the whole-row
-        # omission policy in recording_adapter.py) must not by itself
-        # invalidate an otherwise-good take.
-        required = (PICO_CONTROLLER_SPEC.name, *(v.name for v in video_sources))
-        # A LiveKit camera must average at least 0.86 of its configured fps over the take or the take is rejected.
-        capture_qc = (
-            CaptureQcConfig(camera_expected_fps=tuple((s.name, None) for s in livekit_streams))
-            if livekit_streams
-            else None
+        # are required for a KEPT result. manus_glove is required only
+        # where the station expects gloves: elsewhere a hand legitimately
+        # going untracked (the whole-row omission policy in
+        # recording_adapter.py) must not by itself invalidate an
+        # otherwise-good take, and a station without gloves records no
+        # glove row at all. A take exempt from the capture checks (a
+        # calibration recording) is let off the glove: its tool films a
+        # board, and no hand need be tracked meanwhile.
+        gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
+        required = (PICO_CONTROLLER_SPEC.name, *gloves, *(v.name for v in video_sources))
+        # Which streams the checks read follows from what this session records; the thresholds are the policy's.
+        capture_qc = capture_config_for(
+            qc_policy, [v.name for v in video_sources], PICO_POSE_STREAMS, MANUS_POSE_STREAMS
         )
         config = ServiceConfig(
             output_root=output_root,
             numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc),
-            calibration_assets=_station_calibration_assets(),
+            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
+            # A take the checks mark bad is finalized apart from its session where the station says so.
+            quarantine=qc_policy.quarantine,
+            calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
+            + (glove_assets() if glove_assets is not None else ())
+            + (roles_record() if roles_record is not None else ()),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -318,6 +544,7 @@ def _recording_readiness_check(
     monitor: CaptureStatusMonitor,
     station_config_error: str | None = None,
     capture_server_url: str | None = None,
+    qc_config_error: str | None = None,
 ):
     """Real backend-local capture facts, injected into the coordinator --
     it never imports CaptureStatusMonitor/CaptureClient itself (see
@@ -339,23 +566,26 @@ def _recording_readiness_check(
     ``station_config_error``, when set, unconditionally blocks new recording
     admission with that reason -- a configured-but-invalid station YAML
     must never silently fall back to a development default, but it must
-    also never prevent capture preview from running."""
+    also never prevent capture preview from running. ``qc_config_error``
+    blocks the same way when the capture-QC thresholds could not be read."""
 
     def check() -> tuple[bool, str | None]:
         if station_config_error is not None:
             return False, station_config_error
+        if qc_config_error is not None:
+            return False, qc_config_error
         if monitor.tracking_descriptor is None:
-            return False, "tracking source not yet accepted"
+            return False, readiness_text.TRACKING_NOT_ACCEPTED
         try:
             validate_tracking_descriptor(monitor.tracking_descriptor)
         except RecordingAdapterError as exc:
-            return False, f"tracking descriptor unsupported for recording: {exc}"
+            return False, f"{readiness_text.TRACKING_UNSUPPORTED}: {exc}"
         if monitor.native.status is None or not monitor.native.status.running:
-            return False, "capture is not running"
+            return False, readiness_text.CAPTURE_NOT_RUNNING
         now = time.monotonic()
         tracking = monitor.preview.tracking()
         if tracking is None or (now - tracking.received_monotonic) > _READINESS_STALE_SECONDS:
-            return False, "tracking source is stale or has no sample yet"
+            return False, readiness_text.TRACKING_STALE
         # An offered LiveKit stream that cannot be recorded blocks recording by name, never silently dropped.
         blocked = unrecordable_reason(monitor.native.started, capture_server_url)
         if blocked is not None:
@@ -364,14 +594,25 @@ def _recording_readiness_check(
         # A recordable LiveKit stream is a camera too; its liveness is checked when the take prepares and
         # while it records, not by a preview sample here.
         if not cameras and not recordable_livekit_streams(monitor.native.started):
-            return False, "no camera selected"
+            return False, readiness_text.NO_CAMERA_SELECTED
         for cam in cameras:
             slot = monitor.preview.camera(cam.name)
             if slot is None or (now - slot.received_monotonic) > _READINESS_STALE_SECONDS:
-                return False, f"camera {cam.name!r} is stale or has no sample yet"
+                return False, readiness_text.camera_stale(cam.name)
         return True, None
 
     return check
+
+
+def _capture_is_synthetic(monitor: CaptureStatusMonitor) -> bool | None:
+    """Whether CaptureServer says it serves a synthetic source: its mock, or a recording it replays.
+
+    Its own word, sent once when the capture session began, and the fact the page's mock mark is drawn from.
+    CaptureServer runs wholly as one or the other, so this is true of every stream it serves. None while no
+    capture session has begun.
+    """
+    started = monitor.native.started
+    return None if started is None else started.mode is CaptureMode.MOCK
 
 
 #: The recording phases in which no take is being written, so the station in use may change.
@@ -388,8 +629,17 @@ def _station_change_blocked(coordinator: RecordingSessionCoordinator) -> str | N
 
 #: The reason the station is logged down while an interrupted take waits to be recovered or discarded.
 INTERRUPTED_TAKE = "an interrupted take needs recovery"
-#: Why a change that would start a new batch is refused while an interrupted take waits.
+#: Why a change that would start a new batch is refused while an interrupted take waits: what the take asks for.
 RESOLVE_INTERRUPTED_TAKE = "recover or discard the interrupted take first"
+#: The same while this backend holds a video encoder of that take: one a discard of the take stops, or one that
+#: outlived a kill, which another discard may end and a restart of the backend does.
+DISCARD_INTERRUPTED_TAKE = (
+    "discard the interrupted take first: a video encoder of it did not confirm that it stopped"
+)
+RESTART_FOR_INTERRUPTED_TAKE = (
+    "discard the interrupted take again first, and if that fails restart the backend: a video encoder of it "
+    "was still running when it was stopped"
+)
 #: Why a station change is refused while the recording session cannot end its batch, by what stopped it.
 STATION_CHANGE_BUSY = "the recording session is busy; finish the current take before changing stations"
 STATION_CHANGE_REFUSED = "the recording session cannot change stations in its current state"
@@ -398,13 +648,42 @@ STATION_CHANGE_REFUSED = "the recording session cannot change stations in its cu
 _UPTIME_SAMPLE_SECONDS = 2.0
 #: How often a connected headset's host address is compared with the one remembered for the station.
 _HEADSET_MEMORY_SECONDS = 30.0
+#: How often the uploader is told whether a take is being recorded: it starts nothing new this long into a take
+#: at most.
+_UPLOAD_OBSERVE_SECONDS = 0.25
+#: How long shutdown waits for the uploader's thread. It lets go of the storage within a moment, whatever the
+#: storage is doing; this bounds the rest.
+_UPLOAD_SHUTDOWN_SECONDS = 2.0
+#: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
+#: cameras accepted by now. After the first read a settled session is not opened again; which sessions are
+#: read again every time is the reader's rule (``OutputScan``).
+_PENDING_TAKES_SECONDS = 5.0
+#: How often the glove service carries out what was waiting: a change of calibration files a take held back,
+#: and the end of a guided calibration whose page went away.
+_GLOVE_SETTLE_SECONDS = 1.0
+
+
+#: The checklist items that say no more than that capture is away, or has only just come back: the capture
+#: session itself, which stands for every device and camera while there is none, and the tracking samples and
+#: each camera's frames, which take a moment to arrive once there is one again.
+_FOLLOWS_CAPTURE = frozenset({"capture", "tracking:samples", *(f"camera:{role}" for role in CAMERA_ROLES)})
 
 
 def _station_state(
-    coordinator: RecordingSessionCoordinator, context: RecordingContext, stations: StationService
+    coordinator: RecordingSessionCoordinator,
+    context: RecordingContext,
+    stations: StationService,
+    gloves: GloveService | None = None,
+    setup: SetupService | None = None,
 ) -> tuple[str, str, str | None]:
     """The station in use and whether it is recording, ready to record, or down and why. Down means a take
-    would be refused for a station, device or capture reason; a missing task or operator name is not downtime."""
+    would be refused for a station, device or capture reason; a missing task or operator name is not downtime,
+    and neither is capture that is away while the gloves are calibrated or another operator's glove
+    calibration is loaded: the station is in use for that, and counts as ready. What does not follow from
+    capture being away is logged all the same: ``setup`` is asked for the station's problems and for every
+    checklist item but the ones in ``_FOLLOWS_CAPTURE`` and the rows of the tracking devices, required or
+    not. A camera or a tracker cannot be seen while capture is away, so nothing is logged of them until it
+    is back."""
     station = stations.label()
     service = coordinator.snapshot().service
     # An interrupted take is still the service's episode, but nothing records until it is resolved.
@@ -412,6 +691,16 @@ def _station_state(
         return station, DOWN, INTERRUPTED_TAKE
     if service is not None and service.episode is not None:
         return station, RECORDING, None
+    if gloves is not None and gloves.pausing_capture():
+        # Capture is not asked: it is away, which here is no fault. A full disk or a station problem is one.
+        # A tracking device the station requires is like a camera here: it cannot deliver while capture is
+        # away and takes a moment once it is back, so its row is not asked either.
+        blocked = (
+            setup.block_reason(ignore=_FOLLOWS_CAPTURE, unused_devices=frozenset(TRACKING_DEVICES))
+            if setup is not None
+            else None
+        )
+        return (station, READY, None) if blocked is None else (station, DOWN, blocked)
     blocked = context.setup_block()
     if blocked is not None:
         return station, DOWN, blocked
@@ -462,10 +751,13 @@ async def _rotate_batch_for_station(coordinator: RecordingSessionCoordinator) ->
     """Ends the current batch so the next take opens a session under the new station label. A session's
     configuration is frozen when it opens, so the label can only change between sessions.
 
-    Refused while an interrupted take waits: a new batch would leave it on disk with nothing on the page to
-    recover or discard it, and the station would stop being logged as down for it."""
+    Refused while an interrupted take waits: it belongs to the station that recorded it, and that station is
+    logged as down until the take is recovered or discarded, which the page can do before the change. The
+    refusal says what that take asks for: while this backend holds a video encoder of it, a discard, or a
+    restart of the backend."""
     if interrupted_take(coordinator.snapshot().service):
-        raise StationError(RESOLVE_INTERRUPTED_TAKE)
+        held = held_by_encoder(coordinator, DISCARD_INTERRUPTED_TAKE, RESTART_FOR_INTERRUPTED_TAKE)
+        raise StationError(held or RESOLVE_INTERRUPTED_TAKE)
     try:
         await coordinator.new_batch()
     except CoordinatorBusyError as exc:
@@ -528,6 +820,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except StationConfigError as exc:
         station_config_error = "station configuration is invalid; see backend logs"
         logger.error("station configuration failed; new recording is blocked: %s", exc)
+    # Read once, like the station file: the defaults file, then the station's own section over it. With no station
+    # file the defaults alone apply, so the configuration-free workflow is judged by the same rules as a station.
+    qc_policy, qc_config_error = _load_qc_policy(resolved_station)
     config = config_from_env()
     # The station YAML's label wins when configured, else the fixed development default.
     if resolved_station is not None and resolved_station.station_label:
@@ -566,67 +861,207 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Catalogs the operator imports from the page sit beside that file, apart from the shipped ones.
     app.state.imported_task_file_root = operator_settings_file.parent / "taskfiles"
     monitor = CaptureStatusMonitor(config, backend_instance_id=str(uuid.uuid4()))
-    livekit_source = LiveKitRecordingSource(
-        lambda: recordable_livekit_streams(monitor.native.started),
-        _recorder_livekit_token,
+    # The frames the recorder is fed over LiveKit are noted on their way into a take, for the calibration
+    # tools' live guide: the backend holds no other picture of a camera that arrives that way.
+    decoded_frames = NewestFrames()
+    livekit_source = WatchedLiveKitSource(
+        LiveKitRecordingSource(
+            lambda: recordable_livekit_streams(monitor.native.started),
+            _recorder_livekit_token,
+        ),
+        decoded_frames,
+        # A take and the live check never run together: the check ends before a take's video begins. The
+        # recorder stands in the room between takes, under an identity of its own, and a check may be in the
+        # room beside it then.
+        before_join=lambda: app.state.calibration_check.yield_to_take(),
     )
+    # In the video room from the moment a session offers streams to record, so that no take waits for a join.
+    livekit_source.stand()
     # Shared by the aligner and the end-of-day correction: whichever holds a session's lock has its labels.
     session_locks = SessionLocks()
     app.state.session_locks = session_locks
     # Kept episodes are time-aligned in the background when the station configures an index camera.
     aligner = (
-        AutoAligner(recording_output_root, resolved_station.alignment_index, session_locks)
+        AutoAligner(
+            recording_output_root,
+            resolved_station.alignment_index,
+            session_locks,
+            # The station's switch, in the operator settings; the worker reads it at each look.
+            app.state.operator_settings_store.auto_align_on,
+        )
         if resolved_station is not None and resolved_station.alignment_index is not None
         else None
     )
+    # The day's report asks it what became of each take's alignment; None on a station that aligns nothing.
+    app.state.aligner = aligner
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
-    coordinator = RecordingSessionCoordinator(
-        _recording_config_factory(
+    # A change of the camera roles that an earlier run left half-way through moving the lens files is ended
+    # here, before anything reads a calibration file or a role: finished, since the journal is its commit, or
+    # dropped when it can no longer be finished and changed no file. A journal that stays holds every take,
+    # with the sentence that says what to do.
+    stations_store = StationStore(station_store_path(operator_settings_file))
+    moves_finished: tuple[str, ...] = ()
+    try:
+        moves_finished = recover_moves(
+            calibration_dir(), journal_saver(stations_store, app.state.operator_settings_store)
+        )
+    except MoveUnfinished as unfinished:
+        logger.error("A move of lens files is not ended (the lines above say why): %s", unfinished)
+    # What the launcher did to each camera's stream, read once: the bridge takes its arguments only at start.
+    streams = streams_state_from_env()
+    # The files every session of a run that corrects a camera carries, written here once.
+    session_files = SessionFiles(streams, calibration_dir)
+    session_files.ensure()
+    # Which camera fills each role, as every session states it; the station service below knows the roles.
+    session_roles = SessionRoles(lambda: station_service.roles_in_effect(), streams)
+
+    def recording_config(
+        on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
+    ):
+        """The recording configuration factory; ``on_video_sources`` is told the cameras at each build, and
+        ``opens_sessions`` is False for the one that only looks at what earlier sessions left."""
+        return _recording_config_factory(
             monitor,
             # Read at each session open: the station service below owns the label once it exists.
             lambda: station_service.label(),
             recording_output_root,
-            aligner.note_video_sources if aligner is not None else None,
+            on_video_sources,
             video_encoder=resolved_station.video_encoder
             if resolved_station is not None
             else DEFAULT_VIDEO_ENCODER,
             video_encoder_options=resolved_station.video_encoder_options if resolved_station is not None else None,
-        ),
+            session_files=session_files,
+            qc_policy=qc_policy,
+            opens_sessions=opens_sessions,
+            # Read at each session open: the glove service below owns which files capture runs with. The
+            # configuration that only looks names the two files and takes no copy: asking for the copy is how
+            # the glove service knows which pair the open session holds.
+            glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
+            # Written when a session opens; the configuration that only looks names the file.
+            roles_record=session_roles.session_asset if opens_sessions else session_roles.named,
+        )
+
+    coordinator = RecordingSessionCoordinator(
+        recording_config(aligner.note_video_sources if aligner is not None else None),
+        # The same configuration for looking at and resolving takes earlier sessions left pending. It is built
+        # more often than a session opens, so it does not tell the aligner which cameras "the session" records
+        # and does not write the run's session files again.
+        scan_config_factory=recording_config(None, opens_sessions=False),
+        # Every name the station in use has had, so a take left under an earlier name is still listed. Read
+        # when the output is read: the station service below owns the name once it exists.
+        station_names=lambda: station_uptime.all_names(station_service.label()),
         queue_capacity=_INGRESS_QUEUE_CAPACITY,
         queue_bytes=lambda: _ingress_queue_bytes(monitor.native.started),
-        readiness_check=_recording_readiness_check(monitor, station_config_error, config.capture_server_url),
+        readiness_check=_held_while_streams_unknown(
+            streams,
+            _held_without_session_files(
+                session_files,
+                _held_while_capture_changes(
+                    lambda: gloves.capture_note(),
+                    _held_while_video_not_ready(
+                        livekit_source.problem,
+                        _recording_readiness_check(
+                            monitor, station_config_error, config.capture_server_url, qc_config_error
+                        ),
+                    ),
+                ),
+            ),
+        ),
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
+        # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
+        capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
+        capture_facts=lambda: capture_session_facts(monitor.native),
+        # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
+        # until the operator starts a real batch.
+        practice_marker=recording_output_root / PRACTICE_MARKER,
     )
+    # A copy that went away since the backend started is written again before each session opens. That is file
+    # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
+    coordinator.before_session_opens = session_files.ensure
     monitor.set_recording(coordinator)
+    # Whose glove calibration files capture runs with, and the guided calibration; it restarts capture or gives
+    # it up, so it is told when a take forbids that.
+    gloves = GloveService(
+        monitor=monitor,
+        plugins=config.plugins,
+        capture_server_url=config.capture_server_url,
+        folder=glove_calibration_dir(),
+        required=app.state.operator_settings_store.calibration_required,
+        change_blocked=lambda: _capture_change_blocked(coordinator),
+        session_open=lambda: coordinator.snapshot().service is not None,
+        # The calibration service below ends a batch the way an installed calibration file does.
+        rotate_batch=lambda: calibration.after_install(),
+        # A copy of an operator's files that the page asks for is never written among the recordings.
+        recordings=recording_output_root,
+    )
+    app.state.gloves = gloves
+    # A take that is asked for makes its operator the one in use; the gate then says what holds the take.
+    coordinator.before_take = gloves.before_take
+    coordinator.operator_gate = gloves.take_gate
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
     station_service = StationService(
-        StationStore(station_store_path(operator_settings_file)),
+        stations_store,
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
+            # The Station tab says when a station requires a device the capture session here does not report.
+            reported_devices=lambda: reported_tracking_devices(monitor),
             show_label=monitor.set_station_label,
             rotate_batch=lambda: _rotate_batch_for_station(coordinator),
             renamed=station_uptime.rename,
         ),
         default_label=config.station_label,
+        # What the launcher started each bridged camera as, and what the lens files say of the cameras now
+        # in the roles: the Station tab lists both beside the assignment. The lens files follow their camera
+        # when the roles in effect change, the camera setup's included.
+        streams=streams,
+        calibration_dir=calibration_dir,
+        camera_setup=app.state.operator_settings_store.current,
+        finished=moves_finished,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
+    # What operator pages see of the LiveKit cameras, each from its own reception; the recorder's own place in
+    # the room is in the recording readiness.
+    livekit_sightings = LiveKitSightings()
+    app.state.livekit_sightings = livekit_sightings
     # The start-of-day flow: the live station checklist, which gates a take for a station in use.
     setup_service = SetupService(
-        facts=lambda: capture_facts(monitor, config),
+        facts=lambda: capture_facts(monitor, config, livekit_sightings.seen()),
         stations=station_service,
         calibration_dir=calibration_dir,
         output_root=recording_output_root,
         require_calibration=app.state.operator_settings_store.calibration_required,
+        gloves=gloves.fact,
+        # Only while the station aligns its takes: with the switch off nothing is aligned whatever is set.
+        unaligned_tracking=lambda with_gloves: (
+            tracking_without_latency(resolved_station, gloves=with_gloves)
+            if aligner is not None and app.state.operator_settings_store.auto_align_on()
+            else ()
+        ),
     )
     app.state.setup_service = setup_service
-    await monitor.start()
+    # The day's report says it once when takes of the day were left without timing evidence.
+    app.state.tracking_latency_unset = lambda: tracking_without_latency(
+        resolved_station, gloves=gloves.fact() is not None
+    )
+    unset_latency = app.state.tracking_latency_unset()
+    if unset_latency:
+        # Said at every start, whatever the switch says: the file is what has to change.
+        logger.warning(
+            "Time alignment: the station file names an index camera and sets no %s for %s. Takes will be "
+            'recorded and none will be time-aligned (each reads "Not needed") until it is set; setting it '
+            "helps only takes recorded afterwards.",
+            alignment_state.LATENCY_SETTING,
+            " and ".join(unset_latency),
+        )
+    # The first capture attempt, with the glove calibration of the operator the station file names, if any.
+    await gloves.start_capture(initial_context.operator if initial_context is not None else None)
     app.state.monitor = monitor
     # Generated once per backend process start (a restart is the only way
     # to issue a new one) and printed here -- this console line is the
@@ -642,7 +1077,61 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         control_token=control_token,
         auto_fill_operator_name=auto_fill_operator_name,
         setup_gate=setup_service.block_reason,
+        # Under the last take's outcome the page says whether its time-aligned copy was made.
+        alignment=aligner.last_take_state if aligner is not None else None,
     )
+    # The calibration tools record their takes through the same coordinator and gate as any other take.
+    calibration = CalibrationService(
+        context=app.state.recording_context,
+        monitor=monitor,
+        stations=station_service,
+        setup_gate=setup_service.block_reason,
+        calibration_dir=calibration_dir,
+        output_root=recording_output_root,
+        stored_roles=lambda: stored_camera_roles(app.state.operator_settings_store),
+        stored_camera_type=lambda: stored_camera_type(app.state.operator_settings_store),
+        streams=streams,
+        session_files=session_files,
+        decoded_frames=decoded_frames,
+    )
+    app.state.calibration = calibration
+    # The live check of the installed head-camera calibration: it looks at live pictures and writes nothing.
+    app.state.calibration_check = LiveCheckService(
+        monitor=monitor,
+        calibration_dir=calibration_dir,
+        streams=streams,
+        camera_for=calibration.camera_for,
+        # For a head camera that arrives over LiveKit the check joins the room as the recorder does, while it runs.
+        video_room=VideoRoom(
+            lambda camera: monitor.livekit_stream(camera), _recorder_livekit_token, config.capture_server_url
+        ),
+        take_running=lambda: _station_change_blocked(coordinator) is not None,
+        # A check does not run while the backend keeps capture from running: there is no tracking to judge by.
+        capture_away=lambda: gloves.capture_note(),
+    )
+
+    def take_holds_background_work() -> bool:
+        """Whether a take is coming or being written, so that the uploader stands aside. A take that was
+        asked for can wait on the gloves before the recorder calls it under way, and holds the uploader from
+        then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
+        second half itself, so it is passed only the first."""
+        return coordinator.take_asked_for or calibration.take_in_progress() is not None
+
+    # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
+    app.state.rectification = RectificationService(
+        host=calibration,
+        streams=streams,
+        output_root=recording_output_root,
+        take_asked=lambda: coordinator.take_asked_for,
+    )
+    # A corrected copy being written stands aside for any take before the first thing its start waits for:
+    # the gloves' look-up and their restart of capture, and then the recorder's own opening.
+    coordinator.on_episode_starting = app.state.rectification.copies.hold_for_a_take
+    # A calibration take records under a task text of its own; the recording page has the operator's put back
+    # before it publishes the task or starts a take.
+    app.state.recording_context.settle_tools = calibration.settle
+    # Read once here so a role is answered from the first request on; the calibration routes read them again.
+    await calibration.refresh_roles()
     # The 3D view settings are read once, for the view itself and for the settings report.
     visualization_config: VisualizationConfig | None = None
     visualization_error: str | None = None
@@ -659,13 +1148,53 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         visualization=visualization_config,
         visualization_error=visualization_error,
         task_file_root=task_file_root,
+        qc_policy=qc_policy,
+        qc_error=qc_config_error,
     )
+
+    # Finished batches are uploaded on a thread of the uploader's own, for as long as the backend runs. Its
+    # settings live in this login's configuration directory, never among the recordings or the calibration.
+    def tell(uploader: Any) -> None:
+        """Tell an uploader whether a take is coming or being recorded, which is when the corrected-copy job
+        stands aside too, and which session the recorder has open."""
+        uploader.observe(
+            recording=take_holds_background_work(),
+            open_session=coordinator.open_session_id(),
+            mock_capture=_capture_is_synthetic(monitor),
+        )
+
+    def make_uploader() -> Any:
+        """The uploader for this station. Its modules are imported here, inside the guarded step: they need
+        the storage client's library, and a computer without it must still start and record."""
+        from .upload_service import UploadService  # noqa: PLC0415
+        from .upload_settings import SettingsStore  # noqa: PLC0415
+
+        return UploadService(
+            recording_output_root,
+            SettingsStore(keep_out=(recording_output_root, calibration_dir())),
+            # So that upload can say why kept takes go without an aligned copy; a station that aligns
+            # nothing has no switch to speak of.
+            auto_align=app.state.operator_settings_store.auto_align_on if aligner is not None else None,
+        )
+
+    # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,
+    # its settings' place, its saved state, a thread) leaves a stand-in that says so on the page, and the
+    # application starts and records all the same.
+    upload = started_upload(make_uploader, tell)
+    app.state.upload = upload
+
+    async def tell_upload() -> None:
+        """The uploader's periodic word from the event loop about takes."""
+        tell(upload)
+
     # The station's state is sampled every few seconds for the uptime log.
     sampler = UptimeSampler()
 
     async def sample_uptime() -> None:
         """Ask what the station is doing and log it; the file write stays off the event loop."""
-        observed = sampler.settle(*_station_state(coordinator, app.state.recording_context, station_service))
+        observed = sampler.settle(
+            *_station_state(coordinator, app.state.recording_context, station_service, gloves, setup_service)
+        )
         await asyncio.to_thread(station_uptime.observe, *observed)
 
     # Owned by the lifespan: all stop with the application.
@@ -680,6 +1209,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "remembering the headset address",
             )
         ),
+        # Its first pass finds what a previous run left behind; it reads manifests, so it stays off the startup
+        # path and off the event loop. Later passes leave a settled session closed and read the others again,
+        # by the reader's rule (``OutputScan``): not only the sessions that still hold a take.
+        asyncio.create_task(
+            _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
+        ),
+        asyncio.create_task(_every(_GLOVE_SETTLE_SECONDS, gloves.settle, "the glove calibration in use")),
+        # The uploader pauses while a take is being recorded; it learns that here, from the event loop.
+        asyncio.create_task(_every(_UPLOAD_OBSERVE_SECONDS, tell_upload, "telling the uploader about takes")),
     ]
     aligner_task: asyncio.Task[None] | None = None
     if aligner is not None:
@@ -695,6 +1233,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for duty in duties:
             duty.cancel()
         await asyncio.gather(*duties, return_exceptions=True)
+        # A live check may be in the video room; it leaves before the application goes. Whatever its leave
+        # does, the steps of the shutdown after it still run.
+        try:
+            await app.state.calibration_check.aclose()
+        except Exception:  # noqa: BLE001 -- the check's leave must not cut the shutdown short
+            logger.exception("The live calibration check could not be closed")
+        # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
+        await calibration.aclose()
+        # So would a corrected copy of a take, which also removes what it had made so far. Whatever its stop
+        # does, the gloves and the recorder are still closed after it: a take being written must be finished.
+        try:
+            await app.state.rectification.aclose()
+        except Exception:  # noqa: BLE001 -- the take tools' stop must not cut the shutdown short
+            logger.exception("The take tools could not be closed")
+        # A guided glove calibration is cancelled on CaptureServer; capture is not asked for again.
+        await gloves.aclose()
+        # Previews and listings still waiting for the planning worker are of no use to a page that is gone.
+        release_planner()
         try:
             if visualization is not None:
                 await visualization.stop()
@@ -704,6 +1260,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # retire any in-flight take cleanly. An unreleased close is
             # surfaced, not silently discarded.
             close_result = await coordinator.close(final=True)
+            # The recorder stood in the video room between takes; it leaves now that no take can start.
+            try:
+                await livekit_source.close()
+            except Exception:  # noqa: BLE001 -- a leave that fails must not keep the capture owner running
+                logger.exception("the recorder could not leave the video room")
+            # After the recorder closed: nothing new is recorded, and what the uploader has in flight is
+            # abandoned cleanly. Joining its thread stays off the event loop.
+            try:
+                await asyncio.to_thread(upload.close, _UPLOAD_SHUTDOWN_SECONDS)
+            except Exception as exc:  # noqa: BLE001 -- the uploader's stop must not keep the capture owner running
+                logger.error("the uploader did not stop cleanly: %s", type(exc).__name__)
             if aligner is not None and aligner_task is not None:
                 # After the recorder closed, so its last kept episode is queued; bounded so shutdown is too.
                 await aligner.close(aligner_task, _ALIGNER_SHUTDOWN_SECONDS)
@@ -733,6 +1300,11 @@ app.include_router(operator_settings_router)
 app.include_router(station_router)
 app.include_router(setup_router)
 app.include_router(day_report_router)
+app.include_router(calibration_router)
+app.include_router(glove_offset_router)
+app.include_router(glove_router)
+app.include_router(rectification_router)
+app.include_router(upload_router)
 # PoC demo integration: browse/download recorded files, off unless
 # EGOCAP_RECORDINGS_ENABLED=1. Not part of the final system design -- see
 # recordings.py's own module docstring.

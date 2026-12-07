@@ -7,14 +7,22 @@ if(TARGET avatar_plugin_core)
     add_subdirectory(sharpa_avatar)
 endif()
 
-# The SpaceMouse and gamepad plugins (and their core libraries) are Linux only.
+# These plugin tests are Linux only.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(sharpa_avatar/integration)
     add_subdirectory(spacemouse)
     add_subdirectory(gamepad)
+    # What the tests of the camera plugins share. Headers only.
+    add_subdirectory(camera_support)
+    add_subdirectory(camera_synthetic)
 endif()
 
 if(BUILD_PLUGIN_OGLO)
     add_subdirectory(oglo_tactile)
+endif()
+
+if(TARGET isaac::realhand_ffg_glove)
+    add_subdirectory(realhand_ffg_glove)
 endif()
 
 # Defined on Linux whether or not the Manus SDK is present (see src/plugins/manus_calibration/CMakeLists.txt).
@@ -33,4 +41,30 @@ endif()
 # Skipped with the plugin: off Linux, or on an arch with no RevoHuman C SDK release.
 if(BUILD_PLUGIN_REVOHUMAN AND TARGET revohuman_plugin::revohuman_core)
     add_subdirectory(revohuman)
+endif()
+
+# The camera plugins for real cameras: each is defined where its build option is on and its SDK
+# was found.
+if(TARGET camera_zed_core)
+    add_subdirectory(camera_zed)
+endif()
+if(TARGET camera_oak_core)
+    add_subdirectory(camera_oak)
+endif()
+if(TARGET camera_argus_core)
+    add_subdirectory(camera_argus)
+endif()
+if(TARGET camera_sipl_core)
+    add_subdirectory(camera_sipl)
+endif()
+
+if(TARGET Teleop::remote_plugin_session)
+    add_subdirectory(remote_device_bridge)
+    add_subdirectory(remote_device_bridge_server)
+    # The MANUS app over a stand-in tracker: needs neither the MANUS SDK nor a glove.
+    add_subdirectory(manus_remote)
+endif()
+
+if(BUILD_PLUGIN_POSE_PROVIDER)
+    add_subdirectory(pose_provider)
 endif()

@@ -399,3 +399,116 @@ def test_the_accepted_encoder_names_are_exactly_the_writers_kinds(tmp_path):
         assert resolved.video_encoder == kind
     with pytest.raises(StationConfigError, match="not supported"):
         load_station_config(_write(tmp_path, _NAMED + "recording:\n  video_encoder: not_a_writer\n"))
+
+
+def test_a_station_without_a_data_check_section_overrides_no_threshold(tmp_path):
+    assert load_station_config(_write(tmp_path, "meta: {egocap_station_name: Station 01}\n")).data_check is None
+    assert load_station_config(_write(tmp_path, "data_check:\n")).data_check is None
+
+
+def test_the_data_check_section_is_kept_as_written_once_every_key_is_accepted(tmp_path):
+    station = load_station_config(
+        _write(
+            tmp_path,
+            """
+stations:
+  station_01:
+    data_check:
+      guardrails:
+        camera_min_fps_ratio: 0.80
+        gloves_expected: true
+        quarantine: false
+        camera_expected_fps: {head_human_camera: 60}
+      duration:
+        marks_bad: true
+""",
+        )
+    )
+    assert station.data_check == {
+        "guardrails": {
+            "camera_min_fps_ratio": 0.80,
+            "gloves_expected": True,
+            "quarantine": False,
+            "camera_expected_fps": {"head_human_camera": 60},
+        },
+        "duration": {"marks_bad": True},
+    }
+
+
+@pytest.mark.parametrize(
+    ("section", "named"),
+    [
+        ("{guardrails: {camera_min_fps_rejects: false}}", "unknown key 'guardrails.camera_min_fps_rejects'"),
+        ("{guardrails: {camera_min_fps_ratio: 1.5}}", "guardrails.camera_min_fps_ratio must be a number > 0"),
+        ("{guardrails: {quarantine: sometimes}}", "guardrails.quarantine must be true or false"),
+        ("{guardrails: {camera_expected_fps: {head: 0}}}", "rate for 'head' must be a finite number > 0"),
+        ("[guardrails]", "must be a mapping"),
+    ],
+)
+def test_a_bad_data_check_key_fails_the_station_load_naming_the_station_and_the_key(tmp_path, section, named):
+    path = _write(tmp_path, f"stations:\n  station_07:\n    data_check: {section}\n")
+    with pytest.raises(StationConfigError) as raised:
+        load_station_config(path)
+    assert "station 'station_07': data_check: " in str(raised.value) and named in str(raised.value)
+
+
+_CAMERA = "video_sources:\n  - name: cam\n    type: oak_camera\n    params:\n      "
+
+
+@pytest.mark.parametrize(
+    "yaml_text",
+    [
+        # A credential's name, wherever it stands and however it is cased.
+        "meta:\n  egocap_station_name: A\naccess_key_id: somewhere\n",
+        "meta:\n  egocap_station_name: A\nrecording:\n  Secret_Access_Key: somewhere\n",
+        "stations:\n  a:\n    video_sources:\n      - name: cam\n        params: {secret_key: somewhere}\n",
+        "meta:\n  egocap_station_name: A\nextras:\n  - - access_key: somewhere\n",
+        # A section that tries to configure upload, at the top or in a station's entry.
+        "meta:\n  egocap_station_name: A\nupload:\n  url: somewhere\n  token: somewhere\n",
+        "meta:\n  egocap_station_name: A\nUpload: somewhere\n",
+        "stations:\n  a:\n    upload:\n      folder: somewhere\n",
+        "stations:\n  a:\n    meta: {}\n  b:\n    upload: [somewhere]\n",
+    ],
+)
+def test_a_station_file_with_a_credential_or_an_upload_section_is_refused_without_its_value(tmp_path, yaml_text):
+    with pytest.raises(StationConfigError, match="Upload tab") as refused:
+        load_station_config(_write(tmp_path, yaml_text))
+    assert "somewhere" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "yaml_text",
+    [
+        # Names with honest uses of their own in a camera's or a tracker's settings.
+        f"meta:\n  egocap_station_name: A\n{_CAMERA}endpoint: rtsp://192.0.2.20/stream\n",
+        f"meta:\n  egocap_station_name: A\n{_CAMERA}endpoint_url: tcp://192.0.2.21:9000\n",
+        f"meta:\n  egocap_station_name: A\n{_CAMERA}session_token: a-ticket\n",
+        f"meta:\n  egocap_station_name: A\n{_CAMERA}bucket: 16\n",
+        # A plain yes or no under these names is another tool's flag.
+        "meta:\n  egocap_station_name: A\nupload: true\nstorage: false\n",
+        "stations:\n  A:\n    meta:\n      egocap_station_name: A\n    upload: false\n",
+        # A station's own disk is not upload: "storage" is an ordinary word, at any depth and of any shape.
+        "meta:\n  egocap_station_name: A\nstorage:\n  min_free_gb: 20\n  warn_free_gb: 50\n",
+        "meta:\n  egocap_station_name: A\nstorage: /mnt/recordings\n",
+        "stations:\n  A:\n    meta:\n      egocap_station_name: A\n    storage: [a-disk]\n",
+        "meta:\n  egocap_station_name: A\nrecording:\n  storage:\n    kind: local\n",
+        # Deeper than a station's entry the section name means whatever its owner means by it.
+        "meta:\n  egocap_station_name: A\nrecording:\n  upload:\n    enabled: false\n",
+        # A document whose stations are not a mapping is refused for that, by the loader's own check.
+        "meta:\n  egocap_station_name: A\nextras: [upload, storage]\n",
+    ],
+)
+def test_a_station_file_with_ordinary_keys_is_accepted(tmp_path, yaml_text):
+    assert load_station_config(_write(tmp_path, yaml_text)).station_label == "A"
+
+
+def test_the_shipped_station_file_is_accepted():
+    shipped = (
+        Path(__file__).resolve().parents[2] / "recording" / "egocap" / "stations" / "ego_stations.example.yaml"
+    )
+    assert load_station_config(shipped) is not None
+
+
+def test_a_station_entry_that_is_not_a_mapping_is_still_refused_by_the_loaders_own_check(tmp_path):
+    with pytest.raises(StationConfigError, match="must be a mapping"):
+        load_station_config(_write(tmp_path, "stations:\n  a: 5\n"))

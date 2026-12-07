@@ -8,8 +8,9 @@
 # meta.task_description, recording.data_dir, recording.video_encoder and recording.video_encoder_options (the
 # writer every camera is recorded with; they share names with keys of the recorder CLI's data_recording/config.yaml
 # but are consumed here), and each video_sources entry's name/type (as the
-# cameras requested from CaptureServer) and the alignment section. numeric_sources and the rest of each
-# video_sources entry (frame_type, latency, params) are reference data for other tooling, not consumed here --
+# cameras requested from CaptureServer), the alignment section and the data_check section. numeric_sources and
+# the rest of each video_sources entry (frame_type, latency, params) are reference data for other tooling, not
+# consumed here --
 # CaptureServer owns actually opening the selected cameras/devices. Each video_sources name MUST
 # match one of the names the running CaptureServer instance actually knows about (its own
 # --camera list, mock or real) -- an unknown name rejects the whole capture session, not just
@@ -53,8 +54,21 @@ stations:
       index_source: head_human_camera
       # Estimated device-to-host delay in seconds for each tracking source; it is taken off that source's host
       # poll time when recorded, and a source not listed is not time-aligned. Measure it on the station and
-      # uncomment; no value is assumed.
+      # uncomment; no value is assumed. While a source the station records is not listed, no data take is
+      # aligned (each reads "Not needed"): the Devices checklist, the backend's start and End of day say so.
       # tracking_latency_s: {pico_controller: <measured>, manus_glove: <measured>}
+    # This station's changes to the capture-QC thresholds: any subset of the keys documented in
+    # recording/egocap/config/data_check/data_check_config.yaml, in the same shape. A key that is unknown, of the
+    # wrong type or out of range blocks recording until it is fixed. Uncomment what the station needs.
+    # This section can switch the camera rate rule off or weaken it (guardrails.enabled or
+    # camera_min_fps_enabled set to false, a low camera_min_fps_ratio, a low camera_expected_fps): a take whose
+    # camera lost frames is then kept and counted as saved. The settings view lists it under the quality checks'
+    # notices; nothing else on the page shows it.
+    # data_check:
+    #   guardrails:
+    #     gloves_expected: true                           # gloves are recorded here: judged and required
+    #     quarantine: false                               # keep a take marked bad with its session, flagged
+    #     camera_expected_fps: {head_human_camera: 60}    # a camera's rate, where the declared one is wrong
     video_sources:
     - type: oak_camera
       name: head_human_camera

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Pure Python -- nothing here is compiled. The scene backend lives in
-# isaaccapture.viz.robot, which ships with Televiz on Linux.
+# isaaccapture.viz.robot, which ships with the viz module on Linux.
 #
 # Install isaaccapture as in examples/README.md, "Running an example", then:
 #
@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "isaaccapture-examples-robot-viz"
 version = "0.0.0"  # Internal example - not versioned
-description = "A robot's digital twin rendered into an Isaac Teleop Televiz XR session"
+description = "A robot's digital twin rendered into an Isaac Teleop XR session"
 # Bounds match ISAAC_TELEOP_PYTHON_VERSION_MIN / _MAX_EXCLUSIVE in the root CMakeLists.
 requires-python = ">=3.11,<3.14"
 

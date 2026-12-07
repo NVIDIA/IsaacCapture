@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "inc/camera/message_socket.hpp"
 #include "inc/camera/types.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace core::camera
@@ -32,6 +34,57 @@ bool planes_fit(const StreamDescription& stream)
         }
     }
     return true;
+}
+
+// A block of a dmabuf is lower than two to this power.
+constexpr std::uint32_t MAX_BLOCK_HEIGHT_LOG2 = 16;
+
+// Whether a pose is one: numbers, and a quaternion of length one.
+bool is_a_pose(const Pose& pose)
+{
+    double length_squared = 0.0;
+    for (const double part : pose.orientation)
+    {
+        length_squared += part * part;
+    }
+    return std::all_of(pose.position.begin(), pose.position.end(), [](double value) { return std::isfinite(value); }) &&
+           std::isfinite(length_squared) && std::abs(length_squared - 1.0) < 1e-3;
+}
+
+// Whether a lens model has this many coefficients. OpenCV's takes the first four, five,
+// eight, twelve or all fourteen of its list, its fisheye model four; an ideal pinhole has
+// none, and neither has a model this build does not know.
+bool has_coefficients(DistortionModel model, std::size_t count)
+{
+    switch (model)
+    {
+    case DistortionModel::OPENCV:
+        return count == 4 || count == 5 || count == 8 || count == 12 || count == 14;
+    case DistortionModel::FISHEYE:
+        return count == 4;
+    case DistortionModel::NONE:
+    case DistortionModel::UNKNOWN:
+        break;
+    }
+    return count == 0;
+}
+
+// What is wrong with a stream's intrinsics; nothing when they are usable.
+std::string problem_with(const Intrinsics& intrinsics)
+{
+    if (!std::isfinite(intrinsics.fx) || !std::isfinite(intrinsics.fy) || intrinsics.fx <= 0.0 ||
+        intrinsics.fy <= 0.0 || !std::isfinite(intrinsics.cx) || !std::isfinite(intrinsics.cy))
+    {
+        return "needs focal lengths above zero and a principal point, in pixels";
+    }
+    const bool finite = std::all_of(
+        intrinsics.distortion.begin(), intrinsics.distortion.end(), [](double value) { return std::isfinite(value); });
+    if (!finite || !has_coefficients(intrinsics.distortion_model, intrinsics.distortion.size()))
+    {
+        return "needs as many distortion coefficients as its lens model has, all numbers: 4, 5, 8, 12 or 14 for "
+               "OpenCV's model, 4 for the fisheye model, none otherwise";
+    }
+    return {};
 }
 
 } // namespace
@@ -74,6 +127,10 @@ std::string problem_with(const GroupDescription& group)
         {
             return name + " needs a frame rate that is a number, 0 when it is not known";
         }
+        if (stream.memory == MemoryKind::CUDA && stream.cuda_device == CudaDeviceUuid{})
+        {
+            return name + " is in CUDA memory and does not say on which device";
+        }
         if (stream.width == 0 || stream.height == 0)
         {
             return name + " needs a width and a height";
@@ -86,6 +143,63 @@ std::string problem_with(const GroupDescription& group)
         {
             return name + " has a plane whose rows are shorter than its width needs or do not lie inside the slot";
         }
+        if (stream.memory == MemoryKind::DMABUF)
+        {
+            // A reader takes a plane to end where the next one starts.
+            for (std::uint32_t plane = 1; plane < stream.plane_count; ++plane)
+            {
+                if (stream.planes[plane].offset_bytes <= stream.planes[plane - 1].offset_bytes)
+                {
+                    return name + " is in dmabuf memory and its planes do not follow one another";
+                }
+            }
+            const bool block_heights = std::all_of(stream.block_height_log2.begin(), stream.block_height_log2.end(),
+                                                   [](std::uint32_t log2) { return log2 < MAX_BLOCK_HEIGHT_LOG2; });
+            if (stream.dmabuf_layout != DmabufLayout::ROWS &&
+                (stream.dmabuf_layout != DmabufLayout::BLOCKS || !block_heights))
+            {
+                return name + " is in dmabuf memory and does not say how its buffers store the image";
+            }
+        }
+        if (stream.intrinsics)
+        {
+            if (const std::string problem = problem_with(*stream.intrinsics); !problem.empty())
+            {
+                return name + " " + problem;
+            }
+        }
+        if (stream.pose && !is_a_pose(*stream.pose))
+        {
+            return name + " needs a pose of numbers, with a quaternion of length one";
+        }
+    }
+    if (group.imu)
+    {
+        if (!std::isfinite(group.imu->rate) || group.imu->rate <= 0.0)
+        {
+            return group_name + " needs a rate above zero for its inertial sensor";
+        }
+        if (group.imu->capacity < 2 || group.imu->capacity > MAX_IMU_SAMPLES)
+        {
+            return group_name + " needs a ring of between 2 and " + std::to_string(MAX_IMU_SAMPLES) +
+                   " samples for its inertial sensor";
+        }
+        if (group.imu->pose && !is_a_pose(*group.imu->pose))
+        {
+            return group_name + " needs a pose of numbers for its inertial sensor, with a quaternion of length one";
+        }
+    }
+    // A reader is sent the descriptors of a group's memory in one message.
+    std::size_t descriptors = group.imu ? 1 : 0;
+    for (const StreamDescription& stream : group.streams)
+    {
+        descriptors += stream.descriptor_count();
+    }
+    if (descriptors > MAX_DESCRIPTORS_PER_MESSAGE)
+    {
+        return group_name + " has " + std::to_string(descriptors) +
+               " descriptors for its memory, and a reader is sent no more than " +
+               std::to_string(MAX_DESCRIPTORS_PER_MESSAGE) + ": give its streams fewer slots";
     }
     return {};
 }

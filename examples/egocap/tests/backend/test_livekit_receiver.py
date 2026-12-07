@@ -344,6 +344,27 @@ async def test_repeated_or_decreasing_frame_id_is_a_reset_not_a_loss(receiver):
 # ---- bounded queue ----
 
 
+async def test_a_receiver_that_holds_nothing_counts_its_frames_and_lets_them_go():
+    rx = lr.LiveKitFrameReceiver([camera(1, "left")], TOKEN, queue_frames=2)
+    await rx.start()
+    try:
+        track = subscribe(rx)
+        rx.hold(False)
+        for fid in range(1, 6):
+            track.push(event(fid, frame_id=fid))
+        await settle()
+        counters = rx.counters[1]
+        # Counted as received and in sequence, and neither queued nor held against a consumer.
+        assert counters.received == 5 and counters.queue_overflow == 0 and counters.missing_frames == 0
+        assert rx.pending(1) == 0
+        rx.hold(True)
+        track.push(event(6, frame_id=6))
+        await settle()
+        assert rx.pending(1) == 1 and (await asyncio.wait_for(rx.next_frame(1), 1)).frame_id == 6
+    finally:
+        await rx.stop()
+
+
 async def test_full_queue_counts_overflow_keeps_oldest_and_never_blocks():
     rx = lr.LiveKitFrameReceiver([camera(1, "left")], TOKEN, queue_frames=2)
     await rx.start()
@@ -460,6 +481,25 @@ async def test_stop_cancels_readers_disconnects_once_and_keeps_queued_frames():
     assert not rx.counters[1].subscribed
     assert rx.pending(1) == 1
     assert (await asyncio.wait_for(rx.next_frame(1), 1)).frame_id == 1
+
+
+async def test_stop_leaves_the_room_whatever_an_earlier_step_of_the_leave_raises():
+    rx = lr.LiveKitFrameReceiver([camera(1, "left")], TOKEN)
+    await rx.start()
+    room = room_of(rx)
+    subscribe(rx)
+    await settle()
+    reader = rx._readers[1]
+
+    async def broken() -> None:
+        raise RuntimeError("the clock sync could not be stopped")
+
+    rx.clock_sync = SimpleNamespace(stop=broken)
+    # The failure is the caller's to hear of, after the room was left and the reader stopped.
+    with pytest.raises(RuntimeError, match="the clock sync could not be stopped"):
+        await rx.stop()
+    assert room.disconnects == 1 and reader.cancelled() and not rx._readers
+    assert not rx.counters[1].subscribed
 
 
 async def test_stop_before_start_is_harmless():

@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// What a camera plugin and a reader of its frames say to each other, one message per socket
+// message. See "The protocol" in src/core/camera/README.md for the conversation.
+//
+// This is a protocol between two processes on one machine. Lease ids, slot indices and the
+// file descriptors that travel with a message name resources of that machine and mean nothing
+// anywhere else, so none of it is a network format or a recording format.
+//
+// Nothing here is recorded. The file lives with the other schemas so that the same golden
+// check guards it: a plugin and a reader can come from different releases, and a change the
+// check rejects would make them misread each other.
+
+namespace core;
+
+// Zero means "a value this build does not know" for the kinds a newer peer may extend.
+enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4 }
+enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2, Dmabuf = 3 }
+
+// How a dmabuf stores an image, of the two ways a Jetson's hardware buffers do: row after
+// row, which CUDA has an address for, or in blocks, which the board's encoder and image
+// hardware read and nothing else.
+enum CameraDmabufLayout : uint32 { Unknown = 0, Rows = 1, Blocks = 2 }
+enum CameraDeliveryOrder : uint32 { Default = 0, Newest = 1, InOrder = 2 }
+
+// How a lens bends its image: which coefficients CameraIntrinsics.distortion holds. None is
+// an ideal pinhole, as a rectified image is. OpenCv is OpenCV's model, its coefficients in
+// OpenCV's order (k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty, as many as the lens has).
+// Fisheye is OpenCV's fisheye model (k1 k2 k3 k4).
+enum CameraDistortionModel : uint32 { Unknown = 0, None = 1, OpenCv = 2, Fisheye = 3 }
+
+// How a sensor exposes an image: every row over the same time, or row after row.
+enum CameraShutter : uint32 { Unknown = 0, Global = 1, Rolling = 2 }
+
+// The moment of a stream's exposure that CameraFrameSet.capture_ns marks; ReadoutEnd is
+// when the last row has left the sensor. Of a rolling shutter it is the first row's exposure
+// that is meant. Unknown also stands for a time that marks none of these.
+enum CameraCaptureMoment : uint32 {
+  Unknown = 0, ExposureStart = 1, ExposureMiddle = 2, ExposureEnd = 3, ReadoutEnd = 4
+}
+
+// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// black and white (Limited is 16 to 235 for luma, Full 0 to 255), and which matrix takes
+// them to RGB. They mean nothing for an RGB or a gray format.
+enum CameraColorRange : uint32 { Unknown = 0, Limited = 1, Full = 2 }
+enum CameraColorMatrix : uint32 { Unknown = 0, Bt601 = 1, Bt709 = 2, Bt2020 = 3 }
+
+// Bits of CameraFrameRef.flags. A bit this build does not know is passed on untouched.
+enum CameraFrameFlag : uint32 (bit_flags) {
+  SdkWarning = 0   // bit 0, value 1: the camera SDK delivered the frame but flagged it as suspect
+}
+
+// Where one plane of a pixel image sits inside a slot. A struct, and so never extended: an
+// offset and the distance between rows are all a plane of rows has.
+struct CameraPlaneLayout {
+  offset_bytes: uint32;
+  stride_bytes: uint32;
+}
+
+// A place and an orientation in a camera's reference frame: metres, and a unit quaternion
+// x y z w that turns the described frame into the reference frame. Frames are optical ones:
+// x to the right, y down, z forward. A struct, and so never extended.
+struct CameraPose {
+  position_x: float64;
+  position_y: float64;
+  position_z: float64;
+  orientation_x: float64;
+  orientation_y: float64;
+  orientation_z: float64;
+  orientation_w: float64;
+}
+
+// How a stream's pixels map to rays, for the image as it is published: a pinhole in pixels,
+// and what the lens does to it. Pixels are counted from the centre of the upper-left pixel.
+table CameraIntrinsics {
+  fx: float64 (id: 0);
+  fy: float64 (id: 1);
+  cx: float64 (id: 2);
+  cy: float64 (id: 3);
+  distortion_model: CameraDistortionModel (id: 4);
+  distortion: [float64] (id: 5);
+}
+
+// The inertial sensor of a group's camera. Its samples are in a ring in shared host memory:
+// a count of the samples written so far, a uint64 at offset 0, and from offset 64 `capacity`
+// samples of 40 bytes, sample n at index n modulo capacity. A sample is two int64 (its time
+// on the host's monotonic clock and the sensor's own time, nanoseconds, -1 where not known)
+// and six float32: acceleration x y z in metres per second squared, angular velocity x y z
+// in radians per second.
+table CameraImu {
+  rate: float64 (id: 0);
+  capacity: uint32 (id: 1);
+
+  // Where the sensor is in the camera's reference frame; absent when that is not known.
+  pose: CameraPose (id: 2);
+}
+
+// One sensor's images, and the pool they are in.
+table CameraStream {
+  id: string (id: 0);
+  pixel_format: CameraPixelFormat (id: 1);
+  memory: CameraMemoryKind (id: 2);
+  width: uint32 (id: 3);
+  height: uint32 (id: 4);
+
+  // One entry per plane of the image, the same for every slot.
+  planes: [CameraPlaneLayout] (id: 5);
+
+  slot_bytes: uint64 (id: 6);
+  slot_count: uint32 (id: 7);
+  frame_rate: float64 (id: 8);
+
+  // CameraMemoryKind.Cuda only: the UUID of the device the pool is on, 16 bytes.
+  cuda_device: [ubyte] (id: 9);
+
+  // What the camera says of its lens, and where the sensor is in the camera's reference
+  // frame. Each is absent when the camera says nothing.
+  intrinsics: CameraIntrinsics (id: 10);
+  pose: CameraPose (id: 11);
+
+  // What the camera says of its sensor. Each is Unknown when the camera does not say.
+  shutter: CameraShutter (id: 12);
+  capture_moment: CameraCaptureMoment (id: 13);
+
+  // CameraMemoryKind.Dmabuf only: how a slot's buffer stores the image, and for one in
+  // blocks the height of a block in each plane, as a power of two. A slot is one buffer of
+  // slot_bytes; a plane ends where the next one starts, the last one at the buffer's end.
+  dmabuf_layout: CameraDmabufLayout (id: 14);
+  block_heights_log2: [uint32] (id: 15);
+
+  // What the camera says of a luma and chroma image's values. Each is Unknown when the
+  // camera does not say.
+  color_range: CameraColorRange (id: 16);
+  color_matrix: CameraColorMatrix (id: 17);
+}
+
+// Streams that are captured together and published as one frame set.
+table CameraGroup {
+  id: string (id: 0);
+  streams: [CameraStream] (id: 1);
+
+  // Names one run of the group, from the plugin starting to publish it until that plugin
+  // ends. With CameraFrameSet.sequence it identifies a capture for good.
+  session_id: uint64 (id: 2);
+
+  // Absent for a camera without an inertial sensor.
+  imu: CameraImu (id: 3);
+}
+
+// Reader to plugin, the first message on a connection. With a group it asks for that group's
+// frame sets; without one it only asks what the plugin publishes.
+table CameraHandshakeRequest {
+  // The newest protocol version the reader speaks.
+  protocol_version: uint32 (id: 0);
+  reader_name: string (id: 1);
+  group_id: string (id: 2);
+  window: uint32 = 1 (id: 3);
+  order: CameraDeliveryOrder (id: 4);
+}
+
+// Plugin to reader, the answer to the request and the first message the plugin sends. With
+// `error` set the reader is refused and the connection ends. Otherwise `groups` is the group
+// that was asked for, or every group the plugin publishes when the request named none.
+//
+// Attachments, for a group that was asked for: the file descriptors of each stream's memory,
+// in stream order. A stream of CameraMemoryKind.Host has one, the sealed memory file of its
+// pool, and one of CameraMemoryKind.Cuda the descriptor the CUDA driver exports for the
+// pool's allocation. A stream of CameraMemoryKind.Dmabuf has slot_count of them, the DMA-BUF
+// of each slot in slot order, and is read on a connection of version 3 or newer. On a
+// connection of version 2 or newer, a group with an inertial sensor has one descriptor more,
+// after the streams': the sealed memory file of its sample ring.
+table CameraHandshakeResponse {
+  // The version both sides speak on this connection: the reader's or the plugin's newest,
+  // whichever is older.
+  protocol_version: uint32 (id: 0);
+  error: string (id: 1);
+  groups: [CameraGroup] (id: 2);
+}
+
+// One stream's part of a frame set: the slot its image is in and what the camera SDK said
+// about it.
+table CameraFrameRef {
+  slot_index: uint32 (id: 0);
+  flags: CameraFrameFlag (id: 1);
+  device_frame_id: uint64 (id: 2);
+  device_time_ns: int64 = -1 (id: 3);
+}
+
+// Plugin to reader: one frame set, held for the reader until it sends CameraRelease with the
+// same lease. The times are nanoseconds on the host's monotonic clock, -1 where one is not
+// known.
+table CameraFrameSet {
+  // This reader's hold on the frame set. It means something on this connection only.
+  lease_id: uint64 (id: 0);
+
+  // The frame set's place among those the group published in its session: the same for
+  // every reader, so a reader that skips sees a gap. A camera restart does not reset it.
+  sequence: uint64 (id: 1);
+
+  // Restarts of the camera within the session.
+  generation: uint32 (id: 2);
+
+  // Frame sets published since the reader's previous one and not given to it.
+  skipped: uint32 (id: 3);
+
+  capture_ns: int64 = -1 (id: 4);
+  sdk_ready_ns: int64 = -1 (id: 5);
+  published_ns: int64 = -1 (id: 6);
+  sent_ns: int64 = -1 (id: 7);
+
+  // One per stream of the group, in stream order.
+  frames: [CameraFrameRef] (id: 8);
+
+  // Samples the group's inertial sensor had written when the frame set was published.
+  imu_count: uint64 (id: 9);
+}
+
+// Reader to plugin: done with a frame set.
+table CameraRelease {
+  lease_id: uint64 (id: 0);
+}
+
+// Reader to plugin, on a newest-order subscription: hold the newest frame set for me, now if
+// there is one after `after_sequence` and otherwise as soon as there is. One CameraFrameSet
+// answers it. An in-order subscription is sent its frame sets without asking.
+table CameraAcquire {
+  // The sequence of the last frame set the reader took; 0 for none.
+  after_sequence: uint64 (id: 0);
+}
+
+// The numbers are part of the protocol: a member keeps its number, and a new one takes the next.
+union CameraMessageBody {
+  CameraHandshakeRequest = 1,
+  CameraHandshakeResponse = 2,
+  CameraFrameSet = 3,
+  CameraRelease = 4,
+  CameraAcquire = 5
+}
+
+// The union's type field takes id 0, so the body is id 1.
+table CameraMessage {
+  body: CameraMessageBody (id: 1);
+
+  // Set by the sender of a message that only informs. A receiver that does not know the body's
+  // type ignores such a message; one it does not know and that is not marked this way is an
+  // operation it cannot carry out: a plugin drops the reader, and a reader's call fails.
+  skippable: bool (id: 2);
+}
+
+root_type CameraMessage;

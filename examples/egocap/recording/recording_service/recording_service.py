@@ -22,18 +22,22 @@ Ownership rules (all work that touches files runs on one storage thread per epis
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import datetime
+import errno
 import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -53,24 +57,33 @@ from egocap.recording.capture_qc import (
     quality_attributes,
 )
 from egocap.recording.dataset_check import Outcome, check_episode, report_from_dict, report_to_dict
+from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
     FINALIZATION_KEEP,
+    FINALIZATION_QUARANTINE,
     FINALIZATION_REMOVE,
     FINALIZATION_RETAIN,
     IDENTITY_ATTR,
     MANIFEST_DIR,
+    MISPLACED_RECORD,
     SESSION_CONFIG_FILE,
     UNRESOLVED_PHASES,
+    AlreadyPublished,
     EpisodeManifest,
+    LockFileNotPlain,
     SessionLock,
     destination_path,
+    discardable_pending,
     episode_dir_names,
     finalize_episode_dir,
     fsync_dir,
     locate_episode,
     manifest_path,
     next_episode_index,
+    quarantine_destination,
+    quarantine_group,
+    quarantine_location_problem,
     remove_owned_episode,
     scan_manifests,
     write_episode_attributes,
@@ -79,7 +92,15 @@ from egocap.recording.episode_layout import (
     write_yaml_atomic,
 )
 from egocap.recording.episode_store import EpisodeStore, validate_source_specs
-from egocap.recording.route import assign_output, refresh_group_totals, resolve_studio
+from egocap.recording.produced_by import resolve_early as resolve_produced_by_early
+from egocap.recording.produced_by import stamp as stamp_produced_by
+from egocap.recording.route import (
+    assign_output,
+    claim_quarantine_group,
+    discard_quarantine_claim,
+    refresh_group_totals,
+    resolve_studio,
+)
 
 from .models import (
     CloseResult,
@@ -87,6 +108,7 @@ from .models import (
     Disposition,
     EpisodeInfo,
     EpisodeResult,
+    FrozenSessionError,
     NumericSample,
     PendingEpisode,
     PixelFormat,
@@ -94,6 +116,7 @@ from .models import (
     RecordingSnapshot,
     ServiceConfig,
     SessionInfo,
+    SessionNotFoundError,
     SourceCounts,
     StateError,
     SubmissionResult,
@@ -101,12 +124,29 @@ from .models import (
     ValidationError,
     VideoSample,
 )
+from .output_scan import OutputScan
+from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
+
+#: An operation on a take (stop, recover, discard) that takes longer than this is logged as a warning, with its
+#: stages: an operator waits that long before the next take.
+_SLOW_OPERATION_SECONDS = 1.0
+
+#: The phases in which a take needs the processor to itself: the checks of earlier takes wait them out.
+_TAKE_NEEDS_THE_PROCESSOR = (RecordingPhase.STARTING, RecordingPhase.RECORDING, RecordingPhase.STOPPING)
 
 _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 #: The numeric frame type of a source that declares none.
 _DEFAULT_NUMERIC_FRAME_TYPE = "NumericFrame"
+
+
+_INT64_MAX = 2**63 - 1
+
+
+def _storable_sequence(sequence: int | None) -> int | None:
+    """The sequence as stored: a value outside the non-negative int64 range is recorded as unknown."""
+    return sequence if sequence is not None and 0 <= sequence <= _INT64_MAX else None
 
 
 def _sha256(path: Path) -> str:
@@ -131,27 +171,132 @@ def _copy_file_atomic(source: Path, dest: Path) -> None:
     fsync_dir(directory)
 
 
+#: What the system's error number says about the recordings disk, in a word of this module's own.
+_STORAGE_PROBLEMS = {
+    errno.ENOSPC: "full",
+    errno.EDQUOT: "quota",
+    errno.EROFS: "read-only",
+    errno.EACCES: "denied",
+    errno.EPERM: "denied",
+}
+
+
+#: The recorder's note on a take during which its session's beat stopped for a reader's watch time or longer.
+BEAT_STOPPED_NOTE = "session beat stopped during the take"
+#: The note on a take whose data was being removed while one of its encoders could not be stopped: it was asked,
+#: terminated and killed, and its process is still there. The data is kept, since a running encoder may still
+#: write to it. A later discard tries the same again; what is sure to end it is a restart of this process.
+ENCODER_STILL_RUNNING = "encoder still running after it was killed; data kept, restart the recorder"
+#: The note kept on a take that was written under one set of checking rules and judged under another: the
+#: recorder stopped between the two and the settings or the software were changed before it was finished.
+JUDGED_LATER_NOTE = (
+    "judged by later settings: they were changed after the take was recorded and before it was checked"
+)
+
+
+def _is_under(name: Any, root: str) -> bool:
+    """Whether a file name carried by an error lies in ``root``, links resolved on both; False for no name."""
+    if not isinstance(name, (str, bytes, os.PathLike)):
+        return False
+    path = os.path.realpath(os.fsdecode(name))
+    return path == root or path.startswith(root + os.sep)
+
+
+def storage_problem(exc: BaseException | None, output_root: Path | str) -> str | None:
+    """Why the recordings disk refused a write, when that is what ``exc`` is: full, quota, read-only or denied.
+
+    Only for a failure whose own file name lies under ``output_root``. The system's error number says what went
+    wrong and the name says where: a place that is full or forbidden elsewhere (a calibration file, an encoder
+    program, a temporary directory) is not the recordings disk, and neither is a failure that names no file.
+    The failure and what it was raised from are looked at; an error that merely was being handled when another
+    was raised is not. Decided from the number and the name, never from text, so that a caller can tell an
+    operator the one fact that needs acting on. None for any other failure.
+    """
+    root = os.path.realpath(os.fspath(output_root))
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, OSError) and exc.errno in _STORAGE_PROBLEMS:
+            if any(_is_under(name, root) for name in (exc.filename, exc.filename2)):
+                return _STORAGE_PROBLEMS[exc.errno]
+        exc = exc.__cause__
+    return None
+
+
+def _retained_rejection(session_path: Path, manifest: EpisodeManifest) -> bool:
+    """Whether a take was rejected by the integrity check and its data is still on disk.
+
+    Such a take is finished as far as recording goes, and it blocks nothing, but its data stays until someone
+    removes it.
+    """
+    kept = manifest.storage_phase == "REJECTED" and manifest.finalization == FINALIZATION_RETAIN
+    return kept and (session_path / manifest.pending_path).is_dir()
+
+
+def _refusal(manifest: EpisodeManifest) -> tuple[str, list[str]] | None:
+    """What the checks made of a checked take they refused, and why; ``None`` for a take kept unflagged."""
+    integrity = list((manifest.quality or {}).get("issues", []))
+    capture = list((manifest.capture_quality or {}).get("issues", []))
+    if manifest.finalization == FINALIZATION_RETAIN:
+        return "rejected", integrity
+    if manifest.finalization == FINALIZATION_REMOVE:
+        return "rejected", capture
+    if manifest.finalization == FINALIZATION_QUARANTINE:
+        return "quarantined", capture
+    # Kept among the good takes, marked bad: a station that sets no takes apart.
+    if manifest.qc_decision == QcDecision.FLAGGED_BAD.value:
+        return "flagged", capture
+    return None
+
+
+def _from_output_root(reason: str, output_root: Path | str) -> str:
+    """``reason`` with each path under the output root said from that root, so no place on this computer is named.
+
+    Only an absolute root is taken off, and only where a path begins with it. A relative root names no place,
+    and its text can be the start of a source's name (``out/pose``), which must stay as it is.
+    """
+    root = str(output_root)
+    if not os.path.isabs(root):
+        return reason
+    # Not in the middle of a longer path or name, and only as a whole directory.
+    prefix = rf"(?<![\w.\-/\\]){re.escape(root.rstrip('/' + os.sep))}[/{re.escape(os.sep)}]"
+    return re.sub(prefix, "", reason)
+
+
 def _layout_digest(config: ServiceConfig) -> str:
-    """The configuration digest without the capture-QC policy: what the data layout alone depends on."""
-    return _digest(replace(config, qc=replace(config.qc, capture=None)))
+    """The configuration digest without the capture-QC policy: what the data layout alone depends on.
+
+    The quarantine switch is left out with it: a checked take already recorded where it goes, so it finishes by
+    that intent whatever the switch says later.
+    """
+    return _digest(replace(config, qc=replace(config.qc, capture=None), quarantine=False))
 
 
 def _digest(config: ServiceConfig) -> str:
     """Stable digest of the parts of the configuration an episode's data layout depends on."""
     qc = asdict(config.qc)
+    # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
+    # written before the field existed.
+    del qc["not_required_when_exempt"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
     else:
         qc["capture_algorithm_version"] = ALGORITHM_VERSION  # a changed algorithm is a changed configuration
+        # Where the thresholds were read from is a record, not a rule: a defaults file edited without changing a
+        # value must not make a take still to be judged look like one recorded under another policy.
+        del qc["capture"]["source"]
     canonical = {
         **({"routing": True} if config.routing is not None else {}),  # routed or not; each take freezes its studio
+        # Present only when on, so a take recorded before the switch existed keeps its digest.
+        **({"quarantine": True} if config.quarantine else {}),
         # A frame type says how a source's fields are resampled, not how its data is laid out, so it is left out:
         # setting or changing one never makes a take recorded earlier look like a different configuration.
         "numeric": [{k: v for k, v in asdict(s).items() if k != "frame_type"} for s in config.numeric_sources],
         "video": [asdict(s) for s in config.video_sources],
         "qc": qc,
         "latency": config.latency,
-        "calibration": [a.name for a in config.calibration_assets],
+        # An asset that only describes a session is left out by its own word, so that naming it strands no take.
+        "calibration": [a.name for a in config.calibration_assets if a.in_configuration],
     }
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
 
@@ -177,20 +322,45 @@ class _Take:
         self.operation = ""
         self.error: str | None = None
         # Timing evidence for this take (clock mappings and their quality), written to the kept episode's
-        # attributes. Held in memory only: a take recovered after a crash has none, and says nothing of timing.
+        # attributes. Also saved in the manifest once the take is sealed or retained, so recovery restores it.
         self.timing: dict[str, Any] | None = None
+        # The capture session behind this take (clock, effective configuration, streams, device status), likewise
+        # saved in the manifest and written to the kept episode's attributes.
+        self.capture_session: dict[str, Any] | None = None
         self.released = store is None
+        # True while the last attempt to stop the take's encoders by force, made because its data was being
+        # removed, left one that could not be confirmed gone.
+        self.unstoppable = False
+        # How often the session's beat had stalled when this take began, and whether a stall was noted on it.
+        self.beat_stalls = 0
+        self.beat_noted = False
         # Work ownership: ``operating`` while a lifecycle operation owns the take,
         # ``in_flight`` while a storage call is running even if its waiter went away.
         self.operating = False
         self.in_flight = 0
         self.idle = asyncio.Event()
         self.idle.set()
+        # Times the lifecycle operation under way and its stages, for the line logged when it ends.
+        self.clock = StageClock()
+        # Set once the take was handed over to be checked after its stop was answered: what its checks made
+        # of it, as (result, error).
+        self.verdict: asyncio.Future[tuple[Any, Exception | None]] | None = None
+        # True once those checks left the take waiting to be recovered or discarded.
+        self.left_waiting = False
 
     @property
     def episode_id(self) -> str:
         """The stable episode identity."""
         return self.manifest.episode_id
+
+    def evidence_record(self) -> dict[str, Any] | None:
+        """The timing evidence and capture session this take holds, as its manifest stores them, or None."""
+        record = {
+            name: value
+            for name, value in (("timing", self.timing), ("capture_session", self.capture_session))
+            if value is not None
+        }
+        return record or None
 
     def note_continuity(self, source: str, row: int, continuity: tuple[str, str | int] | None) -> None:
         """Record the continuity evidence of one accepted row of ``source``.
@@ -236,15 +406,32 @@ class RecordingService:
         """Hold the configuration; nothing is opened and no task is started until ``open_session``."""
         # One detached snapshot: the caller may keep and mutate its own config (including nested dicts) freely.
         self._config = copy.deepcopy(config)
+        # Which revision this software is takes a question to git: asked now, on a thread of its own, so that
+        # opening a session never asks it where a take is waiting.
+        resolve_produced_by_early()
         if self._config.qc.capture is not None:  # concrete camera rates: stored policy and digest never hold None
             resolved = self._config.qc.capture.resolved(self._config.video_sources)
             self._config = replace(self._config, qc=replace(self._config.qc, capture=resolved))
         config = self._config
+        # Set while no take is being started, recorded or stopped. The checks of earlier takes wait for it on
+        # their own threads, so they never compete with a take for the processor.
+        self._clear = threading.Event()
+        # How long takes have kept the checks waiting so far, and since when one does now.
+        self._busy_seconds = 0.0
+        self._busy_since: float | None = None
         self._phase = RecordingPhase.IDLE
+        # Takes sealed on disk whose checks have not ended, in the order they were stopped, the one task that
+        # checks them in that order, and every such take's verdict by episode.
+        self._checking: dict[str, _Take] = {}
+        self._checker: asyncio.Task[Any] | None = None
+        self._verdicts: dict[str, asyncio.Future[tuple[Any, Exception | None]]] = {}
         self._session: SessionInfo | None = None
         self._lock: SessionLock | None = None
         self._take: _Take | None = None
         self._pending: dict[str, PendingEpisode] = {}
+        # Episodes the integrity check rejected whose data is still on disk: resolved, so they block nothing, and
+        # listed so that their data can be removed with discard_pending.
+        self._rejected_kept: dict[str, PendingEpisode] = {}
         self._retained: dict[str, _Take] = {}
         self._last_result: EpisodeResult | None = None
         self._issues: list[str] = []
@@ -259,6 +446,40 @@ class RecordingService:
         self._numeric = {s.name: s for s in config.numeric_sources}
         self._video = {s.name: s for s in config.video_sources}
 
+    @property
+    def _phase(self) -> RecordingPhase:
+        """The phase of the session and of its current take."""
+        return self._phase_now
+
+    @_phase.setter
+    def _phase(self, phase: RecordingPhase) -> None:
+        """Enter ``phase``, and hold or release the checks of earlier takes with it."""
+        self._phase_now = phase
+        if phase in _TAKE_NEEDS_THE_PROCESSOR:
+            if self._busy_since is None:
+                self._busy_since = time.monotonic()
+            self._clear.clear()
+            return
+        if self._busy_since is not None:
+            self._busy_seconds += time.monotonic() - self._busy_since
+            self._busy_since = None
+        self._clear.set()
+
+    def _kept_waiting(self) -> float:
+        """Seconds that takes have kept the checks of earlier takes waiting, up to now."""
+        now = time.monotonic() - self._busy_since if self._busy_since is not None else 0.0
+        return self._busy_seconds + now
+
+    def _stand_aside(self) -> None:
+        """Block the calling thread while a take is being started, recorded or stopped.
+
+        Called by a check before each frame it decodes. A process that is ending without having closed the
+        service must not be held here for good, so the wait looks up from time to time.
+        """
+        while not self._clear.wait(0.5):
+            if not threading.main_thread().is_alive():
+                raise RuntimeError("the process is ending")
+
     # -- public API ---------------------------------------------------------------
 
     async def open_session(self, session_id: str | None = None) -> SessionInfo:
@@ -269,9 +490,34 @@ class RecordingService:
         """
         return await self._run(self._open_impl(session_id))
 
-    async def start_episode(self, task: str, operator: str = "", task_details: str = "") -> EpisodeInfo:
-        """Allocate an episode, open real writers, and return only once samples can be admitted."""
-        return await self._run(self._start_impl(task, operator, task_details))
+    async def start_episode(
+        self,
+        task: str,
+        operator: str = "",
+        task_details: str = "",
+        *,
+        exempt_from_capture_checks: bool = False,
+        synthetic_capture: bool | None = None,
+        practice: bool = False,
+    ) -> EpisodeInfo:
+        """Allocate an episode, open real writers, and return only once samples can be admitted.
+
+        ``exempt_from_capture_checks`` starts a take the capture checks never judge (a calibration recording,
+        which holds still or covers a lens on purpose): it is checked for storage integrity only, finalized as
+        kept with the decision SKIPPED, and its metadata says it was exempt. It is the caller's own decision,
+        made in its code; an ordinary take never sets it.
+
+        ``synthetic_capture`` says whether what is about to be recorded comes from a synthetic source and not
+        from live hardware, as the capture side reported it to the caller; None when the caller does not know.
+        It is written into the take's record and its metadata as given, and changes nothing else here.
+
+        ``practice`` marks a take recorded in a batch its operator started as practice. It is written into the
+        take's record and its metadata, and changes nothing else here: the take is recorded, checked and
+        finalized like any other. Whoever delivers recordings reads the mark and leaves the take where it is.
+        """
+        return await self._run(
+            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture, practice)
+        )
 
     def submit_sample(self, episode_id: str, sample: NumericSample | VideoSample) -> SubmissionResult:
         """Validate, copy and enqueue one sample without waiting.
@@ -296,8 +542,22 @@ class RecordingService:
         take.wake.set()
         return SubmissionResult(SubmissionStatus.ACCEPTED, sample.source, index)
 
-    async def stop_episode(self, episode_id: str) -> EpisodeResult:
-        """Drain accepted samples, finish files, check quality, then finalize or retain; repeats join one stop."""
+    async def stop_episode(self, episode_id: str, *, wait_for_verdict: bool = True) -> EpisodeResult:
+        """Drain accepted samples, finish files, check quality, then finalize or retain; repeats join one stop.
+
+        With ``wait_for_verdict`` false the call returns as soon as the take is sealed on disk (written out,
+        encoders released, files synced, its record saying SEALED), with the disposition CHECKING, and the
+        session can record again at once. The take's checks then run in the background, after those of the
+        takes stopped before it and only while no take is being started, recorded or stopped;
+        :meth:`episode_verdict` returns what they made of it. A take that could not be sealed is answered as
+        it always was.
+        """
+        if episode_id in self._verdicts:
+            # Sealed already: a repeat is answered as the first was until the verdict is in, or waits for it.
+            handed_over = self._checking.get(episode_id)
+            if handed_over is None or wait_for_verdict:
+                return await self.episode_verdict(episode_id)
+            return self._result(handed_over, Disposition.CHECKING, tuple(handed_over.manifest.issues))
         last = self._last_result
         if self._take is None and last is not None and last.episode_id == episode_id:
             return last
@@ -306,16 +566,47 @@ class RecordingService:
             return await self._join(take)
         if take.operation:
             raise StateError(f"episode {episode_id!r} already has a {take.operation} in progress")
-        return await self._begin(take, "stop", self._stop_impl(take))
+        return await self._begin(take, "stop", self._stop_impl(take, wait_for_verdict))
+
+    async def episode_verdict(self, episode_id: str) -> EpisodeResult:
+        """What the checks made of a take whose stop was answered CHECKING, once they have ended.
+
+        The same result a stop that waited would have returned. Cancelling the caller does not stop the checks.
+        """
+        verdict = self._verdicts.get(episode_id)
+        if verdict is None:
+            raise StateError(f"episode {episode_id!r} was not handed over to be checked")
+        await asyncio.wait({verdict})
+        result, error = verdict.result()
+        if error is not None:
+            raise error
+        return result
+
+    def checking_episodes(self) -> tuple[str, ...]:
+        """The takes sealed on disk whose checks have not ended, in the order they will be checked."""
+        return tuple(self._checking)
 
     def set_episode_timing(self, episode_id: str, timing: dict[str, Any]) -> None:
         """Attach timing evidence (JSON-serializable) to the active episode; it is written with its attributes.
 
-        Call before ``stop_episode``. It replaces any earlier value, is not persisted in the recovery manifest, and
-        raises ``StateError`` if the episode is not the active one.
+        Call before ``stop_episode`` or ``interrupt_episode``. It replaces any earlier value and raises
+        ``StateError`` if the episode is not the active one. It is saved in the manifest once the take is sealed or
+        retained, so a recovered take keeps it; a take recovered from a manifest without it has none.
         """
-        json.dumps(timing)  # a value that cannot be written must fail here, not while the take is finalizing
+        # Stored as the manifest will read it back: a value that cannot be written (or has keys that cannot be
+        # sorted once written) must fail or be normalized here, not while the take is finalizing.
+        timing = json.loads(json.dumps(timing))
         self._active(episode_id, "set timing").timing = timing
+
+    def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
+        """Attach the capture session's facts (JSON-serializable) to the active episode's attributes.
+
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode`` or ``interrupt_episode``; it
+        replaces any earlier value, is saved in the manifest once the take is sealed or retained, and raises
+        ``StateError`` if the episode is not the active one.
+        """
+        facts = json.loads(json.dumps(facts))  # as for the timing: stored as the manifest will read it back
+        self._active(episode_id, "set capture session").capture_session = facts
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
         """Close admission, settle all work, and delete only this episode's unfinished output."""
@@ -347,23 +638,90 @@ class RecordingService:
         """Unresolved episodes found on disk (or retained after a failure), in index order."""
         return tuple(sorted(self._pending.values(), key=lambda p: p.episode_index))
 
+    def retained_rejections(self) -> tuple[PendingEpisode, ...]:
+        """Episodes of the open session that the integrity check rejected and whose data is still on disk.
+
+        They are resolved and block nothing; ``discard_pending`` removes one's data. In index order.
+        """
+        return tuple(sorted(self._rejected_kept.values(), key=lambda p: p.episode_index))
+
     async def recover_episode(self, episode_id: str) -> EpisodeResult:
         """Resume the safe disk step of a sealed/checked pending episode; ambiguous writes are refused."""
         take = self._pending_take(episode_id, "recovering")
-        if take.manifest.storage_phase == "WRITING":
+        m = take.manifest
+        if m.storage_phase == "REJECTED":
+            raise StateError(
+                f"episode {episode_id!r} was rejected by the integrity check, so it cannot be recovered; "
+                "discard_pending removes its data"
+            )
+        if m.storage_phase == "WRITING":
             raise StateError(
                 f"episode {episode_id!r} is still marked WRITING, so its completeness is unknown and it cannot be "
                 "recovered; discard it with discard_pending and record again"
             )
-        if not self._same_configuration(take.manifest):
+        if m.discard_requested:
+            raise StateError(
+                f"a discard of episode {episode_id!r} was started, so its data may be incomplete and it cannot be "
+                "recovered; discard it again with discard_pending"
+            )
+        if not self._same_configuration(m):
             raise StateError(f"episode {episode_id!r} was recorded with a different configuration")
+        if m.finalization == FINALIZATION_QUARANTINE:
+            # Said before anything is tried: a rename into a folder that cannot take it would only fail again.
+            problem = quarantine_location_problem(Path(self._config.output_root), m.session_id)
+            if problem is not None:
+                raise StateError(
+                    f"episode {episode_id!r} cannot be set aside: the quarantine location {problem}; "
+                    "the take was left as it is"
+                )
         take.error = None
         return await self._begin(take, "recover", self._finish_impl(take))
 
     async def discard_pending(self, episode_id: str) -> EpisodeResult:
-        """Remove one pending episode's unfinished output once nothing is working on it."""
+        """Remove one pending episode's unfinished output once nothing is working on it.
+
+        Also removes the kept data of an episode the integrity check rejected (see ``retained_rejections``).
+        """
         take = self._pending_take(episode_id, "discarding")
         return await self._begin(take, "discard", self._discard_impl(take))
+
+    def pending_under_output_root(
+        self,
+        *,
+        skip_session: str | None = None,
+        scan: OutputScan | None = None,
+        stations: Collection[str] | None = None,
+    ) -> tuple[PendingEpisode, ...]:
+        """Unresolved episodes in the sessions this station recorded under the output root, as this
+        configuration would find them on reopening each one, without opening any.
+
+        For a caller that lists what was left behind by earlier sessions (after a restart, say) so an operator
+        can recover or discard it; resolving one still means opening its session. ``stations`` is every name
+        the station has had (by default this configuration's own): a session is listed when the name frozen in
+        it is one of them or when it carries none. A session some recorder has open is left out, by its lock
+        where that reaches and by its beat everywhere (see :class:`OutputScan`): its takes are that recorder's.
+        A record found in a session directory it was not written for is listed as ``misplaced``. An entry of
+        the output that cannot be read is passed over. ``skip_session`` leaves out a session the caller already
+        has open.
+
+        ``scan`` carries what earlier reads learned, and it is what tells an open session from an abandoned
+        one: with the same ``scan``, a take is listed from the second read on, once two looks far enough apart
+        found its session's beat unchanged. Without one this is a single look with no waiting (the watch time
+        is zero): only the lock is asked, and every session is read. Read-only and blocking: call it off the
+        event loop.
+        """
+        scan = scan if scan is not None else OutputScan(watch_seconds=0.0)
+        label = self._config.station_label
+        names = stations if stations is not None else ((label,) if label else ())
+        left = scan.read(Path(self._config.output_root), names, skip_session=skip_session)
+        return tuple(
+            self._pending_record(
+                item.manifest,
+                item.session_path / item.manifest.pending_path,
+                found_in=item.session_path if item.misplaced else None,
+            )
+            for item in left
+        )
 
     def snapshot(self) -> RecordingSnapshot:
         """Immutable facts about the session, current episode, counts, last result and pending data."""
@@ -375,9 +733,37 @@ class RecordingService:
             info = EpisodeInfo(m.session_id, m.episode_id, m.episode_index, self._root(m.pending_path))
             counts = self._counts(take)
         issues = [*self._issues, *([self._fatal_error] if self._fatal_error else [])]
+        silent = self.beat_silence()
+        if silent is not None:
+            issues.append(
+                f"the session's beat has not been written for {silent:.0f}s: where its lock does not reach, "
+                "another recorder may take this session for one nobody has open"
+            )
         return RecordingSnapshot(
             self._session, self._phase, info, counts, self._last_result, self.pending_episodes(), tuple(issues)
         )
+
+    def beat_silence(self) -> float | None:
+        """How long the open session's beat has been missing, once that is long enough to mislead a reader.
+
+        The beat is what tells a reader on another machine that this session is open (see ``SessionLock``). The
+        recorder cannot make a stalled disk take it, but it can know: seconds since the last beat was written,
+        when a reader may by now have taken the session for closed; None while the beat is kept and with no
+        session open. A caller that shows an operator the recorder's state shows this.
+        """
+        return self._lock.silence() if self._lock is not None else None
+
+    def _note_beat(self, take: _Take) -> None:
+        """Note on a take, once, that the session's beat stopped while the take was recorded or finished.
+
+        The take may then have looked abandoned to another machine. The note goes into the take's record with
+        the next checkpoint and into its result.
+        """
+        if self._lock is None or take.beat_noted:
+            return
+        if self._lock.stalls > take.beat_stalls or self._lock.silence() is not None:
+            take.beat_noted = True
+            take.manifest.issues = [*take.manifest.issues, BEAT_STOPPED_NOTE]
 
     async def close(self) -> CloseResult:
         """Stop admitting samples and settle owned work within one deadline; report whether all was released."""
@@ -414,6 +800,11 @@ class RecordingService:
                 raise ValidationError(
                     f"{sample.source}: continuity must be a (scope, identity) pair of str and str|int"
                 )
+        sequence = sample.source_sequence
+        # The type is checked here; a value outside the storable range is metadata gone wrong, not a reason to
+        # fail the take, so ``_copy`` records it as unknown.
+        if sequence is not None and (not isinstance(sequence, int) or isinstance(sequence, bool)):
+            raise ValidationError(f"{sample.source}: source_sequence must be an integer or None")
         if isinstance(sample, NumericSample):
             if kind != "numeric":
                 raise ValidationError(f"{sample.source} is a video source")
@@ -460,6 +851,7 @@ class RecordingService:
                 float(sample.receive_time),
                 {k: np.array(v, copy=True) for k, v in sample.fields.items()},
                 sample.continuity,
+                _storable_sequence(sample.source_sequence),
             )
         intrinsics = (
             None if sample.intrinsics is None else np.array(sample.intrinsics, dtype=np.float64, copy=True)
@@ -472,6 +864,7 @@ class RecordingService:
             float(sample.receive_time),
             intrinsics,
             sample.continuity,
+            _storable_sequence(sample.source_sequence),
         )
 
     # -- task and call ownership --------------------------------------------------
@@ -516,6 +909,7 @@ class RecordingService:
     async def _begin(self, take: _Take, name: str, work: Coroutine[Any, Any, EpisodeResult]) -> EpisodeResult:
         """Start a lifecycle operation on the take as an owned task and wait for its result."""
         take.operation = name
+        take.clock = StageClock()
         # The admission barrier is one synchronous step: no sample can be accepted after the command.
         take.admission_closed = True
         take.operating = True
@@ -530,6 +924,8 @@ class RecordingService:
         try:
             result, error = await self._outcome(work)
         finally:
+            # Where the time of ending a take went: an operator waits for it before the next take.
+            take.clock.log(logger, _SLOW_OPERATION_SECONDS, f"episode {take.episode_id}: {take.operation}")
             take.operating = False
             take.operation = ""
             self._refresh_idle(take)
@@ -583,8 +979,6 @@ class RecordingService:
     def _validate_config(self) -> None:
         """Refuse a configuration that cannot be recorded with, before any effect."""
         cfg = self._config
-        if cfg.quarantine:
-            raise ConfigurationError("quarantine routing is not supported")
         names = [s.name for s in cfg.numeric_sources] + [s.name for s in cfg.video_sources]
         if not names:
             raise ConfigurationError("at least one source must be configured")
@@ -596,6 +990,10 @@ class RecordingService:
         missing = [s for s in cfg.qc.required_sources if s not in names]
         if missing:
             raise ConfigurationError(f"required sources not configured: {missing}")
+        # Only a required source can be let off; any other name is a typing mistake that would let off nothing.
+        unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
+        if unknown:
+            raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
         if cfg.routing is not None and (problems := cfg.routing.problems()):
             raise ConfigurationError("routing: " + "; ".join(problems))
         try:  # first, so the capture checks below only ever see well-formed source declarations
@@ -636,6 +1034,10 @@ class RecordingService:
                 raise ConfigurationError(f"calibration asset name {asset.name!r} is not a safe file name")
             if asset.name in names or asset.name.startswith("episode_") or asset.name == SESSION_CONFIG_FILE:
                 raise ConfigurationError(f"calibration asset name {asset.name!r} collides with recorded data")
+            # The failure log is appended to in the session and stays on the station; an asset is frozen and
+            # uploaded. Whatever its case: a disk that ignores case gives both spellings the one file.
+            if asset.name.casefold() == ERROR_LOG_FILENAME:
+                raise ConfigurationError(f"calibration asset name {asset.name!r} is the session's failure log")
 
     async def _open_impl(self, session_id: str | None) -> SessionInfo:
         """Lock the session directory, scan its manifests and publish the pending set."""
@@ -648,6 +1050,9 @@ class RecordingService:
         root.mkdir(parents=True, exist_ok=True)
         is_new = session_id is None
         if is_new:
+            # A session about to record is refused here, not at its first bad take. One reopened to resolve what
+            # it left behind is not: its takes can still be discarded, whatever the quarantine folder looks like.
+            self._require_quarantine_location(None)
             for asset in self._config.calibration_assets:
                 if asset.required and not Path(asset.path).is_file():
                     raise ConfigurationError(
@@ -659,11 +1064,17 @@ class RecordingService:
         else:
             path = root / session_id
             if "/" in session_id or session_id.startswith(".") or not path.is_dir():
-                raise ConfigurationError(f"no session {session_id!r} under {root}")
+                raise SessionNotFoundError(f"no session {session_id!r} under {root}")
         try:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
             raise StateError(f"session {session_id!r} is owned by another recorder") from exc
+        except LockFileNotPlain as exc:
+            # Nothing is recorded into a session whose lock leads elsewhere: no reader would see it held.
+            raise StateError(
+                f"session {session_id!r} cannot be opened: its lock file is a link, a folder or a file with a "
+                "second name; put an ordinary file there, or remove it, and open the session again"
+            ) from exc
         self._session = SessionInfo(session_id, root, path)
         try:
             self._prepare_session_assets(path, is_new)
@@ -684,7 +1095,22 @@ class RecordingService:
         for manifest in manifests:
             if manifest.storage_phase in UNRESOLVED_PHASES:
                 self._add_pending(manifest)
+            elif _retained_rejection(path, manifest):
+                self._rejected_kept[manifest.episode_id] = self._pending_record(
+                    manifest, path / manifest.pending_path
+                )
         return self._session
+
+    def _require_quarantine_location(self, session_id: str | None) -> None:
+        """Refuse to record where a take marked bad could not be set aside, in a sentence that names no path."""
+        if not self._config.quarantine:
+            return
+        problem = quarantine_location_problem(Path(self._config.output_root), session_id)
+        if problem is not None:
+            raise ConfigurationError(
+                f"quarantine location {problem}: it must be a plain directory on the same file system as the "
+                "recordings"
+            )
 
     def _prepare_session_assets(self, session_path: Path, is_new: bool) -> None:
         """Preserve caller-supplied assets in a new session; verify the session's own copies on reopen.
@@ -719,7 +1145,7 @@ class RecordingService:
                 continue
             problem = f"calibration asset {asset.name!r}: session copy is missing, changed or was never preserved"
             if asset.required:
-                raise ConfigurationError(problem)
+                raise FrozenSessionError(problem)
             self._issues.append("optional " + problem)
 
     def _check_frozen_frame_types(self, session_path: Path) -> None:
@@ -741,13 +1167,13 @@ class RecordingService:
                 raise ValueError("a source is declared twice")
             declared = {e["name"]: e.get("frame_type", default) for e in entries}
         except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise ConfigurationError(f"{path} has no readable source declarations: {exc}") from exc
+            raise FrozenSessionError(f"{path} has no readable source declarations: {exc}") from exc
         for spec in self._config.numeric_sources:
             if spec.name not in declared:
-                raise ConfigurationError(f"source {spec.name!r} is not declared in {path}; open a new session")
+                raise FrozenSessionError(f"source {spec.name!r} is not declared in {path}; open a new session")
             requested = _DEFAULT_NUMERIC_FRAME_TYPE if spec.frame_type is None else spec.frame_type
             if declared[spec.name] != requested:
-                raise ConfigurationError(
+                raise FrozenSessionError(
                     f"source {spec.name!r} was frozen with frame type {declared[spec.name]!r} but is now "
                     f"{requested!r}; open a new session to record with the new frame type"
                 )
@@ -757,10 +1183,12 @@ class RecordingService:
 
         Each source is declared by name with the frame type that says how its fields are resampled. A latency is
         written only for a source the configuration gives one, since a latency that was never measured must not
-        be recorded as zero.
+        be recorded as zero. It also states the software that opened the session (``produced_by``).
         """
         config = self._config
         data: dict[str, Any] = {}
+        # Which software recorded the session; written once here, so a reopening build never restates it.
+        stamp_produced_by(data)
         # The station identity analytics tools map a recorded session back to its station with.
         if config.station_label:
             data["meta"] = {"egocap_station_name": config.station_label}
@@ -788,12 +1216,16 @@ class RecordingService:
         """Copy the session's frozen config.yaml and preserved calibration assets into a routed group.
 
         Idempotent: a later take routed into the same group re-checks every file but copies nothing new.
+        All or nothing: a call that fails takes away the files it had placed.
         A group's existing config.yaml must come from the same station as this session, or this
         assignment is refused outright rather than finalizing under conflicting station metadata.
-        Compares only the station key, not the whole structure: the EOD Episode Rename backfill
+        Compares only the station key, not the whole structure: a correction
         (``update_episode_task_description.py``) legitimately rewrites a group's config.yaml meta
-        after the fact (task description, studio), so a later take routed into that same group must
-        not be refused over a difference the rename itself introduced.
+        after the fact (task description, studio), and that difference alone must not refuse this
+        copy. It says nothing of whether a later take may be filed into such a group: ``assign_output``
+        refuses a group whose studio or task no longer says what the take was recorded under, and a
+        correction that changes either drops the group from the session's routes
+        (``route.forget_group``), so a later take claims a fresh group instead.
         """
         group_dir = session_path.parent / group
         session_config = session_path / SESSION_CONFIG_FILE
@@ -812,51 +1244,136 @@ class RecordingService:
                 write_yaml_atomic(group_config, session_data)
         record_path = session_path / MANIFEST_DIR / CALIBRATION_RECORD
         record: dict[str, str | None] = json.loads(record_path.read_text()) if record_path.is_file() else {}
-        for asset in self._config.calibration_assets:
-            recorded_hash = record.get(asset.name)
-            if recorded_hash is None:
-                continue  # recorded absent (or optional and not yet seen) -- never required at the group either
-            session_copy = session_path / asset.name
-            if not session_copy.is_file() or _sha256(session_copy) != recorded_hash:
-                raise ConfigurationError(
-                    f"session calibration asset {asset.name!r} was preserved but is now missing or changed"
-                )
-            group_copy = group_dir / asset.name
-            if group_copy.is_file():
-                if _sha256(group_copy) != recorded_hash:
+        placed: list[Path] = []
+        try:
+            for asset in self._config.calibration_assets:
+                recorded_hash = record.get(asset.name)
+                if recorded_hash is None:
+                    # Recorded absent (or optional and not yet seen): never required at the group either.
+                    continue
+                session_copy = session_path / asset.name
+                if not session_copy.is_file() or _sha256(session_copy) != recorded_hash:
                     raise ConfigurationError(
-                        f"group {group!r}: existing {asset.name!r} does not match this session's"
+                        f"session calibration asset {asset.name!r} was preserved but is now missing or changed"
                     )
-                continue
-            _copy_file_atomic(session_copy, group_copy)
+                group_copy = group_dir / asset.name
+                if group_copy.is_file():
+                    if _sha256(group_copy) != recorded_hash:
+                        raise ConfigurationError(
+                            f"group {group!r}: existing {asset.name!r} does not match this session's"
+                        )
+                    continue
+                _copy_file_atomic(session_copy, group_copy)
+                placed.append(group_copy)
+        except BaseException:
+            # A group is given every file its session kept or none of this call's: files that belong together,
+            # as the two of a glove calibration do, are never left there by halves. The take is retained, and
+            # finishing it seeds the group again; a take that is discarded instead leaves no half behind.
+            for seeded in placed:
+                with contextlib.suppress(OSError):
+                    seeded.unlink()
+            raise
+
+    def _required_sources(self, manifest: EpisodeManifest) -> tuple[str, ...]:
+        """The sources this take must hold rows of: every required one, less those an exempt take is let off."""
+        required = self._config.qc.required_sources
+        if not manifest.capture_checks_exempt:
+            return required
+        return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
-        """Whether this service may finish the take.
+        """Whether this service may finish the take: its data is laid out as this configuration lays it out.
 
-        A SEALED take is still to be judged by the current capture policy, so the whole configuration must match.
-        A CHECKED take already carries its decision and the policy that made it, so only the layout-affecting parts
-        must match: a new capture policy or algorithm cannot strand it.
+        Only the layout-affecting parts must match, so a new capture policy, a changed quarantine switch or a
+        newer checking algorithm cannot strand a take that is completely written. A CHECKED take already carries
+        its decision and the policy that made it. A SEALED take is still to be judged, and it is judged by the
+        policy in force now, exactly as it would have been had nothing stopped the recorder; its record then names
+        that policy (see ``_judged_under``).
         """
+        layout = _layout_digest(self._config)
+        if manifest.layout_digest is not None:
+            return manifest.layout_digest == layout
+        # Written before the layout digest existed: only a take recorded with no capture policy has it as its
+        # one digest. A sealed one recorded under a policy can still be told to match when nothing changed.
         if manifest.storage_phase == "CHECKED":
-            return (manifest.layout_digest or manifest.config_digest) == _layout_digest(self._config)
-        return manifest.config_digest == _digest(self._config)
+            return manifest.config_digest == layout
+        return manifest.config_digest in (layout, _digest(self._config))
+
+    def _settings_changed(self, manifest: EpisodeManifest) -> bool:
+        """Whether a take still to be judged was recorded under other checking rules than the ones in force."""
+        return manifest.storage_phase == "SEALED" and manifest.config_digest != _digest(self._config)
+
+    def _judged_under(self, manifest: EpisodeManifest) -> dict[str, Any]:
+        """What a take's record says about the rules that judge it, for the checkpoint that holds the verdict.
+
+        The record names the configuration and the capture policy the verdict was made under. For a take judged
+        when it stopped these are the ones it was created with and nothing changes. For one finished after the
+        settings or the software changed they are today's, and a note says so, so that nobody reads the verdict
+        against the policy that was in force while the take was recorded.
+        """
+        if not self._settings_changed(manifest):
+            return {}
+        capture = self._config.qc.capture
+        return {
+            "config_digest": _digest(self._config),
+            "layout_digest": _layout_digest(self._config),
+            "capture_policy": policy_to_dict(capture) if capture else None,
+            "issues": [*manifest.issues, JUDGED_LATER_NOTE],
+        }
 
     def _add_pending(self, manifest: EpisodeManifest, issues: tuple[str, ...] = ()) -> None:
-        """Record an unresolved episode and whether a safe recovery step exists for it."""
+        """Record an unresolved episode of the open session and whether a safe recovery step exists for it."""
+        self._pending[manifest.episode_id] = self._pending_record(
+            manifest, self._root(manifest.pending_path), issues
+        )
+
+    def _pending_record(
+        self,
+        manifest: EpisodeManifest,
+        pending_path: Path,
+        issues: tuple[str, ...] = (),
+        *,
+        found_in: Path | None = None,
+    ) -> PendingEpisode:
+        """An episode that waits for someone, as this configuration sees it: what it is, why it waits and
+        whether it can be recovered.
+
+        ``found_in`` is given for a record found in a session directory it was not written for. Such a record
+        is named after the directory it is in, so that it cannot be mistaken for the take it is a copy of, and
+        it is never recoverable.
+        """
         same_config = self._same_configuration(manifest)
-        problems = list(issues)
-        if manifest.storage_phase == "WRITING":
+        phase, problems = manifest.storage_phase, list(issues)
+        # One note for why it waits, the most decisive first.
+        if found_in is not None:
+            problems.append(MISPLACED_RECORD)
+        elif manifest.discard_requested:
+            problems.append("a discard of this take was started and did not finish")
+        elif phase == "REJECTED":
+            problems.append("rejected by the integrity check; its data was kept")
+        elif phase == "WRITING":
             problems.append("interrupted while writing; completeness cannot be established")
         elif not same_config:
             problems.append("recorded with a different configuration")
-        self._pending[manifest.episode_id] = PendingEpisode(
-            manifest.session_id,
-            manifest.episode_id,
+        recoverable = phase in ("SEALED", "CHECKED") and same_config
+        session_id = manifest.session_id if found_in is None else found_in.name
+        return PendingEpisode(
+            session_id,
+            manifest.episode_id if found_in is None else f"{session_id}/{manifest.final_path}",
             manifest.episode_index,
-            self._root(manifest.pending_path),
-            manifest.storage_phase,
-            manifest.storage_phase in ("SEALED", "CHECKED") and same_config,
+            pending_path,
+            phase,
+            recoverable and not manifest.discard_requested and found_in is None,
             tuple(problems),
+            manifest.task,
+            manifest.operator,
+            manifest.duration_seconds,
+            tuple(manifest.issues),
+            manifest.finalization,
+            manifest.discard_requested,
+            found_in is not None,
+            manifest.session_id if found_in is not None else "",
+            same_config and self._settings_changed(manifest),
         )
 
     def _root(self, relative: str) -> Path:
@@ -871,7 +1388,15 @@ class RecordingService:
             {"kind": "video", **asdict(s)} for s in cfg.video_sources
         ]
 
-    async def _start_impl(self, task: str, operator: str, task_details: str) -> EpisodeInfo:
+    async def _start_impl(
+        self,
+        task: str,
+        operator: str,
+        task_details: str,
+        exempt: bool = False,
+        synthetic: bool | None = None,
+        practice: bool = False,
+    ) -> EpisodeInfo:
         """Checkpoint a WRITING manifest, then open the real store; enter RECORDING only on success."""
         if self._session is None or self._closing:
             raise StateError("no open session")
@@ -884,6 +1409,8 @@ class RecordingService:
         session = self._session
         if not (session.session_path / SESSION_CONFIG_FILE).is_file():
             raise StateError("session has no frozen source declarations; start a new session to record")
+        # Asked again for every take: the folder can be replaced while the session is open.
+        self._require_quarantine_location(session.session_id)
         index = next_episode_index(session.session_path)
         pending_name, final_name = episode_dir_names(index)
         manifest = EpisodeManifest(
@@ -898,12 +1425,19 @@ class RecordingService:
             sources=self._source_declarations(),
             pending_path=pending_name,
             final_path=final_name,
-            # Frozen when the take is created, so interrupted checking resumes under this exact policy.
+            # The policy the take is recorded under. It is the one that judges the take unless the settings
+            # change before an interrupted take is finished; the record is then given the policy that did.
             capture_policy=policy_to_dict(self._config.qc.capture) if self._config.qc.capture else None,
             # The studio is decided now, so a later change of task cannot reroute a take waiting for QC.
             studio=resolve_studio(task, self._config.routing) if self._config.routing is not None else None,
+            capture_checks_exempt=exempt,
+            # Frozen with the take, like the exemption: what a recovery or a reader finds later is what was
+            # known when the take began.
+            synthetic_capture=synthetic,
+            practice=practice,
         )
         take = _Take(manifest, list(self._source_kinds), None)
+        take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         self._phase = RecordingPhase.STARTING
         self._take = take
         self._start_task = asyncio.current_task()
@@ -929,9 +1463,12 @@ class RecordingService:
             )
         except Exception as exc:
             logger.warning("episode start failed: %s", exc)
-            take.released = take.store is None
+            # Nothing of a take that failed to start is kept, so encoders it started are stopped, not finished.
+            await self._abandon_encoders(take)
             if manifest_path(session.session_path, index).exists():
-                await self._retain(take, f"start failed: {exc}")
+                # The take waits to be discarded, and its result says so: without one, whoever shows the last
+                # result would go on showing the take before this one.
+                self._last_result = await self._retain(take, f"start failed{self._because(exc)}: {exc}")
             else:
                 self._take = None
                 self._phase = RecordingPhase.IDLE
@@ -951,7 +1488,7 @@ class RecordingService:
                     await self._call(take, self._write, take, sample)
                 except Exception as exc:  # noqa: BLE001 - a write failure retains the take; stop reports it
                     logger.error("episode write failed: %s", exc)
-                    take.error = f"write failed: {exc}"
+                    take.error = f"write failed{self._because(exc)}: {exc}"
                     take.admission_closed = True
                     return
                 continue
@@ -965,13 +1502,20 @@ class RecordingService:
         """Append one sample to the store (runs on the storage thread) and record its progress."""
         assert take.store is not None
         if isinstance(sample, NumericSample):
-            take.store.append_numeric(sample.source, sample.capture_time, sample.receive_time, sample.fields)
+            take.store.append_numeric(
+                sample.source, sample.capture_time, sample.receive_time, sample.fields, sample.source_sequence
+            )
         else:
             frame = sample.image
             if sample.pixel_format is PixelFormat.RGB8:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             take.store.append_video(
-                sample.source, frame, sample.capture_time, sample.receive_time, sample.intrinsics
+                sample.source,
+                frame,
+                sample.capture_time,
+                sample.receive_time,
+                sample.intrinsics,
+                sample.source_sequence,
             )
         take.written[sample.source] += 1
         span = take.span.setdefault(sample.source, [sample.capture_time, sample.capture_time])
@@ -979,52 +1523,186 @@ class RecordingService:
 
     # -- stop, finish, discard ----------------------------------------------------
 
-    async def _stop_impl(self, take: _Take) -> EpisodeResult:
-        """Close admission at one event-loop step, drain the queue, then run the sealed-episode chain."""
+    async def _stop_impl(self, take: _Take, wait_for_verdict: bool = True) -> EpisodeResult:
+        """Close admission at one event-loop step, drain the queue, then run the sealed-episode chain.
+
+        Or, when the caller does not wait for the verdict, seal the take and hand the rest of the chain over.
+        """
         self._phase = RecordingPhase.STOPPING
         take.admission_closed = True
         take.wake.set()
         if take.worker is not None:
-            await asyncio.wait({take.worker})
+            with take.clock.stage("writing out what was accepted"):
+                await asyncio.wait({take.worker})
         if take.error:
             return await self._retain(take, take.error)
-        return await self._finish_impl(take)
+        if wait_for_verdict:
+            return await self._finish_impl(take)
+        # Whatever the beat did while the take was recorded is noted before the first checkpoint.
+        self._note_beat(take)
+        try:
+            unsealed = await self._seal(take)
+        except Exception as exc:  # noqa: BLE001 - a failed seal retains the take with its diagnostic
+            logger.error("sealing episode %s failed: %s", take.episode_id, exc)
+            return await self._retain(take, f"writing step failed{self._because(exc)}: {exc}")
+        return unsealed or self._hand_over(take)
+
+    def _hand_over(self, take: _Take) -> EpisodeResult:
+        """Give a sealed take to the checker and free the session for the next take.
+
+        The take's data is safe from here on: it is complete on disk under a record that says SEALED, which is
+        what a restart finishes from. Nothing that follows needs the take to be the session's current one.
+        """
+        self._checking[take.episode_id] = take
+        take.verdict = self._verdicts[take.episode_id] = asyncio.get_running_loop().create_future()
+        self._take = None
+        self._phase = RecordingPhase.IDLE
+        self._hold_for_waiting_take()
+        if self._checker is None or self._checker.done():
+            self._checker = self._own(self._check_in_turn(), "checker")
+        return self._result(take, Disposition.CHECKING, tuple(take.manifest.issues))
+
+    async def _check_in_turn(self) -> None:
+        """Check and finalize the takes handed over, one at a time in the order they were stopped.
+
+        One at a time and in order, so that kept takes are filed in the order they were recorded and no two
+        takes are ever given a place at once.
+        """
+        while self._checking:
+            take = next(iter(self._checking.values()))
+            # The stop that handed the take over still owns it until its own operation has ended.
+            await take.idle.wait()
+            take.operation = "check"
+            take.clock = StageClock()
+            take.operating = True
+            take.idle.clear()
+            waited = self._kept_waiting()
+            try:
+                verdict = await self._outcome(self._finish_impl(take))
+            except BaseException:
+                # The checker itself is ending. Whoever waits for a verdict is answered, never left waiting.
+                self._checks_stopped()
+                raise
+            finally:
+                # A check that waited for a take is not slow: only its own work is held against the limit.
+                aside = self._kept_waiting() - waited
+                slow = _SLOW_OPERATION_SECONDS + aside
+                take.clock.log(logger, slow, f"episode {take.episode_id}: the checks after its stop was answered")
+                if aside > 0.0:
+                    logger.info(
+                        "episode %s: for %.0f ms of that it stood aside for a take", take.episode_id, aside * 1e3
+                    )
+                take.operating = False
+                take.operation = ""
+                self._refresh_idle(take)
+                self._checking.pop(take.episode_id, None)
+            result, error = verdict
+            if error is not None:
+                verdict = result, error = self._left_unjudged(take, error)
+            if error is None:
+                self._last_result = result
+                take.left_waiting = result.disposition is Disposition.RECOVERY_REQUIRED
+                self._hold_for_waiting_take()
+            assert take.verdict is not None
+            take.verdict.set_result(verdict)
+
+    def _left_unjudged(self, take: _Take, error: Exception) -> tuple[Any, Exception | None]:
+        """The verdict of a take whose checks raised past their own handling: it waits, to be recovered.
+
+        Its data is as it was sealed, so it is listed like a take a restart found unjudged, and a recovery
+        runs the checks again. A take that is past judging, or that cannot be listed, keeps the failure.
+        """
+        m = take.manifest
+        logger.error("the checks of episode %s ended without a verdict: %s", m.episode_id, error, exc_info=error)
+        if m.storage_phase not in UNRESOLVED_PHASES:
+            return None, error
+        message = f"its checks could not be finished: {error}"
+        try:
+            take.error = message
+            self._add_pending(m, (message,))
+            self._retained[m.episode_id] = take
+            return self._result(take, Disposition.RECOVERY_REQUIRED, (message,)), None
+        except Exception:  # noqa: BLE001 - the first failure is the one reported
+            logger.exception("episode %s could not be listed as waiting", m.episode_id)
+            return None, error
+
+    def _checks_stopped(self) -> None:
+        """Answer every verdict still waited for with a failure: the checker ends without having given it."""
+        stopped = RuntimeError("the checks were stopped before they had ended")
+        for take in self._checking.values():
+            if take.verdict is not None and not take.verdict.done():
+                take.verdict.set_result((None, stopped))
+        self._checking.clear()
+
+    def _hold_for_waiting_take(self) -> None:
+        """With no current take, make a take the checker left waiting the current one.
+
+        That is the state a stop that waited leaves such a take in: it holds the next start until it is
+        recovered or discarded, and the session says so (RECOVERY_REQUIRED). While another take is current the
+        waiting one cannot take its place, so this is asked again whenever the session falls idle.
+        """
+        if self._take is not None:
+            return
+        waiting = (t for episode_id, t in self._retained.items() if t.left_waiting and episode_id in self._pending)
+        take = next(waiting, None)
+        if take is not None:
+            self._take = take
+            self._phase = RecordingPhase.RECOVERY_REQUIRED
+
+    async def _earlier_checks(self) -> None:
+        """Wait until every take handed over to the checker has its verdict."""
+        while self._checker is not None and not self._checker.done():
+            await asyncio.wait({self._checker})
+
+    async def _seal(self, take: _Take) -> EpisodeResult | None:
+        """Finish the take's files and save its SEALED record; the result of a take that is retained instead."""
+        assert take.store is not None
+        with take.clock.stage("seal"):
+            counts = await self._call(take, take.store.seal)
+        take.released = True
+        mismatch = [
+            f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
+            for s in take.accepted
+            if counts.get(s) != take.accepted[s] or take.written[s] != take.accepted[s]
+        ]
+        if mismatch:
+            return await self._retain(take, "count mismatch: " + "; ".join(mismatch))
+        try:
+            await self._checkpoint(
+                take,
+                counts={s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted},
+                continuity=take.continuity_record(),
+                duration_seconds=take.duration(),
+                evidence=take.evidence_record(),
+                storage_phase="SEALED",
+            )
+        except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
+            # Not recoverable by design: the files are sealed but the take is still WRITING on disk.
+            return await self._retain(
+                take,
+                f"the take was written and sealed{self._because(exc)}, but its SEALED manifest could "
+                f"not be saved ({exc}); it cannot be resumed, so discard it with discard_pending and "
+                "record again",
+            )
+        return None
 
     async def _finish_impl(self, take: _Take) -> EpisodeResult:
         """Seal, check and finalize (or reject) the take, resuming from whichever phase its manifest records."""
         m = take.manifest
         session_path = self._root("")
+        # A take checked after its stop was answered lets a later take have the processor.
+        handed_over = take.episode_id in self._checking
+        # Whatever the beat did while the take was recorded is noted before the first checkpoint below.
+        self._note_beat(take)
         try:
             if m.storage_phase == "WRITING":
-                assert take.store is not None
-                counts = await self._call(take, take.store.seal)
-                take.released = True
-                mismatch = [
-                    f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
-                    for s in take.accepted
-                    if counts.get(s) != take.accepted[s] or take.written[s] != take.accepted[s]
-                ]
-                if mismatch:
-                    return await self._retain(take, "count mismatch: " + "; ".join(mismatch))
-                try:
-                    await self._checkpoint(
-                        take,
-                        counts={
-                            s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted
-                        },
-                        continuity=take.continuity_record(),
-                        duration_seconds=take.duration(),
-                        storage_phase="SEALED",
-                    )
-                except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
-                    # Not recoverable by design: the files are sealed but the take is still WRITING on disk.
-                    return await self._retain(
-                        take,
-                        f"the take was written and sealed, but its SEALED manifest could not be saved ({exc}); "
-                        "it cannot be resumed, so discard it with discard_pending and record again",
-                    )
+                unsealed = await self._seal(take)
+                if unsealed is not None:
+                    return unsealed
             if self._take is take:
                 self._phase = RecordingPhase.FINALIZING
+                # Takes are filed in the order they were recorded: those stopped before this one go first.
+                await self._earlier_checks()
             # Establish where the episode really is (and that it is ours) before any check, write or rename.
             try:
                 where = await self._call(take, locate_episode, session_path, m)
@@ -1036,23 +1714,31 @@ class RecordingService:
             if m.storage_phase == "SEALED":
                 if where != "pending":
                     raise FileNotFoundError("a sealed episode must still be in its pending directory")
-                report = await self._call(
-                    take,
-                    check_episode,
-                    session_path / m.pending_path,
-                    self._config.numeric_sources,
-                    self._config.video_sources,
-                    self._config.qc.required_sources,
-                    {s: c["accepted"] for s, c in m.counts.items()},
-                )
+                with take.clock.stage("integrity check"):
+                    report = await self._call(
+                        take,
+                        check_episode,
+                        session_path / m.pending_path,
+                        self._config.numeric_sources,
+                        self._config.video_sources,
+                        self._required_sources(m),
+                        {s: c["accepted"] for s, c in m.counts.items()},
+                        self._stand_aside if handed_over else None,
+                    )
                 if report.outcome is Outcome.ERROR:
                     return await self._retain(take, "quality check errored: " + "; ".join(report.issues))
                 capture = None
-                if report.outcome is Outcome.PASSED and self._config.qc.capture is not None:
+                judged = self._config.qc.capture is not None and not m.capture_checks_exempt
+                if report.outcome is Outcome.PASSED and judged:
                     # Capture quality is judged only on integrity-valid data; the checker reports its own errors.
-                    capture = await self._call(
-                        take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
-                    )
+                    # A take started as exempt is not judged at all, so it records SKIPPED like one with no policy.
+                    with take.clock.stage("capture checks"):
+                        if handed_over:
+                            # Not begun beside a take; once begun they are short and run to their end.
+                            await self._call(take, self._stand_aside)
+                        capture = await self._call(
+                            take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
+                        )
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
                     # Unlike a measured failure, an unmeasured gate says nothing about the take: keep it SEALED and
@@ -1062,13 +1748,20 @@ class RecordingService:
                     return await self._retain(take, "capture quality check errored: " + "; ".join(capture.issues))
                 await self._checkpoint(
                     take,
+                    **self._judged_under(m),
                     quality=report_to_dict(report),
                     capture_quality=report_to_dict(capture) if capture else None,
                     qc_decision=decision.value,
-                    finalization=finalization_for(report.outcome, decision),
+                    finalization=finalization_for(report.outcome, decision, self._config.quarantine),
                     storage_phase="CHECKED",
                 )
             if m.storage_phase == "CHECKED":
+                # Here, where every judged take passes, a resumed one included: the log drops a repeated line.
+                refusal = _refusal(m)
+                if refusal is not None:
+                    await self._log_refusal(take, "data_check", *refusal)
+                # And whatever it did while the take was checked, before the checkpoint that finishes the take.
+                self._note_beat(take)
                 if m.finalization == FINALIZATION_KEEP:
                     if m.studio is not None and m.assignment is None:
                         await self._assign_output(take)
@@ -1079,20 +1772,30 @@ class RecordingService:
                             take,
                             write_episode_attributes,
                             session_path / m.pending_path,
-                            self._attributes(m, take.timing),
+                            self._attributes(m, take.timing, take.capture_session),
                         )
                     final = await self._call(take, finalize_episode_dir, session_path, m)
-                    await self._checkpoint(take, storage_phase="FINALIZED")
+                    # Before the checkpoint, so that a recovery after an interruption repeats them.
                     if m.assignment is not None:
-                        # Best effort, after the take is durably FINALIZED: the totals are derived from the
-                        # finalized episodes, so a failure here (an unreadable sibling, a damaged group stamp)
-                        # must not strand a take that is already published. The next take finalized in the group
-                        # recomputes them.
-                        try:
-                            await self._call(take, refresh_group_totals, final.parent)
-                        except Exception as exc:  # noqa: BLE001 - reported on the kept result, never fatal
-                            logger.error("refreshing totals of %s failed: %s", final.parent, exc)
-                            m.issues.append(f"group totals were not refreshed: {exc}")
+                        await self._refresh_totals(take, final.parent)
+                    await self._checkpoint(take, storage_phase="FINALIZED")
+                elif m.finalization == FINALIZATION_QUARANTINE:
+                    # The same steps as a kept take, published in the session's quarantine folder instead. After a
+                    # crash between the rename and the QUARANTINED checkpoint the take is already there, so the
+                    # folder is not prepared again and the data is not rewritten: only its identity is verified.
+                    if where == "pending":
+                        await self._call(take, self._prepare_quarantine, session_path, m.session_id)
+                        await self._call(
+                            take,
+                            write_episode_attributes,
+                            session_path / m.pending_path,
+                            self._attributes(m, take.timing, take.capture_session),
+                        )
+                    final = await self._call(take, finalize_episode_dir, session_path, m)
+                    # The folder's totals are what lists this take as not valid. They are rewritten before the
+                    # checkpoint: interrupted in between, the take is still pending and a recovery repeats them.
+                    await self._refresh_totals(take, final.parent)
+                    await self._checkpoint(take, storage_phase="QUARANTINED")
                 elif m.finalization == FINALIZATION_REMOVE:
                     # Remove only this take's owned data; a failed removal retains the take (visible, recoverable).
                     if where == "pending":
@@ -1104,8 +1807,45 @@ class RecordingService:
                     raise ValueError(f"unknown finalization {m.finalization!r}")
         except Exception as exc:  # noqa: BLE001 - any storage failure retains the take with its diagnostic
             logger.error("finishing episode %s failed: %s", m.episode_id, exc)
-            return await self._retain(take, f"{m.storage_phase.lower()} step failed: {exc}")
+            return await self._retain(take, f"{m.storage_phase.lower()} step failed{self._because(exc)}: {exc}")
         return self._conclude(take)
+
+    async def _log_refusal(self, take: _Take, kind: str, verdict: str, reasons: list[str]) -> None:
+        """Append the refused take's line to its session's failure log, on the take's storage thread.
+
+        The verdict stands whatever happens here: a line that cannot be written is a warning.
+        """
+        m = take.manifest
+        # A reason that quotes a failure names files by their place on this computer.
+        reasons = [_from_output_root(reason, self._config.output_root) for reason in reasons]
+        try:
+            await self._call(
+                take, log_episode_errors, self._root(""), m.episode_index, kind, reasons, verdict, m.episode_id
+            )
+        except Exception as exc:  # noqa: BLE001 - the log is a convenience, the manifest is the record
+            logger.warning("the failure log line of episode %s was not written: %s", take.episode_id, exc)
+
+    async def _refresh_totals(self, take: _Take, group_dir: Path) -> None:
+        """Recompute the totals of the group or quarantine folder a take was just renamed into; best effort.
+
+        The take is already in place and the totals are derived from the episodes themselves, so a failure here
+        (an unreadable sibling, a damaged stamp) must not strand it: the failure is noted on the take and the
+        next take published there recomputes them.
+        """
+        try:
+            await self._call(take, refresh_group_totals, group_dir)
+        except Exception as exc:  # noqa: BLE001 - reported on the result, never fatal
+            logger.error("refreshing totals of %s failed: %s", group_dir, exc)
+            take.manifest.issues.append(f"group totals were not refreshed: {exc}")
+
+    def _prepare_quarantine(self, session_path: Path, session_id: str) -> None:
+        """Claim the session's quarantine folder and give it the session's frozen config and calibration files.
+
+        Runs on the take's storage thread, before the take is renamed into the folder. Repeating it changes
+        nothing, so a recovery after a failure part-way simply runs it again.
+        """
+        claim_quarantine_group(session_path, session_id)
+        self._seed_group_assets(session_path, quarantine_group(session_id))
 
     async def _assign_output(self, take: _Take) -> None:
         """Freeze the kept take's group and slot durably, before anything is published to them."""
@@ -1141,7 +1881,12 @@ class RecordingService:
         for name, value in changes.items():
             setattr(take.manifest, name, value)
 
-    def _attributes(self, m: EpisodeManifest, timing: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _attributes(
+        self,
+        m: EpisodeManifest,
+        timing: dict[str, Any] | None = None,
+        capture_session: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Dataset-level metadata written to a kept episode, using the names existing readers consume.
 
         Only checks that actually ran are reported: the mandatory integrity check is recorded, and capture
@@ -1171,11 +1916,21 @@ class RecordingService:
             "integrity_check_passed": quality.get("outcome") == "PASSED",
             "integrity_check_issues": list(quality.get("issues", [])),
             **quality_attributes(decision, report, m.capture_policy),
+            # Stated on every episode, so a reader never has to infer it from where the episode was found.
+            "quarantined": m.finalization == FINALIZATION_QUARANTINE,
+            # Why an episode recorded under a capture policy still says SKIPPED: it was started as exempt.
+            "capture_qc_exempt": m.capture_checks_exempt,
+            # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
+            **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
+            # That the take is a practice take, stated only on one that is: no other episode gets the word.
+            **({"practice": True} if m.practice else {}),
             "config_digest": m.config_digest,
             "sources": m.sources,
         }
         if timing:
             attributes["timing"] = timing
+        if capture_session:
+            attributes["capture_session"] = capture_session
         if m.assignment is not None:
             attributes.update(
                 {"studio": m.studio, "route_group": m.assignment["group"], "output_index": m.assignment["slot"]}
@@ -1200,16 +1955,61 @@ class RecordingService:
         m = take.manifest
         session_path = self._root("")
         try:
-            if take.store is not None and not take.released:
-                take.released = await self._call(take, take.store.abort)
-                if not take.released:
-                    return await self._retain(take, "encoder release unconfirmed; data kept, restart the recorder")
+            # The take's data is going by the operator's decision, so its encoders are stopped, not finished:
+            # one that ended badly, or whose release failed when the take was to be kept, holds nothing now.
+            if not await self._abandon_encoders(take):
+                return await self._retain(take, ENCODER_STILL_RUNNING)
+            # Asked first, changing nothing: a discard that is going to be refused (the take is already
+            # published) must not leave a record saying one began, which would then refuse its recovery.
+            try:
+                await self._call(take, discardable_pending, session_path, m)
+            except AlreadyPublished as exc:
+                # Nothing was tried and nothing can be: the take is saved and only its last record is missing.
+                logger.warning("discard of episode %s was refused: %s", m.episode_id, exc)
+                return await self._retain(
+                    take, "discard refused: the take is already in its final place; recover it to finish"
+                )
+            except PermissionError as exc:
+                logger.error("discard of episode %s was refused: %s", m.episode_id, exc)
+                return await self._retain(
+                    take, "discard refused: the directory under the take's name is not the take's own"
+                )
+            # The intent is durable before anything is deleted: whatever interrupts the removal, the record says
+            # that this take's data was being removed, so its emptied directory is still its own and the discard
+            # can be repeated.
+            if not m.discard_requested:
+                await self._checkpoint(take, discard_requested=True)
             await self._call(take, remove_owned_episode, session_path, m)
+            if m.finalization == FINALIZATION_QUARANTINE:
+                # A claim of the quarantine folder that was interrupted for this take is never repeated now.
+                # Nothing else can be claiming: a take waiting with this intent keeps the session from recording.
+                await self._call(take, discard_quarantine_claim, session_path)
             await self._checkpoint(take, storage_phase="DISCARDED")
         except Exception as exc:  # noqa: BLE001 - a failed removal leaves the take recoverable with its diagnostic
             logger.error("discarding episode %s failed: %s", m.episode_id, exc)
-            return await self._retain(take, f"discard failed: {exc}")
+            return await self._retain(take, f"discard failed{self._because(exc)}: {exc}")
         return self._conclude(take)
+
+    async def _abandon_encoders(self, take: _Take) -> bool:
+        """Stop the encoders of a take whose data is being removed; whether none is left running.
+
+        Only for a discard and for a take that failed to start. A take that is kept, or that may be recovered,
+        never comes here: its encoders are finished by ``seal`` or ``abort``, and a failure of those stands
+        (``_retain``). Runs on the take's storage thread, where each step of stopping an encoder waits a
+        bounded time. When one cannot be confirmed gone the take is marked and its data stays; a later discard
+        tries again.
+        """
+        if take.store is None:
+            # A take whose store was never made started no encoder.
+            take.released = True
+        if take.released:
+            return True
+        try:
+            take.released = await self._call(take, take.store.abandon)
+        except Exception as exc:  # noqa: BLE001 - the storage thread itself failed; nothing was confirmed
+            logger.error("stopping the encoders of %s failed: %s", take.episode_id, exc)
+        take.unstoppable = not take.released
+        return take.released
 
     async def _interrupt_impl(self, take: _Take, reason: str) -> EpisodeResult:
         """Close admission, let whatever was already accepted finish writing, then retain
@@ -1220,38 +2020,83 @@ class RecordingService:
         take.wake.set()
         if take.worker is not None:
             await asyncio.wait({take.worker})
-        return await self._retain(take, reason)
+        found = take.error
+        if not found:
+            result = await self._retain(take, reason)
+        else:
+            # What the recorder itself found (a write that failed) is kept beside the caller's reason, in the
+            # record and in the result: it is often the cause of it, and the only note that says what was wrong
+            # with the disk.
+            take.manifest.issues = [*take.manifest.issues, found]
+            result = await self._retain(take, reason)
+            result = replace(result, issues=(found, *result.issues))
+        # After the take is retained, so that the log never holds up the release of its encoders.
+        await self._log_refusal(take, "live_abort", "interrupted", [reason, *([found] if found else [])])
+        return result
+
+    def _because(self, exc: BaseException) -> str:
+        """The storage problem behind a failure as a mark for a recorder note, or nothing.
+
+        The mark goes right after the note's own first words (``write failed [storage: full]: ...``), where a
+        reader of the note can find it without reading the system's text that follows. It is written only for
+        a failure on a file under this recorder's output.
+        """
+        problem = storage_problem(exc, self._config.output_root)
+        return f" [storage: {problem}]" if problem else ""
 
     async def _retain(self, take: _Take, message: str) -> EpisodeResult:
         """Keep the take's data and release its encoders; the episode now needs recovery or discard."""
         take.error = message
         m = take.manifest
-        if take.store is not None and not take.released:
+        if take.unstoppable:
+            # Already stopped by force, in vain. Said once, and not as an unconfirmed release, which a discard
+            # can still clear.
+            if ENCODER_STILL_RUNNING not in message:
+                message += f"; {ENCODER_STILL_RUNNING}"
+        elif take.store is not None and not take.released:
+            # The data is kept, so the encoders are finished, never forced: what they wrote is still wanted.
             try:
                 take.released = await self._call(take, take.store.abort)
             except Exception as exc:  # noqa: BLE001 - release failure is reported; the take stays unreleased
                 message += f"; encoder release failed: {exc}"
             if not take.released:
                 message += "; encoder release unconfirmed"
+        self._note_beat(take)
         m.issues = [*m.issues, message]
-        if m.storage_phase in UNRESOLVED_PHASES:
+        # An interrupted take keeps what it had: the row counts so far, and its pipeline and timing evidence.
+        if m.storage_phase == "WRITING":
+            m.counts = {s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted}
+        m.evidence = take.evidence_record() or m.evidence
+        if m.storage_phase in (*UNRESOLVED_PHASES, "REJECTED"):
             try:
                 await self._call(take, write_manifest, self._root(""), m)
             except Exception as exc:  # noqa: BLE001 - the in-memory record still reports the failure
                 message += f"; manifest checkpoint failed: {exc}"
-        self._add_pending(m, (message,))
+        if m.storage_phase == "REJECTED":
+            # A rejected take whose discard failed is still a rejected take with data on disk: it stays listed
+            # for another discard and goes on blocking nothing.
+            self._rejected_kept[m.episode_id] = self._pending_record(m, self._root(m.pending_path), (message,))
+        else:
+            self._add_pending(m, (message,))
         self._retained[m.episode_id] = take
         if self._take is take:
             self._phase = RecordingPhase.RECOVERY_REQUIRED
-        return self._result(take, Disposition.RECOVERY_REQUIRED, (message,))
+        # Why it is pending now, after what the take's record says the beat did: both are news to the caller.
+        noted = (BEAT_STOPPED_NOTE,) if take.beat_noted else ()
+        return self._result(take, Disposition.RECOVERY_REQUIRED, (*noted, message))
 
     def _conclude(self, take: _Take) -> EpisodeResult:
         """The take reached a terminal storage phase: clear pending state and return to idle."""
         m = take.manifest
         self._pending.pop(m.episode_id, None)
         self._retained.pop(m.episode_id, None)
+        self._rejected_kept.pop(m.episode_id, None)
+        if m.storage_phase == "REJECTED" and m.finalization == FINALIZATION_RETAIN:
+            # Its data stays on disk until someone removes it, so it is listed from now on.
+            self._rejected_kept[m.episode_id] = self._pending_record(m, self._root(m.pending_path))
         disposition = {
             "FINALIZED": Disposition.KEPT,
+            "QUARANTINED": Disposition.QUARANTINED,
             "REJECTED": Disposition.REJECTED,
             "DISCARDED": Disposition.DISCARDED,
         }[m.storage_phase]
@@ -1259,6 +2104,7 @@ class RecordingService:
         if self._take is take:
             self._take = None
             self._phase = RecordingPhase.IDLE
+            self._hold_for_waiting_take()
         take.executor.shutdown(wait=False)
         return result
 
@@ -1271,11 +2117,14 @@ class RecordingService:
         if disposition is Disposition.KEPT:
             routed = self._root("").parent / destination_path(m.assignment) if m.assignment else None
             final = routed or self._root(m.final_path)
+        quarantined = disposition is Disposition.QUARANTINED
+        quarantine = self._root("").parent / quarantine_destination(m) if quarantined else None
         # A resolved rejection has removed its data; an integrity rejection keeps its pending directory.
         removed = disposition is Disposition.DISCARDED or (
             disposition is Disposition.REJECTED and m.finalization == FINALIZATION_REMOVE
         )
-        pending = None if disposition is Disposition.KEPT or removed else self._root(m.pending_path)
+        published = disposition is Disposition.KEPT or quarantined
+        pending = None if published or removed else self._root(m.pending_path)
         quality = report_from_dict(m.quality) if m.quality else None
         return EpisodeResult(
             m.session_id,
@@ -1291,6 +2140,7 @@ class RecordingService:
             QcDecision(m.qc_decision) if m.qc_decision else None,
             report_from_dict(m.capture_quality) if m.capture_quality else None,
             m.assignment["slot"] if disposition is Disposition.KEPT and m.assignment else None,
+            quarantine,
         )
 
     def _counts(self, take: _Take) -> tuple[SourceCounts, ...]:
@@ -1321,7 +2171,11 @@ class RecordingService:
     def _pending_take(self, episode_id: str, verb: str) -> _Take:
         """The take for an unresolved episode, once no work is running on it."""
         self._require_accepting()
-        if episode_id not in self._pending:
+        if self._checking:
+            # A take waiting to be resolved is given its place, and its claims are withdrawn, by one worker at a
+            # time: never beside the checker.
+            raise StateError(f"takes are still being checked; wait for their verdicts before {verb} another")
+        if episode_id not in self._pending and episode_id not in self._rejected_kept:
             raise StateError(f"no pending episode {episode_id!r}")
         take = self._retained.get(episode_id)
         if take is not None:
@@ -1334,9 +2188,15 @@ class RecordingService:
         if manifest is None:
             raise StateError(f"episode {episode_id!r} has no readable manifest")
         take = _Take(manifest, list(self._source_kinds), None)
+        take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         for source, counts in manifest.counts.items():
             take.accepted[source] = counts["accepted"]
             take.written[source] = counts["written"]
+        # Evidence recorded before the interruption is carried through recovery and flagged as restored.
+        stored = manifest.evidence or {}
+        take.timing = stored.get("timing")
+        session = stored.get("capture_session")
+        take.capture_session = {**session, "restored_from_manifest": True} if session is not None else None
         self._retained[episode_id] = take
         return take
 
@@ -1356,12 +2216,16 @@ class RecordingService:
             take.operating = True
             take.idle.clear()
             take.operation_task = self._own(self._operate(take, self._discard_impl(take)), "close-discard")
-        for target in [t for t in (take, *self._retained.values()) if t is not None]:
+        if self._checker is not None and not self._checker.done():
+            # Takes handed over are given their verdicts before the session is released: the take that held
+            # them back is being discarded above, so nothing keeps them waiting.
+            await asyncio.wait({self._checker}, timeout=max(0.0, deadline - loop.time()))
+        for target in [t for t in (take, *self._retained.values(), *self._checking.values()) if t is not None]:
             try:
                 await asyncio.wait_for(target.idle.wait(), max(0.0, deadline - loop.time()))
             except TimeoutError:
                 issues.append(f"{target.episode_id}: work did not settle within the close deadline")
-        unfinished = self._unreleased()
+        unfinished = sorted({*self._unreleased(), *self._checking})
         if unfinished:
             issues.append("resources still held; output lock retained")
             self._close_task = None

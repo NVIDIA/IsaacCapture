@@ -17,3 +17,4 @@ and hand exoskeletons. See :doc:`/device/trackers/index` for the common tracking
    sharpa_avatar
    haptikos
    revohuman
+   realhand_ffg_glove

@@ -200,6 +200,13 @@ might need to whitelist them manually.
       sudo ufw allow 48010,48322/tcp
       sudo ufw allow 47998:48000,48005,48008,48012/udp
 
+If a device plugin runs on another machine through the :doc:`/references/remote_device_bridge`, also allow
+the bridge's port (47500 unless ``--listen`` names another):
+
+.. code-block:: bash
+
+   sudo ufw allow 47500/tcp
+
 Please see the `CloudXR network setup`_ for more details for other network configurations (such as
 running the CloudXR runtime and wss proxy in containerized environment; or using Vision Pro client).
 
@@ -436,8 +443,8 @@ More Information
 
 - :doc:`teleop_session` — learn how ``TeleopSession`` works and how to build
   custom retargeting pipelines
-- :doc:`../development/televiz` — visualize robot camera and sensor feeds in an XR headset with
-  the Televiz compositor (and share a single XR session with your teleop pipeline)
+- :doc:`../development/visualization` — visualize robot camera and sensor feeds in an XR headset
+  (and share a single XR session with your teleop pipeline)
 - :doc:`../development/build_from_source/index` — build the C++ core, Python bindings, and plugins
   from source
 
@@ -445,8 +452,8 @@ More Information
    References
 .. _`CloudXR documentation`: https://docs.nvidia.com/cloudxr-sdk/latest/index.html
 .. _`Isaac XR Teleop Sample Client for Apple Vision Pro`: https://github.com/isaac-sim/isaac-xr-teleop-sample-client-apple
-.. _`Isaac Lab Quick Start`: https://isaac-sim.github.io/IsaacLab/develop/source/setup/quickstart.html
-.. _`Teleoperation and Imitation Learning with Isaac Lab Mimic`: https://isaac-sim.github.io/IsaacLab/develop/source/overview/imitation-learning/teleop_imitation.html#teleoperation-imitation-learning
+.. _`Isaac Lab Quick Start`: https://isaac-sim.github.io/IsaacLab/develop/source/isaaclab/quickstart.html
+.. _`Teleoperation and Imitation Learning with Isaac Lab Mimic`: https://isaac-sim.github.io/IsaacLab/develop/source/features/imitation-learning/teleop_imitation.html
 .. _`CloudXR network setup`: https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html#ports-and-firewalls
 .. _`Isaac ROS`: https://nvidia-isaac-ros.github.io
 .. _`Teleoperation with Isaac GR00T and Unitree G1`: https://docs.nvidia.com/learning/physical-ai/gr00t-e2e-workflow/latest/real-robot-workflow/real-teleop.html

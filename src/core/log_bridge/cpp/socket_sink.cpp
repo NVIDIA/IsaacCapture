@@ -285,7 +285,14 @@ bool SocketForwardSink::ensure_connected()
 #ifndef _WIN32
     if (fd_ >= 0)
     {
-        return true;
+        if (fd_pid_ == current_pid())
+        {
+            return true;
+        }
+        // Inherited across fork(): the parent keeps writing on it, so this process closes only its own copy and
+        // connects again below.
+        ::close(fd_);
+        fd_ = -1;
     }
     if (socket_path_.empty() || socket_path_.size() >= sizeof(sockaddr_un{}.sun_path))
     {
@@ -311,6 +318,7 @@ bool SocketForwardSink::ensure_connected()
         return false;
     }
     fd_ = fd;
+    fd_pid_ = current_pid();
     return true;
 #else
     return false;

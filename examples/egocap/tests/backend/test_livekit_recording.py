@@ -496,6 +496,21 @@ async def test_stop_leaves_no_running_tasks():
     await feed.stop()  # idempotent
 
 
+async def test_a_frame_that_arrived_as_the_feed_was_ended_is_not_offered():
+    receiver = FakeReceiver({16: [_received(16)]})
+    receiver.gates[16] = asyncio.Event()
+    ingress = FakeIngress()
+    feed = _feed(receiver, [_stream(16, "head")], ingress)
+    feed.start()
+    await _settle()
+    # The frame is handed to the feed's task and the feed is ended in the same step, as a take's stop does.
+    receiver.gates[16].set()
+    feed.end()
+    await _settle()
+    assert ingress.offered == [] and feed.failure is None
+    await feed.stop()
+
+
 async def test_stop_before_start_is_a_no_op():
     feed = _feed(FakeReceiver({}), [_stream(16, "Head left")], FakeIngress())
     await feed.stop()
@@ -704,13 +719,13 @@ async def test_overflow_and_publication_change_still_fail_the_take_while_timing_
 
 async def test_a_healthy_take_with_stride_two_frame_ids_and_a_valid_mapping_records_every_frame():
     receiver = FakeReceiver({16: [_received(16, k * 1_000_000) for k in range(1, 6)]})
+    ingress = FakeIngress()
+    feed = _feed(receiver, [_stream(16, "Head left")], ingress, max_uncertainty_ns=5_000_000)
+    feed.start()
     # The receiver accounts frame ids as they arrive; a paced publisher numbers 2, 4, 6... which is not loss.
     for fid in (2, 4, 6, 8, 10):
         lr_counters = receiver.counters[16]
         lrec.LiveKitFrameReceiver._account(lr_counters, fid)
-    ingress = FakeIngress()
-    feed = _feed(receiver, [_stream(16, "Head left")], ingress, max_uncertainty_ns=5_000_000)
-    feed.start()
     await _settle()
     await feed.stop()
     assert feed.failure is None
@@ -737,9 +752,13 @@ async def test_loss_reports_counters_since_the_take_began():
     receiver = FakeReceiver({})
     counters = receiver.counters[16]
     counters.queue_overflow, counters.publication_changes = 2, 1
+    # Frames, losses and resets from before the take (the receiver joins during prepare) are not the take's.
+    counters.received, counters.missing_frames, counters.frame_id_resets = 4, 7, 2
     feed = _feed(receiver, [_stream(16, "Head left")], FakeIngress())
     feed.start()
-    counters.received, counters.missing_frames, counters.frame_id_resets = 9, 3, 1
+    counters.received += 9
+    counters.missing_frames += 3
+    counters.frame_id_resets += 1
     counters.queue_overflow += 5
     counters.publication_changes += 2
     assert feed.loss() == {

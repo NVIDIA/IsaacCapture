@@ -7,7 +7,7 @@ Not a general scene-graph or viewer API. The scene backend sits behind
 :class:`RobotTwin`, and only :mod:`.scene` and :mod:`.frames` reach it; everything else
 uses numpy and duck typing, with the CUDA guide loaded only when rendering. The scene
 backend is Linux-only (its OpenGL context is EGL), so they resolve lazily -- this package
-still imports on a Windows Televiz build, and asking for :class:`SceneTwin` there raises.
+still imports on a Windows build of the viz module, and asking for :class:`SceneTwin` there raises.
 """
 
 from typing import TYPE_CHECKING
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .scene import SceneTwin
 
 # Resolved on first access: everything below reaches `frames` or `scene`, and those need
-# the compiled `_robot_twin` a Windows Televiz build has no copy of.
+# the compiled `_robot_twin` a Windows build has no copy of.
 _LAZY = {
     "ClutchPreview": ".clutch_preview",
     "PREVIEW_ARMS": ".preview_arm",
@@ -66,7 +66,7 @@ def __getattr__(name: str):
             raise
         raise ImportError(
             f"isaaccapture.viz.robot.{name} needs the compiled scene backend, which this "
-            "build does not have. It ships with Televiz on Linux: build with "
+            "build does not have. It ships with the viz module on Linux: build with "
             "-DBUILD_VIZ=ON."
         ) from error
     value = module if name in _LAZY_MODULES else getattr(module, name)

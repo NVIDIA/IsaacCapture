@@ -98,12 +98,32 @@ describe("task catalog calls", () => {
     expect(JSON.parse(init.body as string)).toEqual({ task_file: "Kitchen.csv" });
   });
 
+  it("saves the switch for automatic time alignment, reads it as sent, and refuses one that is no switch", async () => {
+    const fn = stubFetch(200, { ...SAVED, auto_align: false, auto_align_available: true });
+    const saved = await saveOperatorSettings("tok", { auto_align: false });
+    expect([saved.auto_align, saved.auto_align_available]).toEqual([false, true]);
+    const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ auto_align: false });
+    // A backend with no such switch sends none, and always aligns.
+    stubFetch(200, SAVED);
+    expect((await fetchOperatorSettings()).auto_align).toBeUndefined();
+    stubFetch(200, { ...SAVED, auto_align: "off" });
+    await expect(fetchOperatorSettings()).rejects.toThrow(SettingsParseError);
+  });
+
   it("saves the camera setup and the calibration requirement as operator settings", async () => {
     const fn = stubFetch(200, { ...SAVED, require_calibration: true });
     const saved = await saveOperatorSettings("tok", { camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
     expect(saved.require_calibration).toBe(true);
     const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({ camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
+  });
+
+  it("marks a failed save as a move left half-done only when the answer's body says so", async () => {
+    stubFetch(503, { detail: "could not save operator settings" });
+    await expect(saveOperatorSettings("tok", { camera_roles: { wrist_left: "cam_left" } })).rejects.toMatchObject({ status: 503, halfDone: false });
+    stubFetch(503, { detail: "the move is not finished", half_done: true });
+    await expect(saveOperatorSettings("tok", { camera_roles: { wrist_left: "cam_left" } })).rejects.toMatchObject({ message: "the move is not finished", status: 503, halfDone: true });
   });
 
   it("rejects operator settings that do not say whether calibration is required", async () => {

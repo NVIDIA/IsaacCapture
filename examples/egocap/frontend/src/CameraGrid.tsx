@@ -17,6 +17,8 @@ import { CameraRateTracker, formatCameraStats } from "./cameraRates";
 import { ROLE_LABELS } from "./settingsApi";
 import { roleOfCamera } from "./useOperatorSettings";
 import { LiveKitCameraTile } from "./LiveKitCameraTile";
+import { useLiveKitSightReports } from "./livekitSightings";
+import { useStreamCorrections } from "./streamCorrection";
 import { useLiveKitPreview } from "./useLiveKitPreview";
 
 const CAMERA_ERROR_RETRY_LIMIT = 3;
@@ -157,12 +159,15 @@ export function CameraGrid({
   live,
   receivedAtMonotonic,
   cameraRoles = null,
+  controlToken = null,
 }: {
   snapshot: PreviewSnapshot | null;
   live: boolean;
   receivedAtMonotonic: number | null;
   /** The assigned ego camera owns the primary tile when it is available. */
   cameraRoles?: Record<string, string | null> | null;
+  /** The run's control token; with it the page tells the backend what its preview receives of each LiveKit camera. */
+  controlToken?: string | null;
 }) {
   const [, forceTick] = useState(0);
   useEffect(() => {
@@ -190,6 +195,11 @@ export function CameraGrid({
 
   // Direct LiveKit tiles sit beside the CaptureServer ones; they have their own connection and readiness.
   const livekit = useLiveKitPreview(liveKitStreams(snapshot?.started));
+  // The backend is in the room only during a take or a live calibration check, so the station checklist learns
+  // from this page whether each LiveKit camera's frames are arriving.
+  const noteSight = useLiveKitSightReports(controlToken);
+  // Only a camera the bridge carries can be corrected, so nothing is asked on a page that shows none.
+  const corrections = useStreamCorrections(controlToken, livekit.tiles.length > 0 ? (snapshot?.backend_instance_id ?? null) : null);
   const cameras = snapshot?.cameras ?? [];
   const livekitShown = livekit.tiles.length > 0 || livekit.phase === "error";
   if (cameras.length === 0 && !livekitShown) {
@@ -206,18 +216,28 @@ export function CameraGrid({
   const headIndex = cameras.findIndex((cam) => /head/i.test(cam.name));
   const primaryIndex = egoIndex !== -1 ? egoIndex : headIndex === -1 ? 0 : headIndex;
   // With only LiveKit video, every head camera is a main view of equal size; any other camera (a wrist camera)
-  // stacks smaller beside them. With no more than one named head, the first tile is the main view.
+  // stacks smaller beside them. With no more than one named head, the main view is chosen as it is above: the
+  // assigned ego camera, else the one named head, else the first tile.
   const liveKitOnly = cameras.length === 0;
   const isHeadTile = (name: string): boolean => /head/i.test(name);
   const headTiles = liveKitOnly ? livekit.tiles.filter((tile) => isHeadTile(tile.name)).length : 0;
   const equalHeads = headTiles >= 2;
+  const liveKitEgoIndex = livekit.tiles.findIndex((tile) => tile.name === cameraRoles?.ego);
+  const liveKitHeadIndex = livekit.tiles.findIndex((tile) => isHeadTile(tile.name));
+  const liveKitPrimaryIndex = liveKitEgoIndex !== -1 ? liveKitEgoIndex : liveKitHeadIndex === -1 ? 0 : liveKitHeadIndex;
   const sideTiles = livekit.tiles.length - headTiles;
+  const tileCount = cameras.length + livekit.tiles.length;
+  // Beyond four tiles the side column gets a row for each tile beside the main view, so none falls outside
+  // the rows the grid has: a station may bridge more cameras than it has camera roles.
+  const manyTiles = tileCount > 4;
   const gridClass = equalHeads
     ? `camera-grid-items--heads${sideTiles === 0 ? " camera-grid-items--heads-only" : ""}`
-    : `camera-grid-items--n${Math.min(cameras.length + livekit.tiles.length, 4)}`;
+    : `camera-grid-items--n${Math.min(tileCount, 4)}${manyTiles ? " camera-grid-items--many" : ""}`;
   const gridStyle = equalHeads
     ? ({ "--head-count": headTiles, "--side-count": Math.max(sideTiles, 1) } as CSSProperties)
-    : undefined;
+    : manyTiles
+      ? ({ "--side-count": tileCount - 1 } as CSSProperties)
+      : undefined;
   return (
     <section className="camera-grid">
       <h2 className="group-label">Cameras</h2>
@@ -267,9 +287,11 @@ export function CameraGrid({
             phase={livekit.phase}
             clock={livekit.clock}
             basis={tile.basis}
+            onSight={(sight) => noteSight(tile.name, sight)}
+            corrected={corrections[tile.name] ?? null}
             // A LiveKit tile is a main view only when no CaptureServer camera claims that place: every head
-            // camera when there are several, otherwise the first tile.
-            primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === 0)}
+            // camera when there are several, otherwise the one chosen above.
+            primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === liveKitPrimaryIndex)}
           />
         ))}
       </div>

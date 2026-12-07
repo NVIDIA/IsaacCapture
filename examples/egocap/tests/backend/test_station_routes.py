@@ -117,6 +117,23 @@ def test_stations_are_added_edited_selected_and_deleted(tmp_path):
     assert client.post("/api/stations/select", json={"id": None}, headers=AUTH).status_code == 200
 
 
+def test_the_devices_a_station_requires_are_saved_listed_openly_and_a_name_that_is_no_device_is_refused(tmp_path):
+    client = _client(tmp_path)
+    bench = _add(client, {**BENCH, "required_devices": ["glove_left", "headset"]})
+    listing = client.get("/api/stations").json()
+    assert listing["stations"][0]["required_devices"] == ["headset", "glove_left"]
+    assert {"id": "glove_left", "name": "Left glove"} in listing["tracking_devices"]
+    cleared = client.put(f"/api/stations/{bench}", json={"required_devices": []}, headers=AUTH).json()
+    assert cleared["stations"][0]["required_devices"] == []
+    refused = client.put(f"/api/stations/{bench}", json={"required_devices": ["elbow"]}, headers=AUTH)
+    assert (refused.status_code, refused.json()["detail"]) == (
+        400,
+        "unknown tracking device(s): 'elbow'; a station can require "
+        "headset, controller_left, controller_right, glove_left, glove_right",
+    )
+    assert StationStore(tmp_path / "stations.json").load().find(bench).required_devices == ()
+
+
 def test_the_headset_address_is_shown_only_to_a_caller_with_the_token(tmp_path):
     client = _client(tmp_path)
     _add(client, {**BENCH, "headset_address": "192.168.4.20"})
@@ -173,6 +190,39 @@ def test_a_refused_change_says_why_and_an_unknown_station_is_not_found(tmp_path)
         assert (response.status_code, response.json()["detail"]) == (404, "no such station")
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body", "refusal"),
+    [
+        (
+            "put",
+            "/api/stations/{id}",
+            b'{"required_devices": ["\\ud800"]}',
+            "unknown tracking device(s): '\\ud800'; ",
+        ),
+        (
+            "post",
+            "/api/stations",
+            b'{"name": "N", "required_devices": ["\\ud800"]}',
+            "unknown tracking device(s): '\\ud800'; ",
+        ),
+        ("put", "/api/stations/{id}", b'{"\\ud800": 1}', "unknown station field(s): '\\ud800'"),
+    ],
+    ids=["a requirement on a change", "a requirement on a new station", "a field"],
+)
+def test_a_name_that_no_reply_can_carry_is_refused_in_a_sentence_that_shows_it_escaped(
+    tmp_path, method, path, body, refusal
+):
+    client = _client(tmp_path)
+    bench = _add(client)
+    before = client.get("/api/stations").json()
+    # Half of a surrogate pair: sent as JSON it is text, and no reply can be encoded with it in.
+    sent = {**AUTH, "Content-Type": "application/json"}
+    response = getattr(client, method)(path.format(id=bench), content=body, headers=sent)
+    assert response.status_code == 400
+    assert response.json()["detail"].startswith(refusal)
+    assert client.get("/api/stations").json() == before
+
+
 def test_the_station_in_use_cannot_change_during_a_take(tmp_path):
     live = _Live()
     client = _client(tmp_path, live)
@@ -201,7 +251,9 @@ def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interrupted_t
         rotations.append("rotated")
 
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch)
+    live.coordinator = SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch, pending_takes=lambda: ()
+    )
     for response in (
         client.post("/api/stations/select", json={"id": cart}, headers=AUTH),
         client.post("/api/stations/select", json={"id": None}, headers=AUTH),
@@ -215,10 +267,14 @@ def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interrupted_t
     listing = client.get("/api/stations").json()
     assert (listing["selected"], listing["label"], rotations) == (bench, "Bench A", [])
     assert StationStore(tmp_path / "stations.json").load().selected.name == "Bench A"
-    # What leaves the batch alone is still allowed: the station's cameras, and another station's record.
-    kept = client.put(f"/api/stations/{bench}", json={"camera_roles": {"wrist_left": None}}, headers=AUTH)
+    # A change of the station's cameras ends the batch too: a session keeps the roles it opened with.
+    cameras = client.put(f"/api/stations/{bench}", json={"camera_roles": {"wrist_left": "cam_x"}}, headers=AUTH)
+    assert cameras.status_code == 400
+    assert cameras.json() == {"detail": "recover or discard the interrupted take first"}
+    # What leaves the batch alone is still allowed: the station's port labels, and another station's record.
+    kept = client.put(f"/api/stations/{bench}", json={"camera_labels": {"cam_a": "J1"}}, headers=AUTH)
     removed = client.delete(f"/api/stations/{cart}", headers=AUTH)
-    assert (kept.status_code, removed.status_code) == (200, 200)
+    assert (kept.status_code, removed.status_code, rotations) == (200, 200, [])
     # Once the take is recovered or discarded the change goes through.
     service.episode = None
     renamed = client.put(f"/api/stations/{bench}", json={"name": "Bench Z"}, headers=AUTH)
@@ -229,7 +285,7 @@ def test_the_first_station_cannot_be_put_in_use_while_an_interrupted_take_waits(
     live = _Live()
     client = _client(tmp_path, live)
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service))
+    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), pending_takes=lambda: ())
     bench = _add(client)  # adding it rotates nothing
     refused = client.post("/api/stations/select", json={"id": bench}, headers=AUTH)
     assert (refused.status_code, refused.json()["detail"]) == (

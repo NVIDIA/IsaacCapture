@@ -8,6 +8,9 @@ The recorded sources are resampled onto one camera's frame times (the index sour
 aligned dataset format and are implemented exactly as stated, because consumers read the result by array name and
 expect these values:
 
+* a camera's picture can be older than its recorded time says by a measured lag; the lag comes off every
+  camera's times first, so a picture is paired with the tracking of the moment it shows, and a camera's times
+  in the rules below are its times with the lag taken off;
 * the valid range runs from the latest first time to the earliest last time over all sources; an index frame is
   kept when it is in that range and on the downsampling stride (``valid_indices``, ``valid_timestamps``);
 * a camera other than the index source contributes the position of its frame nearest each kept time
@@ -18,8 +21,8 @@ expect these values:
   transforms: linear position, slerp rotation), ``linear`` (element-wise, also used for a 4x4 field with extra
   leading dimensions) or ``nearest`` (the value at the nearest sample); ``raw`` fields are not resampled.
 
-There is no file access here. The times passed in are the ones to align on: each source's recorded capture time,
-used exactly as given and never adjusted here.
+There is no file access here. The times passed in are each source's recorded capture time; the only adjustment
+made to them is the camera lag the caller passes, which is zero unless the caller knows one.
 """
 
 from __future__ import annotations
@@ -211,11 +214,15 @@ class AlignedEpisode:
     index_source: str
     #: Boolean mask over the index source's frames: in the valid range and on the downsampling stride.
     valid_indices: np.ndarray
-    #: The index source's times at the kept frames.
+    #: The index source's times at the kept frames, less the camera lag when the index source is a camera.
     valid_timestamps: np.ndarray
     #: The valid range that was used, as (first, last).
     valid_range: tuple[float, float]
     sources: dict[str, AlignedSource]
+    #: Seconds taken off every camera's recorded times before anything was paired.
+    camera_lag_s: float = 0.0
+    #: Seconds taken off single cameras' recorded times beyond that, by camera; a camera not named had none.
+    camera_offsets_s: dict[str, float] = field(default_factory=dict)
 
 
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
@@ -274,12 +281,22 @@ def source_rules(config: Mapping[str, object]) -> dict[str, dict[str, FieldRule]
     return rules
 
 
-def _check_inputs(index_source: str, times: Mapping[str, np.ndarray], downsample: int) -> None:
-    """Refuse input that cannot be aligned: a missing index source, a bad stride, or unusable times."""
+def _check_inputs(
+    index_source: str,
+    times: Mapping[str, np.ndarray],
+    downsample: int,
+    camera_lag_s: float,
+    camera_offsets_s: Mapping[str, float],
+) -> None:
+    """Refuse input that cannot be aligned: a missing index source, a bad stride, a lag or an offset that is
+    no number of seconds, or unusable times."""
     if index_source not in times:
         raise AlignmentError(f"the index source {index_source!r} has no times")
     if downsample < 1:
         raise AlignmentError("downsample must be at least 1")
+    # A lag that is not finite would turn every camera time into one no range contains.
+    if not np.isfinite(camera_lag_s) or not all(np.isfinite(offset) for offset in camera_offsets_s.values()):
+        raise AlignmentError("the camera lag must be a finite number of seconds")
     for name, source_times in times.items():
         arr = np.asarray(source_times)
         # The forward walk and the range logic assume sorted, finite times.
@@ -297,16 +314,31 @@ def align_episode(
     rules: Mapping[str, Mapping[str, FieldRule]],
     *,
     downsample: int = 1,
+    camera_lag_s: float = 0.0,
+    camera_offsets_s: Mapping[str, float] | None = None,
 ) -> AlignedEpisode:
     """Align every source in ``times`` onto ``index_source``.
 
-    ``times`` maps each source to the times to align on (sorted, finite); ``cameras`` names the sources that are
+    ``times`` maps each source to its recorded times (sorted, finite); ``cameras`` names the sources that are
     cameras; ``fields[source][name]`` are a source's arrays and ``rules[source][name]`` how each is resampled (a
-    field with no rule is not resampled). Raises ``AlignmentError`` if the index source has no frame in the valid
-    range, so an alignment is never an empty success.
+    field with no rule is not resampled). ``camera_lag_s`` is how much older every camera's picture is than
+    its recorded time says, against the other sources' times: it is taken off the cameras' times before
+    anything is paired, so ``valid_timestamps`` of a camera index are its recorded times less the lag.
+    ``camera_offsets_s`` names cameras whose pictures are older by that many seconds more (fewer, when
+    negative) than the other cameras'; it is taken off those cameras' times as well. Raises
+    ``AlignmentError`` if the index source has no frame in the valid range, so an alignment is never an empty
+    success.
     """
-    _check_inputs(index_source, times, downsample)
-    index_times = np.asarray(times[index_source], dtype=np.float64)
+    # Only a camera of the episode has an offset; one named for anything else changes nothing.
+    offsets = {name: float(offset) for name, offset in (camera_offsets_s or {}).items() if name in cameras}
+    _check_inputs(index_source, times, downsample, camera_lag_s, offsets)
+    # Taking off a lag of zero leaves a time as it is to the last bit, so an episode with no lag is untouched.
+    times = {
+        name: np.asarray(recorded, dtype=np.float64)
+        - ((camera_lag_s + offsets.get(name, 0.0)) if name in cameras else 0.0)
+        for name, recorded in times.items()
+    }
+    index_times = times[index_source]
 
     # The valid range: every source has data on both sides of a kept time.
     lo = max(float(np.min(t)) for t in times.values())
@@ -322,7 +354,6 @@ def align_episode(
 
     sources: dict[str, AlignedSource] = {}
     for name, source_times in times.items():
-        source_times = np.asarray(source_times, dtype=np.float64)
         interpolated: dict[str, np.ndarray] = {}
         for field_name, rule in rules.get(name, {}).items():
             # A rule for a field that was not recorded, or a raw field, adds nothing.
@@ -342,4 +373,4 @@ def align_episode(
                 else find_nearest_timestamp_indices(source_times, kept)
             )
         sources[name] = AlignedSource(frames, interpolated)
-    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources)
+    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources, float(camera_lag_s), offsets)
