@@ -551,7 +551,8 @@ Your configs are read as before.</p>
 <ul>
 <li><p><strong>Orin:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack-sdk-62" rel="noopener noreferrer" target="_blank">JetPack 6.2.x</a> or
 <a class="reference external" href="https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html" rel="noopener noreferrer" target="_blank">7.2.1</a>.
-The tracked view needs JetPack 6 there: cuVSLAM has no SDK for an Orin with JetPack 7.</p></li>
+cuVSLAM’s release has files for an Orin with JetPack 6 only; with JetPack 7 the tracked
+view needs a cuVSLAM you build (<a class="reference internal" href="#televiz-cuvslam-from-source"><span class="std std-ref">how</span></a>).</p></li>
 <li><p><strong>Thor:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack" rel="noopener noreferrer" target="_blank">JetPack 7.x</a></p></li>
 </ul>
 </li>
@@ -625,6 +626,16 @@ no liability for any losses, damages, liabilities or legal consequences from you
 inability to use this software or any retrieved materials. Use this software and the
 retrieved materials at your own risk.</p>
 </div>
+</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-cuvslam-from-source">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">If the release has no files for your CUDA version and system</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">Build cuVSLAM <code class="docutils literal notranslate"><span class="pre">v17.0.1</span></code> with <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/tree/v17.0.1#building-from-source" rel="noopener noreferrer" target="_blank">its own instructions</a>, then install
+its Python package into the Televiz environment in place of step 2:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># with the Televiz environment active; &lt;src&gt; is your cuVSLAM checkout, &lt;build&gt; its build directory</span>
+<span class="nv">CUVSLAM_BUILD_DIR</span><span class="o">=</span>&lt;build&gt;<span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--reinstall-package<span class="w"> </span>cuvslam<span class="w"> </span>&lt;src&gt;/python/
+</pre></div>
+</div>
+</div>
 </details></section>
 <section id="on-a-jetson">
 <span id="televiz-jetson"></span><h3>On a Jetson<a class="headerlink" href="#on-a-jetson" title="Link to this heading">#</a></h3>
@@ -639,8 +650,9 @@ python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.te
 <li><p><code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code> installs cuVSLAM’s wheel on a Thor and builds its Python package on an
 Orin, in about a minute. <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">thor</span></code> names the board where
 <code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> does not.</p></li>
-<li><p><strong>An Orin with JetPack 7</strong> has no cuVSLAM SDK. Skip that command and the tracked first run
-there, and start with <a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">First run without tracking — a recording</span></a>.</p></li>
+<li><p><strong>An Orin with JetPack 7</strong> has no cuVSLAM files in the release. Build cuVSLAM yourself
+(<a class="reference internal" href="#televiz-cuvslam-from-source"><span class="std std-ref">how</span></a>; not yet run on such a board), or skip that
+command and the tracked first run and start with <a class="reference internal" href="#recorded-camera-streaming"><span class="std std-ref">First run without tracking — a recording</span></a>.</p></li>
 <li><p><strong>In a headset on an Orin</strong>, set the built-in compositor first: <code class="docutils literal notranslate"><span class="pre">render.composition:</span>
 <span class="pre">builtin</span></code> in a tracked config, <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> on every camera of a camera list, as
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/synthetic_orin.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/synthetic_orin.yaml</a> has it. No other shipped config sets
