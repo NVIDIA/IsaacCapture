@@ -338,8 +338,8 @@ ServiceConfig(
   declared with `in_configuration=False`, which only describes a session and changes nothing about how its data is
   laid out or read. Its name is left out of both digests, so adding it strands no pending take; a session written
   before it existed is reopened as it is and nothing is written into it.
-- `config.yaml` (station identity only -- `{"meta": {"egocap_station_name": ...}}`, NOT a full source
-  description) and the session's preserved calibration-asset files are copied into each routed group's root the
+- `config.yaml` (the station identity, `{"meta": {"egocap_station_name": ...}}`, and `produced_by`, the software
+  that opened the session; NOT a full source description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see
   `_seed_group_assets` in `recording_service.py`. A group, and a session's quarantine folder, is given every such
   file or none: a copy that fails takes back what that call had placed, so files that belong together are never
