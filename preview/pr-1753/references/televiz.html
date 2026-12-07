@@ -583,12 +583,11 @@ does not matter how it was installed. The license above applies the same.</p>
 <span class="c1"># Jetson with JetPack 6: sudo apt install libcublas-dev-12-6 libcusolver-dev-12-6</span>
 
 git<span class="w"> </span>clone<span class="w"> </span>--branch<span class="w"> </span>v17.0.1<span class="w"> </span>https://github.com/nvidia-isaac/cuVSLAM.git<span class="w"> </span>~/cuvslam/src
-<span class="nb">cd</span><span class="w"> </span>~/cuvslam/src
-cmake<span class="w"> </span>-S<span class="w"> </span>.<span class="w"> </span>-B<span class="w"> </span>build
-cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel<span class="w"> </span><span class="k">$(</span>nproc<span class="k">)</span>
+cmake<span class="w"> </span>-S<span class="w"> </span>~/cuvslam/src<span class="w"> </span>-B<span class="w"> </span>~/cuvslam/src/build
+cmake<span class="w"> </span>--build<span class="w"> </span>~/cuvslam/src/build<span class="w"> </span>--parallel<span class="w"> </span><span class="k">$(</span>nproc<span class="k">)</span>
 
 <span class="c1"># with the Televiz environment active</span>
-<span class="nv">CUVSLAM_BUILD_DIR</span><span class="o">=</span><span class="nv">$PWD</span>/build<span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--reinstall-package<span class="w"> </span>cuvslam<span class="w"> </span>python/
+<span class="nv">CUVSLAM_BUILD_DIR</span><span class="o">=</span><span class="nv">$HOME</span>/cuvslam/src/build<span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--reinstall-package<span class="w"> </span>cuvslam<span class="w"> </span>~/cuvslam/src/python/
 python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cuvslam; print(cuvslam.__version__)"</span>
 </pre></div>
 </div>
