@@ -80,7 +80,7 @@ export function markShape(shape: string): UploadMarkShape {
 
 /** The mark for a batch's state. */
 export function batchMark(state: string): UploadMarkShape {
-  return markOf({ uploading: "active", paused: "paused", trying_again: "retry", stopped: "attention", waiting_for_key: "waiting", will_wait: "waiting", uploaded: "ok" }, state);
+  return markOf({ uploading: "active", paused: "paused", held_back: "paused", trying_again: "retry", stopped: "attention", waiting_for_key: "waiting", will_wait: "waiting", uploaded: "ok" }, state);
 }
 
 /** The mark for a check's state. */

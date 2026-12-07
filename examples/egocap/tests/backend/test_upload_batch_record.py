@@ -951,3 +951,106 @@ def test_alignment_switched_on_after_the_look_holds_the_record_back_at_the_send(
     on[0] = True
     station.service._send(station.service._epoch)
     assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+
+
+def test_a_hold_that_comes_while_a_batch_is_sent_sends_no_record_until_the_release(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    station.set_up()
+
+    def hold_once(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_0/" in path:
+            station.store.on_request = None
+            station.service.hold_batch(session.name)
+
+    station.store.on_request = hold_once
+    _upload(station)
+    assert station.puts("episode_0/head.mp4") == 1 and station.puts("episode_1/") == 0
+    assert station.state() == "held_back" and _batch_records(station) == []
+    station.service.release_batch(session.name)
+    _upload(station)
+    assert station.state() == "up_to_date" and _puts(station)[-1] == _name(KEPT, session)
+    assert _puts(station).count(_name(KEPT, session)) == 1
+
+
+def test_a_held_batch_whose_takes_are_all_uploaded_sends_no_record_and_does_not_wait(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    _stopped_before_its_record(station)
+    assert station.state() == "waiting"
+    station.service.hold_batch(session.name)
+    # Said at once, before the worker looked again.
+    assert station.state() == "held_back"
+    before = len(station.store.requests)
+    station.service.set_auto(True)
+    _upload(station)
+    station.service = station.new_service()
+    _upload(station)
+    told = station.service.describe(True)
+    assert told["state"] == "held_back" and told["waiting"]["takes"] == 0
+    # Its takes are all there, so its row says uploaded, and that it is held back.
+    assert told["batches"][0]["state"] == "uploaded" and told["batches"][0]["held"] is True
+    assert _batch_records(station) == [] and len(station.store.requests) == before
+    # Released: the same run sends the record, with no press and no restart.
+    station.service.release_batch(session.name)
+    station.service.round()
+    assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
+    assert station.puts("episode_0/head.mp4") == 1
+
+
+def test_carry_on_after_a_pause_and_a_hold_sends_the_files_beside_the_takes_and_no_record(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    beside = f"{KEPT}/{session.name}/config.yaml"
+    left = threading.Event()
+
+    def pause_once(method: str, path: str) -> None:
+        if method == "PUT" and path.split("?", 1)[0].endswith(f"/{beside}"):
+            station.store.on_request = None
+            station.service.pause()
+            # Answered only once the worker left the request behind: it is at the storage, and not noted.
+            left.wait(30)
+
+    # Every take is there; the pause comes while the first of the files beside them is on its way.
+    station.store.on_request = pause_once
+    _upload(station)
+    left.set()
+    assert station.service._ledger.is_uploaded(session.name, TAKES, f"{session.name}/episode_0")
+    assert _batch_records(station) == []
+    # Hold back, then Carry on: the files beside the take go, and the batch is not called complete.
+    station.service.hold_batch(session.name)
+    station.service.resume()
+    _upload(station)
+    assert station.puts(beside) == 2 and station.state() == "held_back" and _batch_records(station) == []
+    station.service.round()
+    assert _batch_records(station) == []
+    # Released, the record follows, after the files beside the takes were gone through whole.
+    (session / "config.yaml").write_text("meta: {corrected: true}\n")
+    station.service.release_batch(session.name)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    assert _puts(station)[-2:] == [beside, _name(KEPT, session)] and station.puts(beside) == 3
+
+
+def test_a_hold_that_comes_while_one_folders_record_is_sent_keeps_the_next_folders_back(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "flagged")
+    station.set_up()
+
+    def hold_once(method: str, path: str) -> None:
+        if _record_put(method, path):
+            station.store.on_request = None
+            station.service.hold_batch(session.name)
+
+    station.store.on_request = hold_once
+    _upload(station)
+    assert len(_batch_records(station)) == 1 and station.service._ledger.completed(session.name) is None
+    assert station.state() == "held_back"
+    station.service.release_batch(session.name)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    assert _batch_records(station) == [_name(KEPT, session), _name(ASIDE, session)]

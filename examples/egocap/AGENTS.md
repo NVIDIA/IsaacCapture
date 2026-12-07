@@ -139,12 +139,18 @@ before any file is written. An existing derived episode is refused, never replac
 - That a batch is not yet complete at the storage has one statement, `UploadService._still_open`. Its record
   is made from the ledger, never from the disk, and whatever makes a take go again does so through
   `Ledger.send_again`, which forgets the record. What is still owed is asked at the send itself, not taken
-  from the look.
+  from the look. A batch held back is not complete, and its record is neither due nor sent.
 - Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
   the session before is released, and frozen into each take's record at its start. Do not add a way to set or
   clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a
   command that names no kind leave practice: ending it is asked for outright, after a question. A change of
   kind that cannot be noted on disk is refused, so the page and a restart never disagree.
+- Whether an operator holds a batch back from upload is read from a file under the recording output, never
+  from a take's record, in two ways that must stay two: `upload_hold.BatchHolds.is_held` is what a send goes by
+  (a mark that cannot be looked at counts as there), `is_marked` what a hold is acknowledged by (only a mark that
+  was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves a held batch
+  out; of a held batch only files beside takes already at the storage, never sent there, still go. The status
+  is put together on the event loop and reads no disk: it goes by the rows.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

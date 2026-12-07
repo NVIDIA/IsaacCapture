@@ -40,6 +40,7 @@ UPLOAD_WORDS = {
     "mock": "Mock capture: never uploaded",
     "practice": "Practice: never uploaded",
     "odd": "Held: a file in it cannot be sent as it is",
+    "held_back": "Held back: not uploaded until its batch is released",
 }
 #: While the uploader waits for the storage to answer a request of an earlier run, before it sends anything new.
 SETTLING = {
@@ -85,6 +86,26 @@ PRACTICE_DETAIL = (
     "whatever the checks made of it. Nothing is stuck, and the mark cannot be taken off afterwards. Takes of "
     "every other batch are uploaded as usual."
 )
+#: Said of an open batch that an operator holds back.
+HELD_BACK_OPEN = "It is held back: it is not uploaded when it ends, until it is released."
+#: Added to what is said of a finished batch that an operator holds back.
+HELD_BACK_ROW = "Held back: nothing more of it is uploaded until it is released."
+#: Said under the count of batches held back: what a hold does, and how it ends.
+HELD_BACK_DETAIL = (
+    "Nothing more of a batch that is held back is uploaded, by Upload automatically, Upload now or a retry. "
+    "What was uploaded of it before stays uploaded. Press Release on the batch when it may be uploaded."
+)
+#: Said while the folder that keeps the holds cannot be looked into: what reads as held back is the disk's doing.
+HOLDS_UNREADABLE_NOTICE = {
+    "headline": "This station cannot read which batches are held back.",
+    "detail": (
+        "The folder on its recordings disk that keeps the holds cannot be looked into, so every batch whose hold "
+        "cannot be read counts as held back and is not uploaded, whether or not anyone held it. Uploading "
+        "carries on once the folder can be read again. This station's log says why."
+    ),
+}
+#: Said before it when the state line is about nothing but the batches held back.
+HELD_BACK_NOTHING_ELSE = "Nothing else is waiting to be uploaded."
 #: Added to what is said of an open batch that holds real takes and takes recorded with mock capture.
 MOCK_TAKES_NEVER = "Its takes recorded with mock capture are never uploaded."
 #: Said of a batch that is not open on this station and not yet known to have ended: one that ended a moment
@@ -583,6 +604,12 @@ def unaligned_switched_off(number: int) -> str:
     )
 
 
+def batches_held_back(number: int) -> str:
+    """The state line, and the notice, while an operator holds batches back."""
+    held, of = ("batch is", "it") if number == 1 else ("batches are", "them")
+    return f"{number} {held} held back on this station: nothing more of {of} is uploaded until released."
+
+
 def takes_held(number: int) -> str:
     """The state line, and the notice, while takes are held for a file that is not sent as it is."""
     plural = number > 1
@@ -771,12 +798,27 @@ REFUSALS = {
         "Upload could not start on this station, so nothing of it can be changed now. Recording is not "
         "affected; this station's log says what failed."
     ),
+    "no_such_batch": "This batch is not one that can be held back. Nothing was changed.",
+    "hold_not_noted": (
+        "The batch could not be held back: the hold could not be written to this station's recordings disk. "
+        "No hold was written for it. This station's log says why."
+    ),
+    "hold_not_cleared": (
+        "The batch could not be released: its hold could not be removed from this station's recordings disk. "
+        "Nothing was changed, and the batch is still held back. This station's log says why."
+    ),
 }
 END_OF_DAY_BUSY = "The open batch cannot be ended while a take is being recorded or finished. Stop the take first."
 #: What End of day says before its report is saved, while saving would end the open batch.
 END_OF_DAY_WILL_END = (
     "Saving the report ends the open batch, which is then uploaded like every other finished batch. With "
     "Upload automatically off, saving ends nothing."
+)
+#: What End of day says, before and after its report is saved, of an open batch it leaves open for its hold.
+END_OF_DAY_LEAVES_HELD = (
+    "The open batch is held back, so End of day leaves it open: ending it would upload nothing. Takes recorded "
+    "into it later are held back with it. To keep the hold to the takes it has now, start a new batch before "
+    "recording more."
 )
 #: What End of day says once it has ended the open batch.
 END_OF_DAY_ENDED = (

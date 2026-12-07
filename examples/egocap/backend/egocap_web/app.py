@@ -1161,6 +1161,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             recording=take_holds_background_work(),
             open_session=coordinator.open_session_id(),
             mock_capture=_capture_is_synthetic(monitor),
+            practice=coordinator.practice,
         )
 
     def make_uploader() -> Any:
