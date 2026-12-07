@@ -1,0 +1,254 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#include "v4l2_encoder.hpp"
+
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <fcntl.h>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace
+{
+void check(int result, const char* operation)
+{
+    if (result < 0)
+        throw std::runtime_error(std::string("V4L2 encoder: ") + operation + ": " + std::strerror(errno));
+}
+void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned, const char* operation)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    // MMAPI retries EAGAIN immediately; use a time budget instead of a busy retry count.
+    while (plane.dqBuffer(buffer, &returned, nullptr, 0) < 0)
+    {
+        if (errno != EAGAIN || std::chrono::steady_clock::now() >= deadline)
+            check(-1, operation);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+}
+V4L2Encoder::V4L2Encoder(std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate)
+    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_h264", O_NONBLOCK)), width(w), height(h)
+{
+    if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
+        throw std::runtime_error("NV12 encoding requires positive even dimensions up to 8192");
+    if (!encoder)
+        throw std::runtime_error("Cannot open Jetson hardware encoder");
+    check(encoder->setCapturePlaneFormat(V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024), "H264 format");
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // Thor's default device allocation cannot be written with host memcpy.
+    if (encoder->isGPUEnabled())
+        check(encoder->setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED), "host-accessible input memory");
+#endif
+    check(encoder->setOutputPlaneFormat(V4L2_PIX_FMT_NV12M, w, h), "NV12 input");
+    check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
+    check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
+    set_bitrate(bitrate);
+    check(encoder->setFrameRate(fps, 1), "frame rate");
+    check(encoder->setIDRInterval(fps), "IDR interval");
+    check(encoder->setIFrameInterval(fps), "I frame interval");
+    check(encoder->setNumBFrames(0), "disable frame reordering");
+    check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
+    check(encoder->output_plane.setupPlane(V4L2_MEMORY_MMAP, 2, true, false), "input buffers");
+    check(encoder->capture_plane.setupPlane(V4L2_MEMORY_MMAP, 2, true, false), "encoded buffers");
+    check(encoder->output_plane.setStreamStatus(true), "start input");
+    check(encoder->capture_plane.setStreamStatus(true), "start output");
+    for (std::uint32_t i = 0; i < encoder->capture_plane.getNumBuffers(); ++i)
+    {
+        v4l2_buffer buffer{};
+        v4l2_plane planes[MAX_PLANES]{};
+        buffer.index = i;
+        buffer.m.planes = planes;
+        check(encoder->capture_plane.qBuffer(buffer, nullptr), "queue encoded buffer");
+    }
+}
+V4L2Encoder::~V4L2Encoder()
+{
+    if (encoder)
+        encoder->abort();
+}
+void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
+{
+    check(encoder->setBitrate(bitrate), "bitrate");
+}
+void V4L2Encoder::copy_input(const core::camera::ImageView& image)
+{
+    if (!image.stream || image.stream->width != width || image.stream->height != height)
+        throw std::runtime_error("Camera dimensions changed; restart sender");
+    auto* input = encoder->output_plane.getNthBuffer(0);
+    if (!input || input->n_planes != 2)
+        throw std::runtime_error("Unexpected encoder input plane count");
+    if (image.stream->on_gpu() || image.stream->pixel_format != core::camera::PixelFormat::NV12)
+    {
+        if (image.stream->on_gpu() && image.cuda_device_index != 0)
+            throw std::runtime_error("Jetson sender currently requires camera buffers on CUDA device 0");
+        if (!converter)
+            converter = std::make_unique<PixelConverter>(width, height);
+        const void* source[2]{};
+        std::size_t pitches[2]{};
+        const auto format = image.stream->pixel_format;
+        const unsigned planes = format == core::camera::PixelFormat::NV12 ? 2 : 1;
+        for (unsigned p = 0; p < planes; ++p)
+        {
+            pitches[p] = image.stream->planes[p].stride_bytes;
+            if (image.stream->on_gpu())
+                source[p] = reinterpret_cast<const void*>(image.cuda_plane(p));
+            else
+            {
+                const auto bytes = image.plane(p);
+                const auto row_bytes =
+                    std::size_t(width) *
+                    (format == core::camera::PixelFormat::BGRA8 || format == core::camera::PixelFormat::RGBA8 ? 4 : 1);
+                const auto rows = p == 0 ? height : height / 2;
+                if (pitches[p] < row_bytes || bytes.size() < (rows - 1) * pitches[p] + row_bytes)
+                    throw std::runtime_error("Invalid camera plane extent");
+                source[p] = bytes.data();
+            }
+        }
+        for (unsigned p = 0; p < 2; ++p)
+        {
+            auto& dest = input->planes[p];
+            const auto rows = p == 0 ? height : height / 2;
+            if (!dest.data || dest.fmt.stride < width || dest.length < std::size_t(rows) * dest.fmt.stride)
+                throw std::runtime_error("Invalid encoder plane extent");
+            std::memset(dest.data, 0, dest.length);
+            dest.bytesused = rows * dest.fmt.stride;
+        }
+        unsigned conversion_format;
+        switch (format)
+        {
+        case core::camera::PixelFormat::BGRA8:
+            conversion_format = PixelConverter::BGRA;
+            break;
+        case core::camera::PixelFormat::RGBA8:
+            conversion_format = PixelConverter::RGBA;
+            break;
+        case core::camera::PixelFormat::GRAY8:
+            conversion_format = PixelConverter::GRAY;
+            break;
+        case core::camera::PixelFormat::NV12:
+            conversion_format = PixelConverter::NV12;
+            break;
+        default:
+            throw std::runtime_error("Unsupported camera pixel format");
+        }
+        converter->copy(source, pitches, conversion_format, image.stream->on_gpu(), input->planes[0].data,
+                        input->planes[0].fmt.stride, input->planes[1].data, input->planes[1].fmt.stride);
+        return;
+    }
+    for (std::uint32_t p = 0; p < 2; ++p)
+    {
+        const auto source = image.plane(p);
+        const auto source_stride = image.stream->planes[p].stride_bytes;
+        auto& dest = input->planes[p];
+        const auto rows = p == 0 ? height : height / 2;
+        if (!dest.data || source_stride < width || source.size() < (rows - 1) * source_stride + width ||
+            dest.fmt.stride < width || dest.length < rows * dest.fmt.stride)
+            throw std::runtime_error("Invalid NV12 plane extent");
+        std::memset(dest.data, 0, dest.length);
+        for (std::uint32_t y = 0; y < rows; ++y)
+            std::memcpy(dest.data + y * dest.fmt.stride, source.data() + y * source_stride, width);
+        dest.bytesused = rows * dest.fmt.stride;
+    }
+}
+std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us, bool force_keyframe)
+{
+    if (force_keyframe)
+    {
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+        if (encoder->isGPUEnabled())
+        {
+            v4l2_ext_control control{};
+            control.id = V4L2_CID_MPEG_VIDEOENC_FORCE_IDR_FRAME;
+            control.value = 1;
+            v4l2_ext_controls controls{};
+            controls.ctrl_class = V4L2_CTRL_CLASS_MPEG;
+            controls.count = 1;
+            controls.controls = &control;
+            check(encoder->setExtControls(controls), "force GPU IDR");
+        }
+        else
+#endif
+            check(encoder->forceIDR(), "force IDR");
+    }
+    v4l2_buffer input{};
+    v4l2_plane input_planes[MAX_PLANES]{};
+    input.m.planes = input_planes;
+    input.timestamp.tv_sec = timestamp_us / 1000000;
+    input.timestamp.tv_usec = timestamp_us % 1000000;
+    input.flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+    auto* owned = encoder->output_plane.getNthBuffer(0);
+    for (std::uint32_t p = 0; p < owned->n_planes; ++p)
+        input_planes[p].bytesused = owned->planes[p].bytesused;
+    check(encoder->output_plane.qBuffer(input, nullptr), "submit input");
+    NvBuffer* returned = nullptr;
+    dequeue(encoder->output_plane, input, returned, "reclaim input");
+    v4l2_buffer output{};
+    v4l2_plane output_planes[MAX_PLANES]{};
+    output.m.planes = output_planes;
+    output.length = encoder->capture_plane.getNumPlanes();
+    dequeue(encoder->capture_plane, output, returned, "read encoded frame");
+    if (!returned || !output_planes[0].bytesused || output_planes[0].bytesused > returned->planes[0].length)
+        throw std::runtime_error("Invalid encoded frame extent");
+    std::vector<std::uint8_t> bytes(returned->planes[0].data, returned->planes[0].data + output_planes[0].bytesused);
+    check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
+    // Thor may omit repeated SPS/PPS despite the control; late joiners need them with IDRs.
+    bool idr = false, has_sps = false, has_pps = false;
+    std::size_t sps_end = 0;
+    auto start_code = [&bytes](std::size_t i) -> std::size_t
+    {
+        if (i + 3 <= bytes.size() && bytes[i] == 0 && bytes[i + 1] == 0)
+        {
+            if (bytes[i + 2] == 1)
+                return 3;
+            if (i + 4 <= bytes.size() && bytes[i + 2] == 0 && bytes[i + 3] == 1)
+                return 4;
+        }
+        return 0;
+    };
+    for (std::size_t i = 0; i < bytes.size();)
+    {
+        const auto prefix = start_code(i);
+        if (!prefix || i + prefix == bytes.size())
+        {
+            ++i;
+            continue;
+        }
+        auto end = i + prefix + 1;
+        while (end < bytes.size() && !start_code(end))
+            ++end;
+        const auto type = bytes[i + prefix] & 31;
+        idr |= type == 5;
+        if (type == 7 || type == 8)
+        {
+            auto& saved = type == 7 ? sps : pps;
+            saved.assign(bytes.begin() + i, bytes.begin() + end);
+            if (type == 7)
+                sps_end = end;
+            has_sps |= type == 7;
+            has_pps |= type == 8;
+        }
+        i = end;
+    }
+    if (idr && (!has_sps || !has_pps))
+    {
+        if (sps.empty() || pps.empty())
+            throw std::runtime_error("IDR frame has no cached SPS/PPS");
+        if (has_sps && !has_pps)
+        {
+            // A late joiner must receive the referenced SPS before the cached PPS.
+            bytes.insert(bytes.begin() + sps_end, pps.begin(), pps.end());
+            return bytes;
+        }
+        std::vector<std::uint8_t> complete;
+        if (!has_sps)
+            complete.insert(complete.end(), sps.begin(), sps.end());
+        if (!has_pps)
+            complete.insert(complete.end(), pps.begin(), pps.end());
+        complete.insert(complete.end(), bytes.begin(), bytes.end());
+        return complete;
+    }
+    return bytes;
+}

@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <camera/camera_reader.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// copy_input finishes all reads before the camera lease can be released.
+// encode returns one Annex-B access unit; bitrate changes take effect on subsequent input.
+class Encoder
+{
+public:
+    virtual ~Encoder() = default;
+    virtual void copy_input(const core::camera::ImageView&) = 0;
+    virtual std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) = 0;
+    virtual void set_bitrate(std::uint32_t bitrate) = 0;
+};
+std::unique_ptr<Encoder> make_encoder(
+    const std::string& backend, std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate);

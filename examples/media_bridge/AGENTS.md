@@ -1,0 +1,82 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Media Bridge
+
+- Hardware test instructions must specify both computers' processes, fresh-terminal
+  exports, and a matched bundle/token flow. Do not require users to invent room
+  credentials or infer receiver/viewer commands from a sender-only smoke test.
+
+- Use the C++ CameraReader for discovery and frame acquisition; camera SDKs belong
+  in camera plugins. Do not add GStreamer to this example.
+- Keep the stock LiveKit baseline free of private SDK patches. Treat compressed
+  reception, playout controls, and timing extensions as separate capability decisions.
+- Preserve comparison builds outside the clean native review stack. Do not claim
+  latency equivalence from successful frame delivery alone.
+
+- Make the stock native test the primary documentation entry point. Label patched
+  reference paths explicitly and record the actual receiver and SDK used in trials.
+
+- Keep prepared-machine commands in one canonical guide. When changing clients,
+  update every linked entry point and copy the corrected docs to the client;
+  historical hardware-validation notes must not supply active launch commands.
+
+- Describe camera and client support through the required CameraReader format and
+  local encoder backend. Label device-specific commands as examples, not as the
+  scope of the transport; distinguish future modalities from implemented APIs.
+
+- Camera plugin build examples require BUILD_PLUGINS=ON; a backend-specific flag
+  does not enter src/plugins when the parent gate is disabled.
+
+- Provider-facing interface documentation should show the current C++ declarations
+  and implementation obligations; replace obsolete prototype APIs rather than
+  presenting diagrams or old registration code as the plugin contract.
+
+- When replacing a heading-adjacent document range with code, clear inherited
+  paragraph page breaks and verify an exported render; text readback alone
+  cannot catch one-code-line-per-page layout.
+
+- Use a persistent checkout path in operator instructions; keep clone destinations
+  and every fresh-terminal IC_DIR export consistent when changing that path.
+  Keep the user's active host/client checkouts and builds current there before
+  handing off a feature tested in temporary worktrees.
+- Pixel-format conversion belongs before encoding, not in transport providers.
+  Retain camera leases until asynchronous device reads finish, including error paths.
+- CUDA sender builds require an explicit working nvcc path; an installed CUDA
+  runtime alone does not make CMake's compiler discovery succeed.
+
+- Use explicit placeholders for site login usernames in public setup examples,
+  not a developer's account name; explain what readers must substitute.
+
+- Show each supported camera plugin's launch configuration explicitly in the
+  operator steps, and repeat stream selection in the separate sender terminal.
+- Present alternative stream configurations in separate runnable code blocks,
+  each introduced by its purpose; do not hide alternatives in commented commands.
+- Display-mode alternatives must include the complete compatible track selection
+  and environment setup, not just a flag to append to another mode's command.
+  Group the full commands together under explicit stream-count and display-mode
+  headings so operators can copy their chosen command without editing it.
+
+- Keep trial log collection optional in normal startup instructions. Distinguish
+  each site's checkout and build directory when diagnosing executable paths.
+
+- Network setup must establish stable host and client bundle paths for fresh
+  terminals. Apply this to receiver, sender and messaging instructions together;
+  do not require users to reconstruct timestamped bundle names.
+
+- Keep sender-only CUDA and Jetson dependencies behind an explicit build option;
+  ARM64 receiver-only builds must not configure the sender.
+
+- Stereo eyes must retain the same CameraReader frame identity and timestamp;
+  independent camera groups must not be presented as exposure-synchronized.
+- Multi-track LiveKit handles must share a room connection for one token identity;
+  opening a second room with the same identity evicts the first.
+- Use stable, per-transport bundle paths in setup and fresh-terminal examples;
+  reserve timestamps for trial results. Stop services before rotating credentials.
+
+- Keep operator setup in the example README and interface contracts beside their C++ declarations;
+  do not create parallel interface manuals or camera-specific startup guides.
+- Desktop configure commands must reset optional XR display flags when reusing a build tree.
+- Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.
