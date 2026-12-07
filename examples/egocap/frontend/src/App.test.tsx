@@ -459,7 +459,7 @@ describe("a hand whose glove delivers nothing", () => {
       reason,
       error: "",
     });
-    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], cameras: [] };
+    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], cameras: [], network_check: null };
     const hands = makeTracking({ handLeft: handDisplay(syntheticHand("left")), handRight: handDisplay(syntheticHand("right")) });
     mockState(
       makeState({

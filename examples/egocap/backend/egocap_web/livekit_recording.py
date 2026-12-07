@@ -131,6 +131,7 @@ _START_REFUSALS = tuple(
         re.escape(CANNOT_JOIN),
         _STREAM + r"its sender is not publishing it",
         _STREAM + r"no frame for \d+ s",
+        _STREAM + r"the camera was republished since the network check; run it again",
     )
 )
 

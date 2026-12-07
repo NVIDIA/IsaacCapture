@@ -1028,7 +1028,7 @@ describe("useCaptureSession (effect integration)", () => {
       expect(sent.type).toBe("recording_command");
       expect(sent.action).toBe("run_network_check");
       expect(sent.payload).toEqual({ batch_id: "b1" });
-      ws1.emitText(JSON.stringify({ type: "recording_reply", request_id: sent.request_id, outcome: "rejected", reason: "busy" }));
+      ws1.emitText(JSON.stringify({ type: "recording_reply", request_id: sent.request_id, outcome: "rejected", reason: "busy", snapshot: wireSnapshot() }));
       settled = await pending;
     });
     expect(settled).toEqual({ outcome: "rejected", reason: "busy" });

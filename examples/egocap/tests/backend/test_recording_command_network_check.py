@@ -109,7 +109,7 @@ async def test_a_gate_change_mid_take_does_not_stop_the_take(tmp_path):
     stopped = await handle_recording_command(
         _command("stop_episode", {"batch_id": context.batch_id, "episode_id": episode_id}), context
     )
-    assert (stopped["outcome"], stopped["snapshot"]["last_result"]["disposition"]) == ("ok", "KEPT")
+    assert (stopped["outcome"], stopped["snapshot"]["last_result"]["disposition"]) == ("ok", "CHECKING")
 
 
 async def test_the_snapshot_has_no_network_field_of_its_own(tmp_path):

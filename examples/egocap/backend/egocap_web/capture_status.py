@@ -477,7 +477,10 @@ class CaptureStatusMonitor:
 
     async def run_network_check(self) -> None:
         """Ask CaptureServer to run its camera delivery check again; the result arrives in the next status."""
-        await self._client.run_network_check()
+        attempt = self._attempt
+        if attempt is None:
+            raise RuntimeError("run_network_check needs an accepted capture session")
+        await attempt.client.run_network_check()
 
     def set_station_label(self, label: str) -> None:
         """Replaces the station label every status and preview snapshot carries. The revision advances so

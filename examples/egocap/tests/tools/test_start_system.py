@@ -105,7 +105,7 @@ def test_generated_configs_parse_and_carry_parameters():
 
 
 def test_streams_yaml_adds_network_check_only_when_asked():
-    args = ("ws://h:1", "r", "p", "trk", 640, 480, 30, "monotonic_us", "head")
+    args = ("ws://h:1", "r", "p", [("head", 640, 480)], 30, "monotonic_us")
     assert "network_check" not in yaml.safe_load(ss.streams_yaml(*args))["livekit"]
     assert "network_check" not in yaml.safe_load(ss.streams_yaml(*args, network_check=False))["livekit"]
     assert yaml.safe_load(ss.streams_yaml(*args, network_check=True))["livekit"]["network_check"] == {}
@@ -115,7 +115,7 @@ def test_streams_yaml_with_network_check_loads_through_the_capture_server_loader
     from capture_server.livekit_streams import load_livekit_offer, load_livekit_streams
     from capture_server.network_check import NetworkCheckPolicy
 
-    args = ("ws://h:1", "r", "p", "trk", 640, 480, 30, "monotonic_us", "head")
+    args = ("ws://h:1", "r", "p", [("head", 640, 480)], 30, "monotonic_us")
     for enabled, expected in ((False, None), (True, NetworkCheckPolicy())):
         path = tmp_path / f"streams-{enabled}.yaml"
         path.write_text(ss.streams_yaml(*args, network_check=enabled))

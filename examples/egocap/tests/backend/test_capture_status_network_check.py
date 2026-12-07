@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 
 from capture_server import protocol as p
-from egocap_web.capture_status import CaptureStatusMonitor
+from capture_server.client import CaptureClient
+from egocap_web.capture_status import CaptureStatusMonitor, _Attempt
 from egocap_web.config import CaptureStatusConfig
 from egocap_web.preview_protocol import NativeFacts, build_snapshot
 from tests.support.network_check import capture_status, check_status, status_snapshot
@@ -22,6 +23,12 @@ def _monitor(check: p.NetworkCheckStatus | None) -> CaptureStatusMonitor:
     snapshot = status_snapshot(check)
     monitor.native = NativeFacts(status=capture_status(snapshot), latest_status=snapshot)
     return monitor
+
+
+def _with_attempt(monitor: CaptureStatusMonitor) -> CaptureClient:
+    client = CaptureClient("ws://127.0.0.1:1")
+    monitor._attempt = _Attempt(client, keep_trying=False)
+    return client
 
 
 def _preview(native: NativeFacts) -> dict:
@@ -71,7 +78,7 @@ async def test_run_network_check_relays_to_the_capture_client(monkeypatch):
     async def fake() -> None:
         calls.append("run")
 
-    monkeypatch.setattr(monitor._client, "run_network_check", fake)
+    monkeypatch.setattr(_with_attempt(monitor), "run_network_check", fake)
     await monitor.run_network_check()
     assert calls == ["run"]
 
@@ -82,7 +89,7 @@ async def test_run_network_check_propagates_the_clients_refusal(monkeypatch):
     async def refuse() -> None:
         raise RuntimeError("run_network_check needs an accepted capture session")
 
-    monkeypatch.setattr(monitor._client, "run_network_check", refuse)
+    monkeypatch.setattr(_with_attempt(monitor), "run_network_check", refuse)
     try:
         await monitor.run_network_check()
     except RuntimeError as exc:
