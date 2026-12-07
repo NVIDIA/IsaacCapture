@@ -35,6 +35,7 @@ Device plugins
 The :doc:`/device/trackers/index` interfaces provide typed access to device data.
 Plugins connect hardware such as gloves, body trackers, and cameras through a
 common transport. XR headsets provide poses and input through OpenXR.
+A plugin with a ``--remote`` option can push hand-tracking or schema data from another machine through the :doc:`/references/remote_device_bridge`.
 See :doc:`/device/add_device` for plugin development and :doc:`ecosystem` for
 individual device capabilities.
 

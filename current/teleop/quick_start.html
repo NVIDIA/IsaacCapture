@@ -397,6 +397,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -626,7 +627,12 @@ sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </s
 </pre></div>
 </div>
 </div>
-</details><p>Please see the <a class="reference external" href="https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html#ports-and-firewalls" rel="noopener noreferrer" target="_blank">CloudXR network setup</a> for more details for other network configurations (such as
+</details><p>If a device plugin runs on another machine through the <a class="reference internal" href="../references/remote_device_bridge.html"><span class="doc">Remote Device Bridge</span></a>, also allow
+the bridge’s port (47500 unless <code class="docutils literal notranslate"><span class="pre">--listen</span></code> names another):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">47500</span>/tcp
+</pre></div>
+</div>
+<p>Please see the <a class="reference external" href="https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html#ports-and-firewalls" rel="noopener noreferrer" target="_blank">CloudXR network setup</a> for more details for other network configurations (such as
 running the CloudXR runtime and wss proxy in containerized environment; or using Vision Pro client).</p>
 </section>
 <section id="connect-an-xr-headset">
@@ -999,7 +1005,7 @@ from source</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 05, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 07, 2026.
       <br/>
     
   </p>

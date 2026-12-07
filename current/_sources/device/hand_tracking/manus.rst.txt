@@ -209,6 +209,8 @@ TeleopSession, with ``--plugin-root-id``, it stops instead). If the bridge
 goes away later, the plugin logs ``the session with the bridge is lost:
 <reason>`` and exits with status 1 at its next hand or sensor push; as with a
 lost local runtime, while it has no glove data to push it keeps running.
+See :doc:`/references/remote_device_bridge` for building, starting and running
+the bridge.
 
 4. Load glove calibration files (optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
