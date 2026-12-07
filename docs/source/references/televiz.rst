@@ -56,7 +56,8 @@ Requirements
 
   - **Orin:** `JetPack 6.2.x <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__ or
     `7.2.1 <https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html>`__.
-    The tracked view needs JetPack 6 there: cuVSLAM has no SDK for an Orin with JetPack 7.
+    cuVSLAM's release has files for an Orin with JetPack 6 only; with JetPack 7 the tracked
+    view needs a cuVSLAM you build (:ref:`how <televiz-cuvslam-from-source>`).
   - **Thor:** `JetPack 7.x <https://developer.nvidia.com/embedded/jetpack>`__
 - **CUDA development components:** the runtime, NVRTC and the headers of your toolkit. On a
   Jetson see :ref:`camera-streaming-jetson-cuda`.
@@ -139,6 +140,34 @@ of Isaac Capture applies to neither.
    inability to use this software or any retrieved materials. Use this software and the
    retrieved materials at your own risk.
 
+.. _televiz-cuvslam-from-source:
+
+.. dropdown:: If the release has no files for your CUDA version and system
+
+   Build cuVSLAM yourself, following its `build instructions
+   <https://github.com/nvidia-isaac/cuVSLAM/tree/v17.0.1#building-from-source>`__, and install
+   its Python package into the Televiz environment. Televiz only imports that package, so it
+   does not matter how it was installed. The license above applies the same.
+
+   .. code-block:: bash
+
+      sudo apt install g++ cmake git git-lfs python3-dev
+      # Jetson with JetPack 7: sudo apt install libcublas-dev-13-0 libcusolver-dev-13-0
+      # Jetson with JetPack 6: sudo apt install libcublas-dev-12-6 libcusolver-dev-12-6
+
+      git clone --branch v17.0.1 https://github.com/nvidia-isaac/cuVSLAM.git ~/cuvslam/src
+      cd ~/cuvslam/src
+      cmake -S . -B build
+      cmake --build build --parallel $(nproc)
+
+      # with the Televiz environment active
+      CUVSLAM_BUILD_DIR=$PWD/build uv pip install --reinstall-package cuvslam python/
+      python -c "import cuvslam; print(cuvslam.__version__)"
+
+   Use tag ``v17.0.1``: a later version may have a different Python API, which Televiz refuses
+   at start. The CuPy in the environment must be for the same CUDA major version as the CUDA
+   toolkit cuVSLAM was built with.
+
 .. _televiz-jetson:
 
 On a Jetson
@@ -156,8 +185,9 @@ added (:ref:`camera-streaming-jetson-cuda`):
 - ``fetch_cuvslam`` installs cuVSLAM's wheel on a Thor and builds its Python package on an
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
-- **An Orin with JetPack 7** has no cuVSLAM SDK. Skip that command and the tracked first run
-  there, and start with :ref:`recorded-camera-streaming`.
+- **An Orin with JetPack 7** has no cuVSLAM files in the release. Build cuVSLAM yourself
+  (:ref:`how <televiz-cuvslam-from-source>`), or skip that command and the tracked first run
+  and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
   builtin`` in a tracked config, ``compositor: builtin`` on every camera of a camera list, as
   :code-file:`cameras/configs/synthetic_orin.yaml
