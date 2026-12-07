@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include "stereo_pair.hpp"
+#ifdef MEDIA_BRIDGE_XR
+#    include "xr_display.hpp"
+#endif
 
 #include <log_bridge/logger.hpp>
 #include <media_transport/transport.hpp>
@@ -142,6 +145,7 @@ int main(int argc, char** argv)
         std::vector<std::string> tracks;
         double seconds = 3600;
         bool headless = false;
+        std::string display_mode = "window";
         for (int i = 1; i < argc; ++i)
         {
             const std::string arg = argv[i];
@@ -150,7 +154,8 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_receiver --transport-plugin /absolute/plugin.so --url wss://HOST:8443 --token-file FILE\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
-                       "Transport-decoded CPU RGBA.\n";
+                       "  [--display window|xr]\n"
+                       "Transport-decoded CPU RGBA; XR requires an XR-enabled build and exactly two stereo tracks.\n";
                 return 0;
             }
             if (arg == "--headless")
@@ -173,6 +178,8 @@ int main(int argc, char** argv)
                 tracks.push_back(value);
             else if (arg == "--stereo")
                 stereo = value;
+            else if (arg == "--display")
+                display_mode = value;
             else if (arg == "--seconds")
             {
                 std::size_t used = 0;
@@ -200,6 +207,16 @@ int main(int argc, char** argv)
                 throw std::invalid_argument("Both stereo eyes must be distinct selected tracks");
             eyes = { left - tracks.begin(), right - tracks.begin() };
         }
+        if (display_mode != "window" && display_mode != "xr")
+            throw std::invalid_argument("--display must be window or xr");
+        const bool xr = display_mode == "xr";
+        if (xr && (headless || !eyes || tracks.size() != 2))
+            throw std::invalid_argument(
+                "--display xr requires exactly two tracks and --stereo LEFT,RIGHT; omit --headless");
+#ifndef MEDIA_BRIDGE_XR
+        if (xr)
+            throw std::invalid_argument("XR display is not built; configure BUILD_VIZ=ON and BUILD_MEDIA_BRIDGE_XR=ON");
+#endif
         if (url.empty() || token_file.empty() || publisher.empty())
             throw std::invalid_argument("Supply URL, token file, publisher and track");
         std::ifstream input(token_file);
@@ -212,6 +229,12 @@ int main(int argc, char** argv)
             throw std::runtime_error("Empty token file");
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
+#ifdef MEDIA_BRIDGE_XR
+        // Initialize the runtime before subscribing so headset startup does not age queued frames.
+        std::unique_ptr<XrDisplay> xr_display;
+        if (xr)
+            xr_display = std::make_unique<XrDisplay>();
+#endif
         mt::Plugin plugin(plugin_path);
         struct Track
         {
@@ -224,7 +247,7 @@ int main(int argc, char** argv)
         std::vector<Track> channels;
         for (const auto& name : tracks)
             channels.push_back({ plugin.subscriber({ url, token }, publisher, name) });
-        Display display(!headless, tracks);
+        Display display(!headless && !xr, tracks);
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.receiver");
         logger->info("Receiving {} tracks: CPU RGBA; no CUDA IPC or qualified P2P timing", tracks.size());
         const auto start = Clock::now();
@@ -286,6 +309,10 @@ int main(int argc, char** argv)
                     const auto match = stereo_match(left.pending.front(), right.pending.front());
                     if (match == StereoMatch::Pair)
                     {
+#ifdef MEDIA_BRIDGE_XR
+                        if (xr_display)
+                            xr_display->upload(left.pending.front(), right.pending.front());
+#endif
                         show(eyes->first);
                         show(eyes->second);
                         changed = true;
@@ -316,6 +343,15 @@ int main(int argc, char** argv)
             }
             if (changed)
                 display.present();
+#ifdef MEDIA_BRIDGE_XR
+            // OpenXR must be serviced at headset cadence, even without a new camera pair.
+            if (xr_display)
+            {
+                xr_display->present();
+                if (xr_display->closed())
+                    break;
+            }
+#endif
             if (finished)
             {
                 logger->info("A selected video track ended");

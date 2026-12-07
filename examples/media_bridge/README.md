@@ -44,7 +44,7 @@ sudo apt-get install -y libsdl2-dev libssl-dev curl
 export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1"
 cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
   -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
   -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
   -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
@@ -63,7 +63,7 @@ The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 devi
 export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-arm64-1.13.1"
 cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
   -DBUILD_MEDIA_BRIDGE_SENDER=ON -DBUILD_MEDIA_BRIDGE_RECEIVER=OFF \
   -DMEDIA_BRIDGE_V4L2=ON -DMEDIA_BRIDGE_SOFTWARE_ENCODER=OFF \
   -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
@@ -334,6 +334,25 @@ export MEDIA_BRIDGE_RECEIVER="$IC_DIR/build-media-bridge/examples/media_bridge/r
   --track head/left --track head/right --track face/color \
   --stereo head/left,head/right --seconds 3600
 ```
+
+**2 stream XR:** configure the host build with `-DBUILD_VIZ=ON
+-DBUILD_MEDIA_BRIDGE_XR=ON` and rebuild `media_bridge_receiver` after installing
+[visualization prerequisites](../camera_viz/README.md). Start the NVIDIA CloudXR
+runtime and connect an NVIDIA CloudXR client first. In the receiver terminal:
+
+```bash
+source "$HOME/.cloudxr/run/cloudxr.env"
+echo "$NV_CXR_RUNTIME_DIR"
+"$MEDIA_BRIDGE_RECEIVER" --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right \
+  --display xr --seconds 3600
+```
+
+Use your launcher's `cloudxr.env` location if different. XR accepts exactly two
+tracks; the three-stream sender can continue publishing color, but XR subscribes
+only to the stereo pair. This is a stationary stereo screen, not calibrated
+immersive reconstruction. Stock CPU decoded pixels are uploaded for rendering.
 
 Use `--headless` for a delivery check. Escape/Ctrl+C stops the receiver; stop sender
 and camera separately. Compare received FPS with stereo-pair FPS, not just sender
