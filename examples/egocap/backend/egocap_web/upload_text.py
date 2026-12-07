@@ -89,19 +89,31 @@ PRACTICE_DETAIL = (
 #: Said of an open batch that an operator holds back.
 HELD_BACK_OPEN = "It is held back: it is not uploaded when it ends, until it is released."
 #: Added to what is said of a finished batch that an operator holds back.
-HELD_BACK_ROW = "Held back: nothing more of it is uploaded until it is released."
+HELD_BACK_ROW = "Held back: no more takes of it are uploaded until it is released."
 #: Said under the count of batches held back: what a hold does, and how it ends.
 HELD_BACK_DETAIL = (
-    "Nothing more of a batch that is held back is uploaded, by Upload automatically, Upload now or a retry. "
-    "What was uploaded of it before stays uploaded. Press Release on the batch when it may be uploaded."
+    "No more takes of a batch that is held back are uploaded, by Upload automatically, Upload now or a retry. "
+    "What was uploaded of it before stays uploaded, and the batch's own files still go with those takes. "
+    "Press Release on the batch when it may be uploaded."
+)
+#: Said in its place while takes of a held batch are at the storage without the batch's own files beside them.
+HELD_BACK_FILES_OWED = (
+    "Takes of a batch that is held back were uploaded before its own files, which describe them, were sent. "
+    "Those files are still to send; no other take of the batch goes with them."
+)
+HELD_BACK_FILES_BY_THEMSELVES = "They are sent by themselves."
+HELD_BACK_FILES_PRESS = "Press Upload now to send them."
+#: The state line while only such files are being sent.
+SENDING_OWN_FILES = (
+    "No take is being sent: these files describe takes that are already uploaded. Recording can carry on."
 )
 #: Said while the folder that keeps the holds cannot be looked into: what reads as held back is the disk's doing.
 HOLDS_UNREADABLE_NOTICE = {
     "headline": "This station cannot read which batches are held back.",
     "detail": (
         "The folder on its recordings disk that keeps the holds cannot be looked into, so every batch whose hold "
-        "cannot be read counts as held back and is not uploaded, whether or not anyone held it. Uploading "
-        "carries on once the folder can be read again. This station's log says why."
+        "cannot be read counts as held back, whether or not anyone held it: no more takes of it are uploaded. "
+        "Uploading carries on once the folder can be read again. This station's log says why."
     ),
 }
 #: Said before it when the state line is about nothing but the batches held back.
@@ -607,7 +619,12 @@ def unaligned_switched_off(number: int) -> str:
 def batches_held_back(number: int) -> str:
     """The state line, and the notice, while an operator holds batches back."""
     held, of = ("batch is", "it") if number == 1 else ("batches are", "them")
-    return f"{number} {held} held back on this station: nothing more of {of} is uploaded until released."
+    return f"{number} {held} held back on this station: no more takes of {of} are uploaded until released."
+
+
+def sending_own_files(name: str) -> str:
+    """The state line while only the files beside a batch's uploaded takes are sent; ``name`` is the batch's."""
+    return f"Sending the files beside the uploaded takes of {name}."
 
 
 def takes_held(number: int) -> str:

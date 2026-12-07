@@ -329,7 +329,9 @@ async def _end_of_day(request: Request, service: Any) -> JSONResponse:
         # The recorder has let go of the session: the worker is told now, not at its next look.
         service.observe(recording=False, open_session=coordinator.open_session_id())
     # The sentence is sent with the fact, so the page words nothing about upload itself.
-    # A batch left open for its hold is said too: the takes recorded into it later join the hold.
-    left = text.END_OF_DAY_LEAVES_HELD if could and held_back else None
+    # A batch left open for its hold is said too, when the status said so before the report was saved: the
+    # takes recorded into it later join the hold.
+    promised = described["end_of_day"] == text.END_OF_DAY_LEAVES_HELD
+    left = text.END_OF_DAY_LEAVES_HELD if promised and not ended else None
     said = {"ended_open_batch": ended, "ended_sentence": text.END_OF_DAY_ENDED if ended else left}
     return _reply({**_described(service, request), **said})

@@ -217,13 +217,14 @@ Upload sends every finished batch. To keep one back, for example a batch someone
   being sent when you press Hold back, that take is finished, with the batch's own files beside it, and
   nothing after it is started. Its time-aligned copy is not sent until the batch is released. Takes that went
   before a pause, a stop or a restart are not left without the batch's own files either: when uploading
-  carries on, those files are sent for them once, though the batch is held. A file of the batch that changes
-  while it is held is not sent again until the release.
+  carries on, those files are sent for them once, though the batch is held, and only to where those takes
+  are. With "Upload automatically" off they wait for a press: the tab then says so and offers Upload now. A
+  file of the batch that changes while it is held is not sent again until the release.
 - **Release** makes it a batch like every other: it is uploaded with the next run, by the switch or by Upload
   now, and only what had not been uploaded is sent.
 - **A hold is never left unsaid.** While other batches wait or are sent, the header's line ends with
   "; 1 batch held back" and the tab, and End of day's Upload card, show a notice ("1 batch is held back on
-  this station: nothing more of it is uploaded until released."). When nothing else is left to send, the station does not say
+  this station: no more takes of it are uploaded until released."). When nothing else is left to send, the station does not say
   "up to date": the header says "Upload: 1 batch held back" and the tab's state line says the same. A batch of
   an earlier day stays on the list for as long as it is held back.
 - **An open batch that is held back is not ended by End of day.** Saving the day's report ends the open batch
@@ -817,13 +818,19 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   starts from), before every take and copy of a run (`_send_batch`), so that a hold that comes mid-run stops
   the batch after the take in flight, after a hold or a release for its row, and for the day's report
   (`take_states`). A second reading, `is_marked`, is only what a hold is acknowledged by; the two are not one.
-  A held batch that has takes at the storage is still visited by a send, for the files beside them that have no
-  record of being sent there (`_group_files_never_sent`); a file that changed stays held. A look that a hold or
+  A batch that has takes at this destination while a file beside them has no record of being sent there owes
+  that file (`files_owed`, from `_group_files_never_sent`), held or not: a run can end between the last take and
+  those files. Both the take's record and the files' name the destination (`sent_to`), and a record that names
+  none owes nothing. A batch that is not held then waits like any other. A held one is still visited by a
+  send, for those files alone; a file that changed stays held. While only they are sent the state line says
+  so, and with the switch off the page offers Upload now for them. A failure there is logged and put off for
+  some minutes, so that it never stops the batches behind it; a press tries at once. A look that a hold or
   a release overtakes is made again, a few times at most, and then left for the next wake with nothing sent. A hold or a release (`POST /api/upload/hold`, `/release`) writes the disk,
   reads back what it holds and puts that on the row, one command at a time; when the disk does not say what was
   asked for, the command is refused (`hold_not_noted`, `hold_not_cleared`). A hold whose write failed is
   acknowledged only by a mark that was seen: a folder that cannot be looked into keeps the batch on the station,
-  is said in the notice `holds_unreadable`, and is not taken for a hold that was noted. The status itself reads no disk: it is put together on the
+  is said in the notice `holds_unreadable` for as long as a listed batch's hold cannot be read, and is not
+  taken for a hold that was noted. The status itself reads no disk: it is put together on the
   event loop, from the rows the worker and these two commands keep. Whether the open batch is a practice batch
   or one of mock capture is what the application tells the uploader (`observe`), and such a batch is not held. The status counts held batches apart from what waits (`held_back`: batches and their
   takes not yet uploaded): beside another state the header's line ends with "; n batches held back" and the

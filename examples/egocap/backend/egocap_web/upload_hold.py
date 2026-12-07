@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 
 from .upload_settings import write_private
@@ -33,10 +34,10 @@ class BatchHolds:
         #: The batches whose mark could not be looked at when last asked, each said once in the log.
         self._unread: set[str] = set()
 
-    @property
-    def unreadable(self) -> bool:
-        """Whether a mark asked for could not be looked at, so that a batch counts as held back unseen."""
-        return bool(self._unread)
+    def unread_among(self, session_ids: Iterable[str]) -> bool:
+        """Whether the mark of one of these batches could not be looked at when it was last asked for, so
+        that the batch counts as held back unseen. A name asked for once and never again does not count."""
+        return not self._unread.isdisjoint(session_ids)
 
     def is_held(self, session_id: str) -> bool:
         """Whether a batch is held back, by its mark on disk.

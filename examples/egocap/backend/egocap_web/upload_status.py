@@ -112,8 +112,10 @@ class BatchRow:
     bytes: int = 0
     bytes_uploaded: int = 0
     uploaded_at: str | None = None
-    #: Whether an operator holds the batch back: nothing more of it is sent until it is released.
+    #: Whether an operator holds the batch back: no more takes of it are sent until it is released.
     held: bool = False
+    #: Whether takes of it are at this destination while a file beside them was never sent there.
+    files_owed: bool = False
 
     @property
     def unsent(self) -> bool:
@@ -122,13 +124,24 @@ class BatchRow:
 
     @property
     def waits(self) -> bool:
-        """Whether it has ended and something of it is still to send. Nothing of a batch held back is."""
-        return self.ended is True and not self.held and self.unsent
+        """Whether it has ended and something of it is still to send: a take, a copy, or the files beside
+        takes already sent. No take of a batch held back is; see :attr:`owes_files` for its files."""
+        return self.ended is True and not self.held and (self.unsent or self.files_owed)
+
+    @property
+    def owes_files(self) -> bool:
+        """Whether it is held back and the files beside its uploaded takes are still to send."""
+        return self.ended is True and self.held and self.files_owed
+
+    @property
+    def only_files(self) -> bool:
+        """Whether all that is sent of it now is the files beside takes already uploaded."""
+        return self.files_owed and (self.held or not self.unsent)
 
     @property
     def done(self) -> bool:
         """Whether it has ended, had something to send, and all of it was sent."""
-        return self.ended is True and self.takes > 0 and not self.unsent
+        return self.ended is True and self.takes > 0 and not self.unsent and not self.files_owed
 
 
 @dataclass
@@ -164,6 +177,10 @@ class Snapshot:
     practice: bool = False
     #: Whether a batch's hold could not be looked at when the batches were last read.
     holds_unreadable: bool = False
+    #: The session this recorder has open, where ``open_known`` says that this is known: End of day is about
+    #: that batch, not about one another recorder has open.
+    open_session: str | None = None
+    open_known: bool = False
 
 
 def _comes_back(snap: Snapshot) -> bool:
@@ -550,6 +567,9 @@ def _waiting_sentence(waiting: dict[str, int]) -> str:
     verb = "is" if waiting["batches"] == 1 else "are"
     takes = f"{text.count(waiting['takes'], 'take')}, " if waiting["takes"] else ""
     batches = text.count(waiting["batches"], "batch", "batches")
+    if not waiting["takes"] and not waiting["bytes"]:
+        # Every take is at the storage; what waits is the files that describe them.
+        return f"{batches} {verb} waiting to be uploaded: the files beside takes already uploaded."
     return f"{batches} {verb} waiting to be uploaded: {takes}{text.size(waiting['bytes'])}."
 
 
@@ -641,7 +661,10 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
         after = [other for other in snap.rows if other.waits and other.session_id != snap.running]
         then = f", then {text.batch_name(after[0].day, after[0].number, today, possessive=True)}" if after else ""
         actions = ["pause"]
-        if state == UPLOADING:
+        if state == UPLOADING and row is not None and row.only_files:
+            # Not said as takes going: of a batch held back none does, and of another none is left.
+            headline, detail = text.sending_own_files(name), text.SENDING_OWN_FILES
+        elif state == UPLOADING:
             headline = (
                 f"Uploading {name}: {row.takes_uploaded} of {text.count(row.takes, 'take')}."
                 if row
@@ -672,6 +695,12 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
     elif state == HELD_BACK:
         headline = text.batches_held_back(_held_back_totals(snap)["batches"])
         detail, actions = f"{text.HELD_BACK_NOTHING_ELSE} {text.HELD_BACK_DETAIL}", []
+        if any(row.owes_files for row in snap.rows):
+            # Something is still to send, and with the switch off only a press sends it: said, and offered.
+            wanted = snap.state["auto"] or snap.requested
+            how = text.HELD_BACK_FILES_BY_THEMSELVES if wanted else text.HELD_BACK_FILES_PRESS
+            detail = f"{text.HELD_BACK_FILES_OWED} {how} {text.HELD_BACK_DETAIL}"
+            actions = [] if wanted else ["upload_now"]
     elif state == STOPPED:
         stopped = snap.stopped
         worded = text.failure(stopped["kind"])
@@ -807,6 +836,8 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     if state == UPLOADING:
         row = next((row for row in snap.rows if row.session_id == snap.running), None)
         words = f"Uploading: {row.takes_uploaded} of {text.count(row.takes, 'take')}" if row else "Uploading"
+        if row is not None and row.only_files:
+            words = "Uploading: a batch's own files"
         shape = "active"
     elif state in (WAITING, QUEUED):
         lead = "Upload off" if state == WAITING else "Upload"
@@ -903,21 +934,24 @@ def _switch_held(on: bool, ready: bool, at_station: bool, station_problem: str |
     return text.NOT_A_LOOPBACK_ADDRESS if station_problem == ODD_ADDRESS else text.AUTO_AT_STATION
 
 
-def _open_to_upload(snap: Snapshot) -> bool:
-    """Whether the batch open here is one that ending would send: any open batch but a practice batch or one
-    held back, which End of day leaves open since nothing of it is uploaded."""
-    return any(row.ended is False and not _only(row, "practice") and not row.held for row in snap.rows)
+def _own_open(snap: Snapshot) -> list[BatchRow]:
+    """The open batches End of day is about: the one this recorder has open where that is known, and no
+    practice batch, whose end is the operator's own step."""
+    own = [row for row in snap.rows if row.ended is False and not _only(row, "practice")]
+    if snap.open_known:
+        own = [] if snap.practice else [row for row in own if row.session_id == snap.open_session]
+    return own
 
 
 def _end_of_day(snap: Snapshot, on: bool, ready: bool) -> str | None:
-    """What End of day says before its report is saved: that saving ends the open batch, or that it leaves
-    one open for its hold. None while saving does nothing to say."""
+    """What End of day says of the open batch: that saving ends it so that it is uploaded, or that it is
+    left open for its hold. None while saving does nothing to say. The command goes by the same answer."""
     if not (on and ready):
         return None
-    if _open_to_upload(snap):
+    own = _own_open(snap)
+    if any(not row.held for row in own):
         return text.END_OF_DAY_WILL_END
-    held_open = any(row.ended is False and row.held and _holdable(row, snap) for row in snap.rows)
-    return text.END_OF_DAY_LEAVES_HELD if held_open else None
+    return text.END_OF_DAY_LEAVES_HELD if own else None
 
 
 def describe(snap: Snapshot, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:

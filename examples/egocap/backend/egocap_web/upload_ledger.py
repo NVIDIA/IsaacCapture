@@ -110,6 +110,14 @@ class Ledger:
             found = self._batch(session_id)[section].get(location)
             return found is not None and found.get("state") == UPLOADED
 
+    def uploaded_to(self, session_id: str, section: str, location: str, destination: str) -> bool:
+        """Whether the take, or its aligned copy, is recorded as uploaded whole to ``destination``. Not when
+        the record names another place, nor when it names none, as one written before places were noted."""
+        with self._guard:
+            found = self._batch(session_id)[section].get(location)
+            there = found is not None and bool(destination) and found.get(SENT_TO) == destination
+            return there and found.get("state") == UPLOADED
+
     def record(
         self, session_id: str, section: str, location: str, entry: dict[str, Any], save: bool = True
     ) -> None:

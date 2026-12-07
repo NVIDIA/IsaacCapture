@@ -933,10 +933,10 @@ describe("holding a batch back", () => {
     expect(within(stateLine()).getByRole("heading", { name: "1 batch is waiting to be uploaded: 37 takes, 3.9 GB." })).toBeTruthy();
     const notice = screen.getByRole("note");
     expect(notice.textContent?.trim()).toBe(`${raw.notices[0].headline} ${raw.notices[0].detail}`);
-    expect(notice.textContent).toMatch(/^1 batch is held back on this station: nothing more of it is uploaded until released\./);
+    expect(notice.textContent).toMatch(/^1 batch is held back on this station: no more takes of it are uploaded until released\./);
     expect(notice.className).toBe("upload-notice upload-notice--held_back");
     const row = rows()[0];
-    expect(within(row).getByText(/Held back: nothing more of it is uploaded until it is released\.$/)).toBeTruthy();
+    expect(within(row).getByText(/Held back: no more takes of it are uploaded until it is released\.$/)).toBeTruthy();
     expect(row.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--paused");
     expect(within(row).getByRole("button").textContent).toBe("Release");
   });
@@ -944,14 +944,23 @@ describe("holding a batch back", () => {
   it("says that a batch is held back when nothing else is left to send, and never reads as up to date", async () => {
     await renderTab("held_back");
     const line = stateLine();
-    expect(within(line).getByRole("heading", { name: "1 batch is held back on this station: nothing more of it is uploaded until released." })).toBeTruthy();
-    expect(within(line).getByText(/^Nothing else is waiting to be uploaded\. Nothing more of a batch that is held back is uploaded/)).toBeTruthy();
+    expect(within(line).getByRole("heading", { name: "1 batch is held back on this station: no more takes of it are uploaded until released." })).toBeTruthy();
+    expect(within(line).getByText(/^Nothing else is waiting to be uploaded\. No more takes of a batch that is held back are uploaded/)).toBeTruthy();
     expect(within(line).queryAllByRole("button")).toEqual([]);
     // The state line says it, so no notice repeats it.
     expect(screen.queryAllByRole("note")).toEqual([]);
     expect(document.body.textContent).not.toMatch(/Every finished batch is uploaded|up to date/i);
     // A batch that is held always has its way out, also when the backend does not say it can be held.
     expect(rows().map((row) => within(row).getByRole("button").textContent)).toEqual(["Release", "Hold back", "Hold back"]);
+  });
+
+  it("offers Upload now on a held batch's state line when the backend says its own files still wait", async () => {
+    const detail = "Takes of a batch that is held back were uploaded before its own files, which describe them, were sent. Press Upload now to send them.";
+    const { backend } = await renderTab(uploadAnswer("held_back", { actions: ["upload_now"], detail }));
+    const line = stateLine();
+    expect(within(line).getByText(detail)).toBeTruthy();
+    fireEvent.click(within(line).getByRole("button", { name: "Upload now" }));
+    await waitFor(() => expect(commands(backend).map((command) => command.name)).toContain("uploadNow"));
   });
 
   it("draws the notice of holds that cannot be read with the attention mark, as the backend worded it", async () => {
