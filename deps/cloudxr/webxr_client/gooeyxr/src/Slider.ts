@@ -314,7 +314,14 @@ export class Slider extends Node implements Interactive {
   startTrackDrag(raycaster: Raycaster): void {
     if (!this.isEnabled) return;
     this.onPressStart();
-    this.moveThumbToRay(raycaster);
+    try {
+      this.moveThumbToRay(raycaster);
+    } catch (error) {
+      // A throwing onChange must not leave the drag held, or every later press would be refused;
+      // the value already applied stays.
+      this.onPressEnd();
+      throw error;
+    }
   }
 
   /**

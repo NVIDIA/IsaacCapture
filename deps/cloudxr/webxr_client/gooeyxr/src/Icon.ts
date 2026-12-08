@@ -62,6 +62,19 @@ export class Icon extends Node {
   }
 
   /**
+   * Disposes this icon's own plane geometry and material before detaching it, so changing views
+   * repeatedly does not leak GPU resources. The registered texture is shared with every other icon
+   * of the same name and is never disposed here. Safe to call more than once.
+   */
+  override destroy(): void {
+    // Dispose only once: a repeat call must not touch resources already released.
+    if (this.isDestroyed) return;
+    this.mesh.geometry.dispose();
+    (this.mesh.material as MeshBasicMaterial).dispose();
+    super.destroy();
+  }
+
+  /**
 
    * `Node.toLayoutNode` — see that method's own doc comment. A fixed-size leaf — `width`/`height` never change after construction.
 

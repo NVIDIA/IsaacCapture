@@ -783,6 +783,8 @@ export class DynamicText extends Node {
 
   /** Frees this label's batched static characters and every marker block's `DynamicGlyphRun` before detaching it from the scene graph. */
   override destroy(): void {
+    // A second destroy must free nothing: the glyph slots may already belong to another label.
+    if (this.isDestroyed) return;
     if (this.batch) {
       for (const entry of this.staticEntries) this.batch.free(entry.slot);
     }

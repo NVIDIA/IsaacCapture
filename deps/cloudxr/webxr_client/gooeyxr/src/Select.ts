@@ -78,7 +78,8 @@ export class Select extends Node implements Interactive {
       }
       getFont(); // every row has a label: fail before any row allocates batch slots
     });
-    this.options = options;
+    // Copied so the caller reversing or editing its own array later cannot desync rows from callbacks.
+    this.options = [...options];
     this.selected = clampIndex(params.selectedIndex ?? 0, options.length);
     this.callbacks = callbacks;
     this.boxSize = params.boxSize ?? DEFAULT_BOX_SIZE;
@@ -89,7 +90,7 @@ export class Select extends Node implements Interactive {
       gap: params.gap ?? this.boxSize * 0.5,
       align: 'left',
     });
-    this.rows = options.map((option, index) => this.buildRow(option, index));
+    this.rows = this.options.map((option, index) => this.buildRow(option, index));
   }
 
   /** The index of the currently-selected option. */

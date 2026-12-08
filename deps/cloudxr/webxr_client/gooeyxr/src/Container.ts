@@ -468,7 +468,9 @@ function positionRelativeTo(object3D: Object3D, rect: Rect, parentRect: Rect): v
  * Apps never construct a Container directly: make the root with {@link createContainer}, then
  * build the tree with the `add*` methods. Children are laid out like CSS flexbox (`direction`,
  * `gap`, `padding`, `align`...), and `render()` computes that layout. Call it once after
- * building a subtree and again after any structural change.
+ * building a subtree and again after any structural change. A rendered Container must not be
+ * reparented to a different top-level group (its fill belongs to the shared batch of the group it
+ * was rendered under); destroy it and rebuild under the new group instead.
  *
  * @example
  * ```ts

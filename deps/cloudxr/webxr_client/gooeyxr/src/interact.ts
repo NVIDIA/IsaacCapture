@@ -56,15 +56,13 @@ export function createPressHandle(
     onPressEnd: confirmed => {
       if (isCurrent(handle)) parts.onPressEnd(confirmed);
     },
+    onPressCancel: () => {
+      if (isCurrent(handle)) parts.onPressCancel();
+    },
   };
   if (parts.onDragTo) {
     handle.onDragTo = raycaster => {
       if (isCurrent(handle)) parts.onDragTo!(raycaster);
-    };
-  }
-  if (parts.onPressCancel) {
-    handle.onPressCancel = () => {
-      if (isCurrent(handle)) parts.onPressCancel!();
     };
   }
   if (parts.stillOver) handle.stillOver = raycaster => parts.stillOver!(raycaster);
@@ -92,10 +90,10 @@ export interface PressHandle {
   onPressEnd(confirmed?: boolean): void;
   /**
    * Called instead of `onPressEnd` when the press is abandoned (pointer cancelled, lost, or the
-   * session ended): the widget returns to rest and never activates. Optional so third-party
-   * handles keep working; `PointerInteraction.cancel` falls back to `onPressEnd` without it.
+   * session ended): the widget returns to rest and never activates. Required so an abandoned press
+   * can never fall back to `onPressEnd` and activate the control.
    */
-  onPressCancel?(): void;
+  onPressCancel(): void;
   /**
    * Whether `raycaster` (the releasing pointer's own, freshly aimed ray) is still over the target
    * this press began on. A release over anything else is a cancellation, so one pointer's
@@ -218,6 +216,10 @@ export function pickAndPress(root: Node, raycaster: Raycaster): PressHandle | nu
  */
 export class PointerInteraction {
   private activePress: PressHandle | null = null;
+  /** True while `pickAndPress` runs, so a widget callback that cancels this pointer mid-acquisition is noticed. */
+  private acquiring = false;
+  /** Set by `cancel()` during acquisition: the handle about to be returned must end cancelled, not be installed. */
+  private cancelledWhileAcquiring = false;
 
   constructor(private readonly root: Node) {}
 
@@ -242,7 +244,22 @@ export class PointerInteraction {
   /** Begins a press/select against whichever widget `raycaster` currently hits, if any. A press still held by this pointer is cancelled first, never silently overwritten. */
   press(raycaster: Raycaster): void {
     this.cancel();
-    this.activePress = pickAndPress(this.root, raycaster);
+    this.acquiring = true;
+    this.cancelledWhileAcquiring = false;
+    let handle: PressHandle | null;
+    try {
+      handle = pickAndPress(this.root, raycaster);
+    } finally {
+      this.acquiring = false;
+    }
+    // A callback that cancelled this pointer while the widget was acquiring it saw no active press
+    // to cancel, so end the new handle here instead of installing it (a release would click).
+    if (this.cancelledWhileAcquiring) {
+      this.cancelledWhileAcquiring = false;
+      if (handle) handle.onPressCancel();
+      return;
+    }
+    this.activePress = handle;
   }
 
   /**
@@ -261,21 +278,27 @@ export class PointerInteraction {
     } else {
       // The release position is a last drag sample (a move that only happens at release counts),
       // and a checked release is authoritative for activation.
-      press.onDragTo?.(raycaster);
+      try {
+        press.onDragTo?.(raycaster);
+      } catch (error) {
+        // A throwing last sample must still release the widget's drag state before it propagates.
+        this.endCancelled(press);
+        throw error;
+      }
       press.onPressEnd(press.stillOver !== undefined);
     }
   }
 
   /** Abandons whatever this pointer had pressed/was dragging without activating it; a no-op when idle. */
   cancel(): void {
+    if (this.acquiring) this.cancelledWhileAcquiring = true; // see press(): nothing is installed yet
     const press = this.activePress;
     this.activePress = null;
     if (press) this.endCancelled(press);
   }
 
-  /** Ends `press` as a cancellation; a handle without `onPressCancel` can only be ended normally. */
+  /** Ends `press` as a cancellation: the widget returns to rest and never activates. */
   private endCancelled(press: PressHandle): void {
-    if (press.onPressCancel) press.onPressCancel();
-    else press.onPressEnd();
+    press.onPressCancel();
   }
 }
