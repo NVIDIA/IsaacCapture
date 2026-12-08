@@ -37,10 +37,18 @@ function rasterize(url: string): Promise<CanvasTexture> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = ICON_PIXELS;
-      canvas.getContext('2d')!.drawImage(image, 0, 0, ICON_PIXELS, ICON_PIXELS);
-      resolve(new CanvasTexture(canvas));
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = ICON_PIXELS;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          throw new Error('No 2D canvas context to rasterize a panel icon.');
+        }
+        context.drawImage(image, 0, 0, ICON_PIXELS, ICON_PIXELS);
+        resolve(new CanvasTexture(canvas));
+      } catch (error) {
+        reject(error);
+      }
     };
     image.onerror = () => reject(new Error('Failed to decode a panel icon.'));
     image.src = url;

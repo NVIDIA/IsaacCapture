@@ -558,13 +558,19 @@ function AppContent() {
   // hideStatusIfShowing once the status moves on - without erasing a different message (e.g. the
   // real error onError shows right after a give-up) that may have already replaced it.
   const lastReconnectingStatusRef = useRef<string | null>(null);
+  const panelErrorRef = useRef(false);
+  const handlePanelError = (message: string) => {
+    panelErrorRef.current = true;
+    setErrorMessage(message);
+  };
 
   // Only ``(true, 'Connected')`` corresponds to onStreamStarted; everything
   // else is "not streaming" — pre-stream errors as well as stop/disconnect.
   const handleStatusChange = (connected: boolean, status: string) => {
     setIsConnected(connected);
     setSessionStatus(status);
-    if (connected && status === 'Connected') setErrorMessage('');
+    // A panel setup failure is not a stream error: the stream connecting does not fix it.
+    if (connected && status === 'Connected' && !panelErrorRef.current) setErrorMessage('');
     const streaming = connected && status === 'Connected';
     const streamPhase = streamPhaseForStatus(connected, status);
     controlChannelRef.current?.sendStreamStatus(streaming, streamPhase, status);
@@ -1316,7 +1322,7 @@ function AppContent() {
                   systemNoticeVisible={systemNoticeVisible}
                   systemNoticeLevel={systemNoticeLevel}
                   onDismissSystemNotice={dismissSystemNotice}
-                  onError={setErrorMessage}
+                  onError={handlePanelError}
                 />
               )}
             </>
