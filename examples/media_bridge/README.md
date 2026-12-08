@@ -497,12 +497,20 @@ including the whole sequence for repeated options. `track-map` maps CameraReader
 stream IDs to published names; it does not change camera discovery or GPU-step
 selectors. Set `clock-peer` to the recorder's actual LiveKit identity if needed.
 
+**Choose one sender launch method below:** run locally on the client, or deploy
+from the host over SSH. Both start the sender on the client; neither starts a
+receiver. Running both with the same LiveKit identity makes them disconnect each
+other repeatedly. Start the host receiver separately using **Host Site Processes**.
+
+### Option A: Run the sender on the client
+
 On a **prepared client**, keep the camera plugin running. Copy the template once,
 then edit this copy; repeating the copy would overwrite your settings:
 
 ```bash
 export IC_DIR="$HOME/IsaacTeleop"
-export CLIENT_BUNDLE="$HOME/media-bridge-client"
+export TRANSPORT=livekit
+export CLIENT_BUNDLE="$HOME/media-bridge-$TRANSPORT-client"
 source "$CLIENT_BUNDLE/connection.env"
 cp -n "$IC_DIR/examples/media_bridge/sender-profile.yaml" "$CLIENT_BUNDLE/sender.yaml"
 export MEDIA_BRIDGE_SENDER="$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender"
@@ -540,7 +548,9 @@ from using the same profile; it does not stop separately launched manual senders
 Stop your manual sender before starting this launcher. Camera plugins remain
 under the camera framework/operator's control.
 
-For **host-initiated deployment**, create a directory containing only the client
+### Option B: Deploy and run the sender from the host
+
+Stop Option A before using this alternative. For **host-initiated deployment**, create a directory containing only the client
 bundle and profile, plus any per-eye remap tables. This uses the existing matched
 client credentials; it does not create or replace the LiveKit server:
 
