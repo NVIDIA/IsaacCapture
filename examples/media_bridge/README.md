@@ -22,7 +22,7 @@ Clone the same review branch on the host and client, or save local edits and swi
 an existing checkout to it. After merge, use `main`. Set `IC_DIR` in each terminal:
 
 ```bash
-git clone --branch jsepulveda/media-bridge-livekit-cadence \
+git clone --branch jsepulveda/media-bridge-operations \
   https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacTeleop"
 export IC_DIR="$HOME/IsaacTeleop"
 cd $IC_DIR
@@ -539,6 +539,11 @@ missing data, not continuous recording; recorders must reset/requalify their clo
 mapping and track sessions. The desktop example exits when a selected track ends;
 restart that receiver after a sender restart. A recorder must handle republished
 tracks through its subscription callbacks.
+
+When the profile sets a single-stream `output`, each supervised session writes a
+new file named `<output>.<unique suffix>` and logs its path. Partial recordings are
+preserved across retries. Direct sender runs keep the exact output filename and
+refuse to overwrite it; `--segment-output` opts into separate files.
 
 Normal sender completion does not restart. Ctrl+C/SSH hangup stops the supervisor
 and its sender, with a three-second grace period before forced termination. The

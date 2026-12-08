@@ -64,7 +64,7 @@ int main(int argc, char** argv)
         const auto args = sender_arguments(argc, argv);
         std::string output, url, token_file, plugin_path, ca_file, track_name = "cam";
         std::map<std::string, std::string> track_map;
-        bool check_config = false;
+        bool check_config = false, segment_output = false;
 #ifdef MEDIA_BRIDGE_V4L2
         std::string encoder_backend = "v4l2";
 #else
@@ -89,7 +89,7 @@ int main(int argc, char** argv)
                        "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software]\n"
                        "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
                        "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
-                       "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE]\n"
+                       "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url wss://HOST:8443 --token-file FILE --track cam]\n"
                        "One H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
@@ -98,6 +98,11 @@ int main(int argc, char** argv)
             if (arg == "--check-config")
             {
                 check_config = true;
+                continue;
+            }
+            if (arg == "--segment-output")
+            {
+                segment_output = true;
                 continue;
             }
             if (arg == "--list")
@@ -235,6 +240,18 @@ int main(int argc, char** argv)
         if (encoder_backend == "software")
             throw std::invalid_argument("This sender was built without the software encoder");
 #endif
+#ifdef MEDIA_BRIDGE_V4L2
+        std::vector<camera_bridge::GpuStepOption> gpu_options;
+        for (const auto& spec : gpu_specs)
+        {
+            auto parsed = camera_bridge::parse_gpu_step_option(spec);
+            if (!parsed)
+                throw std::invalid_argument("Invalid --gpu-step: " + spec);
+            gpu_options.push_back(*parsed);
+        }
+        if (!gpu_options.empty() && encoder_backend != "v4l2")
+            throw std::invalid_argument("GPU steps require the V4L2 encoder");
+#endif
         if (check_config)
         {
             std::cout << "Sender configuration parsed successfully; camera and network readiness are not checked.\n";
@@ -304,16 +321,6 @@ int main(int argc, char** argv)
         if (track_count > 1 && (!output.empty() || explicit_track))
             throw std::runtime_error("--output and --track are single-stream options; multi-stream tracks use stream IDs");
 #ifdef MEDIA_BRIDGE_V4L2
-        std::vector<camera_bridge::GpuStepOption> gpu_options;
-        for (const auto& spec : gpu_specs)
-        {
-            auto parsed = camera_bridge::parse_gpu_step_option(spec);
-            if (!parsed)
-                throw std::invalid_argument("Invalid --gpu-step: " + spec);
-            gpu_options.push_back(*parsed);
-        }
-        if (!gpu_options.empty() && encoder_backend != "v4l2")
-            throw std::invalid_argument("GPU steps require the V4L2 encoder");
         if (auto bad = camera_bridge::gpu_step_for_unknown_stream(gpu_options, { found.begin(), found.end() }))
             throw std::invalid_argument("Unknown processing stream: " + bad->stream);
         if (camera_bridge::gpu_step_shared_between_cameras(gpu_options, track_count))
@@ -384,7 +391,15 @@ int main(int argc, char** argv)
         std::unique_ptr<std::FILE, decltype(close_file)> file(nullptr, close_file);
         if (!output.empty())
         {
-            const int fd = ::open(output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            // Supervised retries keep each partial recording in its own exclusively created file.
+            int fd;
+            if (segment_output)
+            {
+                output += ".XXXXXX";
+                fd = ::mkostemp(output.data(), O_CLOEXEC);
+            }
+            else
+                fd = ::open(output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (fd < 0)
                 throw std::runtime_error("Cannot create encoded output; choose a new writable path");
             file.reset(::fdopen(fd, "wb"));
@@ -397,6 +412,8 @@ int main(int argc, char** argv)
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.sender");
+        if (file)
+            logger->info("Encoded recording: {}", output);
         auto timed = [&](const char* stage, const std::string& id, auto&& operation)
         {
             const auto begin = now_ns();

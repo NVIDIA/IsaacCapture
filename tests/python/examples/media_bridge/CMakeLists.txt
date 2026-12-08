@@ -39,7 +39,21 @@ if(TARGET media_bridge_sender AND TARGET media_bridge_run)
         COMMAND ${CMAKE_COMMAND} -E env
             "MEDIA_BRIDGE_SENDER_TEST=$<TARGET_FILE:media_bridge_sender>"
             "MEDIA_BRIDGE_RUN_TEST=$<TARGET_FILE:media_bridge_run>"
-            uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_operations.py
+            uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_operations.py -k "not recording_survives_restart"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(media_bridge_operations PROPERTIES LABELS "unit")
+endif()
+
+if(TARGET media_bridge_sender AND TARGET media_bridge_run AND TARGET camera_synthetic_plugin AND MEDIA_BRIDGE_SOFTWARE_ENCODER)
+    find_program(MEDIA_BRIDGE_FFPROBE ffprobe)
+    if(MEDIA_BRIDGE_FFPROBE)
+        add_test(NAME media_bridge_recording_recovery
+            COMMAND ${CMAKE_COMMAND} -E env
+                "MEDIA_BRIDGE_SENDER_TEST=$<TARGET_FILE:media_bridge_sender>"
+                "MEDIA_BRIDGE_RUN_TEST=$<TARGET_FILE:media_bridge_run>"
+                "MEDIA_BRIDGE_SYNTHETIC_TEST=$<TARGET_FILE:camera_synthetic_plugin>"
+                uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_operations.py -k recording_survives_restart
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(media_bridge_recording_recovery PROPERTIES LABELS "integration")
+    endif()
 endif()

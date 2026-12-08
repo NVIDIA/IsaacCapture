@@ -47,7 +47,7 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
     std::string file;
     std::vector<std::string> cli;
     std::set<std::string> overrides;
-    const std::set<std::string> switches = { "--help", "--list", "--all-streams", "--check-config" };
+    const std::set<std::string> switches = { "--help", "--list", "--all-streams", "--check-config", "--segment-output" };
     for (int i = 1; i < argc; ++i)
     {
         const std::string key = argv[i];

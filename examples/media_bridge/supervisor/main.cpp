@@ -61,6 +61,8 @@ struct Child
         std::vector<std::string> words{ executable, "--config", config };
         if (check)
             words.push_back("--check-config");
+        else
+            words.push_back("--segment-output");
         std::vector<char*> args;
         for (auto& word : words)
             args.push_back(word.data());
@@ -160,7 +162,8 @@ int main(int argc, char** argv)
         if (access(sender.c_str(), X_OK) || !std::filesystem::is_regular_file(config))
             throw std::invalid_argument("Sender must be executable and config must exist");
         if (lock_file.empty())
-            lock_file = config + ".run.lock";
+            // Alias paths share exclusion, but YAML paths remain relative to the supplied profile.
+            lock_file = std::filesystem::canonical(config).string() + ".run.lock";
         Lock lock;
         lock.fd = open(lock_file.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (lock.fd < 0 || flock(lock.fd, LOCK_EX | LOCK_NB))
