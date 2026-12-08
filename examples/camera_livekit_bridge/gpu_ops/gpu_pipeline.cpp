@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "inc/gpu_ops/gpu_step.hpp"
+#include "inc/gpu_ops/rectify.hpp"
 #include "inc/gpu_ops/sine_warp.hpp"
 
 #include <cstdlib>
@@ -102,6 +103,7 @@ std::string GpuPipeline::prepare(const ImageSize& source)
     for (const auto& step : m_steps)
     {
         m_inputs.push_back(size);
+        step->set_full_range(m_full_range);
         const std::string reason = step->prepare(size);
         if (!reason.empty())
             return std::string(step->name()) + ": " + reason;
@@ -159,6 +161,14 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
     const auto equals = spec.find('=');
     const std::string name = spec.substr(0, equals);
     const std::string args = equals == std::string::npos ? std::string() : spec.substr(equals + 1);
+    if (name == "box-downscale")
+    {
+        std::size_t used = 0;
+        const auto divisor = std::stoul(args, &used);
+        if (used != args.size() || divisor < 1 || divisor > 16)
+            throw std::invalid_argument("box-downscale divisor must be 1..16");
+        return make_box_downscale_step(static_cast<uint32_t>(divisor));
+    }
     if (name == "sine-warp")
     {
         // sine-warp[=AMPLITUDE_PX[,WAVELENGTH_PX[,PHASE_RAD]]]: an EXAMPLE ripple, not rectification.
@@ -174,9 +184,16 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
             params.phase_rad = values[2];
         return std::make_unique<SineWarpStep>(params);
     }
-    // Add steps here, for example:
-    //   if (name == "rectify") return std::make_unique<RectifyStep>(load_calibration(args));
-    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp)");
+    if (name == "rectify")
+    {
+        // rectify=PATH: everything after the first `=` is the remap table's path, whatever characters it holds. The
+        // step reads the file in prepare(), where a refusal is reported with the stream.
+        if (args.empty())
+            throw std::invalid_argument("rectify needs a remap table file: rectify=PATH");
+        return std::make_unique<RectifyStep>(args);
+    }
+    // Add steps here.
+    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp, rectify, box-downscale)");
 }
 
 } // namespace camera_bridge

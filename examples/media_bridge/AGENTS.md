@@ -79,6 +79,9 @@ SPDX-License-Identifier: Apache-2.0
   opening a second room with the same identity evicts the first.
 - Use stable, per-transport bundle paths in setup and fresh-terminal examples;
   reserve timestamps for trial results. Stop services before rotating credentials.
+  Recovery/profile examples must reuse the bundle path established by network setup.
+- Label local and SSH sender launch methods as mutually exclusive alternatives;
+  a host terminal running an SSH launcher is not the host receiver.
 
 - Keep operator setup in the example README and interface contracts beside their C++ declarations;
   keep provider-author workflow in the core README, linking to those declarations.

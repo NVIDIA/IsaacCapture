@@ -47,6 +47,10 @@ stereo matching, display and robot-control policy remain outside the provider.
 is one API handle, not necessarily one SDK connection: multiple track handles may
 need to share a connection or participant identity. Keep shared SDK state alive
 until its last user finishes. Do not let closing one track disconnect its siblings.
+The LiveKit provider shares video and message handles created by one `Plugin`
+with identical URL/token settings. This lets an application answer clock requests
+as its video publisher without opening a second connection with that identity.
+Clock protocols and timestamp qualification remain application responsibilities.
 
 Factories may block and throw. Applications call a session from one thread;
 providers synchronize SDK callbacks and workers internally. Callbacks should feed

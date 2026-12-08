@@ -8,6 +8,13 @@
 #include <string>
 #include <vector>
 
+struct EncoderOptions
+{
+    std::uint32_t idr_frames = 0; // Zero selects one second at the camera frame rate.
+    bool full_range = false;
+    bool bt709 = false;
+};
+
 // Hold the camera lease through encode; DMA-BUF input is borrowed, other input is copied.
 // encode must finish or cancel device reads before returning or throwing.
 // encode returns one Annex-B access unit; bitrate changes take effect on subsequent input.
@@ -24,4 +31,5 @@ std::unique_ptr<Encoder> make_encoder(const std::string& backend,
                                       std::uint32_t height,
                                       std::uint32_t fps,
                                       std::uint32_t bitrate,
-                                      bool dmabuf = false);
+                                      bool dmabuf = false,
+                                      EncoderOptions options = {});

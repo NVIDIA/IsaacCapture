@@ -17,9 +17,15 @@ __device__ unsigned char bounded(int value)
 {
     return static_cast<unsigned char>(max(0, min(255, value)));
 }
-// BT.601 limited-range YUV; average chroma over each 2x2 block before 4:2:0 subsampling.
-__global__ void to_nv12(
-    const unsigned char* src, std::size_t pitch, unsigned char* dst, unsigned width, unsigned height, unsigned format)
+// Average chroma over each 2x2 block before 4:2:0 subsampling.
+__global__ void to_nv12(const unsigned char* src,
+                        std::size_t pitch,
+                        unsigned char* dst,
+                        unsigned width,
+                        unsigned height,
+                        unsigned format,
+                        bool full_range,
+                        bool bt709)
 {
     const unsigned x = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
     const unsigned y = (blockIdx.y * blockDim.y + threadIdx.y) * 2;
@@ -33,23 +39,29 @@ __global__ void to_nv12(
             const int r = format == PixelConverter::GRAY ? pixel[0] : pixel[format == PixelConverter::BGRA ? 2 : 0];
             const int g = format == PixelConverter::GRAY ? pixel[0] : pixel[1];
             const int b = format == PixelConverter::GRAY ? pixel[0] : pixel[format == PixelConverter::BGRA ? 0 : 2];
-            dst[(y + dy) * width + x + dx] = bounded(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+            const float kr = bt709 ? .2126f : .299f, kb = bt709 ? .0722f : .114f;
+            const float luma = kr * r + (1.f - kr - kb) * g + kb * b;
+            dst[(y + dy) * width + x + dx] = bounded(__float2int_rn(full_range ? luma : 16.f + luma * (219.f / 255.f)));
             rs += r;
             gs += g;
             bs += b;
         }
     const auto offset = std::size_t(width) * height + (y / 2) * width + x;
-    dst[offset] = bounded(((-38 * rs - 74 * gs + 112 * bs + 512) >> 10) + 128);
-    dst[offset + 1] = bounded(((112 * rs - 94 * gs - 18 * bs + 512) >> 10) + 128);
+    const float kr = bt709 ? .2126f : .299f, kb = bt709 ? .0722f : .114f;
+    const float luma = (kr * rs + (1.f - kr - kb) * gs + kb * bs) / 4.f;
+    const float scale = full_range ? 1.f : 224.f / 255.f;
+    dst[offset] = bounded(__float2int_rn(128.f + scale * (bs / 4.f - luma) / (2.f * (1.f - kb))));
+    dst[offset + 1] = bounded(__float2int_rn(128.f + scale * (rs / 4.f - luma) / (2.f * (1.f - kr))));
 }
 }
 struct PixelConverter::Impl
 {
     unsigned width, height;
+    bool full_range, bt709;
     unsigned char* upload = nullptr;
     unsigned char* output = nullptr;
     cudaStream_t stream = nullptr;
-    Impl(unsigned w, unsigned h) : width(w), height(h)
+    Impl(unsigned w, unsigned h, bool full, bool matrix709) : width(w), height(h), full_range(full), bt709(matrix709)
     {
     }
     ~Impl()
@@ -62,7 +74,8 @@ struct PixelConverter::Impl
             cudaStreamDestroy(stream);
     }
 };
-PixelConverter::PixelConverter(unsigned width, unsigned height) : impl(std::make_unique<Impl>(width, height))
+PixelConverter::PixelConverter(unsigned width, unsigned height, bool full_range, bool bt709)
+    : impl(std::make_unique<Impl>(width, height, full_range, bt709))
 {
     if (!width || !height || width % 2 || height % 2 || width > 8192 || height > 8192)
         throw std::invalid_argument("Pixel conversion requires positive even dimensions up to 8192");
@@ -106,7 +119,7 @@ void PixelConverter::copy(const void* const source[2],
                 pitch = row;
             }
             to_nv12<<<dim3((w / 2 + 15) / 16, (h / 2 + 15) / 16), dim3(16, 16), 0, impl->stream>>>(
-                pixels, pitch, impl->output, w, h, format);
+                pixels, pitch, impl->output, w, h, format, impl->full_range, impl->bt709);
             check(cudaGetLastError());
             check(cudaMemcpy2DAsync(y, y_pitch, impl->output, w, w, h, cudaMemcpyDeviceToHost, impl->stream));
             check(cudaMemcpy2DAsync(
