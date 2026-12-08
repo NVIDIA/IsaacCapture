@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Third-party notices
 
 This runtime is the GooeyXR spatial UI library (Apache License 2.0, see [`LICENSE`](./LICENSE) and
