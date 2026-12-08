@@ -433,13 +433,17 @@ void copy_gray8(const ImageLayout& layout, const std::byte* source, uint32_t sou
 // RGBA8 or BGRA8 rows, layout.stride_bytes apart, as packed Gray8: (77 R + 150 G + 29 B + 128) >> 8; alpha is not read.
 void luma_gray8(const ImageLayout& layout, const std::byte* source, std::byte* output)
 {
+    // Locals, because g++ does not vectorize a loop whose bounds a std::byte store may alias.
+    const uint32_t width = layout.width;
+    const uint32_t height = layout.height;
+    const std::size_t stride_bytes = layout.stride_bytes;
     const std::size_t red = layout.format == PixelFormat::BGRA8 ? 2 : 0;
     const std::size_t blue = 2 - red;
-    for (uint32_t row = 0; row < layout.height; ++row)
+    for (uint32_t row = 0; row < height; ++row)
     {
-        const std::byte* pixel = source + std::size_t{ row } * layout.stride_bytes;
-        std::byte* gray = output + std::size_t{ row } * layout.width;
-        for (uint32_t column = 0; column < layout.width; ++column, pixel += 4)
+        const std::byte* pixel = source + std::size_t{ row } * stride_bytes;
+        std::byte* gray = output + std::size_t{ row } * width;
+        for (uint32_t column = 0; column < width; ++column, pixel += 4)
         {
             const uint32_t luma = 77 * std::to_integer<uint32_t>(pixel[red]) + 150 * std::to_integer<uint32_t>(pixel[1]) +
                                   29 * std::to_integer<uint32_t>(pixel[blue]) + 128;
@@ -448,28 +452,46 @@ void luma_gray8(const ImageLayout& layout, const std::byte* source, std::byte* o
     }
 }
 
-// Each pixel of @p layout as the mean of the factor x factor block of @p source it covers, (sum + factor^2 / 2) /
-// factor^2; source columns and rows past the last whole block are not read.
+// Each pixel of a @p width x @p height image as the mean of the Factor x Factor block of @p source it covers,
+// (sum + Factor^2 / 2) / Factor^2; source columns and rows past the last whole block are not read.
+template <uint32_t Factor>
+void box_average_rows(
+    uint32_t width, uint32_t height, const std::byte* source, std::size_t source_stride_bytes, std::byte* output)
+{
+    constexpr uint32_t area = Factor * Factor;
+    for (uint32_t row = 0; row < height; ++row)
+    {
+        const std::byte* top = source + std::size_t{ row } * Factor * source_stride_bytes;
+        std::byte* averaged = output + std::size_t{ row } * width;
+        for (uint32_t column = 0; column < width; ++column)
+        {
+            uint32_t sum = area / 2;
+            for (uint32_t y = 0; y < Factor; ++y)
+            {
+                for (uint32_t x = 0; x < Factor; ++x)
+                {
+                    sum += std::to_integer<uint32_t>(top[y * source_stride_bytes + std::size_t{ column } * Factor + x]);
+                }
+            }
+            averaged[column] = static_cast<std::byte>(sum / area);
+        }
+    }
+}
+
+// @p layout's pixels averaged by box_average_rows(). g++ vectorizes its columns only with the factor a constant and the
+// sizes by value, which a std::byte store may otherwise alias.
 void box_average_gray8(
     const ImageLayout& layout, uint32_t factor, const std::byte* source, uint32_t source_stride_bytes, std::byte* output)
 {
-    const uint32_t area = factor * factor;
-    for (uint32_t row = 0; row < layout.height; ++row)
+    static_assert(kMaxDownscale == 4, "box_average_gray8() needs a case for each downscale factor");
+    switch (factor)
     {
-        for (uint32_t column = 0; column < layout.width; ++column)
-        {
-            const std::byte* block =
-                source + std::size_t{ row } * factor * source_stride_bytes + std::size_t{ column } * factor;
-            uint32_t sum = area / 2;
-            for (uint32_t y = 0; y < factor; ++y)
-            {
-                for (uint32_t x = 0; x < factor; ++x)
-                {
-                    sum += std::to_integer<uint32_t>(block[std::size_t{ y } * source_stride_bytes + x]);
-                }
-            }
-            output[std::size_t{ row } * layout.width + column] = static_cast<std::byte>(sum / area);
-        }
+    case 2:
+        return box_average_rows<2>(layout.width, layout.height, source, source_stride_bytes, output);
+    case 3:
+        return box_average_rows<3>(layout.width, layout.height, source, source_stride_bytes, output);
+    case 4:
+        return box_average_rows<4>(layout.width, layout.height, source, source_stride_bytes, output);
     }
 }
 
