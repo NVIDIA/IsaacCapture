@@ -143,9 +143,9 @@ Aim the camera at a textured scene and hold it still for about a second while th
    source ~/.cloudxr/run/cloudxr.env
    ./build/examples/schemaio/se3_printer pose_run1
 
-**You should see** about 30 lines a second, one per check for the newest pose: ``[tracking lost]``
-for the first ones, then positions in meters once the engine tracks. Move the camera and watch them
-change:
+**You should see** about 30 lines a second, one per check for the newest pose, with positions in
+meters once the engine tracks; a printer that starts before then shows ``[tracking lost]`` first.
+Move the camera and watch them change:
 
 .. code-block:: text
 
