@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
@@ -390,11 +390,14 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/generated_trackers.html">Generated Tracker Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -480,8 +483,7 @@ to clone the repository for a couple quick samples to run.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Upgrading from 1.5 or earlier? The import package and the distribution were both
-renamed from <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> in 1.6. Installing <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> automatically
-replaces the legacy package and keeps old imports working temporarily.
+renamed from <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> in 1.6, and <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> stopped working in 1.9.
 See <a class="reference internal" href="../development/migration.html"><span class="doc">Migrating to isaaccapture</span></a>.</p>
 </div>
 <p>Install the package into a virtual environment. Without one, <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code> fails on Ubuntu 24.04
@@ -509,8 +511,8 @@ and an opt-in to pre-release versions:</p>
 </pre></div>
 </div>
 <p>The two commands above track the newest 1.x release. To follow this version of the documentation
-(1.8.x) exactly, pin to the series it describes instead:</p>
-<pre class="literal-block">uv pip install 'isaaccapture[cloudxr,retargeters]~=1.8.0' \
+(1.9.x) exactly, pin to the series it describes instead:</p>
+<pre class="literal-block">uv pip install 'isaaccapture[cloudxr,retargeters]~=1.9.0' \
       --extra-index-url <a class="reference external" href="https://pypi.nvidia.com" rel="noopener noreferrer" target="_blank">https://pypi.nvidia.com</a> --prerelease=allow</pre>
 <p>Instead of installing the package from PyPI, you can build from source and install the local wheel.
 See <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> for more details.</p>
@@ -624,7 +626,12 @@ sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </s
 </pre></div>
 </div>
 </div>
-</details><p>Please see the <a class="reference external" href="https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html#ports-and-firewalls" rel="noopener noreferrer" target="_blank">CloudXR network setup</a> for more details for other network configurations (such as
+</details><p>If a device plugin runs on another machine through the <a class="reference internal" href="../references/remote_device_bridge.html"><span class="doc">Remote Device Bridge</span></a>, also allow
+the bridge’s port (47500 unless <code class="docutils literal notranslate"><span class="pre">--listen</span></code> names another):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">47500</span>/tcp
+</pre></div>
+</div>
+<p>Please see the <a class="reference external" href="https://docs.nvidia.com/cloudxr-sdk/latest/requirement/network_setup.html#ports-and-firewalls" rel="noopener noreferrer" target="_blank">CloudXR network setup</a> for more details for other network configurations (such as
 running the CloudXR runtime and wss proxy in containerized environment; or using Vision Pro client).</p>
 </section>
 <section id="connect-an-xr-headset">
@@ -643,7 +650,7 @@ emulates a Meta Quest 3 headset.</p>
 useful during development. To hide it, open <strong>Advanced settings → In-XR comfort</strong> before
 connecting and set <strong>Control panel when entering XR (saved per teleop application)</strong> to
 <strong>Hide control panel</strong>. Use the small <strong>Show</strong> control to reopen it in XR. See
-<a class="reference internal" href="../references/camera_streaming.html#camera-streaming-web-client"><span class="std std-ref">Web client for camera visualization</span></a>.</p>
+<a class="reference internal" href="../references/televiz.html#camera-streaming-web-client"><span class="std std-ref">Web client for camera visualization</span></a>.</p>
 </div>
 <div class="admonition important">
 <p class="admonition-title">Important</p>
@@ -820,10 +827,10 @@ configuration options</p></li>
 </div>
 <div class="sd-card-body docutils">
 <p class="sd-card-text"><strong>Teleoperation in Isaac Lab</strong></p>
-<p class="sd-card-text">Follow instructions in <a class="reference external" href="https://isaac-sim.github.io/IsaacLab/develop/source/overview/imitation-learning/teleop_imitation.html#teleoperation-imitation-learning" rel="noopener noreferrer" target="_blank">Teleoperation and Imitation Learning with Isaac Lab Mimic</a> to know
+<p class="sd-card-text">Follow instructions in <a class="reference external" href="https://isaac-sim.github.io/IsaacLab/develop/source/features/imitation-learning/teleop_imitation.html" rel="noopener noreferrer" target="_blank">Teleoperation and Imitation Learning with Isaac Lab Mimic</a> to know
 more about how to collect demonstrations with Isaac Lab and how to augment them with Isaac
 Lab Mimic and train imitation learning policies.</p>
-<p class="sd-card-text">If you are new to Isaac Lab, follow instructions in <a class="reference external" href="https://isaac-sim.github.io/IsaacLab/develop/source/setup/quickstart.html" rel="noopener noreferrer" target="_blank">Isaac Lab Quick Start</a> to get started.</p>
+<p class="sd-card-text">If you are new to Isaac Lab, follow instructions in <a class="reference external" href="https://isaac-sim.github.io/IsaacLab/develop/source/isaaclab/quickstart.html" rel="noopener noreferrer" target="_blank">Isaac Lab Quick Start</a> to get started.</p>
 </div>
 </div>
 </div>
@@ -850,8 +857,8 @@ Jetson AGX Thor, as a precursor to data collection and imitation learning.</p>
 <ul class="simple">
 <li><p><a class="reference internal" href="teleop_session.html"><span class="doc">Teleop Session</span></a> — learn how <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> works and how to build
 custom retargeting pipelines</p></li>
-<li><p><a class="reference internal" href="../development/televiz.html"><span class="doc">Televiz</span></a> — visualize robot camera and sensor feeds in an XR headset with
-the Televiz compositor (and share a single XR session with your teleop pipeline)</p></li>
+<li><p><a class="reference internal" href="../development/visualization.html"><span class="doc">Visualization Module</span></a> — visualize robot camera and sensor feeds in an XR headset
+(and share a single XR session with your teleop pipeline)</p></li>
 <li><p><a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> — build the C++ core, Python bindings, and plugins
 from source</p></li>
 </ul>
@@ -997,7 +1004,7 @@ from source</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
       <br/>
     
   </p>

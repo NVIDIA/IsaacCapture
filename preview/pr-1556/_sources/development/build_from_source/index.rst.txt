@@ -28,7 +28,7 @@ Prerequisites
 - **Internet connection** for downloading dependencies via CMake FetchContent
 
 .. note::
-   **Optional — only needed to build the Televiz visualization module,** ``BUILD_VIZ``.
+   **Optional — only needed to build the visualization module,** ``BUILD_VIZ``.
    ``BUILD_VIZ`` is auto-detected from the GPU stack: it defaults to ``ON`` when both of the
    following are found at configure time and to ``OFF`` otherwise, so a core-only source
    build still configures on a machine without them. Watch the
@@ -43,7 +43,7 @@ Prerequisites
    (``glslang-tools`` on Linux, ``brew install glslang`` on macOS; ships with the Vulkan SDK
    on Windows). On Linux, GLFW's Wayland backend also requires **wayland-scanner**
    (``libwayland-dev``) and **xkbcommon >= 0.5.0** (``libxkbcommon-dev``). Pass
-   ``-DGLFW_BUILD_WAYLAND=OFF`` to build Televiz against X11 only instead.
+   ``-DGLFW_BUILD_WAYLAND=OFF`` to build the visualization module against X11 only instead.
    These dependencies do not gate the auto-default: if one is missing, configure fails
    naming it rather than quietly dropping the module. Most users do not need any of this:
    ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module. See
@@ -63,6 +63,13 @@ the list of dependencies. On **Ubuntu**, install build tools and clang-format:
    sudo apt-get install -y build-essential cmake clang-format-14 ccache patchelf pkg-config glslang-tools \
        libegl-dev libwayland-dev libx11-dev libxcursor-dev libxext-dev libxi-dev \
        libxinerama-dev libxkbcommon-dev libxrandr-dev
+
+On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries to build
+``cholespy`` from source:
+
+.. code-block:: bash
+
+   sudo apt-get install -y libopenblas-dev
 
 Runtime-only dependencies (needed to actually run teleop, not to build):
 
@@ -122,7 +129,7 @@ tarballs such as:
 - ``CloudXR-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (CloudXR Runtime SDK)
 - ``CloudXR-exp-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (experimental
   runtime). Packaged by default as ``isaaccapture.cloudxr_exp``; needed for Jetson Orin
-  support (for example :doc:`/development/televiz`) until the default runtime covers
+  support (for example :doc:`/development/visualization`) until the default runtime covers
   those platforms.
 - ``nvidia-cloudxr-<version-for-web-sdk>.tgz`` (CloudXR Web SDK)
 
@@ -178,8 +185,9 @@ This will:
 C++ Formatting Enforcement (Linux)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-On Linux, **clang-format** is enforced by default; the build fails if formatting changes would be applied. The project
-uses **clang-format-14** for consistent results across distributions (see ``cmake/ClangFormat.cmake``).
+On classic Linux CMake builds, **clang-format** is enforced by default; the build
+fails if formatting changes would be applied. The project uses **clang-format-14**
+for consistent results across distributions (see ``cmake/ClangFormat.cmake``).
 
 To disable enforcement, set ``ENABLE_CLANG_FORMAT_CHECK`` to ``OFF``:
 
@@ -238,7 +246,7 @@ The CMake options (defined in root :code-file:`CMakeLists.txt` and :code-file:`c
    * - **Clang-format check**
      - ``ENABLE_CLANG_FORMAT_CHECK``
      - ``ON`` on Linux
-   * - **Televiz visualization**
+   * - **Visualization module**
      - ``BUILD_VIZ``
      - Auto: ``ON`` when Vulkan and the CUDA Toolkit are detected, else ``OFF``. Force with ``-DBUILD_VIZ=ON`` / ``-DBUILD_VIZ=OFF``. (Most users don't need this — ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module.)
 
@@ -337,16 +345,15 @@ The CI uses ``ctest`` (see :code-file:`build-ubuntu.yml <.github/workflows/build
 4. Install the ``isaaccapture`` pip package
 -------------------------------------------
 
-The build writes two wheels to ``./install/wheels/``: ``isaaccapture`` and the ``isaacteleop``
-transition wheel it depends on. The ``isaaccapture`` wheel only installs on the Python version it
-was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
+The build writes the ``isaaccapture`` wheel to ``./install/wheels/``. It only installs on the
+Python version it was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
 environment with that version. Without one, ``pip install`` fails on Ubuntu 24.04 with
 ``externally-managed-environment`` and ``uv pip install`` with ``No virtual environment found``.
 From the repository root:
 
 .. code-block:: bash
 
-   # Replace 3.11 with your ISAAC_TELEOP_PYTHON_VERSION. --seed adds pip for the pip command below.
+   # Replace 3.11 with your ISAAC_TELEOP_PYTHON_VERSION. --seed adds pip, so plain pip also works in this venv.
    uv venv --python 3.11 --seed .venv
    source .venv/bin/activate
 
@@ -356,19 +363,29 @@ to another Python, rerun ``uv venv`` with ``--clear``, which deletes everything 
 Install it by version. A local build is always ``X.Y+local``, where ``X.Y`` is the first two
 numbers of the repository's ``VERSION`` file; they also appear in the wheel's file name. The pin
 selects your build for the venv's Python, so a newer published ``isaaccapture`` cannot replace it.
-``--find-links`` supplies the ``isaacteleop`` transition wheel and the other dependencies come
-from the package index, so do not add ``--no-index``. The two tools name the reinstall option
-differently:
+``--find-links`` supplies that wheel and its dependencies come from the package index, so do not
+add ``--no-index``. Run it with ``uv`` from the repository
+root. Viser, which ``ui`` installs, caps ``websockets`` below the 17.3 that ``cloudxr`` requires,
+and only uv reading the root :code-file:`pyproject.toml` ignores that cap, so ``pip`` (and ``uv``
+run from another directory) fails with ``ResolutionImpossible`` / ``No solution found``.
 
 .. code-block:: bash
 
-   # Replace X.Y with your build's version. --force-reinstall replaces an existing install.
-   pip install "isaaccapture[retargeters,cloudxr,ui]==X.Y+local" --find-links=./install/wheels/ --force-reinstall
-
-.. code-block:: bash
-
+   # Replace X.Y with your build's version.
    # --reinstall-package replaces an already-installed isaaccapture, e.g. after a rebuild.
    uv pip install "isaaccapture[retargeters,cloudxr,ui]==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
+
+.. admonition:: Smaller ``retargeters-lite`` extra
+
+   ``retargeters-lite`` installs only SciPy. The full ``retargeters`` extra adds
+   dex-retargeting and PyTorch, which ``DexHandRetargeter`` and ``DexBiManualRetargeter``
+   need, and Pinocchio, which ``JointStateRetargeter`` needs for ``mode="ee_pose"``.
+   When you use none of these, for example to keep a Jetson install small, install the
+   lite extra instead:
+
+   .. code-block:: bash
+
+      uv pip install "isaaccapture[retargeters-lite,cloudxr,ui]==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
 
 .. _build-from-source-editable-examples:
 
@@ -378,21 +395,12 @@ Install an example into this venv with ``--no-sources``:
 
    uv pip install -e ./examples/<name> --no-sources
 
-On aarch64 this command fails for ``deviceio_live_view``, because SOMA-X pulls in ``cholespy``,
-which has no aarch64 wheel. Use the aarch64 install in
-:code-file:`examples/deviceio_live_view/README.md` instead.
-
 Without ``--no-sources``, an example whose ``pyproject.toml`` points ``[tool.uv.sources]`` at this checkout
 replaces the wheel with an editable build of the checkout. That build has no CloudXR runtime, so
 an example that starts CloudXR stops with ``The CloudXR service exited during startup`` and the
 service log reads ``CloudXR SDK missing native/libcloudxr.so``. After a rebuild, run
 ``cmake --install build`` so ``./install/wheels/`` holds the new wheel, then rerun the wheel install
 above; the example does not need reinstalling.
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without installing anything else. See
-:doc:`/development/migration`.
 
 Alternative: install directly from source with pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -425,15 +433,14 @@ the released wheels) is unchanged, so the two coexist.
 
 What this path does and how it differs from the classic flow:
 
-- **Full build, no overrides.** The backend passes no ``cmake.define`` overrides,
-  so ``BUILD_EXAMPLES``, ``BUILD_TESTING``, and ``BUILD_PLUGINS`` stay at their
-  CMake defaults: a ``pip install`` builds the full default target — extensions,
+- **Full build.** ``BUILD_EXAMPLES``, ``BUILD_TESTING``, and ``BUILD_PLUGINS`` stay
+  at their CMake defaults: a ``pip install`` builds the full default target — extensions,
   examples, C++ tests, and plugins (a plugin without its SDK skips gracefully). It
   installs only the ``isaacteleop_wheel`` and ``isaacteleop_binaries`` components,
   so C++ library/header install rules do not leak into the wheel.
-- **clang-format is enforced.** Because the gate is left on, the build **fails** if
-  ``clang-format-14`` is not installed or any C++ file is unformatted — a
-  ``pip install`` therefore requires ``clang-format-14`` on Linux.
+- **clang-format is optional.** Wheel builds disable the formatting gate, so
+  ``pip install`` does not require ``clang-format-14``. To enforce formatting,
+  pass ``-Ccmake.define.ENABLE_CLANG_FORMAT_CHECK=ON`` to ``pip install``.
 - **All executables on PATH.** Every executable built from ``src/`` and
   ``examples/`` — example programs, C++ test binaries, plugin tools
   (``oxr_simple_api_demo``, ``se3_printer``, ``schema_tests``, …) — is installed
@@ -456,12 +463,6 @@ What this path does and how it differs from the classic flow:
   ``.devN`` labels) stays with the classic flow via
   :code-file:`cmake/IsaacTeleopVersion.cmake`.
 
-.. admonition:: ``import isaacteleop`` under this path
-
-   Both ``pip install .`` and ``pip install -e .`` serve the alias: the shim's
-   source (:code-file:`src/compat/isaacteleop.py`) is mapped beside ``isaaccapture``'s
-   and ships in the same wheel (:doc:`/development/migration`).
-
 .. admonition:: Editable installs and iterating on pure-Python subpackages
 
    An editable install (``pip install -e .``) never recompiles on import. Pure-Python
@@ -473,16 +474,6 @@ What this path does and how it differs from the classic flow:
    ``pip install -e .``) first.
 
 See :doc:`/references/build` for the full build-system reference.
-
-.. admonition:: ``retargeters`` extra on aarch64 (Jetson / DGX)
-
-   The full ``retargeters`` extra does **not** resolve on ``aarch64`` (some of its
-   pinned dependencies have no aarch64 wheels). On Jetson/DGX-class robotics
-   targets, install the ``retargeters-lite`` extra instead:
-
-   .. code-block:: bash
-
-      pip install "isaaccapture[retargeters-lite]"
 
 .. toctree::
    :hidden:
