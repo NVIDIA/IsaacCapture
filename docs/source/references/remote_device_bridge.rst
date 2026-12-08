@@ -102,15 +102,27 @@ Quick start
 
 **Step 1 — Start the bridge on the workstation**
 
-Start the runtime as described on the :ref:`CloudXR Service
-<dedicated-cloudxr-runtime>` page, and source its ``cloudxr.env`` in the
-bridge's shell as described in :ref:`load-cloudxr-environment-variables`. The
-bridge reads no environment variables of its own, but the OpenXR session it
-opens for each plugin needs the ones ``cloudxr.env`` sets. From the repository
-root:
+The runtime comes from the ``isaaccapture`` package with the ``cloudxr`` extra.
+From the repository root, install the version these docs describe and start the
+:ref:`runtime <dedicated-cloudxr-runtime>` (for other ways to install, see
+:ref:`install-isaaccapture-pip-package`):
+
+.. parsed-literal::
+
+   uv venv --python 3.11 --seed .venv  # skip if .venv already exists
+   source .venv/bin/activate
+   uv pip install 'isaaccapture[cloudxr]\ |pip_version_pin|\ ' \\
+         --extra-index-url https://pypi.nvidia.com --prerelease=allow
+   python -m isaaccapture.cloudxr.service start --accept-eula
+
+Source ``cloudxr.env`` (:ref:`load-cloudxr-environment-variables`) in the same
+shell, then start the bridge. The bridge reads no environment variables of its
+own, but the OpenXR session it opens for each plugin needs the ones
+``cloudxr.env`` sets:
 
 .. code-block:: bash
 
+   source ~/.cloudxr/run/cloudxr.env
    ./install/plugins/remote_device_bridge/remote_device_bridge
 
 The bridge listens on port 47500 on all IPv4 interfaces. Run
@@ -121,8 +133,9 @@ and the address format.
 **Step 2 (optional) — Check the bridge without hardware**
 
 ``remote_hand_sender_synthetic`` stands in for a hand plugin and connects to
-``127.0.0.1:47500`` by default. Run it in a second terminal on the
-workstation while the bridge keeps running; no headset is needed:
+``127.0.0.1:47500`` by default. Run it from the repository root in a second
+terminal on the workstation while the bridge keeps running; no headset is
+needed:
 
 .. code-block:: bash
 
@@ -155,6 +168,15 @@ ID:
 Trouble shows as a ``stale`` count above 0 on line after line, or as
 ``clock=one-way`` while the bridge runs with the default ``--clock-source``.
 :code-file:`src/plugins/remote_device_bridge/README.md` explains every field.
+
+**Step 4 — Stop**
+
+Press ``Ctrl+C`` in the sender's terminal, then in the bridge's (it exits
+with status 0), and stop the runtime from the bridge's shell:
+
+.. code-block:: bash
+
+   python -m isaaccapture.cloudxr.service stop
 
 Supported devices
 -----------------
@@ -267,7 +289,9 @@ Quoted messages are the identifying part of each log line.
        ``-DBUILD_PLUGIN_REMOTE_DEVICE_BRIDGE=ON`` on Linux and rebuild.
    * - The bridge logs ``channel <id> refused: hand <side> is already owned by``.
      - Another plugin, through the bridge or locally on the workstation,
-       already pushes that hand. Stop it, then restart this plugin.
+       already pushes that hand. The refused plugin keeps running but pushes
+       nothing for that hand; if every hand is refused, its ``[bridge cN]``
+       line keeps ``applied`` at 0. Stop the other, then restart this one.
    * - The plugin stops with ``ManusHandPlugin: --remote cannot be combined with the 'haptic' data set; use --datasets=human,sensors``.
      - Leave out ``--datasets``, or use ``--datasets=human,sensors``.
    * - The bridge stops with ``TcpSocket::listen(0.0.0.0:47500) failed: bind: Address already in use``.
