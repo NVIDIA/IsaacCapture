@@ -34,7 +34,7 @@ RUN apt-get update && \
         libxext6 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.13 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python
 RUN mkdir -p /opt/uv/python && chmod 755 /opt/uv /opt/uv/python && \
     uv python install ${PYTHON_VERSION} --quiet && \
