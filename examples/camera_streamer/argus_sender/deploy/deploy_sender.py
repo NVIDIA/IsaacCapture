@@ -56,7 +56,6 @@ SOURCE_ROOT = "examples/camera_streamer/argus_sender"
 # Release-local files written by camera detection; `run` and the launcher read them, never an older deploy's.
 DETECTED_CONFIG = "detected-sender.yaml"
 DETECTED_EVIDENCE = "detected-camera.json"
-LAST_ROUTE = "~/camera-streamer/last-detected-route.json"
 PROBE_LOCK = "/tmp/egocap-camera-probe.lock"
 PROBE_SECONDS = 10
 PROBE_LIMIT_SECONDS = 40
@@ -519,7 +518,6 @@ pgrep -x -a 'argus_sender|nvsipl_camera' >/dev/null && echo "BUSY_PROCESS"
 systemctl is-active --quiet nvargus-daemon.service 2>/dev/null && echo "DAEMON_ACTIVE"
 command -v nvsipl_camera >/dev/null || echo "NO_TOOL"
 find {directory}/src/configs /opt /usr/share /var/nvidia ~ -maxdepth 6 \\( -iname 'shw5g*.json' -o -iname 'camera-platform*.json' \\) 2>/dev/null
-cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
 """,
         timeout=_left(deadline, "listing the platform files"),
     )
@@ -536,19 +534,6 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
         for line in text.splitlines()
         if line.strip().endswith(".json") and line.startswith("/")
     ]
-    preferred = None
-    for line in text.splitlines():
-        if line.startswith("LAST="):
-            try:
-                last = json.loads(line[5:])
-                preferred = (
-                    last["config"],
-                    last["module"],
-                    int(last["transport_index"]),
-                    int(last["link_index"]),
-                )
-            except (ValueError, KeyError, TypeError):
-                preferred = None
     routes, digests = [], {}
     for path in dict.fromkeys(paths):
         read_status, body = remote_capture(
@@ -560,7 +545,7 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
             continue
         digests[path] = camera_detect.file_digest(body)
         routes += camera_detect.routes_from_platform(path, body)
-    candidates = camera_detect.distinct_routes(routes, preferred)
+    candidates = camera_detect.distinct_routes(routes)
     if not candidates:
         raise DeployError("no platform file on the target declares a camera route")
 
@@ -619,19 +604,6 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
             raise _stalled(target, limit) from error
         if upload.returncode != 0:
             raise DeployError(f"writing {name} on the target failed")
-    try:
-        remote_capture(
-            target,
-            f"cat > {LAST_ROUTE} <<'EOF'\n{json.dumps(_last_route(chosen))}\nEOF",
-            timeout=_left(deadline, "remembering the route"),
-        )
-    except DeployError as error:
-        # The remembered route only orders the next probe; losing it does not undo a completed detection.
-        print(
-            f"warning: the detected route was not remembered: {error}",
-            file=sys.stderr,
-            flush=True,
-        )
     if detected_out is not None:
         detected_out.write_text(config_text)
     print(
@@ -639,16 +611,6 @@ cat {LAST_ROUTE} 2>/dev/null | tr -d '\\n' | sed 's/^/LAST=/'; echo
         f" {result.frames} RAW frames, {camera_detect.measured_fps(result) or 'unknown'} fps",
         flush=True,
     )
-
-
-def _last_route(route: camera_detect.Route) -> dict:
-    """The remembered route, probed first next time."""
-    return {
-        "config": route.config_name,
-        "module": route.module_name,
-        "transport_index": route.transport_index,
-        "link_index": route.link_index,
-    }
 
 
 def cmd_show_detected(target: str, name: str, dry_run: bool) -> None:

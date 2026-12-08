@@ -120,17 +120,12 @@ def routes_from_platform(path: str, text: str) -> list[Route]:
     return routes
 
 
-def distinct_routes(
-    routes: list[Route], preferred: tuple[str, str, int, int] | None = None
-) -> list[Route]:
-    """Routes with equivalent physical paths collapsed to the first of each, a remembered one probed first."""
+def distinct_routes(routes: list[Route]) -> list[Route]:
+    """Routes with equivalent physical paths collapsed to the first of each."""
     seen: dict[tuple[str, str, int, int], Route] = {}
     for route in routes:
         seen.setdefault(route.key(), route)
-    ordered = list(seen.values())
-    if preferred is not None:
-        ordered.sort(key=lambda route: route.key() != preferred)
-    return ordered
+    return list(seen.values())
 
 
 _FRAMES = re.compile(r"Frame captured:\s*(\d+)")

@@ -109,11 +109,10 @@ def test_a_module_naming_a_missing_transport_is_not_a_route():
     assert camera_detect.routes_from_platform("/p", broken) == []
 
 
-def test_equivalent_routes_collapse_and_the_remembered_one_goes_first():
+def test_equivalent_routes_collapse_to_the_first_of_each():
     first, other = route("/a.json"), route("/b.json", transport=0)
     duplicate = route("/c.json")
     assert camera_detect.distinct_routes([first, other, duplicate]) == [first, other]
-    assert camera_detect.distinct_routes([first, other], other.key()) == [other, first]
 
 
 def test_frames_decide_and_an_exit_status_never_does():
@@ -245,17 +244,11 @@ class Target:
     def __init__(self, files, outputs, preflight=""):
         self.files, self.outputs, self.preflight = files, outputs, preflight
         self.probes, self.uploads, self.commands, self.timeouts = [], {}, [], []
-        self.remembered = None
 
     def capture(self, target, script, timeout=None):
         self.timeouts.append(timeout)
         if "BUSY_PROCESS" in script:
             return 0, self.preflight + "".join(f"{path}\n" for path in self.files)
-        if script.startswith("cat >"):
-            self.remembered = (
-                script  # the route written back for the next deploy to try first
-            )
-            return 0, ""
         if script.startswith("cat "):
             return 0, self.files[script.split(" ", 1)[1].strip("'")]
         if "nvsipl_camera" in script and "flock" in script:
@@ -349,40 +342,7 @@ def test_detection_refuses_to_pick_between_two_routes_that_both_produce_frames(
     assert target.uploads == {}
 
 
-REMEMBERED = 'LAST={"config": "SHW5G_2", "module": "SHW5G_MIX_L2", "transport_index": 1, "link_index": 2}\n'
 STOCK_MASK, INSTALLED_MASK = "0x0000 0x0100", "0x0100 0x0000"
-
-
-def test_a_remembered_route_that_works_does_not_end_probing_so_a_second_working_route_is_refused(
-    monkeypatch, tmp_path
-):
-    target = Target(
-        FILES,
-        {INSTALLED_MASK: FRAMES, STOCK_MASK: FRAMES, "0x0000 0x1000": NO_FRAMES},
-        preflight=REMEMBERED,
-    )
-    with pytest.raises(deploy_sender.DeployError, match="more than one route"):
-        detect(monkeypatch, tmp_path, target)
-    assert target.probes[0] == STOCK_MASK  # remembered goes first
-    assert sorted(target.probes) == sorted(
-        [INSTALLED_MASK, STOCK_MASK, "0x0000 0x1000"]
-    )
-    assert target.uploads == {} and target.remembered is None
-
-
-def test_a_remembered_route_that_no_longer_produces_frames_yields_to_the_one_that_does(
-    monkeypatch, tmp_path
-):
-    target = Target(
-        FILES,
-        {INSTALLED_MASK: FRAMES, STOCK_MASK: NO_FRAMES, "0x0000 0x1000": NO_FRAMES},
-        preflight=REMEMBERED,
-    )
-    out = detect(monkeypatch, tmp_path, target)
-    assert target.probes[0] == STOCK_MASK and INSTALLED_MASK in target.probes
-    import yaml
-
-    assert yaml.safe_load(out.read_text())["sipl"]["link_masks"] == [256, 0]
 
 
 @pytest.mark.parametrize(
@@ -503,7 +463,7 @@ def test_an_established_but_stalled_ssh_during_a_probe_fails_the_deploy_and_writ
 
     with pytest.raises(deploy_sender.DeployError, match="did not finish within"):
         detect_over_ssh(monkeypatch, tmp_path, target, hook)
-    assert target.uploads == {} and target.remembered is None
+    assert target.uploads == {}
     assert not (tmp_path / "detected.yaml").exists()
 
 
@@ -545,19 +505,3 @@ def test_a_budget_that_runs_out_between_calls_fails_with_ran_out_of_time(
     with pytest.raises(deploy_sender.DeployError, match="ran out of time"):
         detect(monkeypatch, tmp_path, target)
     assert target.probes == [] and target.uploads == {}
-
-
-def test_failing_to_remember_the_route_warns_and_still_writes_the_detected_config(
-    monkeypatch, tmp_path, capsys
-):
-    target = Target(FILES, PROBE_OUTPUTS)
-
-    def hook(script, kwargs):
-        if script.startswith("cat > ") and "EOF" in script:
-            raise deploy_sender.subprocess.TimeoutExpired(script, kwargs["timeout"])
-
-    out = detect_over_ssh(monkeypatch, tmp_path, target, hook)
-    captured = capsys.readouterr()
-    assert "not remembered" in captured.err and "did not finish" in captured.err
-    assert out.is_file() and "camera detected" in captured.out
-    assert any("detected-camera.json" in key for key in target.uploads)
