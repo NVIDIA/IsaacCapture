@@ -17,7 +17,7 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 from isaaccapture.retargeting_engine.interface import OutputCombiner
 from isaaccapture.teleop_session_manager import TeleopSession, TeleopSessionConfig
 
-from ._controller_posture import ControllerPostureRetargeter
+from ._controller_posture import ControllerJointRateLimiter, ControllerPostureRetargeter
 from ._profiles import get_realhand_profile
 from .hand_config import get_hand_config
 
@@ -43,14 +43,16 @@ def build_pipeline(mode: str, model: str):
                 closed_posture=[joint.trigger_closed for joint in profile.joints(side)],
             ).connect({device: source.output(device)})
             output = hand.output("joint_targets")
+            limiter = ControllerJointRateLimiter
         else:
             hand = DexHandRetargeter(
                 get_hand_config(model, side), name=f"{model}_{side}_hand"
             ).connect({device: source.output(device)})
             output = hand.output("hand_joints")
-        limited = JointRateLimiter(
-            name=f"{model}_{side}_rate", joint_names=names
-        ).connect({"joint_targets": output})
+            limiter = JointRateLimiter
+        limited = limiter(name=f"{model}_{side}_rate", joint_names=names).connect(
+            {"joint_targets": output}
+        )
         outputs[f"{side}_hand"] = limited.output("joint_targets")
     return OutputCombiner(outputs)
 
@@ -80,14 +82,15 @@ def main():
         while time.monotonic() < deadline:
             result = session.step()
             if session.frame_count % 60 == 0:
-                print(
-                    {
-                        side: np.round(
-                            [float(value) for value in result[f"{side}_hand"]], 3
-                        ).tolist()
-                        for side in ("left", "right")
-                    }
-                )
+                targets = {}
+                for side in ("left", "right"):
+                    group = result[f"{side}_hand"]
+                    targets[side] = (
+                        None
+                        if group.is_none
+                        else np.round([float(value) for value in group], 3).tolist()
+                    )
+                print(targets)
             time.sleep(0.016)
 
 

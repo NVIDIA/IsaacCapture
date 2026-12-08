@@ -49,6 +49,9 @@ vectors, with no gesture classification or runtime contact snapping.
 
 ``hand_example.build_pipeline(mode, model)`` returns named ``left_hand`` and
 ``right_hand`` joint outputs through official ``JointRateLimiter`` nodes.
+In controller mode each output is absent until the first valid trigger sample
+after startup or reset. Missing or non-finite trigger samples then hold the
+last emitted posture for that hand. Check ``group.is_none`` before reading.
 Joint order and limits come from the packaged YAML and URDF. Bind these joint
 names to the host robot; neither an arm nor a particular glove is assumed.
 

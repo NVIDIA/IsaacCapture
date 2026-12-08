@@ -5,6 +5,7 @@
 
 import numpy as np
 
+from isaaccapture.retargeters import JointRateLimiter
 from isaaccapture.retargeting_engine.interface import BaseRetargeter
 from isaaccapture.retargeting_engine.interface.tensor_group_type import (
     OptionalType,
@@ -29,7 +30,6 @@ class ControllerPostureRetargeter(BaseRetargeter):
             or not np.isfinite(self._closed).all()
         ):
             raise ValueError("closed_posture must contain one finite value per joint")
-        self._last = np.zeros_like(self._closed)
         super().__init__(name=name)
 
     def input_spec(self):
@@ -37,19 +37,33 @@ class ControllerPostureRetargeter(BaseRetargeter):
 
     def output_spec(self):
         return {
-            "joint_targets": TensorGroupType(
-                "joint_targets", [FloatType(name) for name in self._joint_names]
+            "joint_targets": OptionalType(
+                TensorGroupType(
+                    "joint_targets", [FloatType(name) for name in self._joint_names]
+                )
             )
         }
 
     def _compute_fn(self, inputs, outputs, context):
-        if context.execution_events.reset:
-            self._last[:] = 0.0
         controller = inputs[self._input_device]
+        targets = outputs["joint_targets"]
+        targets.set_none()
         # Buttons remain usable when grip-pose tracking is occluded.
-        if not controller.is_none:
-            trigger = float(controller[ControllerInputIndex.TRIGGER_VALUE])
-            if np.isfinite(trigger):
-                self._last = np.clip(trigger, 0.0, 1.0) * self._closed
-        for index, value in enumerate(self._last):
-            outputs["joint_targets"][index] = float(value)
+        if controller.is_none:
+            return
+        trigger = float(controller[ControllerInputIndex.TRIGGER_VALUE])
+        if not np.isfinite(trigger):
+            return
+        for index, value in enumerate(np.clip(trigger, 0.0, 1.0) * self._closed):
+            targets[index] = float(value)
+
+
+class ControllerJointRateLimiter(JointRateLimiter):
+    """Keep output absent until the official limiter has a valid target to emit."""
+
+    def output_spec(self):
+        return {"joint_targets": OptionalType(super().output_spec()["joint_targets"])}
+
+    def _compute_fn(self, inputs, outputs, context):
+        outputs["joint_targets"].set_none()
+        super()._compute_fn(inputs, outputs, context)

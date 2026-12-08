@@ -38,7 +38,7 @@ def execute(
     triggers=(0.0, 0.0),
     grip_valid=True,
     curl=0.0,
-    absent=False,
+    absent=(),
     reset=False,
     time_ns=1_000_000_000,
 ):
@@ -48,7 +48,7 @@ def execute(
         for name, spec in leaf.input_spec().items():
             group = TensorGroup(spec)
             side = "left" if name.endswith("left") else "right"
-            if absent:
+            if side in absent:
                 payload = None
             elif mode == "controller":
                 pose = ControllerPose(
@@ -83,7 +83,7 @@ def execute(
         ),
     )
     return {
-        key: np.asarray([float(value) for value in group])
+        key: None if group.is_none else np.asarray([float(value) for value in group])
         for key, group in pipeline.execute_pipeline(inputs, context).items()
     }
 
@@ -109,19 +109,90 @@ def test_trigger_side_independence_invalid_pose_and_reset(model):
     lost = execute(
         pipeline,
         "controller",
-        triggers=(1.0, 0.0),
+        triggers=(0.0, 1.0),
         grip_valid=False,
         time_ns=1_020_000_000,
     )
     assert np.max(first["left_hand"]) > 0.5
     np.testing.assert_allclose(first["right_hand"], 0.0)
-    for side in ("left_hand", "right_hand"):
-        np.testing.assert_allclose(lost[side], first[side])
+    assert np.max(first["left_hand"] - lost["left_hand"]) == pytest.approx(0.03)
+    assert np.max(lost["right_hand"]) == pytest.approx(0.03)
     reset = execute(
-        pipeline, "controller", absent=True, reset=True, time_ns=1_040_000_000
+        pipeline,
+        "controller",
+        absent=("left", "right"),
+        reset=True,
+        time_ns=1_040_000_000,
     )
-    for target in reset.values():
-        np.testing.assert_allclose(target, 0.0)
+    assert reset == {"left_hand": None, "right_hand": None}
+
+
+@pytest.mark.parametrize("model", ("l6", "o6", "l20"))
+@pytest.mark.parametrize("late_side", ("left", "right"))
+def test_controller_startup_waits_for_first_valid_trigger_per_hand(model, late_side):
+    pipeline = build_pipeline("controller", model)
+    late = f"{late_side}_hand"
+    other = "right_hand" if late_side == "left" else "left_hand"
+    initial = execute(pipeline, "controller", absent=("left", "right"))
+    assert initial == {"left_hand": None, "right_hand": None}
+
+    invalid_triggers = (np.nan, 0.0) if late_side == "left" else (0.0, np.nan)
+    initial = execute(
+        pipeline, "controller", triggers=invalid_triggers, time_ns=1_016_666_667
+    )
+    assert initial[late] is None
+    np.testing.assert_array_equal(initial[other], 0.0)
+
+    first = execute(pipeline, "controller", triggers=(1.0, 1.0), time_ns=1_033_333_333)
+    closed = [
+        joint.trigger_closed for joint in get_realhand_profile(model).joints(late_side)
+    ]
+    np.testing.assert_allclose(first[late], closed)
+    assert np.max(np.abs(first[other])) == pytest.approx(1.5 / 60, abs=3e-7)
+
+
+@pytest.mark.parametrize("model", ("l6", "o6", "l20"))
+@pytest.mark.parametrize("lost_side", ("left", "right"))
+@pytest.mark.parametrize("invalid_trigger", (None, np.nan, np.inf))
+def test_controller_dropout_freezes_in_progress_grasp(
+    model, lost_side, invalid_trigger
+):
+    pipeline = build_pipeline("controller", model)
+    execute(pipeline, "controller")
+    frame_ns = round(1e9 / 60)
+    moving = execute(
+        pipeline, "controller", triggers=(1.0, 1.0), time_ns=1_000_000_000 + frame_ns
+    )
+    lost = f"{lost_side}_hand"
+    other = "right_hand" if lost_side == "left" else "left_hand"
+    assert np.max(np.abs(moving[lost])) == pytest.approx(1.5 / 60, abs=3e-7)
+    kwargs = (
+        {"absent": (lost_side,), "triggers": (1.0, 1.0)}
+        if invalid_trigger is None
+        else {
+            "triggers": (invalid_trigger, 1.0)
+            if lost_side == "left"
+            else (1.0, invalid_trigger)
+        }
+    )
+    for frame in (2, 3, 4):
+        result = execute(
+            pipeline, "controller", time_ns=1_000_000_000 + frame * frame_ns, **kwargs
+        )
+        np.testing.assert_array_equal(result[lost], moving[lost])
+        assert np.max(np.abs(result[other])) == pytest.approx(
+            frame * 1.5 / 60, abs=3e-7
+        )
+
+    recovered = execute(
+        pipeline,
+        "controller",
+        triggers=(1.0, 1.0),
+        time_ns=1_000_000_000 + 5 * frame_ns,
+    )
+    assert np.max(np.abs(recovered[lost] - moving[lost])) == pytest.approx(
+        4 * 1.5 / 60, abs=3e-7
+    )
 
 
 @pytest.mark.parametrize("fps", (30, 60, 90, 1000))

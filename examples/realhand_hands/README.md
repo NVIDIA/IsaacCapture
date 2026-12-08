@@ -47,6 +47,9 @@ is no contact snapping, gesture classification, or private solver access.
 `hand_example.build_pipeline(mode, model)` returns `left_hand` and `right_hand`
 outputs. Their scalar joint order comes from `get_realhand_profile(model).joint_names(side)`.
 Official `JointRateLimiter` nodes limit target changes using graph time.
+In controller mode, a hand output is absent until its first valid trigger
+sample after startup or reset. Later missing or non-finite trigger samples
+hold that hand's last emitted posture. Check `group.is_none` before reading.
 The consuming simulator or controller binds these names to its robot joints.
 
 The packaged URDFs are kinematic models for retargeting, not rendered or
