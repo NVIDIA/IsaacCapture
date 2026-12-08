@@ -15,6 +15,8 @@ SPDX-License-Identifier: Apache-2.0
   reception, playout controls, and timing extensions as separate capability decisions.
 - Preserve comparison builds outside the clean native review stack. Do not claim
   latency equivalence from successful frame delivery alone.
+- Gate hardware trials on a successful build and identify the executed artifact;
+  a stale executable must not be attributed to the source variant being tested.
 
 - Make the stock native test the primary documentation entry point. Label patched
   reference paths explicitly and record the actual receiver and SDK used in trials.
@@ -46,6 +48,8 @@ SPDX-License-Identifier: Apache-2.0
   Retain camera leases until asynchronous device reads finish, including error paths.
 - CUDA sender builds require an explicit working nvcc path; an installed CUDA
   runtime alone does not make CMake's compiler discovery succeed.
+- Detect MMAPI wrapper methods, not just V4L2 control macros, before using
+  Thor-specific encoder operations; Orin headers can define the controls alone.
 
 - Use explicit placeholders for site login usernames in public setup examples,
   not a developer's account name; explain what readers must substitute.
@@ -77,6 +81,7 @@ SPDX-License-Identifier: Apache-2.0
   reserve timestamps for trial results. Stop services before rotating credentials.
 
 - Keep operator setup in the example README and interface contracts beside their C++ declarations;
-  do not create parallel interface manuals or camera-specific startup guides.
+  keep provider-author workflow in the core README, linking to those declarations.
+  Do not duplicate API reference manuals or camera-specific startup guides.
 - Desktop configure commands must reset optional XR display flags when reusing a build tree.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.

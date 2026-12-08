@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+cameras:
+  head:
+    backend: argus
+    # Argus indices, not /dev/video numbers: verify physical eye order on your rig.
+    left: 0
+    right: 1
+    # Mode numbering depends on the driver; verify 2560x1984 with sender --list.
+    mode: 0
+    fps: 30
+    layout: blocks

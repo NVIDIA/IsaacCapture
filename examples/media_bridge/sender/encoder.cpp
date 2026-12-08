@@ -8,12 +8,16 @@
 #    include "software_encoder.hpp"
 #endif
 #include <stdexcept>
-std::unique_ptr<Encoder> make_encoder(
-    const std::string& backend, std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate)
+std::unique_ptr<Encoder> make_encoder(const std::string& backend,
+                                      std::uint32_t width,
+                                      std::uint32_t height,
+                                      std::uint32_t fps,
+                                      std::uint32_t bitrate,
+                                      [[maybe_unused]] bool dmabuf)
 {
 #ifdef MEDIA_BRIDGE_V4L2
     if (backend == "v4l2")
-        return std::make_unique<V4L2Encoder>(width, height, fps, bitrate);
+        return std::make_unique<V4L2Encoder>(width, height, fps, bitrate, dmabuf);
 #endif
 #ifdef MEDIA_BRIDGE_SOFTWARE_ENCODER
     if (backend == "software")

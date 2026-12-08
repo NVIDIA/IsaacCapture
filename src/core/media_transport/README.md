@@ -1,0 +1,177 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Media transport
+
+The media transport library is the boundary between an application's encoded video
+or small binary messages and a network provider. Applications link
+`media_transport::native` and load a provider library by absolute path. Only that
+provider links its SDK. The loader currently requires Linux.
+
+This guide explains how to implement a provider. The declarations in
+[transport.hpp](cpp/inc/media_transport/transport.hpp) and
+[messages.hpp](cpp/inc/media_transport/messages.hpp) are the authority for types,
+ownership, threading and error behavior. Host/client installation and runnable
+commands belong to the [Media Bridge example](../../../examples/media_bridge/README.md).
+
+## What runs where
+
+A camera plugin owns capture. An application reads it through CameraReader,
+converts pixels if needed, and encodes them. A transport provider publishes the
+encoded frames. On the receiving machine, the provider returns decoded frames to
+the application's viewer or other consumer.
+
+Unlike a camera plugin, this transport plugin is a shared library loaded **inside
+the application process**. It has no camera endpoint, discovery loop or
+`plugin.yaml` process launcher. Both ends need compatible provider protocols and
+credentials; loading a library does not provision a server or establish trust.
+
+The current video boundary is Annex-B H.264 input and tightly packed CPU RGBA
+output. If an SDK only delivers compressed video, its provider must supply the
+decode/conversion needed for this output contract. Capture, sender-side encoding,
+stereo matching, display and robot-control policy remain outside the provider.
+
+## What a provider implements
+
+| Interface | Responsibility |
+| --- | --- |
+| `Transport` | Create video publishers, video subscribers and message sessions from connection settings. |
+| `Publisher` | Accept owned access units and expose keyframe/bitrate feedback for the application's encoder. |
+| `Subscriber` | Expose the newest decoded frame without blocking, terminal state and local receive counters. |
+| `MessageSession` | Send and receive bounded binary messages for the configured peer and topic. |
+| `PluginApi` | Construct and destroy the provider through the versioned entry point. |
+
+`Plugin` is the application's loader, not a base class for the provider. A session
+is one API handle, not necessarily one SDK connection: multiple track handles may
+need to share a connection or participant identity. Keep shared SDK state alive
+until its last user finishes. Do not let closing one track disconnect its siblings.
+
+Factories may block and throw. Applications call a session from one thread;
+providers synchronize SDK callbacks and workers internally. Callbacks should feed
+bounded storage, not call application capture or display code. Preserve terminal
+errors so that polling callers see failures rather than waiting forever for frames.
+There is no core reconnect loop or replay guarantee.
+
+## Writing a transport plugin
+
+1. **Create a provider target.** Put provider-specific code under
+   `src/plugins/transport_<name>/cpp/`, with one `MODULE` library target in that
+   leaf directory. Link `media_transport::native` and the SDK privately; do not
+   expose SDK types in the core headers. Gate SDK lookup and building behind an
+   opt-in option so an installation can build only its chosen transport.
+2. **Map the connection.** Validate the endpoint and credential before opening
+   SDK resources. Define how publisher identity, track names, message peers and
+   topics map onto the provider's wire protocol. Provisioning/authentication is
+   provider-specific; never log credentials. Keep server setup outside core.
+3. **Implement video sessions.** Consume complete access units, propagate encoder
+   feedback, and return owned RGBA images. Handle late join/keyframe recovery and
+   terminal disconnects explicitly. Bound asynchronous input and decoded output;
+   a slow consumer must not create an ever-growing backlog. Document any blocking
+   SDK submission in the provider's operational guidance.
+4. **Implement messages.** Use `validate_payload()` for outgoing data and
+   `MessageInbox` for bounded incoming FIFO/filtering where applicable. Check sizes
+   before allocating from untrusted wire lengths. Reliable network delivery does
+   not make a full application inbox lossless, nor does it acknowledge application
+   processing. Preserve binary payloads, exact peer/topic matching and delivery mode.
+5. **Export the entry point.** Build against the same headers, compiler, standard
+   library and ABI settings as the application. The current entry point is shown
+   below. A version match alone cannot establish toolchain compatibility.
+6. **Validate before integrating a camera.** Test provider failures, messages and
+   known encoded video first; then test real capture, multiple tracks and slow
+   consumers. The checks below separate transport correctness from camera setup.
+
+With `MyTransport` implementing `Transport`, the provider exports:
+
+```cpp
+#include <media_transport/transport.hpp>
+
+namespace mt = isaaccapture::media_transport;
+
+extern "C" const mt::PluginApi* isaac_media_transport_plugin_v2()
+{
+    static const mt::PluginApi api{
+        2,
+        []() -> mt::Transport* { return new MyTransport; },
+        [](mt::Transport* provider) { delete provider; }
+    };
+    return &api;
+}
+```
+
+The C symbol permits lookup; the objects crossing it are still C++. This is an
+experimental same-toolchain ABI, not a stable binary extension API. The existing
+LiveKit implementation under `src/plugins/transport_livekit/cpp/` demonstrates a
+real provider. The [mock provider](../../../tests/cpp/core/media_transport/mock/plugin.cpp)
+demonstrates loader/lifetime testing only; it is not a complete transport template.
+
+## Ownership, recovery and timestamps
+
+An encoded frame is owned by value. If an SDK retains its bytes after submission,
+the provider must retain that storage until completion. A successful `publish()`
+means local acceptance, not delivery to a viewer. A receiver's newest-frame
+overwrite counter is not a network packet-loss counter.
+
+Returned pixels must remain valid after their session is destroyed. The loader
+keeps the provider library loaded for sessions and retained pixel leases, but it
+cannot preserve an SDK buffer that the provider has already recycled. Use owned
+storage or a lease that retains the SDK resources needed by that frame. During
+destruction, stop new callbacks, unblock and join workers, and then release their
+resources; destructors must not throw.
+
+Preserve sender timestamps and frame IDs when the SDK carries them. Leave missing
+metadata absent: receiver arrival time is not capture time, and independent
+sequence counters do not establish stereo correspondence. Sender monotonic time
+cannot be subtracted from receiver time without clock qualification. The public
+core supplies neither clock synchronization nor a partial photon-to-photon report.
+
+For a recoverable codec disruption, keep reference-frame validity and keyframe
+requests consistent with the SDK. For terminal failure, report the error/end state
+and permit queued output to be drained. Application restart policy is separate;
+do not silently claim an old stream's identity/timing continuity after reconnect.
+
+## Proving a provider works
+
+The core's existing tests live in
+[tests/cpp/core/media_transport](../../../tests/cpp/core/media_transport). In a
+build with testing enabled, build `media_transport_loader_test` and
+`media_transport_message_tests`, then run:
+
+```bash
+ctest --test-dir "$BUILD_DIR" -R '^media_transport_(native_lifetime|messages)$' --output-on-failure
+```
+
+Set `BUILD_DIR` to that configured build. These tests exercise the loader/mock and
+shared message utilities; passing them does **not** validate a new SDK provider.
+Add provider tests under `tests/cpp/plugins/transport_<name>/`, enabled with its
+build option, covering:
+
+- Known H.264 input, correct RGBA dimensions/content, late join and keyframe recovery.
+- Multiple simultaneous tracks on one identity, including closing one track while
+  another continues. Test matching metadata independently of visual frame rate.
+- Binary reliable/lossy messages, wrong peer/topic, boundary sizes, overflow and
+  operation without a video subscription.
+- Slow consumers, bounded memory, disconnect during traffic and shutdown during
+  callbacks. Retain a decoded frame past session/loader destruction and verify it.
+- Invalid configuration, missing SDK/library, incompatible ABI and initialization
+  failure. Verify that selecting this provider requires no other transport SDK.
+
+Measure sustained frame rate, drops and latency separately. A pipeline that delivers
+valid frames is not automatically equivalent in buffering or latency to another.
+
+## Where an interface extension is needed
+
+The current factories have no capability-negotiation API. Do not silently substitute
+different formats or delivery guarantees for an unsupported operation; fail clearly
+and document the provider's limits.
+
+GPU output, compressed receive, playout control, acknowledged encoder-control
+commands, additional codecs and clock-qualified timing require explicit interface
+work. A provider with those SDK features cannot expose them merely by implementing
+the current classes. Evolve the headers, loader entry/version, providers and tests
+together; a private experimental ABI is not interchangeable with the public one.
+
+Small audio/tactile/control records can be application-defined message payloads.
+Continuous audio or tactile streaming needs its own media, timing and backpressure
+contract; opaque messages are not a substitute for such a streaming interface.

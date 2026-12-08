@@ -157,6 +157,7 @@ int main(int argc, char** argv)
             std::unique_ptr<Encoder> encoder;
             std::shared_ptr<mt::Publisher> source;
             std::uint64_t bytes = 0, previous_bytes = 0;
+            std::uint32_t target_bitrate = 0;
         };
         struct Group
         {
@@ -221,10 +222,13 @@ int main(int argc, char** argv)
         for (auto& input : inputs)
             for (auto& track : input->tracks)
             {
+                track.target_bitrate = bitrate;
                 const auto& stream = input->reader.group().streams[track.index];
                 if (track_count == 1)
                     track.name = track_name;
-                track.encoder = make_encoder(encoder_backend, stream.width, stream.height, track.fps, bitrate);
+                track.encoder = make_encoder(encoder_backend, stream.width, stream.height, track.fps, bitrate,
+                                             stream.memory == core::camera::MemoryKind::DMABUF &&
+                                                 stream.pixel_format == core::camera::PixelFormat::NV12);
                 if (plugin)
                     track.source =
                         plugin->publisher(connection, { track.name, stream.width, stream.height, track.fps, bitrate });
@@ -251,11 +255,13 @@ int main(int argc, char** argv)
             const auto begin = now_ns();
             operation();
             const auto elapsed = now_ns() - begin;
+            logger->debug("Sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
             if (elapsed > 250000000ULL)
                 logger->warn("Slow sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
         };
         const auto start = now_ns();
         auto report = start;
+        double previous_report_ms = 0;
         for (auto& input : inputs)
             input->last_frame = start;
         logger->info("Sending {} video tracks; target={} bps per track, aggregate={} bps", track_count, bitrate,
@@ -304,10 +310,9 @@ int main(int argc, char** argv)
                     throw std::runtime_error("Invalid camera SDK-ready clock");
                 const auto stamp = timeline.sdk_ready_ns / 1000;
                 const auto frame_id = static_cast<std::uint32_t>(frames->sequence());
-                // Copy every selected eye from the same lease before releasing camera memory.
+                // Keep both eyes leased until the encoders finish reading their DMA-BUFs.
                 for (auto& track : input->tracks)
-                    timed("copy_input", track.name, [&] { track.encoder->copy_input(frames->image(track.index)); });
-                timed("release", input->reader.group().id, [&] { frames->release(); });
+                    timed("prepare_input", track.name, [&] { track.encoder->prepare_input(frames->image(track.index)); });
                 for (auto& track : input->tracks)
                 {
                     bool key = force || input->count % track.fps == 0;
@@ -316,11 +321,17 @@ int main(int argc, char** argv)
                         const auto feedback = track.source->feedback();
                         key = key || feedback.keyframe_requested;
                         if (feedback.target_bitrate_bps && *feedback.target_bitrate_bps > 0)
-                            track.encoder->set_bitrate(static_cast<std::uint32_t>(
-                                std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, bitrate)));
+                        {
+                            track.target_bitrate = static_cast<std::uint32_t>(
+                                std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, bitrate));
+                            timed("set_bitrate", track.name, [&] { track.encoder->set_bitrate(track.target_bitrate); });
+                        }
                     }
                     std::vector<std::uint8_t> payload;
                     timed("encode", track.name, [&] { payload = track.encoder->encode(stamp, key); });
+                    if (keyframe(payload))
+                        logger->debug(
+                            "Encoded keyframe: track={} frame_id={} bytes={}", track.name, frame_id, payload.size());
                     if (file && std::fwrite(payload.data(), 1, payload.size(), file.get()) != payload.size())
                         throw std::runtime_error("Encoded output write failed");
                     track.bytes += payload.size();
@@ -337,6 +348,7 @@ int main(int argc, char** argv)
                             throw std::runtime_error("Transport rejected encoded frame: " + track.name);
                     }
                 }
+                timed("release", input->reader.group().id, [&] { frames->release(); });
                 input->completed = now_ns();
                 ++input->count;
             }
@@ -350,15 +362,18 @@ int main(int argc, char** argv)
                     {
                         const double mbps = (track.bytes - track.previous_bytes) * 8000.0 / (now - report);
                         aggregate += mbps;
-                        logger->info("track={} frames={} skipped={} interval_fps={:.1f} payload_mbps={:.2f}",
-                                     track.name, input->count, input->skipped,
-                                     (input->count - input->previous_count) * 1e9 / (now - report), mbps);
+                        logger->info(
+                            "track={} frames={} skipped={} interval_fps={:.1f} payload_mbps={:.2f} target_bps={}",
+                            track.name, input->count, input->skipped,
+                            (input->count - input->previous_count) * 1e9 / (now - report), mbps, track.target_bitrate);
                         track.previous_bytes = track.bytes;
                     }
                     input->previous_count = input->count;
                 }
-                logger->info("Aggregate encoded payload: {:.2f} Mbps across {} tracks (excludes network overhead)",
-                             aggregate, track_count);
+                logger->info(
+                    "Aggregate encoded payload: {:.2f} Mbps across {} tracks (excludes network overhead); previous_report_ms={:.2f}",
+                    aggregate, track_count, previous_report_ms);
+                previous_report_ms = (now_ns() - now) / 1e6;
                 report = now;
             }
         }

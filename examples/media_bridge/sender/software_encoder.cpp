@@ -111,7 +111,7 @@ void SoftwareEncoder::set_bitrate(std::uint32_t bitrate)
         impl->reconfigure = true;
     }
 }
-void SoftwareEncoder::copy_input(const core::camera::ImageView& image)
+void SoftwareEncoder::prepare_input(const core::camera::ImageView& image)
 {
     if (!image.stream || image.stream->on_gpu())
         throw std::invalid_argument(
