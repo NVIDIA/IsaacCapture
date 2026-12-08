@@ -22,7 +22,7 @@ Clone the same review branch on the host and client, or save local edits and swi
 an existing checkout to it. After merge, use `main`. Set `IC_DIR` in each terminal:
 
 ```bash
-git clone --branch jsepulveda/media-bridge-argus \
+git clone --branch jsepulveda/media-bridge-livekit-cadence \
   https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacTeleop"
 export IC_DIR="$HOME/IsaacTeleop"
 cd $IC_DIR
