@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -59,13 +59,13 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Wuji Glove" href="wuji_glove.html" />
+    <link rel="next" title="AgiLink OmniGlove" href="omniglove.html" />
     <link rel="prev" title="Hand tracking" href="index.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
@@ -373,9 +373,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../xr/index.html">XR headsets</a></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Hand tracking</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">MANUS Gloves</a></li>
+<li class="toctree-l2"><a class="reference internal" href="omniglove.html">AgiLink OmniGlove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="wuji_glove.html">Wuji Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="sharpa_avatar.html">Sharpa AvatarExo Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="haptikos.html">Haptikos Exoskeletons</a></li>
+<li class="toctree-l2"><a class="reference internal" href="realhand_ffg_glove.html">RealHand FFG Glove</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
@@ -396,11 +398,14 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/generated_trackers.html">Generated Tracker Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -654,6 +659,22 @@ haptic read. Restrict datasets with <code class="docutils literal notranslate"><
 ./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--datasets<span class="o">=</span>sensors<span class="w">        </span><span class="c1"># flex sensors only</span>
 </pre></div>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;[:&lt;port&gt;]</span></code> sends the glove data over TCP to a
+<code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> on the machine with the OpenXR runtime, instead of
+pushing to a runtime on this machine; without <code class="docutils literal notranslate"><span class="pre">:port</span></code> the plugin dials the
+bridge’s default port. <code class="docutils literal notranslate"><span class="pre">--remote</span></code> is part of the default build on Linux; on
+other systems, or with <code class="docutils literal notranslate"><span class="pre">BUILD_</span><wbr><span class="pre">PLUGIN_</span><wbr><span class="pre">REMOTE_</span><wbr><span class="pre">DEVICE_</span><wbr><span class="pre">BRIDGE</span></code> off, the plugin
+stops when it is given. In that mode only the <code class="docutils literal notranslate"><span class="pre">human</span></code> and <code class="docutils literal notranslate"><span class="pre">sensors</span></code>
+datasets are available, and they are the default; <code class="docutils literal notranslate"><span class="pre">--datasets=</span></code> naming
+<code class="docutils literal notranslate"><span class="pre">haptic</span></code> is rejected. The plugin treats the bridge as it treats a local
+runtime: if the session cannot start (no bridge answers, or the bridge
+refuses it), it logs a warning and keeps running without pushing (started by
+TeleopSession, with <code class="docutils literal notranslate"><span class="pre">--plugin-root-id</span></code>, it stops instead). If the bridge
+goes away later, the plugin logs <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">session</span> <span class="pre">with</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">lost:</span>
+<span class="pre">&lt;reason&gt;</span></code> and exits with status 1 at its next hand or sensor push; as with a
+lost local runtime, while it has no glove data to push it keeps running.
+See <a class="reference internal" href="../../references/remote_device_bridge.html"><span class="doc">Remote Device Bridge</span></a> for building, starting and running
+the bridge.</p>
 </section>
 <section id="load-glove-calibration-files-optional">
 <h3><a class="toc-backref" href="#id11" role="doc-backlink">4. Load glove calibration files (optional)</a><a class="headerlink" href="#load-glove-calibration-files-optional" title="Link to this heading">#</a></h3>
@@ -858,11 +879,11 @@ by this project.</p>
       </div>
     </a>
     <a class="right-next"
-       href="wuji_glove.html"
+       href="omniglove.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Wuji Glove</p>
+        <p class="prev-next-title">AgiLink OmniGlove</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -996,7 +1017,7 @@ by this project.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
       <br/>
     
   </p>

@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
@@ -390,11 +390,14 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/generated_trackers.html">Generated Tracker Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -475,6 +478,7 @@ and data infrastructure with Isaac Teleop.</p>
 <p>The <a class="reference internal" href="../device/trackers/index.html"><span class="doc">Spatial Trackers and Device Data</span></a> interfaces provide typed access to device data.
 Plugins connect hardware such as gloves, body trackers, and cameras through a
 common transport. XR headsets provide poses and input through OpenXR.
+A plugin with a <code class="docutils literal notranslate"><span class="pre">--remote</span></code> option can push hand-tracking or schema data from another machine through the <a class="reference internal" href="../references/remote_device_bridge.html"><span class="doc">Remote Device Bridge</span></a>.
 See <a class="reference internal" href="../device/add_device.html"><span class="doc">Add a New Device</span></a> for plugin development and <a class="reference internal" href="ecosystem.html"><span class="doc">Ecosystem</span></a> for
 individual device capabilities.</p>
 </section>
@@ -493,10 +497,10 @@ The framework is shared; Isaac Teleop uses it to produce robot actions.</p>
 </section>
 <section id="visualization-and-streaming">
 <h3>Visualization and streaming<a class="headerlink" href="#visualization-and-streaming" title="Link to this heading">#</a></h3>
-<p><a class="reference internal" href="../development/televiz.html"><span class="doc">Televiz</span></a> (<code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code>) composites camera and
+<p>The <a class="reference internal" href="../development/visualization.html"><span class="doc">visualization module</span></a> (<code class="docutils literal notranslate"><span class="pre">isaaccapture.viz</span></code>) composites camera and
 sensor feeds and 3D content for XR headsets or desktop windows. It supports
 per-eye stereo views and GPU frame submission, and can share an OpenXR session
-with device tracking. See <a class="reference internal" href="../references/camera_streaming.html"><span class="doc">Camera Streaming</span></a> for streaming
+with device tracking. See <a class="reference internal" href="../references/televiz.html"><span class="doc">Televiz</span></a> for streaming
 camera data and <a class="reference internal" href="../references/cloudxr.html"><span class="doc">CloudXR Service</span></a> for the CloudXR service.</p>
 </section>
 </section>
@@ -653,7 +657,7 @@ See <a class="reference internal" href="../development/build_from_source/index.h
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
       <br/>
     
   </p>

@@ -56,7 +56,7 @@ The layout below reflects the actual ``CMakeLists.txt`` hierarchy (root ``CMakeL
 CMake integration
 -----------------
 
-The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. ``oxr::oxr_core``, ``deviceio::deviceio_session``, ``isaacteleop_schema``); include directories are propagated. Package config files are generated for use after install. See the respective ``CMakeLists.txt`` in ``src/core`` and under ``examples/`` for target names and usage.
+The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. ``oxr::oxr_core``, ``deviceio::deviceio_session``, ``isaacteleop_schema``); include directories are propagated. These targets exist only in the build tree: ``cmake --install`` installs no Isaac Capture headers or CMake package config files. See the respective ``CMakeLists.txt`` in ``src/core`` and under ``examples/`` for target names and usage.
 
 Using the Python wheel
 ----------------------
@@ -69,15 +69,10 @@ file):
 .. code-block:: bash
 
    # The pin keeps a newer release on the index from winning over the local build.
-   # --find-links exposes the sibling isaacteleop transition wheel built alongside isaaccapture.
    uv pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
 
    # or
    pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --force-reinstall
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without a second install; see :doc:`../development/migration`.
 
 Installing from source with pip (scikit-build-core)
 ---------------------------------------------------
@@ -137,10 +132,15 @@ After a successful build and install, relative to your build directory:
 - **C++ libraries:** ``src/core/`` (and under each module)
 - **Examples (binaries):** under ``examples/`` (e.g. ``examples/oxr/cpp/``)
 - **Installed files:** ``install/`` (or your ``CMAKE_INSTALL_PREFIX``)
-  - Libraries: ``install/lib/``
-  - Headers: ``install/include/``
+
   - Wheels: ``install/wheels/``
+  - Plugins: ``install/plugins/``
   - Examples: ``install/examples/``
+  - ``install/lib/``, ``install/include/``, and ``install/share/`` hold fetched third-party
+    dependencies, such as the OpenXR loader and MuJoCo (``libisaacteleop_mujoco.so``). When the
+    MANUS or Haptikos plugin is built, ``install/lib/`` also holds its vendor SDK libraries and
+    the MANUS plugin's ``libIsaacTeleopPluginsManus.so``, and ``install/bin/`` holds
+    ``manus_hand_tracker_printer``.
 
 Troubleshooting
 ---------------
