@@ -1,8 +1,14 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // The vendored GooeyXR source needs ES modules (import.meta) and ES2022 (Object.hasOwn);
+    // webpack applies the same settings to it, see webpack.common.js.
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/**/*", "helpers/**/*", "tests/**/*"],
+  "include": ["src/**/*", "helpers/**/*", "tests/**/*", "gooeyxr/src/**/*"],
   "exclude": ["node_modules", "dist", "tests/playwright/**"]
 }

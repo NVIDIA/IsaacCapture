@@ -34,7 +34,6 @@ import * as CloudXR from '@nvidia/cloudxr';
 import { getResolutionValidationError } from '@nvidia/cloudxr';
 import { computed, signal } from '@preact/signals-react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { setPreferredColorScheme } from '@react-three/uikit';
 import { createXRStore, noEvents, PointerEvents, useXR, XR, XROrigin } from '@react-three/xr';
 import type { XRDevice } from 'iwer';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -83,7 +82,6 @@ import { useSessionError } from './useSessionError';
 
 // Performance metrics signals - raw numeric data backing the in-XR HUD.
 // Signals update their value without triggering React re-renders.
-// See: https://pmndrs.github.io/uikit/docs/advanced/performance
 //
 // Only the metrics the HUD draws live here. The full set the SDK reports goes to the
 // OOB teleop hub via metricsAccumulator, which is a superset of these.
@@ -99,20 +97,10 @@ const sessionQuality = signal<number>(0);
 // to match the metric signals above; persists last known value across sessions.
 const streamTest = signal<{ text: string; color: string } | null>(null);
 
-// Computed signals derive formatted text from raw data.
-// When a source signal changes, computed() automatically recalculates the text.
-// The @react-three/uikit Text component subscribes to these computed signals
-// and updates the displayed text directly in Three.js - bypassing React entirely.
-const renderFpsText = computed(() => (renderFps.value !== null ? renderFps.value.toFixed(1) : '-'));
-const poseSendFpsText = computed(() =>
-  poseSendFps.value !== null ? poseSendFps.value.toFixed(1) : '-'
-);
-const streamingFpsText = computed(() =>
-  streamingMetrics.value ? streamingMetrics.value.fps.toFixed(1) : '-'
-);
-const poseToRenderText = computed(() =>
-  streamingMetrics.value ? `${streamingMetrics.value.latencyMs.toFixed(1)}ms` : '-'
-);
+// Computed signals derive the displayed numbers from raw data. The panel reads them each frame
+// and writes changed values straight into its fixed-size slots - bypassing React entirely.
+const streamingFps = computed(() => streamingMetrics.value?.fps ?? null);
+const poseToRenderMs = computed(() => streamingMetrics.value?.latencyMs ?? null);
 const streamTestText = computed(() => streamTest.value?.text ?? '');
 const streamTestColor = computed(() => streamTest.value?.color ?? 'white');
 
@@ -175,8 +163,6 @@ const DEFAULT_CONTROL_PANEL_LAYOUT = {
 
 // Override PressureObserver early to catch errors from buggy browser implementations
 overridePressureObserver();
-
-setPreferredColorScheme('dark');
 
 const TELEOP_CHANNEL_UUID: Uint8Array = v5('teleop_command', v5.DNS, new Uint8Array(16));
 
@@ -1317,11 +1303,10 @@ function AppContent() {
                   controlPanelPosition={config?.controlPanelPosition ?? 'right'}
                   controlPanelLayout={controlPanelLayout}
                   trackHeadset={config?.controlPanelTrackHeadset ?? false}
-                  rotation={[0, 0, 0]}
-                  renderFpsText={renderFpsText}
-                  poseSendFpsText={poseSendFpsText}
-                  streamingFpsText={streamingFpsText}
-                  poseToRenderText={poseToRenderText}
+                  renderFps={renderFps}
+                  poseSendFps={poseSendFps}
+                  streamingFps={streamingFps}
+                  poseToRenderMs={poseToRenderMs}
                   sessionQuality={sessionQuality}
                   streamTestText={streamTestText}
                   streamTestColor={streamTestColor}
@@ -1331,6 +1316,7 @@ function AppContent() {
                   systemNoticeVisible={systemNoticeVisible}
                   systemNoticeLevel={systemNoticeLevel}
                   onDismissSystemNotice={dismissSystemNotice}
+                  onError={setErrorMessage}
                 />
               )}
             </>
