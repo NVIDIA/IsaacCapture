@@ -216,9 +216,9 @@ export function pickAndPress(root: Node, raycaster: Raycaster): PressHandle | nu
  */
 export class PointerInteraction {
   private activePress: PressHandle | null = null;
-  /** True while `pickAndPress` runs, so a widget callback that cancels this pointer mid-acquisition is noticed. */
+  /** True from the start of `press()` until its handle is installed or cancelled, including while the previous press is being retired. */
   private acquiring = false;
-  /** Set by `cancel()` during acquisition: the handle about to be returned must end cancelled, not be installed. */
+  /** Set by an explicit `cancel()` during `press()`: the pending press must end cancelled, not be installed. */
   private cancelledWhileAcquiring = false;
 
   constructor(private readonly root: Node) {}
@@ -243,23 +243,27 @@ export class PointerInteraction {
 
   /** Begins a press/select against whichever widget `raycaster` currently hits, if any. A press still held by this pointer is cancelled first, never silently overwritten. */
   press(raycaster: Raycaster): void {
-    this.cancel();
+    // A press started from inside a callback of this very press (a widget's press-start, or the
+    // previous press's end) would acquire a handle the outer call then overwrites, leaving that
+    // widget held with nothing able to release it. Reject it before it touches any state.
+    if (this.acquiring) return;
     this.acquiring = true;
     this.cancelledWhileAcquiring = false;
-    let handle: PressHandle | null;
     try {
-      handle = pickAndPress(this.root, raycaster);
+      // Retire the previous press directly (not through cancel()) so the normal replacement is not
+      // mistaken for an explicit app cancel; an app cancel() from its callback still sets the flag.
+      const previous = this.activePress;
+      this.activePress = null;
+      if (previous) this.endCancelled(previous);
+      const handle = pickAndPress(this.root, raycaster);
+      // A callback that cancelled this pointer while the new press was being acquired saw no active
+      // press to cancel, so end the new handle here instead of installing it (a release would click).
+      if (this.cancelledWhileAcquiring) handle?.onPressCancel();
+      else this.activePress = handle;
     } finally {
       this.acquiring = false;
-    }
-    // A callback that cancelled this pointer while the widget was acquiring it saw no active press
-    // to cancel, so end the new handle here instead of installing it (a release would click).
-    if (this.cancelledWhileAcquiring) {
       this.cancelledWhileAcquiring = false;
-      if (handle) handle.onPressCancel();
-      return;
     }
-    this.activePress = handle;
   }
 
   /**
