@@ -486,6 +486,77 @@ the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation st
 outside the provider. Video handles with the same URL/token share a LiveKit room;
 use unique track names and one process per identity.
 
+## Optional GPU processing before encoding
+
+The V4L2 sender can run an ordered chain of GPU operations between CameraReader
+and NVENC. Nothing runs unless `--gpu-step` is supplied; the default S56 NV12
+DMA-BUF path is unchanged. Processing currently accepts **NV12** from host memory,
+CUDA rows, or Jetson DMA-BUFs. Other pixel formats remain supported by the ordinary
+sender, but must be converted to NV12 before using this processing chain.
+
+On the **client**, with the camera plugin running and the sender environment from
+above, this S56 example downscales both 2560×1984 eyes to 1280×992:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --gpu-step box-downscale=2 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+For calibrated rectification, obtain one remap table per eye from your calibration
+workflow. Set `LEFT_REMAP` and `RIGHT_REMAP` to their paths **on the client**. Each
+must match the resolution and orientation delivered by CameraReader, which may
+be different from Gareth's receiver-oriented pipeline. A size check cannot detect
+the wrong lens or eye. The table may already include crop and resize; omit the
+extra downscale if it does.
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --gpu-step "head/left:rectify=$LEFT_REMAP" \
+  --gpu-step "head/right:rectify=$RIGHT_REMAP" \
+  --gpu-step box-downscale=2 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+On the **host**, use the same stereo receiver command as before; the published
+track dimensions follow the processed output:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right \
+  --seconds 3600
+```
+
+Steps run in command-line order. Prefix a step with a CameraReader stream ID to
+apply it only there; stereo rectification requires explicit per-eye selection.
+Bad tables, unknown stream IDs and incompatible dimensions fail before joining
+the room. Frame IDs and capture/SDK-ready timestamps are preserved through every
+step. Add `--clock-peer` only when using a configured recorder as described below.
+
+**Extending processing:** implement `camera_bridge::GpuStep` in the shared
+[gpu_ops library](../camera_livekit_bridge/gpu_ops/inc/gpu_ops/gpu_step.hpp), then
+register its name in `make_gpu_step()`. `prepare()` allocates and uploads once;
+`output_size()` describes the result; `enqueue()` queues pixel operations on the
+provided CUDA stream without allocation or synchronization. The sender waits for
+completion before releasing camera leases. No transport interface or LiveKit
+patch is needed. `sine-warp` is an example effect, not lens rectification.
+
+This reuses Gareth Morgan's processing framework and Shawn Hwang's remap kernels
+from [the rectification change](https://github.com/NVIDIA/IsaacCapture/commit/c99d2aac6701bf09127674650c3d0c55ffd7d212).
+The [table format and calibration-tool documentation](https://github.com/NVIDIA/IsaacCapture/blob/c99d2aac6701bf09127674650c3d0c55ffd7d212/examples/camera_livekit_bridge/GPU_PROCESSING.md#lens-rectification-the-rectify-step)
+describe the `ICRMAP01` tables; the bridge itself does not estimate calibration.
+Block-linear input is copied on the GPU into rows for the kernels; processed
+output is a DMA-BUF handed directly to NVENC. Processing adds work, so measure
+its latency separately from the unprocessed baseline.
+
 ## Recorder compatibility
 
 The sender can answer egocap's `isaaccapture.clock-sync` protocol on the same
