@@ -486,6 +486,92 @@ the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation st
 outside the provider. Video handles with the same URL/token share a LiveKit room;
 use unique track names and one process per identity.
 
+## Sender profiles, recovery and deployment
+
+Use [sender-profile.yaml](sender-profile.yaml) to keep stream selection, published
+track names, URL, token path, encoder settings, clock peers and GPU steps together.
+The sender reads YAML in C++; no Python process is added to the video path. Unknown
+or duplicate keys are rejected. Paths are relative to the YAML file; `${NAME}`
+requires an environment variable. An explicit CLI option replaces that YAML key,
+including the whole sequence for repeated options. `track-map` maps CameraReader
+stream IDs to published names; it does not change camera discovery or GPU-step
+selectors. Set `clock-peer` to the recorder's actual LiveKit identity if needed.
+
+On a **prepared client**, keep the camera plugin running. Copy the template once,
+then edit this copy; repeating the copy would overwrite your settings:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export CLIENT_BUNDLE="$HOME/media-bridge-client"
+source "$CLIENT_BUNDLE/connection.env"
+cp -n "$IC_DIR/examples/media_bridge/sender-profile.yaml" "$CLIENT_BUNDLE/sender.yaml"
+export MEDIA_BRIDGE_SENDER="$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender"
+export MEDIA_BRIDGE_RUN="$IC_DIR/build-media-bridge/examples/media_bridge/supervisor/media_bridge_run"
+"$MEDIA_BRIDGE_SENDER" --config "$CLIENT_BUNDLE/sender.yaml" --check-config
+"$MEDIA_BRIDGE_RUN" --sender "$MEDIA_BRIDGE_SENDER" \
+  --config "$CLIENT_BUNDLE/sender.yaml" \
+  --restart-attempts 5 --restart-delay 1 --seconds 3600
+```
+
+Build the new launcher once on the client with
+`cmake --build build-media-bridge --target media_bridge_sender media_bridge_run --parallel 4`.
+`--check-config` checks parsing and basic option constraints, not camera discovery,
+calibration files, credentials or network readiness. The default profile preserves
+the two `head` stereo track names, with processing disabled. For another camera,
+use the IDs from `--list`; the receiver/recorder must subscribe to the published
+names you choose.
+
+The supervisor retries failed sender processes with delays of 1, 2, 4, 8, 16 seconds
+by default, capped at 30 seconds. Five retries means at most six sender sessions.
+Each session rereads the profile/token, reopens CameraReader, rebuilds its encoders,
+and starts with a keyframe. It cannot repair an expired token or an unresponsive
+camera driver. The SDK handles transient network reconnection; a terminal room
+failure is reported by the plugin so a new sender can join. Restart gaps are real
+missing data, not continuous recording; recorders must reset/requalify their clock
+mapping and track sessions. The desktop example exits when a selected track ends;
+restart that receiver after a sender restart. A recorder must handle republished
+tracks through its subscription callbacks.
+
+Normal sender completion does not restart. Ctrl+C/SSH hangup stops the supervisor
+and its sender, with a three-second grace period before forced termination. The
+supervisor's `--seconds` bounds the whole run, including retry delays, while the
+profile's `seconds` bounds each sender session. Its lock prevents two supervisors
+from using the same profile; it does not stop separately launched manual senders.
+Stop your manual sender before starting this launcher. Camera plugins remain
+under the camera framework/operator's control.
+
+For **host-initiated deployment**, create a directory containing only the client
+bundle and profile, plus any per-eye remap tables. This uses the existing matched
+client credentials; it does not create or replace the LiveKit server:
+
+```bash
+export PROFILE_DIR="$HOME/media-bridge-client-profile"
+mkdir -p "$PROFILE_DIR"
+chmod 700 "$PROFILE_DIR"
+cp "$BUNDLE/client/video.token" "$BUNDLE/client/ca.crt" \
+  "$BUNDLE/client/connection.env" "$PROFILE_DIR/"
+cp -n "$IC_DIR/examples/media_bridge/sender-profile.yaml" "$PROFILE_DIR/sender.yaml"
+# Edit sender.yaml here; keep remap paths relative to this directory.
+bash "$IC_DIR/examples/media_bridge/tools/deploy_and_run.sh" \
+  --client "$CLIENT_USER@$CLIENT_IP" --profile-dir "$PROFILE_DIR" \
+  --client-checkout IsaacTeleop --seconds 3600 --restart-attempts 5
+```
+
+The script uploads into a private temporary directory on the client, runs the
+native supervisor over SSH, and removes that temporary copy on exit. Your original
+client bundle is unchanged. Both sites need `ssh` and `rsync`; the client needs the
+matching built sender, supervisor, transport plugin and SDK from one-time setup.
+The client camera plugin and the host LiveKit server/receiver (or egocap recorder)
+must already be running. Only one deployed supervisor per client user is allowed.
+Logs stay in the terminal unless you explicitly redirect them.
+
+For egocap integration, its launcher can invoke this script with the recorder's
+room credentials, track mapping, clock peer and remap tables in the profile. Keep
+the egocap backend/recorder and remove its legacy camera-streamer/receiver/bridge
+processes for this route. This branch provides that launch boundary; it does not
+silently change `examples/egocap/tools/start_system.py` or its station definitions.
+Validate an actual recorded take before replacing an existing capture deployment.
+
 ## Optional GPU processing before encoding
 
 The V4L2 sender can run an ordered chain of GPU operations between CameraReader
@@ -612,7 +698,7 @@ this selection is not automatically advertised to the recorder. Frame ID and tim
 remain shared by all eyes of one CameraReader frame set. The recorder must map
 these timestamps using clock replies from the same publisher identity.
 
-This adds recorder protocol compatibility, not the full egocap migration:
-rectification/downscaling, deployment integration and automatic restart remain
+This adds recorder protocol compatibility. GPU processing and sender supervision
+are described above; egocap station/launcher integration and recorded-take validation remain
 separate work. Test the recorder's actual SDK metadata support before recording a
 take. No additional LiveKit SDK patches are required for these options.

@@ -341,6 +341,9 @@ public:
     }
     bool publish(mt::EncodedFrame frame) override
     {
+        // A native source may still accept buffers after the room has permanently ended.
+        if (connection->finished())
+            return false;
         if (frame.data.empty() || !frame.timestamp_us)
             throw std::invalid_argument("Empty access unit or invalid sender timestamp");
         livekit::EncodedVideoSource::Frame out;

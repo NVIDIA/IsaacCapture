@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Copy into a client bundle alongside video.token, ca.crt and connection.env.
+group: [head]
+stream: [head/left, head/right]
+track-map:
+  head/left: head/left
+  head/right: head/right
+url: ${LIVEKIT_URL}
+token-file: video.token
+ca-file: ca.crt
+transport-plugin: ${IC_DIR}/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so
+encoder: v4l2
+bitrate: 15000000
+idr-frames: 30
+color-range: limited
+color-matrix: bt601
+timestamp: sdk-ready
+camera-timeout: 15
+seconds: 3600
+clock-peer: []
+gpu-step: []

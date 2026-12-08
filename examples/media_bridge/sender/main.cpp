@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include "clock_responder.hpp"
+#include "config.hpp"
 #include "encoder.hpp"
 #ifdef MEDIA_BRIDGE_V4L2
 #    include "frame_processor.hpp"
@@ -18,11 +19,13 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -58,7 +61,10 @@ int main(int argc, char** argv)
 {
     try
     {
-        std::string output, url, token_file, plugin_path, track_name = "cam";
+        const auto args = sender_arguments(argc, argv);
+        std::string output, url, token_file, plugin_path, ca_file, track_name = "cam";
+        std::map<std::string, std::string> track_map;
+        bool check_config = false;
 #ifdef MEDIA_BRIDGE_V4L2
         std::string encoder_backend = "v4l2";
 #else
@@ -72,20 +78,27 @@ int main(int argc, char** argv)
         double seconds = 15, camera_timeout = 5;
         std::uint32_t bitrate = 4000000;
         bool list = false;
-        for (int i = 1; i < argc; ++i)
+        for (int i = 1; i < static_cast<int>(args.size()); ++i)
         {
-            const std::string arg = argv[i];
+            const std::string arg = args[i];
             if (arg == "--help")
             {
                 std::cout
-                    << "media_bridge_sender --list\n"
+                    << "media_bridge_sender --config FILE [--check-config] [CLI overrides]\n"
+                       "media_bridge_sender --list\n"
                        "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software]\n"
                        "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
                        "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
+                       "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url wss://HOST:8443 --token-file FILE --track cam]\n"
                        "One H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
+            }
+            if (arg == "--check-config")
+            {
+                check_config = true;
+                continue;
             }
             if (arg == "--list")
             {
@@ -97,9 +110,9 @@ int main(int argc, char** argv)
                 all_streams = true;
                 continue;
             }
-            if (++i == argc)
+            if (++i == static_cast<int>(args.size()))
                 throw std::invalid_argument("Missing value for " + arg);
-            const std::string value = argv[i];
+            const std::string value = args[i];
             if (arg == "--encoder")
                 encoder_backend = value;
             else if (arg == "--group")
@@ -114,6 +127,15 @@ int main(int argc, char** argv)
                 plugin_path = value;
             else if (arg == "--token-file")
                 token_file = value;
+            else if (arg == "--ca-file")
+                ca_file = value;
+            else if (arg == "--track-map")
+            {
+                const auto equals = value.find('=');
+                if (equals == std::string::npos || equals == 0 || equals + 1 == value.size() ||
+                    !track_map.emplace(value.substr(0, equals), value.substr(equals + 1)).second)
+                    throw std::invalid_argument("Use distinct --track-map CAMERA_STREAM=PUBLISHED_TRACK entries");
+            }
             else if (arg == "--track")
             {
                 track_name = value;
@@ -197,6 +219,29 @@ int main(int argc, char** argv)
         if (std::set<std::string>(groups.begin(), groups.end()).size() != groups.size() ||
             std::set<std::string>(stream_names.begin(), stream_names.end()).size() != stream_names.size())
             throw std::invalid_argument("Duplicate group or stream selection");
+        if (!track_map.empty() && explicit_track)
+            throw std::invalid_argument("Use --track or --track-map, not both");
+        std::set<std::string> names;
+        for (const auto& [source, name] : track_map)
+            if (!names.insert(name).second)
+                throw std::invalid_argument("Published track names must be unique");
+        if (encoder_backend != "v4l2" && encoder_backend != "software")
+            throw std::invalid_argument("encoder must be v4l2 or software");
+#ifndef MEDIA_BRIDGE_V4L2
+        if (encoder_backend == "v4l2" || !gpu_specs.empty())
+            throw std::invalid_argument("This sender was built without V4L2/GPU processing");
+#endif
+#ifndef MEDIA_BRIDGE_SOFTWARE_ENCODER
+        if (encoder_backend == "software")
+            throw std::invalid_argument("This sender was built without the software encoder");
+#endif
+        if (check_config)
+        {
+            std::cout << "Sender configuration parsed successfully; camera and network readiness are not checked.\n";
+            return 0;
+        }
+        if (!ca_file.empty() && setenv("SSL_CERT_FILE", ca_file.c_str(), 1) != 0)
+            throw std::runtime_error("Cannot configure TLS CA file");
         struct Track
         {
             std::uint32_t index, fps;
@@ -251,6 +296,9 @@ int main(int argc, char** argv)
         for (const auto& name : stream_names)
             if (!found.count(name))
                 throw std::runtime_error("Unknown stream: " + name);
+        for (const auto& [source, name] : track_map)
+            if (!found.count(source))
+                throw std::invalid_argument("Unknown track-map camera stream: " + source);
         if (!track_count || track_count > 8)
             throw std::runtime_error("Select between one and eight streams");
         if (track_count > 1 && (!output.empty() || explicit_track))
@@ -302,13 +350,20 @@ int main(int argc, char** argv)
                     encoded = &track.processor->description();
                 }
 #endif
-                if (track_count == 1)
+                if (const auto alias = track_map.find(stream.id); alias != track_map.end())
+                    track.name = alias->second;
+                else if (track_count == 1)
                     track.name = track_name;
                 track.encoder = make_encoder(encoder_backend, encoded->width, encoded->height, track.fps, bitrate,
                                              encoded->memory == core::camera::MemoryKind::DMABUF &&
                                                  encoded->pixel_format == core::camera::PixelFormat::NV12,
                                              encoder_options);
             }
+        names.clear();
+        for (const auto& input : inputs)
+            for (const auto& track : input->tracks)
+                if (!names.insert(track.name).second)
+                    throw std::invalid_argument("Published track names collide with an unmapped stream");
         // Validate and prepare every camera's processing before joining the room.
         for (auto& input : inputs)
             for (auto& track : input->tracks)

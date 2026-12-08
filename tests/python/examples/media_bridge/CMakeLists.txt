@@ -33,3 +33,13 @@ if(TARGET media_bridge_sender AND TARGET camera_synthetic_plugin AND MEDIA_BRIDG
         set_tests_properties(media_bridge_gpu_processing PROPERTIES LABELS "integration;gpu")
     endif()
 endif()
+
+if(TARGET media_bridge_sender AND TARGET media_bridge_run)
+    add_test(NAME media_bridge_operations
+        COMMAND ${CMAKE_COMMAND} -E env
+            "MEDIA_BRIDGE_SENDER_TEST=$<TARGET_FILE:media_bridge_sender>"
+            "MEDIA_BRIDGE_RUN_TEST=$<TARGET_FILE:media_bridge_run>"
+            uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_operations.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(media_bridge_operations PROPERTIES LABELS "unit")
+endif()
