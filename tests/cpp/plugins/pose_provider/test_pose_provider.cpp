@@ -5,6 +5,7 @@
 // order, setup resolution, failures, the output and the run log, with a recording plugin session in place of OpenXR.
 
 #include <camera/types.hpp>
+#include <camera/unique_fd.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -20,6 +21,7 @@
 #include <pusherio/schema_push_channel.hpp>
 #include <schema/plugin_device_status_generated.h>
 #include <schema/se3_tracker_generated.h>
+#include <sys/eventfd.h>
 
 #include <algorithm>
 #include <array>
@@ -74,6 +76,7 @@ struct Script
     std::optional<uint64_t> estimate_when_drained; // Queued as input_drained() first returns true.
     int estimates_taken = 0;
     EnqueueResult admission = EnqueueResult::Accepted; // What on_image_group() returns.
+    int wait_fd = -1; // What wait_fd() returns.
     std::vector<EngineImageGroup> offered; // An accepted group keeps its holds until stop() or release().
     std::vector<std::string> calls; // Lifecycle calls, in order.
     std::optional<ResolvedPoseSetup> initialized; // The setup initialize() received.
@@ -185,6 +188,12 @@ public:
         health.fatal_error = !script_->fatal_reason.empty();
         health.fatal_reason = script_->fatal_reason;
         return health;
+    }
+
+    int wait_fd() const override
+    {
+        throw_if_scripted("wait_fd");
+        return script_->wait_fd;
     }
 
     void stop() override
@@ -991,6 +1000,18 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         reason = "initialize:";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
+    SECTION("wait_fd() throws")
+    {
+        script->throwing = { "wait_fd" };
+        script->fatal_reason = "tracker diverged";
+        provider.emplace(ProviderConfig{}, fake_engine(script), ready_input(camera));
+        provider->update();
+        // initialize() succeeded, so the engine's health is read.
+        CHECK(provider->status().engine_health.fatal_error);
+        component = ProviderComponent::Engine;
+        reason = "wait_fd:";
+        calls = Calls{ "validate_configuration", "initialize", "stop" };
+    }
     SECTION("start() throws")
     {
         script->throwing = { "start" };
@@ -1463,6 +1484,49 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(camera->frames_released() == 5);
     CHECK(provider.wait_timeout() > 0ms);
     CHECK(provider.wait_timeout() < 1s);
+}
+
+TEST_CASE("An engine's wait descriptor is waited on in place of the engine poll", "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    script->drains = false;
+    const core::camera::UniqueFd engine_fd(::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
+    REQUIRE(engine_fd.get() >= 0);
+    script->wait_fd = engine_fd.get();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.startup_timeout = kMaxProviderTimeout;
+    config.drain_timeout = 500ms;
+    PoseProvider provider(config, fake_engine(script), std::make_unique<FakeCameraInput>(camera));
+    provider.update();
+    CHECK(provider.status().state == ProviderState::Preparing);
+    CHECK(provider.engine_wait_fd() == -1);
+
+    camera->push(fake_stereo_description());
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Ready);
+    CHECK(provider.engine_wait_fd() == -1);
+
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    CHECK(provider.engine_wait_fd() == engine_fd.get());
+    // Only the status heartbeat is timed.
+    CHECK(provider.wait_timeout() > 100ms);
+    CHECK(provider.wait_timeout() <= 1s);
+
+    provider.request_finish();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Draining);
+    CHECK(provider.engine_wait_fd() == engine_fd.get());
+    CHECK(provider.wait_timeout() > 100ms);
+    CHECK(provider.wait_timeout() <= 500ms);
+
+    script->drains = true;
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Finished);
+    CHECK_FALSE(provider.status().failed);
+    CHECK(provider.engine_wait_fd() == -1);
 }
 
 TEST_CASE("Draining under a camera input with a long backlog ends at the drain timeout", "[unit][pose_provider]")

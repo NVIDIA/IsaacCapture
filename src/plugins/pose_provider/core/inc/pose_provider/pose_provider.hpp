@@ -169,8 +169,14 @@ public:
     int wait_fd() const;
 
     /**
-     * @brief How long to wait on wait_fd() before the next update(): until the provider's next timed check, and zero
-     * once Finished. Read it, like wait_fd(), after each update().
+     * @brief The engine's IPoseEngine::wait_fd() in Running and Draining, where update() takes estimates; otherwise -1,
+     * as for an engine without one. Wait on it, never read or close it.
+     */
+    int engine_wait_fd() const;
+
+    /**
+     * @brief How long to wait on wait_fd() and engine_wait_fd() before the next update(): until the provider's next
+     * timed check, and zero once Finished. Read it, like both descriptors, after each update().
      */
     std::chrono::milliseconds wait_timeout() const;
 
@@ -215,6 +221,7 @@ private:
     std::vector<uint64_t> accepted_groups_; // Accepted group IDs, oldest first, that may still get an estimate.
     Clock::time_point startup_deadline_;
     Clock::time_point drain_deadline_;
+    int engine_wait_fd_ = -1; // Read once the engine is initialized.
     bool start_requested_ = false;
     bool finish_requested_ = false;
     bool detached_ = false;

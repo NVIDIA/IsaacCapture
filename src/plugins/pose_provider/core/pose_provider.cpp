@@ -50,8 +50,15 @@ namespace camera = core::camera;
 
 constexpr const char* kLoggerName = "isaaccapture.plugins.pose_provider.PoseProvider";
 
-// The engine has no wake handle, so an initialized engine is polled at this period.
+// An initialized engine without a wait descriptor is polled at this period.
 constexpr std::chrono::milliseconds kEnginePollPeriod{ 5 };
+
+// Rounded up, so a wake before the deadline cannot spin.
+std::chrono::milliseconds time_until(std::chrono::steady_clock::time_point deadline)
+{
+    return std::max(std::chrono::milliseconds::zero(),
+                    std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+}
 
 // Far above the frame and loss that one frame period brings, yet few enough that each update reaches its checks.
 constexpr int kMaxCameraEventsPerUpdate = 16;
@@ -1775,23 +1782,31 @@ int PoseProvider::wait_fd() const
     return camera_ && !camera_ended_ ? camera_->wait_fd() : -1;
 }
 
+int PoseProvider::engine_wait_fd() const
+{
+    // Not in Ready: a wake the engine allows without an estimate is cleared only by taking estimates.
+    const bool takes_estimates = status_.state == ProviderState::Running || status_.state == ProviderState::Draining;
+    return takes_estimates ? engine_wait_fd_ : -1;
+}
+
 std::chrono::milliseconds PoseProvider::wait_timeout() const
 {
     switch (status_.state)
     {
     case ProviderState::Preparing:
     {
-        // Nothing to poll before the engine is initialized. Rounded up, so a wake before the deadline cannot spin.
-        const auto until_deadline =
-            std::max(std::chrono::milliseconds::zero(),
-                     std::chrono::ceil<std::chrono::milliseconds>(startup_deadline_ - Clock::now()));
+        // Nothing to poll before the engine is initialized.
+        const auto until_deadline = time_until(startup_deadline_);
         const bool reports_status = session_ && !config_.plugin_root_id.empty();
         return reports_status ? std::min(until_deadline, kStatusHeartbeat) : until_deadline;
     }
     case ProviderState::Ready:
-    case ProviderState::Running:
-    case ProviderState::Draining:
         return kEnginePollPeriod;
+    case ProviderState::Running:
+        // An engine that signals its estimates leaves only the status heartbeat to time.
+        return engine_wait_fd_ < 0 ? kEnginePollPeriod : kStatusHeartbeat;
+    case ProviderState::Draining:
+        return engine_wait_fd_ < 0 ? kEnginePollPeriod : std::min(time_until(drain_deadline_), kStatusHeartbeat);
     case ProviderState::Finished:
         break;
     }
@@ -1971,7 +1986,11 @@ void PoseProvider::prepare()
     {
         return;
     }
-    setup_ = std::move(setup);
+    setup_ = std::move(setup); // Marks the engine initialized, so that finish_run() reads its health.
+    if (!call_engine("wait_fd", [&] { engine_wait_fd_ = engine_->wait_fd(); }))
+    {
+        return;
+    }
     input_ = std::make_unique<PoseInputAdapter>(*source_, *setup_, config_.downscale);
     if (session_)
     {

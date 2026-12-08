@@ -315,7 +315,9 @@ no records if the run was killed before its first chunk of records was written.
    from its opaque `engine_settings`. Prepared image storage is a fixed set
    (`ProviderStatus::prepared_image_groups`): release each hold after the image's last
    read, and copy any image kept longer. While the engine holds every group, the provider
-   drops new frames and counts them in `frames_dropped`.
+   drops new frames and counts them in `frames_dropped`. Give `wait_fd()` a descriptor, as
+   the stub does: the provider polls an engine without one, which delays each estimate by up
+   to the poll period.
 4. Start the adapter's tests from the stub's test,
    [`test_stub_contract.cpp`](../../../tests/cpp/plugins/pose_provider/test_stub_contract.cpp).
    Keep the cases that apply to the engine, and add cases for its own settings and modes.

@@ -314,8 +314,10 @@ try
         if (!provider.finished())
         {
             // The wake descriptor stays readable once signaled, so it is watched only until the finish is passed on.
-            pollfd fds[] = { { finish_passed ? -1 : wake_fd, POLLIN, 0 }, { provider.wait_fd(), POLLIN, 0 } };
-            if (::poll(fds, 2, static_cast<int>(provider.wait_timeout().count())) < 0 && errno != EINTR)
+            pollfd fds[] = { { finish_passed ? -1 : wake_fd, POLLIN, 0 },
+                             { provider.wait_fd(), POLLIN, 0 },
+                             { provider.engine_wait_fd(), POLLIN, 0 } };
+            if (::poll(fds, std::size(fds), static_cast<int>(provider.wait_timeout().count())) < 0 && errno != EINTR)
             {
                 throw std::system_error(errno, std::generic_category(), "poll");
             }
