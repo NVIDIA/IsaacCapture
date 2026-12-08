@@ -240,6 +240,8 @@ pre-commit install --hook-type commit-msg
 
 ## Remote pushes
 
+- Build release-branch PRs only from `git cherry-pick -x` of commits already on
+  `main`; the `Backport from main` check rejects anything else, docs included.
 - When moving a focused fix from a release branch onto `main`, identify its
   original base and replay only the fix commits. Do not carry release-only CI
   changes or duplicate upstream features into the new branch.
