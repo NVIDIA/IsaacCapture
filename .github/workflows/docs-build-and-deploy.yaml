@@ -94,6 +94,11 @@ jobs:
             client_targets="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             version="$(tr -d '[:space:]' < VERSION)"
+            # Used in deploy paths below; same format release-tag.yml enforces.
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.x$ ]]; then
+              echo "::error file=VERSION::VERSION must be MAJOR.MINOR.x (got: '$version')."
+              exit 1
+            fi
             release="refs/remotes/origin/release/$version"
             if git rev-parse -q --verify "$release" >/dev/null && diverged "$release"; then
               echo "::error file=VERSION::release/$version has commits main lacks; bump VERSION on main."
