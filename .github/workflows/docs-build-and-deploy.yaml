@@ -94,11 +94,10 @@ jobs:
             client_targets="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             version="$(tr -d '[:space:]' < VERSION)"
-            # Same format release-tag.yml enforces. An invalid value must not fail this job,
-            # or docs-only pushes to main would stop publishing too; skip the versioned client instead.
+            # Same format release-tag.yml enforces. Fail closed: deploy paths are built from this value.
             if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.x$ ]]; then
-              echo "::warning file=VERSION::VERSION must be MAJOR.MINOR.x (got: '$version'); publishing only the main web client."
-              client_targets="main"
+              echo "::error file=VERSION::VERSION must be MAJOR.MINOR.x (got: '$version')."
+              exit 1
             else
               release="refs/remotes/origin/release/$version"
               if git rev-parse -q --verify "$release" >/dev/null && diverged "$release"; then
