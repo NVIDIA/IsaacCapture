@@ -66,13 +66,20 @@ def ssh_command(target: str, remote: str) -> list[str]:
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, remote]
 
 
-def remote(target: str, script: str, dry_run: bool) -> None:
+def remote(
+    target: str, script: str, dry_run: bool, timeout: float | None = None
+) -> None:
     """Run a bash script on the target; its output goes straight to this terminal."""
     command = ssh_command(target, "bash -lc " + shlex.quote(script))
     if dry_run:
         print("DRY-RUN", shlex.join(command))
         return
-    result = subprocess.run(command, check=False)
+    try:
+        result = subprocess.run(command, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise DeployError(
+            f"remote command did not finish within {timeout:.0f} s"
+        ) from exc
     if result.returncode != 0:
         raise DeployError(f"remote command failed with exit code {result.returncode}")
 
@@ -254,11 +261,38 @@ exit 1
     )
 
 
+BOOT_ID_COMMAND = "cat /proc/sys/kernel/random/boot_id"
+
+
+def _remaining(deadline: float, what: str) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise DeployError(f"timed out before {what}")
+    return left
+
+
+def _boot_id(target: str, deadline: float) -> str | None:
+    """The target's current boot id, or None if ssh fails, stalls or answers nothing."""
+    try:
+        result = subprocess.run(
+            ssh_command(target, BOOT_ID_COMMAND),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=min(30.0, max(deadline - time.monotonic(), 1.0)),
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
 def cmd_reboot(target: str, wait_s: int, dry_run: bool) -> None:
-    """Reboot the target to clear cameras the driver will not release, then wait until it accepts ssh again.
+    """Reboot the target to clear cameras the driver will not release, then wait for a new boot to accept ssh.
 
     Needs passwordless sudo on the target (`sudo -n`). Refuses while a sender started by `run` is alive.
+    `wait_s` bounds the whole command; recovery needs a boot id different from the one before the reboot.
     """
+    deadline = time.monotonic() + wait_s
     remote(
         target,
         r"""
@@ -269,28 +303,45 @@ fi
 sudo -n true || { echo "passwordless sudo is required on the target" >&2; exit 1; }
 """,
         dry_run,
+        timeout=None if dry_run else _remaining(deadline, "the pre-check"),
     )
     if dry_run:
+        print("DRY-RUN", shlex.join(ssh_command(target, BOOT_ID_COMMAND)))
         print("DRY-RUN", shlex.join(ssh_command(target, "sudo -n systemctl reboot")))
         return
+    old_boot = _boot_id(target, deadline)
+    if old_boot is None:
+        raise DeployError(
+            f"could not read the boot id on {target}; refusing to reboot without a way to see the new boot"
+        )
     # The connection drops as the target goes down, so the exit status of this command says nothing.
-    subprocess.run(ssh_command(target, "sudo -n systemctl reboot"), check=False)
+    try:
+        subprocess.run(
+            ssh_command(target, "sudo -n systemctl reboot"),
+            check=False,
+            timeout=_remaining(deadline, "the reboot request"),
+        )
+    except subprocess.TimeoutExpired:
+        pass
     print(f"==> waiting up to {wait_s} s for {target} to come back", flush=True)
-    time.sleep(
-        20
-    )  # still up for the first seconds of shutdown; do not mistake that for the new boot
-    deadline = time.monotonic() + wait_s
+    # Still up for the first seconds of shutdown; the boot id below tells that apart from the new boot.
+    time.sleep(min(20, max(deadline - time.monotonic(), 0)))
+    answered_old = False
     while time.monotonic() < deadline:
-        if (
-            subprocess.run(
-                ssh_command(target, "true"), check=False, capture_output=True
-            ).returncode
-            == 0
-        ):
+        boot = _boot_id(target, deadline)
+        if boot is not None and boot != old_boot:
             print("target is back", flush=True)
             return
-        time.sleep(5)
-    raise DeployError(f"{target} did not accept ssh within {wait_s} s of the reboot")
+        answered_old = answered_old or boot == old_boot
+        time.sleep(min(5, max(deadline - time.monotonic(), 0)))
+    reason = (
+        "it is still on the old boot, so the reboot did not happen"
+        if answered_old
+        else "it did not accept ssh"
+    )
+    raise DeployError(
+        f"{target} did not come back on a new boot within {wait_s} s: {reason}"
+    )
 
 
 def cmd_run(
