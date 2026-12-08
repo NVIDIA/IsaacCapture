@@ -71,8 +71,12 @@ Frame captured: 598, drops 0, discontinuities 0
 """
 
 
-def route(path="/p/stock.json", transport=1, link=2, transports=2, name="SHW5G_2"):
-    return camera_detect.Route(path, name, "SHW5G_MIX_L2", transport, link, transports)
+def route(
+    path="/p/stock.json", transport=1, link=2, transports=2, name="SHW5G_2", module=0
+):
+    return camera_detect.Route(
+        path, name, "SHW5G_MIX_L2", transport, link, transports, module
+    )
 
 
 def test_routes_come_from_configs_that_declare_modules_and_link_masks_sit_on_their_deserializer():
@@ -80,6 +84,8 @@ def test_routes_come_from_configs_that_declare_modules_and_link_masks_sit_on_the
     assert [(r.link_index, r.transport_index) for r in routes] == [(2, 1), (3, 1)]
     assert routes[0].link_masks() == [0, 256]
     assert routes[1].link_masks() == [0, 4096]
+    # The sender's `device` is the module's place in `cameraModules`, not the link index.
+    assert [r.module_index for r in routes] == [0, 1]
     assert routes[0].tool_mask() == "0x0000 0x0100"
     (installed,) = camera_detect.routes_from_platform("/opt/p.json", INSTALLED)
     assert installed.link_masks() == [256, 0]
@@ -505,3 +511,20 @@ def test_a_budget_that_runs_out_between_calls_fails_with_ran_out_of_time(
     with pytest.raises(deploy_sender.DeployError, match="ran out of time"):
         detect(monkeypatch, tmp_path, target)
     assert target.probes == [] and target.uploads == {}
+
+
+def test_device_is_the_modules_position_in_the_configuration_not_zero():
+    template = {"streams": [{"id": "head", "cameras": [{"device": 0, "mode": 0}]}]}
+    merged = camera_detect.merge_template(template, route(link=3, module=1))
+    assert merged["streams"][0]["cameras"][0]["device"] == 1
+
+
+def test_a_template_with_more_than_one_camera_is_refused():
+    template = {
+        "streams": [
+            {"id": "head", "cameras": [{"device": 0}]},
+            {"id": "wrist", "cameras": [{"device": 1}]},
+        ]
+    }
+    with pytest.raises(ValueError, match="more than one camera"):
+        camera_detect.merge_template(template, route())

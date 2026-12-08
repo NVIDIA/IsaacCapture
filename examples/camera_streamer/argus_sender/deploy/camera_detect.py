@@ -45,6 +45,8 @@ class Route:
     link_index: int
     #: Platform transport count, which fixes how many masks the sender's `link_masks` list carries.
     transports: int
+    #: Position in the config's `cameraModules`; the sender's `device`, which masking does not renumber.
+    module_index: int = 0
 
     def link_masks(self) -> list[int]:
         """The sender's `link_masks`: one mask per deserializer, with this link's bit on its own deserializer only."""
@@ -101,7 +103,7 @@ def routes_from_platform(path: str, text: str) -> list[Route]:
             config.get("cameraModules"), list
         ):
             continue
-        for module in config["cameraModules"]:
+        for position, module in enumerate(config["cameraModules"]):
             index, link = module.get("transportIndex"), module.get("linkIndex")
             if not (
                 isinstance(index, int) and isinstance(link, int)
@@ -115,6 +117,7 @@ def routes_from_platform(path: str, text: str) -> list[Route]:
                     index,
                     link,
                     len(transports),
+                    position,
                 )
             )
     return routes
@@ -188,10 +191,16 @@ def merge_template(template: dict[str, Any], route: Route) -> dict[str, Any]:
     sipl["platform_config_json"] = route.platform_path
     sipl["platform_config_name"] = route.config_name
     sipl["link_masks"] = route.link_masks()
-    # With the other modules masked out the one enabled module is pipeline 0.
-    for stream in merged.get("streams", []):
-        for camera in stream.get("cameras", []):
-            camera["device"] = 0
+    cameras = [
+        c for stream in merged.get("streams", []) for c in stream.get("cameras", [])
+    ]
+    if len(cameras) > 1:
+        raise ValueError(
+            "the template has more than one camera; detection finds one head camera, so write the profile by hand"
+        )
+    # Masked-out modules keep their position in `cameraModules`, and the sender's `device` is that position.
+    for camera in cameras:
+        camera["device"] = route.module_index
     return merged
 
 

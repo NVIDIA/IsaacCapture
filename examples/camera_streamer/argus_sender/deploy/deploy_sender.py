@@ -575,7 +575,12 @@ find {directory}/src/configs /opt /usr/share /var/nvidia ~ -maxdepth 6 \\( -inam
     except LookupError as error:
         raise DeployError(str(error)) from error
     result = next(r for route, r in results if route == chosen)
-    merged = camera_detect.merge_template(yaml.safe_load(template.read_text()), chosen)
+    try:
+        merged = camera_detect.merge_template(
+            yaml.safe_load(template.read_text()), chosen
+        )
+    except ValueError as error:
+        raise DeployError(str(error)) from error
     timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat(
         timespec="seconds"
     )
