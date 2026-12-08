@@ -90,6 +90,11 @@ jobs:
             echo '::error::Preview artifacts contain links or Git metadata.'
             exit 1
           fi
+          # Only regular files and directories are expected; hardlinks and devices/FIFOs/sockets are not.
+          if [[ -n "$(find "$preview" -type f -links +1 -print -quit)" || -n "$(find "$preview" ! -type f ! -type d -print -quit)" ]]; then
+            echo '::error::Preview artifacts contain hardlinks or special files.'
+            exit 1
+          fi
           if [[ "$HAS_DOCS" == 'true' ]]; then
             test -f "$preview/docs/current/index.html"
           fi
