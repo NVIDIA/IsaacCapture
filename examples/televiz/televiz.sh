@@ -471,9 +471,10 @@ LOCAL
                           binds 0.0.0.0). --mode overrides display.mode:
                           xr renders to the headset (the default), window
                           to a desktop window. A list of one stereo
-                          camera that can be tracked is tracked and
-                          stabilized once cuVSLAM is installed; every
-                          other list is shown one plane per camera.
+                          camera runs the stabilized view once cuVSLAM
+                          is installed, unless it sets pose: {type:
+                          none}; every other list runs the fixed view,
+                          one plane per camera.
 
 REMOTE (Jetson robot)
     deploy [--host H --user U [--password P]]

@@ -577,7 +577,7 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
     mode = (args.mode or str(display.get("mode", "xr"))).lower()
     if mode == "none":
         log.error(
-            "%s: %s, so the cameras are shown without tracking, and that "
+            "%s: %s, so the cameras are shown in the fixed view, and that "
             "takes a display: --mode xr or window",
             args.config,
             plan.reason,
@@ -602,11 +602,11 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         log.error("%s: %s", args.config, exc)
         return 2
     if args.check:
-        print(f"shown without tracking: {plan.reason}")
+        print(f"fixed view: {plan.reason}")
         print("shown by: the camera package's viewer")
         print("check ok (the viewer checks each camera's entry when it opens it)")
         return 0
-    log.info("%s: shown without tracking: %s", args.config, plan.reason)
+    log.info("%s: fixed view: %s", args.config, plan.reason)
     if args.stats is not None:
         log.info("--stats is not used: the viewer prints a status of its own")
     limit_s = plan.max_runtime_s if args.max_runtime is None else args.max_runtime

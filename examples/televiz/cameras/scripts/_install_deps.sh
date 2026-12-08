@@ -759,9 +759,9 @@ if [[ "$MODE" == full ]]; then
     # Absolute paths: setup may be invoked from anywhere (repo root, the sample
     # dir, or over ssh). Don't hand out a command that depends on the reader's cwd.
     note "source $VENV_DIR/bin/activate"
-    note "next, for the tracked view: cuVSLAM (step 2 of 'Setup' in the Televiz guide),"
+    note "next, for the stabilized view: cuVSLAM (step 2 of 'Setup' in the Televiz guide),"
     note "then the guide's 'First run', which needs no display"
-    note "the cameras without tracking, in a desktop window:"
+    note "the fixed view, in a desktop window:"
     note "  python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
     # A build of isaaccapture from the checkout, which setup falls back to
     # while no release is on the package index, leaves the CloudXR runtime

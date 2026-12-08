@@ -10,7 +10,7 @@ import sys
 import types
 
 import pytest
-from _app import EXAMPLE_DIR, GUIDE
+from _app import EXAMPLE_DIR, GUIDE_SETUP
 
 from isaaccapture_examples.televiz import fetch_cuvslam
 from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoFrame
@@ -18,7 +18,7 @@ from isaaccapture_examples.televiz.stages import pose_cuvslam
 
 
 @pytest.mark.parametrize(
-    "page", [GUIDE, EXAMPLE_DIR / "README.md"], ids=lambda p: p.name
+    "page", [GUIDE_SETUP, EXAMPLE_DIR / "README.md"], ids=lambda p: p.name
 )
 def test_the_docs_name_the_release_the_script_fetches(page):
     text = page.read_text(encoding="utf-8")

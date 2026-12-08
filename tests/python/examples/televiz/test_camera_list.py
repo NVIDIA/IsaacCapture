@@ -48,8 +48,8 @@ def plan(tmp_path, config, **options):
 #: Every config of the camera package: whether its camera is tracked
 #: here, and the reason given.
 CAMERA_PACKAGE_PLANS = [
-    ("zed.yaml", True, "camera 'zed' is tracked"),
-    ("synthetic_room.yaml", True, "camera 'room' is tracked"),
+    ("zed.yaml", False, "tracking is off (pose.type: none)"),
+    ("synthetic_room.yaml", False, "tracking is off (pose.type: none)"),
     ("multi_camera.yaml", False, "2 cameras are enabled"),
     ("synthetic_xr_3up.yaml", False, "3 cameras are enabled"),
     ("oakd.yaml", False, "camera 'oakd' is not a stereo camera"),
@@ -69,6 +69,22 @@ def test_every_config_of_the_camera_package_has_a_plan(name, tracked, why):
     assert (made.tracked is not None) is tracked
     assert why in made.reason
     assert made.listed is not None  # the file as read, for the viewer
+
+
+@pytest.mark.parametrize(
+    "name, why",
+    [
+        ("zed.yaml", "camera 'zed' is tracked"),
+        ("synthetic_room.yaml", "camera 'room' is tracked"),
+    ],
+)
+def test_a_shipped_stereo_list_is_tracked_without_its_pose_line(tmp_path, name, why):
+    shipped = (CAMERA_PACKAGE_CONFIGS / name).read_text()
+    assert "\npose: {type: none}\n" in shipped
+    path = tmp_path / name
+    path.write_text(shipped.replace("\npose: {type: none}\n", "\n"))
+    made = plan_run(path, has_tracker=lambda: True)
+    assert made.tracked is not None and why in made.reason
 
 
 def test_no_config_of_the_camera_package_is_left_out():
@@ -274,7 +290,7 @@ def test_what_only_the_viewer_reads_is_named_when_the_camera_is_tracked(
     assert made.tracked.controls.deadzone == 0.1
     assert (
         "display.xr, display.clear_color, display.controls.shape_switching are "
-        "read by the viewer alone: not used (--xr-wait sets the wait"
+        "read by the fixed view alone: not used (--xr-wait sets the wait"
     ) in caplog.text
 
 
@@ -285,7 +301,10 @@ def test_the_mode_on_the_command_line_replaces_the_list_s(tmp_path):
 
 def test_a_camera_that_is_switched_off_does_not_count(tmp_path):
     made = plan(tmp_path, {"cameras": [ZED, {**MONO, "enabled": False}]})
-    assert made.tracked is not None and "camera 'zed' is tracked" == made.reason
+    assert (
+        made.tracked is not None
+        and "stabilized view: camera 'zed' is tracked" == made.reason
+    )
 
 
 @pytest.mark.parametrize(
@@ -469,7 +488,7 @@ def test_the_app_looks_up_whether_the_tracker_is_installed(
     assert "pipeline stages" in capsys.readouterr().out
     monkeypatch.setattr(planner, "tracker_installed", lambda: False)
     assert televiz.main([path, "--check"]) == 0
-    assert "shown without tracking: cuVSLAM is not installed" in capsys.readouterr().out
+    assert "fixed view: cuVSLAM is not installed" in capsys.readouterr().out
 
 
 def test_a_test_cannot_start_the_camera_package_s_viewer(tmp_path):
@@ -648,7 +667,7 @@ def test_check_says_what_shows_an_untracked_list_and_opens_nothing(
     path = write(tmp_path, {"cameras": [ZED, MONO]})
     assert televiz.main([path, "--check"]) == 0
     out = capsys.readouterr().out
-    assert "shown without tracking: 2 cameras are enabled" in out
+    assert "fixed view: 2 cameras are enabled" in out
     assert "check ok (the viewer checks each camera's entry when it opens it)" in out
     assert viewer.argv is None
 

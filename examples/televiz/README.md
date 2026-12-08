@@ -6,15 +6,15 @@ SPDX-License-Identifier: Apache-2.0
 # televiz
 
 A stereo camera view for an XR headset that stays where the camera is
-looking. The camera's orientation is tracked with
+looking: the stabilized view. The camera's orientation is tracked with
 [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM), and the picture is shown on
 a flat plane that turns with the camera and moves with your head. For now the
 stabilization is rotation only: the picture follows the camera's turns, not
 its movement from place to place. That is what it does with one stereo
 camera on something that moves on its own, such as a robot's head.
 
-It also shows cameras without tracking them, each simply placed in front of
-you: several at once, single-view cameras, recordings, and cameras streamed
+It also has a fixed view, which shows cameras without tracking them, each
+simply placed in front of you: several at once, single-view cameras, recordings, and cameras streamed
 from a robot to a workstation. Those cameras, the streaming and the setup
 script are the example's camera package, in [cameras/](cameras/), which also
 installs on a robot without the rest.
@@ -26,7 +26,8 @@ supported cameras, display modes, configuration, and troubleshooting.
 [Camera Streaming](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html)
 covers cameras streamed from a robot to a workstation.
 
-The guide sources ([televiz.rst](../../docs/source/references/televiz.rst),
+The guide sources ([televiz.rst](../../docs/source/references/televiz.rst), its pages in
+[televiz/](../../docs/source/references/televiz/),
 [camera_streaming.rst](../../docs/source/references/camera_streaming.rst)) are
 included in this checkout for offline reading and documentation updates.
 Sample configurations are in [configs/](configs/) and

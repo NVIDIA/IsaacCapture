@@ -129,7 +129,7 @@ def plan_run(
             f"{path}: pose.camera names {config.pose.camera!r}, and the camera "
             f"in source.camera is {name!r}: the key is for a `cameras` list"
         )
-    return RunPlan(config, "the camera in source.camera is tracked")
+    return RunPlan(config, "stabilized view: the camera in source.camera is tracked")
 
 
 def _mapping(holder: dict, key: str, where: str, path: Path) -> dict:
@@ -234,17 +234,19 @@ def _plan_camera_list(raw: dict, path: Path, display_mode, has_tracker) -> RunPl
         if len(enabled) > 1:
             raise ConfigError(
                 f"{path}: pose.camera picks one of {len(enabled)} cameras to "
-                "track, which is not supported yet: a tracked camera is the "
-                "only one of its list"
+                "track, which is not supported yet: the stabilized view shows "
+                "the only camera of its list"
             )
     elif len(enabled) != 1:
         if asked:
             raise ConfigError(
                 f"{path}: {asked}, and the list has {len(enabled)} enabled "
-                "cameras: a tracked camera is the only one of its list "
-                "(pose.type: none shows them all untracked)"
+                "cameras: the stabilized view shows the only camera of its "
+                "list (pose.type: none shows them all in the fixed view)"
             )
-        return plain(f"{len(enabled)} cameras are enabled, and one is tracked alone")
+        return plain(
+            f"{len(enabled)} cameras are enabled, and the stabilized view takes one"
+        )
     camera = enabled[0]
     name = camera["name"]
     why_not = _why_not_trackable(camera, raw, path)
@@ -254,7 +256,7 @@ def _plan_camera_list(raw: dict, path: Path, display_mode, has_tracker) -> RunPl
         return plain(why_not)
     if not asked and not has_tracker():
         log.warning(
-            "cuVSLAM is not installed, so camera %r is shown without tracking: "
+            "cuVSLAM is not installed, so camera %r is shown in the fixed view: "
             "`python -m isaaccapture_examples.televiz.fetch_cuvslam "
             "--accept-license` installs it (the guide, 'cuVSLAM')",
             name,
@@ -267,7 +269,7 @@ def _plan_camera_list(raw: dict, path: Path, display_mode, has_tracker) -> RunPl
         )
     except ConfigError as exc:
         raise ConfigError(
-            f"{exc} (camera {name!r} is tracked, so its entry is read as this "
+            f"{exc} (camera {name!r} is shown in the stabilized view, so its entry is read as this "
             "example's own keys: display.placements.<name> is `placement`, "
             "display.controls is `controls`, display.window is `display`)"
         ) from exc
@@ -279,14 +281,15 @@ def _plan_camera_list(raw: dict, path: Path, display_mode, has_tracker) -> RunPl
     ]
     if unused:
         log.warning(
-            "%s: camera %r is tracked, and %s %s read by the viewer alone: not used%s",
+            "%s: camera %r is shown in the stabilized view, and %s %s read by "
+            "the fixed view alone: not used%s",
             path,
             name,
             ", ".join(unused),
             "is" if len(unused) == 1 else "are",
             " (--xr-wait sets the wait for the headset)" if "xr" in display else "",
         )
-    return RunPlan(config, f"camera {name!r} is tracked", listed=raw)
+    return RunPlan(config, f"stabilized view: camera {name!r} is tracked", listed=raw)
 
 
 def _check_as_the_viewer(raw: dict, path: Path) -> None:
@@ -319,10 +322,12 @@ def _why_not_trackable(camera: dict, raw: dict, path: Path) -> str:
     who = f"camera {camera['name']!r}"
     source = str(raw.get("source") or "local").lower()
     if source != "local":
-        return f"{who} arrives by {source}, and a tracked camera is opened here"
+        return (
+            f"{who} arrives by {source}, and the stabilized view opens its camera here"
+        )
     shape = str(_placement_of(camera, raw).get("shape", "quad")).lower()
     if shape != "quad":
-        return f"{who} is shown on a {shape}, and a tracked picture is a flat plane"
+        return f"{who} is shown on a {shape}, and the stabilized view's picture is a flat plane"
     sources = _camera_sources(path)
     try:
         traits = sources.describe_stereo_camera(camera)

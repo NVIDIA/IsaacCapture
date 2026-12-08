@@ -12,7 +12,7 @@ import shutil
 
 import pytest
 import yaml
-from _app import EXAMPLE_DIR, GUIDE, ZED_SOURCE
+from _app import EXAMPLE_DIR, ZED_SOURCE, guide_text
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import config as config_module
@@ -216,7 +216,7 @@ def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
 
 
 def test_the_guide_lists_every_key_with_its_default():
-    text = GUIDE.read_text(encoding="utf-8")
+    text = guide_text()
     # The block under the guide's Configuration heading, wherever the page
     # puts it and however far it is indented there.
     start = text.index("display:\n", text.index(".. _televiz-configuration:"))

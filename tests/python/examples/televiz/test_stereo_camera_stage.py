@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from _app import EXAMPLE_DIR, GUIDE, ZED_SOURCE
+from _app import EXAMPLE_DIR, ZED_SOURCE, guide_text
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz import cameras
@@ -1353,7 +1353,7 @@ def test_the_drawn_room_goes_from_the_camera_package_to_a_frame_with_its_own_cal
 
 
 def test_the_guide_gives_the_install_line_the_error_names():
-    assert sc._INSTALL in GUIDE.read_text(encoding="utf-8")
+    assert sc._INSTALL in guide_text()
 
 
 def _replay_config(tmp_path, calibration="calib.yaml", **camera):
