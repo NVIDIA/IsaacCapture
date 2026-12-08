@@ -322,6 +322,7 @@ sudo -n true || { echo "passwordless sudo is required on the target" >&2; exit 1
             timeout=_remaining(deadline, "the reboot request"),
         )
     except subprocess.TimeoutExpired:
+        # A reboot request that hangs as the connection drops is expected; the boot id below decides success.
         pass
     print(f"==> waiting up to {wait_s} s for {target} to come back", flush=True)
     # Still up for the first seconds of shutdown; the boot id below tells that apart from the new boot.
