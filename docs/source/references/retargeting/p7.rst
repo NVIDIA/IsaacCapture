@@ -42,9 +42,12 @@ when the graph is consumed by Isaac Lab. The CLI defaults to stage +X/right,
 +Y/up, -Z/forward mapped to P7 +X/right, +Y/forward, +Z/up. Override the CLI
 matrix with ``--world-t-anchor`` followed by 16 row-major values.
 
-The wrist-to-tool rotation is separate from the world anchor. Output is left
-XYZ and XYZW quaternion, then right XYZ and XYZW quaternion. The host owns
-inverse kinematics, joint limits, collision checking, and robot physics.
+The wrist-to-tool rotation is separate from the world anchor. The ``action``
+output is left XYZ and XYZW quaternion, then right XYZ and XYZW quaternion.
+Check ``arm_ready`` (left, right) before consuming either pose. Each arm's
+slice contains NaNs until its first valid sample after startup or reset.
+After that, tracking loss holds the last emitted pose for that arm. The host
+owns inverse kinematics, joint limits, collision checking, and robot physics.
 The example does not implement an IK solver or hardware driver.
 
 The optional complete simulation application and robot assets are available in

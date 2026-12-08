@@ -12,20 +12,32 @@ from scipy.spatial.transform import Rotation
 from isaaccapture.cloudxr import CloudXRLauncher
 from isaaccapture.retargeters import (
     EePoseRateLimiter,
+    EePoseRateLimiterDisposition,
+    EePoseRateLimiterStatusIndex,
     Se3AbsRetargeter,
     Se3RetargeterConfig,
-    TensorReorderer,
 )
 from isaaccapture.retargeting_engine.deviceio_source_nodes import (
     ControllersSource,
     HandsSource,
 )
 from isaaccapture.retargeting_engine.interface import (
+    BaseRetargeter,
+    OptionalType,
     OutputCombiner,
     TensorGroup,
+    TensorGroupType,
     ValueInput,
 )
-from isaaccapture.retargeting_engine.tensor_types import TransformMatrix
+from isaaccapture.retargeting_engine.tensor_types import (
+    BoolType,
+    ControllerInputIndex,
+    DLDataType,
+    HandInputIndex,
+    HandJointIndex,
+    NDArrayType,
+    TransformMatrix,
+)
 from isaaccapture.teleop_session_manager import TeleopSession, TeleopSessionConfig
 
 # Stage +X/right, +Y/up, -Z/forward maps to P7 +X/right, +Y/forward, +Z/up.
@@ -35,6 +47,92 @@ STAGE_TO_P7 = np.asarray(
 _TOOL_FRAME = (0, -1, 0, -1, 0, 0, 0, 0, -1)
 _FIELDS = ("pos_x", "pos_y", "pos_z", "quat_x", "quat_y", "quat_z", "quat_w")
 ACTION_ORDER = tuple(f"{prefix}_{field}" for prefix in ("l", "r") for field in _FIELDS)
+_SIDES = ("left", "right")
+
+
+class _TrackedSe3AbsRetargeter(Se3AbsRetargeter):
+    """Keep tracking loss distinct from a fresh end-effector target."""
+
+    def __init__(self, config, name):
+        self._device = config.input_device
+        super().__init__(config, name)
+
+    def output_spec(self):
+        return {"ee_pose": OptionalType(super().output_spec()["ee_pose"])}
+
+    def _compute_fn(self, inputs, outputs, context):
+        sample = inputs[self._device]
+        outputs["ee_pose"].set_none()
+        if sample.is_none:
+            return
+        if self._device.startswith("controller"):
+            if not sample[ControllerInputIndex.GRIP_IS_VALID]:
+                return
+            position = np.from_dlpack(sample[ControllerInputIndex.GRIP_POSITION])
+            orientation = np.from_dlpack(sample[ControllerInputIndex.GRIP_ORIENTATION])
+        else:
+            wrist = HandJointIndex.WRIST
+            if not np.from_dlpack(sample[HandInputIndex.JOINT_VALID])[wrist]:
+                return
+            position = np.from_dlpack(sample[HandInputIndex.JOINT_POSITIONS])[wrist]
+            orientation = np.from_dlpack(sample[HandInputIndex.JOINT_ORIENTATIONS])[
+                wrist
+            ]
+        if (
+            np.isfinite(position).all()
+            and np.isfinite(orientation).all()
+            and np.linalg.norm(orientation) >= 1e-6
+        ):
+            super()._compute_fn(inputs, outputs, context)
+
+
+class _P7Action(BaseRetargeter):
+    """Pack the governed poses without exposing a target before each arm latches."""
+
+    def __init__(self, limiter_outputs):
+        self._limiter_outputs = limiter_outputs
+        self._ready = [False, False]
+        super().__init__("p7_action")
+
+    def input_spec(self):
+        return {
+            f"{side}_{key}": self._limiter_outputs[key]
+            for side in _SIDES
+            for key in ("ee_pose", "ee_pose_status")
+        }
+
+    def output_spec(self):
+        return {
+            "action": TensorGroupType(
+                "action",
+                [
+                    NDArrayType(
+                        "action_flat", (len(ACTION_ORDER),), DLDataType.FLOAT, 32
+                    )
+                ],
+            ),
+            "arm_ready": TensorGroupType(
+                "arm_ready", [BoolType(side) for side in _SIDES]
+            ),
+        }
+
+    def _compute_fn(self, inputs, outputs, context):
+        if context.execution_events.reset:
+            self._ready[:] = (False, False)
+        action = np.full((len(ACTION_ORDER),), np.nan, dtype=np.float32)
+        for index, side in enumerate(_SIDES):
+            status = inputs[f"{side}_ee_pose_status"]
+            if status[EePoseRateLimiterStatusIndex.DISPOSITION] == (
+                EePoseRateLimiterDisposition.LATCHED
+            ):
+                self._ready[index] = True
+            if self._ready[index]:
+                start = index * len(_FIELDS)
+                action[start : start + len(_FIELDS)] = np.from_dlpack(
+                    inputs[f"{side}_ee_pose"][0]
+                )
+            outputs["arm_ready"][index] = self._ready[index]
+        outputs["action"][0] = action
 
 
 def build_pipeline(mode: str):
@@ -51,10 +149,10 @@ def build_pipeline(mode: str):
     rpy = Rotation.from_matrix(np.asarray(_TOOL_FRAME).reshape(3, 3).T).as_euler(
         "XYZ", degrees=True
     )
-    poses = {}
-    for side in ("left", "right"):
+    action_inputs = {}
+    for side in _SIDES:
         device = source.LEFT if side == "left" else source.RIGHT
-        arm = Se3AbsRetargeter(
+        arm = _TrackedSe3AbsRetargeter(
             Se3RetargeterConfig(
                 input_device=device,
                 zero_out_xy_rotation=False,
@@ -66,21 +164,15 @@ def build_pipeline(mode: str):
             ),
             name=f"p7_{side}_pose",
         ).connect({device: transformed.output(device)})
-        poses[side] = EePoseRateLimiter(name=f"p7_{side}_rate").connect(
-            {"ee_pose": arm.output("ee_pose")}
-        )
-    action = TensorReorderer(
-        input_config={
-            "left_ee_pose": list(ACTION_ORDER[:7]),
-            "right_ee_pose": list(ACTION_ORDER[7:]),
-        },
-        output_order=list(ACTION_ORDER),
-        name="p7_action",
-        input_types={"left_ee_pose": "array", "right_ee_pose": "array"},
-    ).connect(
-        {f"{side}_ee_pose": poses[side].output("ee_pose") for side in ("left", "right")}
+        limiter = EePoseRateLimiter(name=f"p7_{side}_rate")
+        limited = limiter.connect({"ee_pose": arm.output("ee_pose")})
+        for key in limiter.output_types():
+            action_inputs[f"{side}_{key}"] = limited.output(key)
+    action = _P7Action(limiter.output_types()).connect(action_inputs)
+    return (
+        OutputCombiner({key: action.output(key) for key in ("action", "arm_ready")}),
+        list(ACTION_ORDER),
     )
-    return OutputCombiner({"action": action.output("output")}), list(ACTION_ORDER)
 
 
 def main():
@@ -119,9 +211,13 @@ def main():
                 external_inputs={"world_T_anchor": {ValueInput.VALUE: anchor}}
             )
             if session.frame_count % 60 == 0:
-                action = np.asarray(result["action"][0])
+                poses = np.split(np.from_dlpack(result["action"][0]), 2)
+                ready = result["arm_ready"]
                 print(
-                    f"left_ee={np.round(action[:7], 3)} right_ee={np.round(action[7:], 3)}"
+                    {
+                        side: np.round(pose, 3).tolist() if ready[index] else None
+                        for index, (side, pose) in enumerate(zip(_SIDES, poses))
+                    }
                 )
             time.sleep(0.016)
 

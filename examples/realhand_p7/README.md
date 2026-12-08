@@ -41,7 +41,10 @@ stage-to-world transform. The CLI defaults to P7 +X right, +Y forward, +Z up;
 `--world-t-anchor` accepts an explicit row-major 4x4 matrix. Tool rotation is a
 separate wrist-to-end-effector alignment, not a substitute for an anchor.
 
-Output is 14 values: left XYZ + XYZW quaternion, then right XYZ + XYZW quaternion.
+The `action` output has 14 values: left XYZ + XYZW quaternion, then right XYZ +
+XYZW quaternion. Check `arm_ready` (left, right) before consuming either pose.
+An unready arm's slice contains NaNs until its first valid sample after startup
+or reset. If tracking is lost after that, the arm holds its last emitted pose.
 The consuming environment owns inverse kinematics, joint limits, collision
 checking, and robot physics. It can combine these targets with independently
 retargeted fingers. This example does not implement an arm driver or IK solver.
