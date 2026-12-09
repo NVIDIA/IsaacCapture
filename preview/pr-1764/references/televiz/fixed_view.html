@@ -462,20 +462,20 @@
 <p>The fixed view places any number of cameras in front of you, one surface per camera:
 single-view cameras, recordings, panoramas, and cameras streamed from a robot to a
 workstation. Nothing is tracked, so it needs no cuVSLAM: only the <a class="reference internal" href="setup.html"><span class="doc">setup</span></a>.</p>
-<p>Its config is a <strong>camera list</strong>, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">examples/televiz/cameras/configs/</a>. A camera list is the form of the <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> example of
+<p>Its config is a <strong>camera list</strong>, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">examples/televiz/configs/fixed/</a>. A camera list is the form of the <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> example of
 earlier releases; its configs run here unchanged (in a headset on a Jetson Orin each camera
 needs <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code>):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/multi_camera.yaml
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/multi_camera.yaml
 </pre></div>
 </div>
 <section id="first-run-a-recording-no-camera">
 <span id="recorded-camera-streaming"></span><h2>First run: a recording, no camera<a class="headerlink" href="#first-run-a-recording-no-camera" title="Link to this heading">#</a></h2>
-<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/replay.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/replay.yaml</a> replays
+<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/replay.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/replay.yaml</a> replays
 a test clip through the same path a live camera uses. Fetch the clip with
 Git LFS if your checkout holds only its pointer, then run:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>lfs<span class="w"> </span>pull<span class="w"> </span>--include<span class="o">=</span><span class="s2">"examples/televiz/cameras/test_data/recording.mp4"</span>
-python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/replay.yaml<span class="w">                 </span><span class="c1"># XR headset (default)</span>
-python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/replay.yaml<span class="w"> </span>--mode<span class="w"> </span>window<span class="w">   </span><span class="c1"># desktop window instead</span>
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/replay.yaml<span class="w">                 </span><span class="c1"># XR headset (default)</span>
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/replay.yaml<span class="w"> </span>--mode<span class="w"> </span>window<span class="w">   </span><span class="c1"># desktop window instead</span>
 </pre></div>
 </div>
 <p>In XR mode, open the printed client URL in the headset’s browser, accept the host’s
@@ -504,7 +504,7 @@ colors. If a check fails, see <a class="reference internal" href="setup.html#tel
 <span id="camera-streaming-live-camera"></span><h2>Live cameras<a class="headerlink" href="#live-cameras" title="Link to this heading">#</a></h2>
 <p>Set the camera up first (<a class="reference internal" href="setup.html#televiz-cameras"><span class="std std-ref">Cameras</span></a>). Then keep <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>, edit the device,
 resolution and frame rate in the camera’s config, and run it:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/v4l2.yaml<span class="w">     </span><span class="c1"># or oakd.yaml / zed.yaml / argus_shw5g.yaml</span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/v4l2.yaml<span class="w">     </span><span class="c1"># or oakd.yaml / zed.yaml / argus_shw5g.yaml</span>
 </pre></div>
 </div>
 <p><strong>You should see</strong> the startup lines with the camera’s tag (<code class="docutils literal notranslate"><span class="pre">[v4l2]</span></code>, <code class="docutils literal notranslate"><span class="pre">[oakd]</span></code>, <code class="docutils literal notranslate"><span class="pre">[zed]</span></code>,
@@ -515,12 +515,12 @@ image on one plane. For per-eye stereo use <code class="docutils literal notrans
 </section>
 <section id="your-own-recording">
 <h2>Your own recording<a class="headerlink" href="#your-own-recording" title="Link to this heading">#</a></h2>
-<p>In <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/replay.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/replay.yaml</a> point <code class="docutils literal notranslate"><span class="pre">path</span></code> at a file OpenCV’s FFmpeg
+<p>In <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/replay.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/replay.yaml</a> point <code class="docutils literal notranslate"><span class="pre">path</span></code> at a file OpenCV’s FFmpeg
 backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">cameras</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">replay</span>
 <span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">video</span>
-<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../test_data/recording.mp4</span><span class="w">   </span><span class="c1"># relative to this YAML's directory</span>
+<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../cameras/test_data/recording.mp4</span><span class="w">   </span><span class="c1"># relative to this YAML's directory</span>
 <span class="w">    </span><span class="nt">loop</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                         </span><span class="c1"># false = hold the last frame at end of file</span>
 <span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">                             </span><span class="c1"># 0 = the file's native rate</span>
 <span class="w">    </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">                      </span><span class="c1"># true = split a side-by-side recording into eyes</span>
@@ -678,7 +678,7 @@ panorama.</p></td>
 <span class="w">    </span><span class="nt">angle_rate_deg_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40.0</span>
 </pre></div>
 </div>
-<p class="sd-card-text"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/zed.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/zed.yaml</a> shows the
+<p class="sd-card-text"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/zed.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/zed.yaml</a> shows the
 limits of each control.</p>
 </div>
 </details><section id="stereo-plane-distance">
@@ -705,7 +705,7 @@ window, or click the right stick.</p>
 <section id="configuration">
 <span id="televiz-list-configuration"></span><h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
 <p>In the list form each entry of <code class="docutils literal notranslate"><span class="pre">cameras</span></code> becomes its own surface (and, in split mode, its
-own RTP port). <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">cameras/configs/</a> has a commented
+own RTP port). <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">configs/fixed/</a> has a commented
 YAML per source kind. Abbreviated:</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>

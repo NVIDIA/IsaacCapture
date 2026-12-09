@@ -12,20 +12,20 @@ picture moves to where the robot now looks; when you turn your own head, it stay
 The stabilization is 3DoF rotation only for now: the picture follows the camera's turns, not its
 moves from place to place, which one flat image cannot show.
 
-It needs the :doc:`setup <setup>` with its cuVSLAM step.
+It needs the :doc:`setup <setup>` with :ref:`cuVSLAM added <televiz-setup-stabilized>`.
 
 .. _televiz-first-run:
 
 First run: a drawn room, no camera
 ----------------------------------
 
-:code-file:`configs/synthetic.yaml <examples/televiz/configs/synthetic.yaml>` names no hardware:
+:code-file:`configs/stabilized/synthetic.yaml <examples/televiz/configs/stabilized/synthetic.yaml>` names no hardware:
 the camera package draws a pair of eyes that turns slowly in a furnished room, and the tracker
 follows it. Start without a display, which needs no headset and opens no window:
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml \
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml \
        --mode none --max-runtime 10 --stats 5
 
 **You should see** both stages at about 60 Hz. Each line starts with a time and its logger,
@@ -46,7 +46,7 @@ builtin`` under ``render`` in the config (:ref:`televiz-jetson`):
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml
 
 The example attaches to the running CloudXR runtime, or starts one (accept the EULA on first
 launch, or pass ``--accept-eula``), and waits for the headset. Connect it as in
@@ -73,7 +73,7 @@ Running with a real camera
 --------------------------
 
 Set the camera up first (:ref:`televiz-cameras`), then start from its config in
-:code-dir:`configs/ <examples/televiz/configs>`:
+:code-dir:`configs/stabilized/ <examples/televiz/configs/stabilized>`:
 
 .. list-table::
    :header-rows: 1
@@ -98,9 +98,9 @@ Check it once without a display, then run it in the headset:
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml \
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/zed.yaml \
        --mode none --max-runtime 30 --stats 5
-   python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/zed.yaml
 
 **You should see** an image plane 2 m in front of you, locked to the camera: turn your head and
 it stays put, rotate the camera and it turns with it. With an IMU, hold the camera still for
@@ -114,10 +114,10 @@ Your own recording
 ^^^^^^^^^^^^^^^^^^
 
 A stereo recording is one video with the left and the right eye side by side,
-unrectified. In :code-file:`configs/replay.yaml <examples/televiz/configs/replay.yaml>` set
+unrectified. In :code-file:`configs/stabilized/replay.yaml <examples/televiz/configs/stabilized/replay.yaml>` set
 ``source.camera.path`` to it and ``source.calibration`` to its calibration file, in the format
-of :code-file:`configs/calibrations/calibration_params.yaml
-<examples/televiz/configs/calibrations/calibration_params.yaml>` (``K1``, ``D1``, ``K2``,
+of :code-file:`configs/stabilized/calibrations/calibration_params.yaml
+<examples/televiz/configs/stabilized/calibrations/calibration_params.yaml>` (``K1``, ``D1``, ``K2``,
 ``D2``, ``R`` and ``T`` in OpenCV's conventions, and one eye's ``image_width`` and
 ``image_height``). Two recordings, one per eye, become one with:
 
@@ -138,7 +138,7 @@ calibration from the camera itself. Then:
 
 1. Install cuVSLAM (:ref:`televiz-cuvslam`).
 2. Delete the line ``pose: {type: none}`` from the file, if it has one. The shipped
-   ``cameras/configs/zed.yaml`` and ``synthetic_room.yaml`` have it.
+   ``configs/fixed/zed.yaml`` and ``synthetic_room.yaml`` have it.
 
 ``--check`` prints which view a file runs, and why.
 
@@ -210,7 +210,7 @@ Configuration
 A single YAML drives the example. Every key is shown below with its
 default. An unknown key is an error, and a relative path is resolved against the config file's
 directory. ``--check`` prints the resolved values, and
-:code-dir:`configs/ <examples/televiz/configs>` has a commented YAML per camera.
+:code-dir:`configs/stabilized/ <examples/televiz/configs/stabilized>` has a commented YAML per camera.
 
 .. dropdown:: The whole configuration, with its defaults
 

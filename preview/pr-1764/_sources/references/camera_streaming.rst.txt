@@ -53,8 +53,8 @@ deploy the sender and run the viewer:
    read -s REMOTE_PASSWORD && export REMOTE_PASSWORD  # only if not using SSH keys (bash)
    export STREAMING_HOST=10.0.0.42                  # workstation IP
 
-   examples/televiz/televiz.sh deploy examples/televiz/cameras/configs/v4l2.yaml   # full deploy + systemd unit on the robot
-   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/v4l2.yaml   # viewer on the workstation
+   examples/televiz/televiz.sh deploy examples/televiz/configs/fixed/v4l2.yaml   # full deploy + systemd unit on the robot
+   python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/v4l2.yaml   # viewer on the workstation
 
 Use SSH keys, or install ``sshpass`` locally and export ``REMOTE_PASSWORD`` as above. The
 remote commands also accept ``--host`` and ``--user`` in place of ``REMOTE_HOST`` and
@@ -63,7 +63,11 @@ interactively keeps it out of shell history and the command line.
 
 ``deploy`` performs these steps:
 
-1. Sync the example to ``~/televiz_cameras`` on the robot with ``rsync``. A robot deployed
+1. Sync the camera package to ``~/televiz_cameras`` on the robot with ``rsync``, and the camera
+   lists to ``~/televiz_cameras/configs/fixed``; lists an earlier deploy left in
+   ``~/televiz_cameras/configs`` itself are removed once the service is installed (step 3).
+   The config you name must be one of those
+   lists. A robot deployed
    from ``camera_viz`` still has ``~/camera_viz`` with its environment; the service no longer
    uses it after this deploy, so remove it there (``rm -rf ~/camera_viz``).
 2. Run ``scripts/_install_deps.sh --sender-only --jetson`` through ``ssh -t``. Add
@@ -89,13 +93,15 @@ By hand on the robot
 ^^^^^^^^^^^^^^^^^^^^
 
 Without ``deploy``, install and start the sender yourself, from the camera package's directory
-(``examples/televiz/cameras`` in a checkout, or the copy ``deploy`` makes):
+(``~/televiz_cameras``, the copy ``deploy`` makes, or ``examples/televiz/cameras`` in a
+checkout):
 
 .. code-block:: bash
 
    scripts/_install_deps.sh --sender-only --jetson       # the sender's environment, .venv
    .venv/bin/python -m isaaccapture_examples.televiz_cameras.camera_streamer \
-       configs/v4l2.yaml --host 10.0.0.42                # the workstation's address
+       configs/fixed/v4l2.yaml --host 10.0.0.42          # the workstation's address
+   # In a checkout the camera lists are one folder up: ../configs/fixed/v4l2.yaml
 
 The sender reads the ``cameras`` list and each camera's ``rtp`` keys. ``source:`` is the
 viewer's key: the sender streams a config whether it says ``local`` or ``rtp``. On a Jetson
@@ -105,15 +111,15 @@ Loopback
 ^^^^^^^^
 
 Loopback is a testing / debugging aid, not a deployment mode: ``examples/televiz/televiz.sh loopback
-examples/televiz/cameras/configs/v4l2.yaml`` runs the sender and viewer together on ``127.0.0.1`` — the quickest way to
+examples/televiz/configs/fixed/v4l2.yaml`` runs the sender and viewer together on ``127.0.0.1`` — the quickest way to
 smoke-test the RTP path on one machine. It also works camera-free with a mono ``type: video``
-entry: ``examples/televiz/televiz.sh loopback examples/televiz/cameras/configs/replay.yaml`` runs as shipped.
+entry: ``examples/televiz/televiz.sh loopback examples/televiz/configs/fixed/replay.yaml`` runs as shipped.
 
 Two things to know when running it:
 
-- Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
+- Use the config that matches the attached camera. ``configs/fixed/v4l2.yaml`` is a ZED Mini template
   (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
-  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
+  ``submit/s 0.0``. For a RealSense, run ``configs/fixed/realsense.yaml`` with its ``device:`` set
   to the color node (see :ref:`camera-streaming-live-camera`).
 - ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
   default). Set ``display.mode: window`` in the YAML for a desktop window.

@@ -4,8 +4,8 @@
 Setup
 =====
 
-One environment runs both views of :doc:`Televiz </references/televiz>`. Only the cuVSLAM step
-is specific to the :doc:`stabilized view <stabilized_view>`.
+One environment runs both views of :doc:`Televiz </references/televiz>`. The base install runs
+the :doc:`fixed view <fixed_view>`; the :doc:`stabilized view <stabilized_view>` adds cuVSLAM.
 
 Requirements
 ------------
@@ -19,6 +19,8 @@ Requirements
     cuVSLAM's release has files for an Orin with JetPack 6 only; with JetPack 7 the stabilized
     view needs a cuVSLAM you build (:ref:`how <televiz-cuvslam-from-source>`).
   - **Thor:** `JetPack 7.x <https://developer.nvidia.com/embedded/jetpack>`__
+  - A camera's own SDK can narrow this: check which JetPack releases the vendor's SDK
+    supports for your camera.
 - **CUDA development components:** the runtime, NVRTC and the headers of your toolkit. On a
   Jetson see :ref:`camera-streaming-jetson-cuda`.
 - Where setup builds Isaac Capture from this checkout: about 3 GB of free disk, git, a C++
@@ -36,7 +38,11 @@ Requirements
 Install
 -------
 
-Run every command from the repository root.
+Run every command from the repository root. The base install is all the fixed view needs;
+`Add the stabilized view`_ comes after it.
+
+Base install: the fixed view
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 0. **Isaac Capture.** Build it from source if you have not already, for Python 3.12
    (:doc:`/development/build_from_source/index` lists the prerequisites):
@@ -55,33 +61,35 @@ Run every command from the repository root.
       examples/televiz/televiz.sh setup --python 3.12 --wheel install/wheels/isaaccapture-*-cp312-*.whl
       source examples/televiz/cameras/.venv/bin/activate
 
-2. **cuVSLAM**, for the stabilized view only. It is not part of Isaac Capture and has its own
-   license: read :ref:`televiz-cuvslam` below first.
+2. **Check the install.** The check needs no camera and no headset, and ends with
+   ``check ok``:
 
    .. code-block:: bash
 
-      python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
+      python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/replay.yaml --mode window --check
 
-3. **Check the install.** Neither check needs a camera or a headset.
+   Then do the :ref:`first run <recorded-camera-streaming>` of the fixed view.
 
-   .. code-block:: bash
+3. **Your camera.** `Cameras`_ lists what each camera needs and which view shows it.
 
-      # Fixed view
-      python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml --mode window --check
-      # Stabilized view, with cuVSLAM installed
-      python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --mode none --check
-
-   Each ends with ``check ok``. Then do a view's first run:
-   :ref:`fixed <recorded-camera-streaming>` or :ref:`stabilized <televiz-first-run>`.
-
-4. **Your camera.** `Cameras`_ lists what each camera needs and which view shows it.
-
+.. _televiz-setup-stabilized:
 .. _televiz-cuvslam:
 
-cuVSLAM
-^^^^^^^
+Add the stabilized view
+^^^^^^^^^^^^^^^^^^^^^^^
 
-Step 2 installs cuVSLAM
+The stabilized view tracks the camera with cuVSLAM, which has its own license: read the terms
+below before you accept them. With the environment of the base install active:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
+   # Check: needs no camera and no headset, and ends with "check ok"
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml --mode none --check
+
+Then do the :ref:`first run <televiz-first-run>` of the stabilized view.
+
+The first command installs cuVSLAM
 `17.0.1 <https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1>`__: its wheel where the
 release has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
 Jetson Thor), and otherwise a build from its C++ SDK and source. Downloads are kept in
@@ -113,7 +121,7 @@ of Isaac Capture applies to neither.
 
    Build cuVSLAM ``v17.0.1`` with `its own instructions
    <https://github.com/nvidia-isaac/cuVSLAM/tree/v17.0.1#building-from-source>`__, then install
-   its Python package into the Televiz environment in place of step 2:
+   its Python package into the Televiz environment in place of ``fetch_cuvslam``:
 
    .. code-block:: bash
 
@@ -132,6 +140,7 @@ added (:ref:`camera-streaming-jetson-cuda`):
 
    examples/televiz/televiz.sh setup --jetson --python 3.12 --wheel install/wheels/isaaccapture-*-cp312-*.whl
    source examples/televiz/cameras/.venv/bin/activate
+   # For the stabilized view only
    python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
 
 - ``fetch_cuvslam`` installs cuVSLAM's wheel on a Thor and builds its Python package on an
@@ -142,8 +151,8 @@ added (:ref:`camera-streaming-jetson-cuda`):
   command and the stabilized view's first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
   builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list, as
-  :code-file:`cameras/configs/synthetic_orin.yaml
-  <examples/televiz/cameras/configs/synthetic_orin.yaml>` has it. No other shipped config sets
+  :code-file:`configs/fixed/synthetic_orin.yaml
+  <examples/televiz/configs/fixed/synthetic_orin.yaml>` has it. No other shipped config sets
   it, and without it the example refuses the headset run and ``--check``
   (to check a shipped config as it is, add ``--mode window`` for a fixed-view config and
   ``--mode none`` for a stabilized one). In the CloudXR web client select
@@ -339,7 +348,7 @@ YAML:
    examples/televiz/televiz.sh setup --with-argus --jetson
    /usr/sbin/nvargus_nvraw --lps
 
-:code-file:`configs/argus_shw5g.yaml <examples/televiz/cameras/configs/argus_shw5g.yaml>` is
+:code-file:`configs/fixed/argus_shw5g.yaml <examples/televiz/configs/fixed/argus_shw5g.yaml>` is
 for a SENSING SHW5G stereo pair on a Jetson AGX Thor: independent Argus sessions for sensors
 ``0`` and ``1``, ``repeat_capture: true``, ``pair_emit_mode: both`` and ``swap_uv: true``.
 Some SENSING driver stacks also need ``nvargus-daemon`` run with
@@ -349,7 +358,7 @@ Command overview
 ----------------
 
 One command runs the example. ``CONFIG`` is a YAML path, such as
-``examples/televiz/configs/synthetic.yaml``:
+``examples/televiz/configs/stabilized/synthetic.yaml``:
 
 .. code-block:: bash
 
@@ -364,7 +373,8 @@ One command runs the example. ``CONFIG`` is a YAML path, such as
    * - ``--mode xr|window|none``
      - Where the view goes; see :ref:`televiz-display-modes`.
    * - ``--check``
-     - Check the config and print what would run. Opens no camera and no headset.
+     - Check the config and print what would run; for the stabilized view, also that cuVSLAM
+       is installed. Opens no camera and no headset.
    * - ``--stats S``
      - Print each stage's rate and latency every ``S`` seconds (:ref:`televiz-statistics`).
    * - ``--max-runtime S``
@@ -483,8 +493,9 @@ Troubleshooting
 - **"No module named 'isaaccapture_examples'"**, or **"... the camera package, which is not in
   this environment"** — the environment is not active, or the example is not installed in it.
   Activate it, or rerun step 1 of :ref:`televiz-setup`.
-- **"pose.type cuvslam needs the cuvslam Python package"** — run step 2 of
-  :ref:`televiz-setup`. If the wheel cannot be installed, rerun that command with ``--build``.
+- **"... needs cuVSLAM, and cuVSLAM is not installed"**, or **"pose.type cuvslam needs the
+  cuvslam Python package"** — run ``fetch_cuvslam``
+  (:ref:`televiz-cuvslam`). If the wheel cannot be installed, rerun that command with ``--build``.
 - **A source fails asking for CuPy / CUDA**, or **CUDA kernel errors** — check the CUDA
   headers and NVRTC (:ref:`camera-streaming-jetson-cuda` on a Jetson), rerun setup, and test
   from ``examples/televiz/cameras``; expect ``CuPy kernel check passed``:

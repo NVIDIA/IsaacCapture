@@ -517,8 +517,8 @@ its head the picture moves with it, and when you turn your own head it stays put
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Config</p></td>
-<td><p>A camera list, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/cameras/configs" rel="noopener noreferrer" target="_blank">examples/televiz/cameras/configs/</a></p></td>
-<td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs" rel="noopener noreferrer" target="_blank">examples/televiz/configs/</a></p></td>
+<td><p>A camera list, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">examples/televiz/configs/fixed/</a></p></td>
+<td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/stabilized" rel="noopener noreferrer" target="_blank">examples/televiz/configs/stabilized/</a></p></td>
 </tr>
 <tr class="row-odd"><td><p>Holds</p></td>
 <td><p>Any number of cameras under <code class="docutils literal notranslate"><span class="pre">cameras</span></code></p></td>
@@ -555,7 +555,9 @@ on the robot, no longer <code class="docutils literal notranslate"><span class="
 <p class="sd-card-text">A stabilized run is a pipeline of stages, each on its own thread, that hand each other the newest
 result: <code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">-&gt;</span> <span class="pre">tracker</span> <span class="pre">-&gt;</span> <span class="pre">view</span></code>. A camera list is run by the camera package’s viewer.</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>examples/televiz/
-├── configs/               — one YAML per camera, and an example calibration
+├── configs/
+│   ├── fixed/             — the camera lists, one YAML per source kind
+│   └── stabilized/        — one YAML per camera, and an example calibration
 ├── python/isaaccapture_examples/televiz/
 │   ├── app.py             — command line, CloudXR runtime, session, shutdown
 │   ├── fetch_cuvslam.py   — downloads, builds and installs cuVSLAM
@@ -565,7 +567,6 @@ result: <code class="docutils literal notranslate"><span class="pre">camera</spa
 │   └── render/            — the plane, its placement and controls, recenter, the window
 ├── televiz.sh             — setup / loopback / deploy / service-*
 └── cameras/               — the camera package
-    ├── configs/           — one YAML per source kind
     └── python/isaaccapture_examples/televiz_cameras/
         ├── viewer.py          — the viewer of a camera list
         ├── camera_streamer.py — robot-side RTP sender
