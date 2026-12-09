@@ -7,12 +7,15 @@ SPDX-License-Identifier: Apache-2.0
 # Ego Capture UI
 
 Ego Capture UI is an IsaacCapture example for recording egocentric camera video and headset/
-controller/hand tracking: a headset and OAK-D cameras stream through **CaptureServer** to a
-Python **backend**, which previews the feed, records episodes to disk, and serves two small
-browser pages — a live capture/recording view (React) and an optional recordings browser
+controller/hand tracking: a headset and cameras (SENSING cameras on a Jetson Orin through LiveKit, or OAK-D cameras
+directly) stream through **CaptureServer** to a Python **backend**, which previews the feed, records episodes to
+disk, and serves two small browser pages — a live capture/recording view (React) and an optional recordings browser
 (TypeScript). Camera and tracking timestamps mark each source's own host-sampling step, not a
 hardware exposure time, and are not frame-exact synchronized across sensors. Commands below run
 from this example's own `egocap/` directory inside an IsaacCapture checkout.
+
+**New here? Start with [`QUICKSTART.md`](QUICKSTART.md)**: prerequisites, builds, a no-hardware run and the real rig,
+in order. This file is the reference.
 
 `egocap/` is this example's own Python project (one `pyproject.toml`, one `uv.lock`, one `.venv`)
 plus two independent Vite/TypeScript frontends:
@@ -531,8 +534,9 @@ Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
 cut off; the launcher prints the stop time at startup. The deploy tool and the timesync tool are found in this repository
 (`--deploy-script` and `--timesync-tool` override them); `--orin` needs the timesync tool and refuses to start without it.
-The LiveKit server and the bridge are built separately, so pass their paths (or set `EGOCAP_LIVEKIT_SERVER`,
-`EGOCAP_BRIDGE`). `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+The LiveKit server and the bridge are built separately (the bridge from `examples/camera_livekit_bridge`), so pass their
+paths (or set `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`). The page is served on `--backend-port` (default 8010), not the
+8000 of the three-terminal quickstart above. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address

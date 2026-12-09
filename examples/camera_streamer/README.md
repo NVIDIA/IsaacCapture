@@ -45,7 +45,7 @@ C++14 compiler. Install the camera vendor's matching BSP and initialize its
 serializer/deserializer as required before capture. Confirm the camera works in
 the vendor's Argus sample first. A sensor can have only one capture owner.
 
-**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and CUDA IPC,
+**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and NVENC (the bridge encodes every published track with NVENC) and CUDA IPC,
 a compatible NVIDIA driver and CUDA 12 toolkit including `nvcc`, CMake, a C++17
 compiler, and Python 3.10–3.12 with `venv` support. Install the driver and CUDA
 toolkit for your GPU using NVIDIA's installation instructions. The component
