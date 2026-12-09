@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .conversion import convert_episode_to_lerobot
 from .criteria import CRITERIA, register_criterion
 from .dataset import Criterion, Dataset, Gate, open_dataset
 from .descriptors import CriterionDescriptor, GateDescriptor, MetricSpec
@@ -33,6 +34,7 @@ def list_gates() -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "convert_episode_to_lerobot",
     "Criterion",
     "CriterionDescriptor",
     "Dataset",

@@ -39,9 +39,11 @@ def test_readiness_rule(levels, minimums, expected):
 def test_criteria_report_a_level_and_never_a_verdict(tmp_path):
     """A completed criterion has a level in its rubric; an unavailable one has none."""
     dataset, ref = open_one(tmp_path, {CAM: np.arange(96) / 32.0}, profile(32.0))
-    for criterion_id in CRITERIA:
+    for criterion_id in ("timestamp_integrity", "minimum_camera_rate"):
         result = evaluate(dataset, criterion_id, ref)
         assert "verdict" not in result and result["level"] in CRITERIA[criterion_id][0].levels
+    joint = evaluate(dataset, "wrist_pose_fidelity", ref)
+    assert joint["status"] == "unavailable" and joint["level"] is None
     other, other_ref = open_one(tmp_path / "x", {"pose": clean_times()})
     empty = evaluate(other, "minimum_camera_rate", other_ref)
     assert empty["status"] == "unavailable" and empty["level"] is None and empty["score"] is None

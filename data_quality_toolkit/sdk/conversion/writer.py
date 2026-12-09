@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Write one episode as a LeRobot v2.1 dataset plus a manifest and a diagnostics sidecar.
+
+Parquet needs ``pyarrow`` (the ``conversion`` extra); it is imported when a file is written or read, so the rest
+of the SDK works without it.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..errors import EvidenceUnavailable, ValidationError
+from .artifact import JointArtifacts
+from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
+from .targets import pose_9d
+
+DATA_PATH = "data/chunk-000/episode_000000.parquet"
+DIAGNOSTICS_PATH = "meta/diagnostics.parquet"
+MANIFEST_PATH = "meta/conversion_manifest.json"
+
+
+@dataclass(frozen=True)
+class ConversionResult:
+    """What ``convert_episode_to_lerobot`` published."""
+
+    dataset_root: Path
+    manifest_path: Path
+    diagnostics_path: Path
+    frames: int
+
+
+def _pyarrow():
+    """pyarrow and its parquet module, or missing evidence that names the extra."""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise EvidenceUnavailable(
+            "writing or reading LeRobot parquet needs pyarrow (the conversion extra)"
+        ) from exc
+    return pa, pq
+
+
+def pack(art: JointArtifacts) -> tuple[np.ndarray, np.ndarray]:
+    """``observation.state`` (N, 85) and ``action`` (N, 76) from the artifacts, by the fixed slice tables."""
+    n = art.angles.shape[0]
+    names = art.robot.joint_names()
+    index = {name: i for i, name in enumerate(names)}
+    state, action = np.zeros((n, STATE_WIDTH)), np.zeros((n, ACTION_WIDTH))
+    state[:, slice(*STATE_SLICES["head_pose"])] = art.targets.head_relative
+    for side in SIDES:
+        arm = art.angles[:, [index[j] for j in art.robot.arm_joints[side]]]
+        hand = art.angles[:, [index[j] for j in art.robot.hand_joints[side]]]
+        wrist = pose_9d(art.targets.wrist[side])
+        for table, out in ((STATE_SLICES, state), (ACTION_SLICES, action)):
+            out[:, slice(*table[f"{side}_arm"])] = arm
+            out[:, slice(*table[f"{side}_hand"])] = hand
+            out[:, slice(*table[f"{side}_wrist"])] = wrist
+    return state, action
+
+
+def _info(frames: int, fps: int, art: JointArtifacts) -> dict[str, Any]:
+    """The v2.1 ``info.json``."""
+    return {
+        "codebase_version": "v2.1",
+        "robot_type": art.robot.profile_id,
+        "total_episodes": 1,
+        "total_frames": frames,
+        "total_tasks": 1,
+        "fps": fps,
+        "splits": {"train": "0:1"},
+        "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+        "features": {
+            "observation.state": {"dtype": "float32", "shape": [STATE_WIDTH]},
+            "action": {"dtype": "float32", "shape": [ACTION_WIDTH]},
+            "timestamp": {"dtype": "float32", "shape": [1]},
+            "frame_index": {"dtype": "int64", "shape": [1]},
+            "episode_index": {"dtype": "int64", "shape": [1]},
+            "index": {"dtype": "int64", "shape": [1]},
+            "task_index": {"dtype": "int64", "shape": [1]},
+        },
+    }
+
+
+def _modality(art: JointArtifacts) -> dict[str, Any]:
+    """Where each named group lives in the state and action vectors, with the joint order."""
+    return {
+        "state": {k: {"start": a, "end": b} for k, (a, b) in STATE_SLICES.items()},
+        "action": {k: {"start": a, "end": b} for k, (a, b) in ACTION_SLICES.items()},
+        "joint_names": art.robot.joint_names(),
+    }
+
+
+def write_dataset(
+    art: JointArtifacts, output_dir: str | Path, fps: int = 30, task: str = "egocap"
+) -> ConversionResult:
+    """Stage, validate and publish the dataset; an existing ``output_dir`` is never replaced."""
+    pa, pq = _pyarrow()
+    output = Path(output_dir)
+    if output.exists():
+        raise ValidationError(f"{output} already exists; an existing export is preserved")
+    staging = output.parent / f".{output.name}.{uuid.uuid4().hex[:8]}.tmp"
+    n = art.angles.shape[0]
+    state, action = pack(art)
+    try:
+        (staging / "data/chunk-000").mkdir(parents=True)
+        (staging / "meta").mkdir()
+        t = (art.times - art.times[0]).astype(np.float32)
+        table = pa.table(
+            {
+                "observation.state": pa.array(state.astype(np.float32).tolist(), pa.list_(pa.float32())),
+                "action": pa.array(action.astype(np.float32).tolist(), pa.list_(pa.float32())),
+                "timestamp": pa.array(t, pa.float32()),
+                "frame_index": pa.array(np.arange(n), pa.int64()),
+                "episode_index": pa.array(np.zeros(n, dtype=np.int64)),
+                "index": pa.array(np.arange(n), pa.int64()),
+                "task_index": pa.array(np.zeros(n, dtype=np.int64)),
+            }
+        )
+        pq.write_table(table, staging / DATA_PATH)
+        diagnostics = {"frame_index": np.arange(n), "source_time": art.times}
+        for side in SIDES:
+            diagnostics[f"{side}_valid"] = art.targets.valid[side]
+            diagnostics[f"{side}_status"] = [str(s) for s in art.status[side]]
+            diagnostics[f"{side}_wrist_target"] = pose_9d(art.targets.wrist[side]).tolist()
+            diagnostics[f"{side}_landmarks"] = art.targets.landmarks[side].reshape(n, -1).tolist()
+        pq.write_table(pa.table(diagnostics), staging / DIAGNOSTICS_PATH)
+        (staging / "meta/info.json").write_text(json.dumps(_info(n, fps, art), indent=2))
+        (staging / "meta/modality.json").write_text(json.dumps(_modality(art), indent=2))
+        (staging / "meta/episodes.jsonl").write_text(
+            json.dumps({"episode_index": 0, "tasks": [task], "length": n}) + "\n"
+        )
+        (staging / "meta/tasks.jsonl").write_text(json.dumps({"task_index": 0, "task": task}) + "\n")
+        manifest = {
+            "provenance": art.provenance,
+            "frames": n,
+            "fps": fps,
+            "units": {"position": "m", "angle": "rad", "time": "s"},
+            "conventions": {
+                "pose_9d": "XYZ then the first two rows of the rotation matrix",
+                "landmarks": list(art.targets.landmark_names),
+                "frames": "robot base",
+                "hands_solved": art.hands_solved,
+            },
+            "landmark_names": list(art.targets.landmark_names),
+            "hold_reasons": {s: [list(r) for r in v] for s, v in art.hold_reasons.items()},
+        }
+        (staging / MANIFEST_PATH).write_text(json.dumps(manifest, indent=2, default=str))
+        back = pq.read_table(staging / DATA_PATH)
+        if back.num_rows != n or len(back.column("action")[0]) != ACTION_WIDTH:
+            raise ValidationError("the written dataset failed its own validation")
+        staging.rename(output)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return ConversionResult(output, output / MANIFEST_PATH, output / DIAGNOSTICS_PATH, n)
+
+
+def read_actions(dataset_root: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """``(timestamps, actions)`` reopened from a published dataset: (N,) and (N, 76)."""
+    _, pq = _pyarrow()
+    table = pq.read_table(Path(dataset_root) / DATA_PATH)
+    return (
+        np.asarray(table.column("timestamp").to_pylist(), dtype=np.float64),
+        np.asarray(table.column("action").to_pylist(), dtype=np.float64),
+    )
