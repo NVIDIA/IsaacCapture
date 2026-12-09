@@ -156,6 +156,8 @@ interface Body {
   frames: DynamicText | null;
   cards: DynamicText[];
   bars: Container[];
+  noticeBanner: Container | null;
+  noticeLevel: NoticeLevel | null;
   noticeTitle: TextBlock | null;
   noticeBody: TextBlock | null;
 }
@@ -221,7 +223,8 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
    * not show (the recorder, in compact or hidden) never rebuilds it, so a held Show button survives.
    */
   function sameNodes(a: TeleopState, b: TeleopState): boolean {
-    const sameNotice = a.notice.visible === b.notice.visible && a.notice.level === b.notice.level;
+    // The level only recolors the banner, which is done in place so a held button survives it.
+    const sameNotice = a.notice.visible === b.notice.visible;
     if (a.view === 'hidden') return sameNotice;
     const sameIcon = (a.playLabel === 'Play') === (b.playLabel === 'Play');
     if (a.view === 'compact') return sameNotice && sameIcon;
@@ -277,6 +280,8 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
       backgroundColor: palette.fill,
       borderRadius: px(12),
     });
+    b.noticeBanner = banner;
+    b.noticeLevel = level;
     const copy = banner.addContainer({ direction: 'column', gap: px(6), align: 'left' });
     const copyWidth = px(width - 16 * 3 - 80);
     b.noticeTitle = copy.addTextBlock(title, {
@@ -561,6 +566,12 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
         relayout = true;
       }
     }
+    if (body.noticeBanner && body.noticeLevel !== state.notice.level) {
+      const palette = COLORS.notice[state.notice.level];
+      body.noticeBanner.setFillColor(new Color(palette.fill));
+      body.noticeTitle?.setColor(palette.title);
+      body.noticeLevel = state.notice.level;
+    }
     if (body.noticeTitle && body.noticeTitle.text !== state.notice.title) {
       body.noticeTitle.setText(state.notice.title);
       relayout = true;
@@ -638,6 +649,8 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
       frames: null,
       cards: [],
       bars: [],
+      noticeBanner: null,
+      noticeLevel: null,
       noticeTitle: null,
       noticeBody: null,
     };

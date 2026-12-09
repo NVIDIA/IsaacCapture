@@ -78,7 +78,12 @@ import {
   isSystemNoticeMessage,
   SystemNotice,
 } from './types/serverMessages';
-import { useSessionError } from './useSessionError';
+import {
+  readPanelSetupError,
+  readSessionError,
+  savePanelSetupError,
+  useSessionError,
+} from './useSessionError';
 
 // Performance metrics signals - raw numeric data backing the in-XR HUD.
 // Signals update their value without triggering React re-renders.
@@ -219,7 +224,7 @@ function AppContent() {
   // Error message management
   const setSessionErrorMessage = useSessionError(cloudXR2DUI);
   // The message last set, so a recovered panel clears only its own failure, never a later stream error.
-  const lastErrorMessageRef = useRef('');
+  const lastErrorMessageRef = useRef(readSessionError());
   const setErrorMessage = useCallback(
     (message: string) => {
       lastErrorMessageRef.current = message;
@@ -567,14 +572,21 @@ function AppContent() {
   // hideStatusIfShowing once the status moves on - without erasing a different message (e.g. the
   // real error onError shows right after a give-up) that may have already replaced it.
   const lastReconnectingStatusRef = useRef<string | null>(null);
-  const panelErrorRef = useRef<string | null>(null);
+  // The panel's own setup failure, restored after a reload so a recovered panel can retract it.
+  const panelErrorRef = useRef<string | null>(readPanelSetupError());
   const handlePanelError = (message: string) => {
+    const shown = lastErrorMessageRef.current;
+    const replacesStreamError = shown !== '' && shown !== panelErrorRef.current;
     panelErrorRef.current = message;
-    setErrorMessage(message);
+    savePanelSetupError(message);
+    // A stream error already on the banner (including one restored after a reload) keeps priority until a
+    // stream connects; the panel failure is then shown instead.
+    if (!replacesStreamError) setErrorMessage(message);
   };
   const handlePanelReady = () => {
     const failure = panelErrorRef.current;
     panelErrorRef.current = null;
+    savePanelSetupError(null);
     if (failure !== null && lastErrorMessageRef.current === failure) setErrorMessage('');
   };
 
@@ -583,8 +595,9 @@ function AppContent() {
   const handleStatusChange = (connected: boolean, status: string) => {
     setIsConnected(connected);
     setSessionStatus(status);
-    // A panel setup failure is not a stream error: the stream connecting does not fix it.
-    if (connected && status === 'Connected' && panelErrorRef.current === null) setErrorMessage('');
+    // A panel setup failure is not a stream error: the stream connecting does not fix it, and takes over the
+    // banner from the stream error it was waiting behind.
+    if (connected && status === 'Connected') setErrorMessage(panelErrorRef.current ?? '');
     const streaming = connected && status === 'Connected';
     const streamPhase = streamPhaseForStatus(connected, status);
     controlChannelRef.current?.sendStreamStatus(streaming, streamPhase, status);

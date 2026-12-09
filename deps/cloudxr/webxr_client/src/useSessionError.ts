@@ -9,7 +9,7 @@ import type { CloudXR2DUI } from './CloudXR2DUI';
 
 const STORAGE_KEY = 'cxr.isaac.lastSessionError';
 
-function readSessionError(): string {
+export function readSessionError(): string {
   try {
     return sessionStorage.getItem(STORAGE_KEY) ?? '';
   } catch {
@@ -23,6 +23,27 @@ function saveSessionError(message: string): void {
     else sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     // Restricted storage must not prevent error reporting or session cleanup.
+  }
+}
+
+// The panel setup failure currently outstanding, kept apart from the stream error so a reloaded page can
+// tell which message the panel owns.
+const PANEL_KEY = 'cxr.isaac.panelSetupError';
+
+export function readPanelSetupError(): string | null {
+  try {
+    return sessionStorage.getItem(PANEL_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function savePanelSetupError(message: string | null): void {
+  try {
+    if (message) sessionStorage.setItem(PANEL_KEY, message);
+    else sessionStorage.removeItem(PANEL_KEY);
+  } catch {
+    // Restricted storage must not prevent error reporting.
   }
 }
 
