@@ -225,6 +225,7 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    emulates a Meta Quest 3 headset.
 
    For a real headset, open the same URL in your **Meta Quest or PICO browser**.
+   On PICO Space Pro, select **PICO Space Pro** under **Advanced settings → Device Profile**.
 
    .. note::
 

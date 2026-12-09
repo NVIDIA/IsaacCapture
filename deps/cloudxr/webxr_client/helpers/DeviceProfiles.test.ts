@@ -15,15 +15,24 @@
  * limitations under the License.
  */
 
-import { DEVICE_PROFILES } from './DeviceProfiles';
+import { DEVICE_PROFILES, getDeviceProfile, resolveDeviceProfileId } from './DeviceProfiles';
 
 describe('device profile defaults', () => {
   it('refreshes every PICO session, including errors, and leaves other profiles off', () => {
     for (const profile of Object.values(DEVICE_PROFILES)) {
       expect(profile.autoRefreshMode ?? 'never').toBe(
-        profile.id === 'pico4ultra' ? 'any' : 'never'
+        profile.id === 'pico4ultra' || profile.id === 'picospacepro' ? 'any' : 'never'
       );
     }
+  });
+
+  it('loads the saved PICO Space Pro profile with the PICO connection and streaming defaults', () => {
+    const profile = getDeviceProfile(resolveDeviceProfileId('picospacepro'));
+
+    expect(profile.id).toBe('picospacepro');
+    expect(profile.connection?.httpsRequired).toBe(true);
+    expect(profile.web).toEqual(DEVICE_PROFILES.pico4ultra.web);
+    expect(profile.cloudxr).toEqual(DEVICE_PROFILES.pico4ultra.cloudxr);
   });
 
   it('keeps every profile bitrate within the 100 Mbps StreamSDK ceiling', () => {
