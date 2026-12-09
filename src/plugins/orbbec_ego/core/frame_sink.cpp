@@ -55,6 +55,13 @@ void remove_empty_output(const std::filesystem::path& path, std::FILE* file) noe
 }
 } // namespace
 
+void detail::validate_stereo_streams(const std::vector<StreamConfig>& streams)
+{
+    constexpr std::array eyes{ core::OrbbecEgoCameraStream_ColorLeft, core::OrbbecEgoCameraStream_ColorRight };
+    if (!std::ranges::is_permutation(streams, eyes, {}, &StreamConfig::camera))
+        throw std::invalid_argument("EGO stereo recording requires one ColorLeft stream and one ColorRight stream.");
+}
+
 void detail::validate_frame_outputs(const std::vector<StreamConfig>& streams)
 {
     std::set<std::filesystem::path> outputs;
@@ -102,17 +109,14 @@ public:
     Impl(const std::vector<StreamConfig>& streams, std::unique_ptr<IMetadataSink> metadata_sink)
         : metadata_sink_(metadata_sink ? std::move(metadata_sink) : compose_metadata_sinks({}))
     {
+        detail::validate_stereo_streams(streams);
         detail::validate_frame_outputs(streams);
         try
         {
             for (const auto& stream : streams)
             {
-                auto [it, inserted] =
-                    writers_.try_emplace(stream.camera, Writer{ stream.output_path, stream.pixel_format });
-                if (!inserted)
-                    throw std::invalid_argument("Duplicate Ego output stream: " +
-                                                std::string(core::EnumNameOrbbecEgoCameraStream(stream.camera)));
-                auto& writer = it->second;
+                auto& writer =
+                    writers_.emplace(stream.camera, Writer{ stream.output_path, stream.pixel_format }).first->second;
                 const auto parent = writer.output.parent_path();
                 if (!parent.empty())
                     std::filesystem::create_directories(parent);

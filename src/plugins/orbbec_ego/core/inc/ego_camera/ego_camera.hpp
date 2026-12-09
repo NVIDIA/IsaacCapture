@@ -20,6 +20,7 @@
 namespace plugins::ego
 {
 
+// Stereo capture requires one StreamConfig per eye, each with its own output path.
 struct StreamConfig
 {
     core::OrbbecEgoCameraStream camera;

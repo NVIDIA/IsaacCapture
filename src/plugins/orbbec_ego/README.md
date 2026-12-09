@@ -146,8 +146,9 @@ resolved through `fps=0`.
 ### Select a Profile or Device
 
 Set `--device-uid=UID` in `PluginConfig.plugin_args` to select an enumerated
-device. Set one or both eyes with `--add-stream`. Stream fields override global
-dimensions and frame rate. Match the output extension to the requested format
+device. Stereo recording requires two `--add-stream` entries, one for `ColorLeft`
+and one for `ColorRight`, with separate output paths. Stream fields override
+global dimensions and frame rate. Match the output extension to the requested format
 (`.mjpg`, `.h264`, or `.h265`).
 
 ### Optional IMU and Preview
@@ -240,7 +241,7 @@ These entries describe the native executable, not wrapper presets:
 
 | Option | Native default | Purpose |
 |---|---|---|
-| `--add-stream=camera=...,output=...[,format=...,width=...,height=...,fps=...]` | None; at least one required | Select `ColorLeft` or `ColorRight`. Format defaults to `mjpg`; output is required. |
+| `--add-stream=camera=...,output=...[,format=...,width=...,height=...,fps=...]` | Required for both eyes | Configure `ColorLeft` and `ColorRight` with separate output paths. The default format is `mjpg`. |
 | `--width=N --height=N --fps=N` | `0` | Global profile fields; zero selects an SDK default. Nonzero stream fields take precedence. |
 | `--device-uid=UID` | Automatic selection | Select a device reported by `--list-capabilities`. |
 | `--enable-imu --imu-rate=400\|1000` | Off; rate `400` | Enable available IMU. Setting rate alone does not enable it. |

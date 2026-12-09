@@ -11,6 +11,7 @@ struct StreamConfig;
 
 namespace detail
 {
+void validate_stereo_streams(const std::vector<StreamConfig>& streams);
 void validate_frame_outputs(const std::vector<StreamConfig>& streams);
 }
 } // namespace plugins::ego

@@ -18,7 +18,8 @@ host session records selected trackers into MCAP. Detailed configuration is in
 Supported data
 --------------
 
-Video is recorded as MJPEG, H.264, or H.265 elementary streams.
+Stereo recording requires one ``--add-stream`` entry for ``ColorLeft`` and one for
+``ColorRight``. Each eye writes to its own MJPEG, H.264, or H.265 file.
 
 Inspect the connected camera's capabilities before selecting a profile. The
 requested left/right combination must be supported simultaneously; the plugin
@@ -74,7 +75,7 @@ With ``--collection-prefix=ego``, the collections and Python read APIs are:
      - ``OrbbecEgoDeviceStateTracker``
      - ``get_data``
 
-Frame metadata is published for the eyes configured with ``--add-stream``.
+The plugin publishes frame metadata for both eyes.
 IMU samples require ``--enable-imu``. All reads return the schema payload
 directly or ``None`` when unavailable.
 Create one tracker per collection, for example

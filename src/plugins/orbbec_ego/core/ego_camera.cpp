@@ -9,6 +9,7 @@
 #include "device_controls.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
+#include "frame_sink.hpp"
 
 #include <oxr_utils/os_time.hpp>
 
@@ -557,8 +558,9 @@ bool EgoCamera::Impl::preview_closed() const
 }
 
 EgoCamera::EgoCamera(const CaptureConfig& config, const std::vector<StreamConfig>& streams, std::unique_ptr<FrameSink> sink)
-    : impl_(std::make_unique<Impl>(config, streams, std::move(sink)))
 {
+    detail::validate_stereo_streams(streams);
+    impl_ = std::make_unique<Impl>(config, streams, std::move(sink));
     impl_->start();
 }
 

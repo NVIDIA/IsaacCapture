@@ -105,6 +105,7 @@ std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& st
                                              const std::string& plugin_root_id,
                                              const std::function<bool()>& stop_requested)
 {
+    detail::validate_stereo_streams(streams);
     if (collection_prefix.empty())
         throw std::invalid_argument("--collection-prefix is required for capture");
     if (!plugin_root_id.empty())

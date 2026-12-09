@@ -113,8 +113,9 @@ plugins::ego::StreamConfig parse_stream_arg(const std::string& arg)
 
 void print_usage(const char* program)
 {
-    std::cout << "Usage: " << program << " [options] --add-stream=camera=<name>,output=<path>\n\n"
-              << "Streams (repeatable):\n"
+    std::cout << "Usage: " << program << " [options] --add-stream=camera=ColorLeft,output=<left-path> "
+              << "--add-stream=camera=ColorRight,output=<right-path>\n\n"
+              << "Required stereo streams:\n"
               << "  --add-stream=camera=ColorLeft,output=<path>[,format=mjpg|h264|h265,width=N,height=N,fps=N]\n"
               << "  --add-stream=camera=ColorRight,output=<path>[,format=mjpg|h264|h265,width=N,height=N,fps=N]\n\n"
               << "Capture:\n"
@@ -251,9 +252,6 @@ try
         plugins::ego::EgoCamera::list_capabilities(capture_config);
         return 0;
     }
-    if (stream_map.empty())
-        throw std::runtime_error("At least one --add-stream is required.");
-
     std::vector<plugins::ego::StreamConfig> streams;
     streams.reserve(stream_map.size());
     for (auto& [_, stream] : stream_map)

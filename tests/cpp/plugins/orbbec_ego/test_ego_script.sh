@@ -134,20 +134,25 @@ ln -s "$(type -P false)" "$TMPDIR_TEST/lsusb"
 PATH="$TMPDIR_TEST:$PATH" "$PACKAGE_DIR/orbbec_ego.sh" doctor > "$TMPDIR_TEST/doctor.log" 2>&1
 grep -F 'Connect the camera before running capabilities.' "$TMPDIR_TEST/doctor.log" >/dev/null
 
-# Every capture path requires a collection prefix before creating output.
-output="$TMPDIR_TEST/video.mjpg"
-stream="--add-stream=camera=ColorLeft,output=$output"
-expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "$stream"
-expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "$stream" --collection-prefix=
-expect_failure_message 'Unknown option: --mcap-filename=' "$PLUGIN" "$stream" "--mcap-filename=$TMPDIR_TEST/metadata.mcap"
-expect_failure_message 'Unknown option: --record-device-diagnostics=' "$PLUGIN" "$stream" --record-device-diagnostics=off
+left="--add-stream=camera=ColorLeft,output=$TMPDIR_TEST/left.mjpg"
+right="--add-stream=camera=ColorRight,output=$TMPDIR_TEST/right.mjpg"
+streams=("$left" "$right")
+stereo_error='EGO stereo recording requires one ColorLeft stream and one ColorRight stream'
+expect_failure_message "$stereo_error" "$PLUGIN" --collection-prefix=ego
+expect_failure_message "$stereo_error" "$PLUGIN" --collection-prefix=ego "$left"
+expect_failure_message "$stereo_error" "$PLUGIN" --collection-prefix=ego "$right"
+expect_failure_message 'Duplicate camera in --add-stream' "$PLUGIN" --collection-prefix=ego "$left" "$left"
+expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "${streams[@]}"
+expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "${streams[@]}" --collection-prefix=
+expect_failure_message 'Unknown option: --mcap-filename=' "$PLUGIN" "${streams[@]}" "--mcap-filename=$TMPDIR_TEST/metadata.mcap"
+expect_failure_message 'Unknown option: --record-device-diagnostics=' "$PLUGIN" "${streams[@]}" --record-device-diagnostics=off
 printf -v long_root '%0256d' 0
 expect_failure_message '--plugin-root-id must not be empty' \
-    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "$stream" --collection-prefix=ego --plugin-root-id=
+    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "${streams[@]}" --collection-prefix=ego --plugin-root-id=
 expect_failure_message 'collection ID exceeds the OpenXR limit' \
-    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "$stream" --collection-prefix=ego "--plugin-root-id=$long_root"
+    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "${streams[@]}" --collection-prefix=ego "--plugin-root-id=$long_root"
 expect_failure_message 'Environment variable NV_CXR_RUNTIME_DIR is not set' \
-    env -u NV_CXR_RUNTIME_DIR -u ISAAC_TELEOP_DISABLE_CXR_ENV_CHECKS "$PLUGIN" "$stream" --collection-prefix=ego
-[[ ! -e "$output" && ! -e "$TMPDIR_TEST/metadata.mcap" ]]
+    env -u NV_CXR_RUNTIME_DIR -u ISAAC_TELEOP_DISABLE_CXR_ENV_CHECKS "$PLUGIN" "${streams[@]}" --collection-prefix=ego
+[[ ! -e "$TMPDIR_TEST/left.mjpg" && ! -e "$TMPDIR_TEST/right.mjpg" && ! -e "$TMPDIR_TEST/metadata.mcap" ]]
 expect_failure_message "Unknown command 'record'" "$SCRIPT" record
 expect_failure_message "Unknown command 'verify'" "$SCRIPT" verify

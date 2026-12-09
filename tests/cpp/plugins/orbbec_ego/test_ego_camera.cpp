@@ -90,6 +90,14 @@ std::vector<uint8_t> read_bytes(const std::filesystem::path& path)
     return { std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
 }
 
+std::vector<plugins::ego::StreamConfig> stereo_outputs(const std::filesystem::path& left,
+                                                       core::OrbbecEgoPixelFormat format = core::OrbbecEgoPixelFormat_Mjpg)
+{
+    const auto right = left.parent_path() / ("right-" + left.filename().string());
+    return { { core::OrbbecEgoCameraStream_ColorLeft, left.string(), format },
+             { core::OrbbecEgoCameraStream_ColorRight, right.string(), format } };
+}
+
 } // namespace
 
 TEST_CASE("EGO SDK timestamps reject conversion overflow without losing the raw value", "[ego][timing]")
@@ -364,8 +372,7 @@ TEST_CASE("EGO FrameSink writes raw MJPEG and forwards metadata", "[ego][writer]
     auto metadata_sink = std::make_unique<RecordingMetadataSink>();
     auto* metadata_sink_ptr = metadata_sink.get();
     {
-        plugins::ego::FrameSink sink(
-            { { core::OrbbecEgoCameraStream_ColorLeft, output.string() } }, std::move(metadata_sink));
+        plugins::ego::FrameSink sink(stereo_outputs(output), std::move(metadata_sink));
         plugins::ego::CapturedFrame frame;
         frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
         frame.metadata.sequence_number = 42;
@@ -450,6 +457,27 @@ TEST_CASE("EGO metadata sink composition forwards events and closes both sinks o
     CHECK(status_observer->closed);
 }
 
+TEST_CASE("EGO capture requires one configured stream for each eye", "[ego][writer][profile]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto stereo = stereo_outputs(temp_dir.path() / "left.mjpg");
+    auto invalid = stereo;
+    SECTION("missing eye")
+    {
+        invalid.pop_back();
+    }
+    SECTION("duplicate eye")
+    {
+        invalid.back().camera = invalid.front().camera;
+    }
+
+    const auto message = Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("stereo recording requires"));
+    CHECK_THROWS_MATCHES(plugins::ego::FrameSink{ invalid }, std::invalid_argument, message);
+    CHECK(std::filesystem::is_empty(temp_dir.path()));
+    auto sink = std::make_unique<plugins::ego::FrameSink>(stereo);
+    CHECK_THROWS_MATCHES((plugins::ego::EgoCamera{ {}, invalid, std::move(sink) }), std::invalid_argument, message);
+}
+
 TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs", "[ego][writer]")
 {
     const TemporaryDirectory temp_dir;
@@ -498,7 +526,7 @@ TEST_CASE("EGO FrameSink refuses a dangling output symlink", "[ego][writer]")
     const auto output = temp_dir.path() / "output.mjpg";
     const auto target = temp_dir.path() / "missing.mjpg";
     std::filesystem::create_symlink(target, output);
-    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } };
+    const auto streams = stereo_outputs(output);
 
     REQUIRE_THROWS_AS(plugins::ego::FrameSink{ streams }, std::invalid_argument);
     CHECK(std::filesystem::read_symlink(output) == target);
@@ -521,7 +549,7 @@ TEST_CASE("EGO FrameSink gives one writer ownership of a contested output", "[eg
 {
     const TemporaryDirectory temp_dir;
     const auto output = temp_dir.path() / "contested.mjpg";
-    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } };
+    const auto streams = stereo_outputs(output);
     std::barrier start(2);
     const auto attempt = [&](uint8_t marker)
     {
@@ -556,14 +584,15 @@ TEST_CASE("EGO FrameSink rejects a frame from an unconfigured stream", "[ego][wr
     const auto output = temp_dir.path() / "left.mjpg";
     auto metadata = std::make_unique<RecordingMetadataSink>();
     auto* recorded = metadata.get();
-    plugins::ego::FrameSink sink({ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } }, std::move(metadata));
+    plugins::ego::FrameSink sink(stereo_outputs(output), std::move(metadata));
     plugins::ego::CapturedFrame frame;
-    frame.metadata.stream = core::OrbbecEgoCameraStream_ColorRight;
+    frame.metadata.stream = static_cast<core::OrbbecEgoCameraStream>(-1);
     frame.encoded_data = { 0xff, 0xd8, 0x01, 0xff, 0xd9 };
     bool accepted = false;
 
-    REQUIRE_THROWS_MATCHES(sink.on_frame(frame, [&](const auto&) { accepted = true; }), std::invalid_argument,
-                           Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("ColorRight")));
+    REQUIRE_THROWS_MATCHES(
+        sink.on_frame(frame, [&](const auto&) { accepted = true; }), std::invalid_argument,
+        Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("unconfigured stream: -1")));
     CHECK_FALSE(accepted);
     CHECK(recorded->frames.empty());
     sink.close_media();
@@ -579,11 +608,9 @@ TEST_CASE("EGO FrameSink preserves H264 and H265 elementary stream bytes", "[ego
         const auto output = temp_dir.path() / (std::string("isaacteleop_ego") + suffix);
         size_t expected_size = 0;
         {
-            plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-            stream.pixel_format = format;
-            plugins::ego::FrameSink sink({ stream });
+            plugins::ego::FrameSink sink(stereo_outputs(output, format));
             plugins::ego::CapturedFrame frame;
-            frame.metadata.stream = stream.camera;
+            frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
             frame.metadata.pixel_format = format;
             if (format == core::OrbbecEgoPixelFormat_H264)
                 frame.encoded_data = { 0, 0, 0, 1, 0x67, 0x01, 0, 0, 0, 1, 0x68, 0x01, 0, 0, 0, 1, 0x65, 0x01 };
@@ -639,15 +666,14 @@ TEST_CASE("EGO FrameSink resumes compressed recording at an IDR after a sequence
 {
     const TemporaryDirectory temp_dir;
     const auto output = temp_dir.path() / "isaacteleop_ego_gap.h264";
-    plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-    stream.pixel_format = core::OrbbecEgoPixelFormat_H264;
+    const auto format = core::OrbbecEgoPixelFormat_H264;
     const std::vector<uint8_t> idr = { 0, 0, 0, 1, 0x67, 0x01, 0, 0, 0, 1, 0x68, 0x01, 0, 0, 0, 1, 0x65, 0x01 };
     const std::vector<uint8_t> p_frame = { 0, 0, 0, 1, 0x41, 0x01 };
     {
-        plugins::ego::FrameSink sink({ stream });
+        plugins::ego::FrameSink sink(stereo_outputs(output, format));
         plugins::ego::CapturedFrame frame;
-        frame.metadata.stream = stream.camera;
-        frame.metadata.pixel_format = stream.pixel_format;
+        frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
+        frame.metadata.pixel_format = format;
         frame.metadata.sequence_number = 1;
         frame.encoded_data = idr;
         sink.on_frame(frame);
@@ -672,15 +698,14 @@ TEST_CASE("EGO FrameSink starts every capture epoch at a parameterized IDR", "[e
 {
     const TemporaryDirectory temp_dir;
     const auto output = temp_dir.path() / "isaacteleop_ego_epoch.h264";
-    plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-    stream.pixel_format = core::OrbbecEgoPixelFormat_H264;
-    const auto idr = parameterized_idr(stream.pixel_format);
+    const auto format = core::OrbbecEgoPixelFormat_H264;
+    const auto idr = parameterized_idr(format);
     const std::vector<uint8_t> p_frame = { 0, 0, 0, 1, 0x41, 0x01 };
     {
-        plugins::ego::FrameSink sink({ stream });
+        plugins::ego::FrameSink sink(stereo_outputs(output, format));
         plugins::ego::CapturedFrame frame;
-        frame.metadata.stream = stream.camera;
-        frame.metadata.pixel_format = stream.pixel_format;
+        frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
+        frame.metadata.pixel_format = format;
         frame.metadata.sequence_number = 100;
         frame.encoded_data = idr;
         sink.on_frame(frame);
@@ -726,12 +751,10 @@ TEST_CASE("EGO FrameSink removes legacy and firmware 1.1.1 timestamp SEI", "[ego
             {
                 auto metadata_sink = std::make_unique<RecordingMetadataSink>();
                 auto* metadata_sink_ptr = metadata_sink.get();
-                plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-                stream.pixel_format = format;
-                plugins::ego::FrameSink sink({ stream }, std::move(metadata_sink));
+                plugins::ego::FrameSink sink(stereo_outputs(output, format), std::move(metadata_sink));
                 plugins::ego::CapturedFrame frame;
-                frame.metadata.stream = stream.camera;
-                frame.metadata.pixel_format = stream.pixel_format;
+                frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
+                frame.metadata.pixel_format = format;
                 frame.metadata.sequence_number = 1;
                 frame.encoded_data = std::move(encoded);
                 sink.on_frame(frame);
@@ -770,12 +793,10 @@ TEST_CASE("EGO FrameSink preserves non-timestamp H264 and H265 SEI", "[ego][writ
         {
             auto metadata_sink = std::make_unique<RecordingMetadataSink>();
             auto* metadata_sink_ptr = metadata_sink.get();
-            plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-            stream.pixel_format = format;
-            plugins::ego::FrameSink sink({ stream }, std::move(metadata_sink));
+            plugins::ego::FrameSink sink(stereo_outputs(output, format), std::move(metadata_sink));
             plugins::ego::CapturedFrame frame;
-            frame.metadata.stream = stream.camera;
-            frame.metadata.pixel_format = stream.pixel_format;
+            frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
+            frame.metadata.pixel_format = format;
             frame.metadata.sequence_number = 1;
             frame.encoded_data = encoded;
             sink.on_frame(frame);
@@ -794,12 +815,9 @@ TEST_CASE("EGO FrameSink observers share the canonical recording gate", "[ego][w
     {
         const auto output =
             temp_dir.path() / (std::string("isaacteleop_ego_observer_") + std::to_string(static_cast<int>(format)));
-        plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-        stream.pixel_format = format;
         auto metadata = std::make_unique<RecordingMetadataSink>();
         auto* metadata_ptr = metadata.get();
-        auto sink = std::make_unique<plugins::ego::FrameSink>(
-            std::vector<plugins::ego::StreamConfig>{ stream }, std::move(metadata));
+        auto sink = std::make_unique<plugins::ego::FrameSink>(stereo_outputs(output, format), std::move(metadata));
         std::vector<plugins::ego::CapturedFrame> observed;
         const auto observe = [&](const plugins::ego::CapturedFrame& accepted)
         {
@@ -822,7 +840,7 @@ TEST_CASE("EGO FrameSink observers share the canonical recording gate", "[ego][w
         append_sei(timestamp_only, format, "ORBBEC,EGO_");
 
         plugins::ego::CapturedFrame frame;
-        frame.metadata.stream = stream.camera;
+        frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
         frame.metadata.pixel_format = format;
         frame.metadata.capture_epoch = 7;
         frame.sample_time_local_common_clock_ns = 100;
@@ -882,7 +900,7 @@ TEST_CASE("EGO FrameSink observers work when no metadata sink is supplied", "[eg
     const auto output = temp_dir.path() / "isaacteleop_ego_observer_no_metadata.mjpg";
     size_t observations = 0;
     {
-        plugins::ego::FrameSink sink({ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } });
+        plugins::ego::FrameSink sink(stereo_outputs(output));
         plugins::ego::CapturedFrame frame;
         frame.metadata.stream = core::OrbbecEgoCameraStream_ColorLeft;
         frame.metadata.sequence_number = 42;

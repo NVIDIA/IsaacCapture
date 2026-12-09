@@ -51,7 +51,7 @@ TEST_CASE("EGO video readiness requires matching frames from every configured ey
 
 TEST_CASE("EGO video readiness reports mismatched frame profiles", "[ego][profile][reconnect]")
 {
-    VideoStartupReadiness readiness(VideoProfiles{ { left, expected } });
+    VideoStartupReadiness readiness(VideoProfiles{ { left, expected }, { right, expected } });
     const VideoProfile wrong_fps{ expected.width, expected.height, 60, expected.format };
     const auto frames = frames_with_eye(OB_FRAME_COLOR_LEFT, OB_STREAM_COLOR_LEFT, wrong_fps);
     readiness.observe(*frames);

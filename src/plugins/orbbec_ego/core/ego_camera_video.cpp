@@ -144,10 +144,8 @@ std::shared_ptr<ob::Config> make_video_config(const ActiveProfiles& profiles, co
                                                       return stream.pixel_format == core::OrbbecEgoPixelFormat_H264 ||
                                                              stream.pixel_format == core::OrbbecEgoPixelFormat_H265;
                                                   });
-    // Single-eye capture must not wait for an unrequested color frame.
-    // MJPG capture must retain an available eye even when its stereo partner is absent.
-    config->setFrameAggregateOutputMode(profiles.size() == 1 ? OB_FRAME_AGGREGATE_OUTPUT_ANY_SITUATION :
-                                        has_interframe_video ? OB_FRAME_AGGREGATE_OUTPUT_COLOR_FRAME_REQUIRE :
+    // MJPG frames from the two eyes can arrive in separate frame sets.
+    config->setFrameAggregateOutputMode(has_interframe_video ? OB_FRAME_AGGREGATE_OUTPUT_COLOR_FRAME_REQUIRE :
                                                                OB_FRAME_AGGREGATE_OUTPUT_ANY_SITUATION);
     return config;
 }
