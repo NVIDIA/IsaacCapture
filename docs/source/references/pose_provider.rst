@@ -13,7 +13,7 @@ plugin, and this guide uses it.
 Use it for a camera on something that moves, such as a headset, a robot's head or a hand-held
 rig, when you need to know where that camera was for each frame.
 
-This page shows how to set it up and try it with an OAK-D. The plugin lives at
+This page shows how to set it up and try it with an OAK-D or a ZED Mini. The plugin lives at
 :code-dir:`src/plugins/pose_provider/ <src/plugins/pose_provider>`; its
 :code-file:`README <src/plugins/pose_provider/README.md>` has every option, the run log's fields,
 the engine interface and how to add another engine.
@@ -44,8 +44,9 @@ Requirements
 - The tools and prerequisites for a source build of Isaac Capture, listed in
   :doc:`/development/build_from_source/index`. The plugin is not part of the ``isaaccapture``
   wheel.
-- An **OAK-D** stereo camera on USB 3, attached to the machine that runs Pose Provider, and
-  DepthAI 3 installed as :ref:`the OAK camera page <oak-camera-oak>` describes.
+- An **OAK-D** stereo camera on USB 3 with DepthAI 3 installed as
+  :ref:`the OAK camera page <oak-camera-oak>` describes, or a **ZED Mini** with the `ZED SDK`_
+  installed, attached to the machine that runs Pose Provider.
 - An **OpenXR runtime** for the poses to go through. This guide uses the
   :doc:`CloudXR service </references/cloudxr>`. No headset is needed.
 
@@ -84,6 +85,10 @@ Run every command from the repository root.
           -DBUILD_PLUGIN_CAMERA_OAK=ON -DCMAKE_PREFIX_PATH=$HOME/depthai
       cmake --build build \
           --target pose_provider_plugin camera_oak_plugin se3_printer
+
+   For a ZED Mini, use ``-DBUILD_PLUGIN_CAMERA_ZED=ON`` and the target ``camera_zed_plugin`` in
+   place of the OAK-D's options and target, or add them to build both; CMake finds the ZED SDK
+   under ``ZED_SDK_ROOT`` or in ``/usr/local/zed``, and skips the plugin with a warning without it.
 
 4. **The OAK-D udev rule.** Without it, DepthAI cannot open the device. Install it once, then
    unplug and reconnect the camera:
@@ -169,6 +174,46 @@ stops it.
 Its frames are a fixed pattern that the engine cannot track, so every sample shows
 ``[tracking lost]``.
 
+Tracking a ZED Mini
+-------------------
+
+The steps are those of `Tracking an OAK-D`_, with the ZED camera plugin in place of the OAK-D's.
+
+**Terminal 1.** Start the CloudXR service and load its environment as for the OAK-D, then start
+the ZED camera plugin with a camera called ``head`` at 1280x720 and 60 frames a second:
+
+.. code-block:: bash
+
+   ./build/src/plugins/camera_zed/app/camera_zed_plugin \
+       --camera=head:resolution=hd720,fps=60
+
+The frames stay on the GPU, the plugin's default, and Pose Provider copies each one to host
+memory, so it must see that GPU: give both plugins the same ``CUDA_VISIBLE_DEVICES``, or none.
+
+**Terminal 2.** Track the group ``head`` of the ``zed`` camera plugin:
+
+.. code-block:: bash
+
+   source ~/.cloudxr/run/cloudxr.env
+   mkdir -p $HOME/pose_runs/zed1
+   ./build/src/plugins/pose_provider/pose_provider_plugin \
+       --camera-source=head:instance=zed \
+       --output-collection=pose_zed1 --episode-dir=$HOME/pose_runs/zed1
+
+**You should see** both eyes copied from the GPU, and the ZED Mini's rolling shutter with an
+unknown capture moment:
+
+.. code-block:: text
+   :class: code-100col
+
+   Subscribed to camera group 'head', session ...: left eye 'head/left' (on a GPU, copied to host
+   memory for each frame), right eye ...
+   Ready: ... left eye 'head/left' (ROLLING shutter, capture moment UNKNOWN) as stream 0:
+   BT.601 luma from BGRA8, copied, field of view ...
+   Running
+
+**Terminal 3** and stopping are as for the OAK-D, with the collection ``pose_zed1``.
+
 Options
 -------
 
@@ -180,8 +225,9 @@ Options
      - Effect
    * - ``--camera-source=GROUP[:OPTION,...]``
      - Required. The camera group to track, which the camera plugin names after the camera.
-       ``instance=NAME`` reads only from the camera plugin of that instance name, ``oak`` for an
-       OAK-D by default; without it, Pose Provider asks every camera plugin of this user.
+       ``instance=NAME`` reads only from the camera plugin of that instance name, by default
+       ``oak`` for an OAK-D and ``zed`` for a ZED; without it, Pose Provider asks every camera
+       plugin of this user.
        ``left=STREAM`` and ``right=STREAM`` name the streams, by default ``GROUP/left`` and
        ``GROUP/right``.
    * - ``--output-collection=ID``
@@ -195,8 +241,8 @@ plugin may start first: Pose Provider waits for the camera within ``--startup-ti
 default, and logs what it is waiting for. Stop Pose Provider before the camera plugin; a camera
 plugin that stops or restarts fails the run.
 
-Pose Provider takes ``gray8``, ``rgba8`` and ``bgra8`` streams in host memory. It does not take
-``nv12``, frames on a GPU, IMU samples, or more than one camera.
+Pose Provider takes ``gray8``, ``rgba8`` and ``bgra8`` streams, and copies a stream on a GPU to
+host memory for each frame. It does not take ``nv12``, IMU samples, or more than one camera.
 
 Reading the poses
 -----------------
@@ -239,8 +285,11 @@ What a sample means:
   origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.
 - **Validity:** ``is_valid`` is true only while the engine reports that it tracks. Other samples
   carry an identity pose. A valid pose can still be wrong; see `Tracking`_.
-- **Time:** a recorded sample's time is its left image's capture time as the camera gives it, the
-  end of exposure for the OAK-D.
+- **Time:** a recorded sample's time is its left image's capture time as the camera gives it. For
+  the OAK-D that is the end of exposure, and the ``Ready:`` line says capture moment
+  ``EXPOSURE_END``. For the ZED Mini it is the SDK's time for the image, which marks no moment of
+  the exposure, and the ``Ready:`` line says capture moment ``UNKNOWN``; see
+  :doc:`/device/cameras/zed`.
 
 Tracking
 --------
@@ -286,3 +335,4 @@ A failed run logs ``Run failed (COMPONENT): REASON``; the reason says what to fi
   sourced.
 
 .. _cuVSLAM: https://github.com/nvidia-isaac/cuVSLAM
+.. _ZED SDK: https://www.stereolabs.com/developers/release
