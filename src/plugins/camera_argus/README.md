@@ -91,8 +91,40 @@ camera_argus_plugin --camera=head:left=0,right=1 --camera=wrist:device=4,layout=
 | `mode` | 0 | the sensor mode, by its index in the sensor's list of modes; it sets the image's size |
 | `fps` | the mode's fastest | images per second, held: a rate the mode does not have leaves the camera out |
 | `layout` | `rows` | `rows` for buffers CUDA has addresses for, `blocks` for the encoder's own layout |
+| `exposure_us` | automatic | fixed exposure in positive whole microseconds, within the sensor mode and frame duration |
+| `analog_gain` | automatic | fixed positive gain multiplier supported by the sensor mode |
+| `digital_gain` | automatic | fixed positive ISP gain multiplier supported by the camera |
 
 An option the plugin does not know is an error. A sensor belongs to one camera.
+
+Fixed controls are optional and apply to both eyes of a pair. Omit a control to leave
+it under Argus control; zero is not an automatic-mode sentinel. Unsupported hardware
+values leave that camera unavailable with a reason; malformed values stop configuration
+before Argus is opened. Restart the plugin to apply configuration changes.
+
+For a controlled S56 latency experiment, add these settings to the camera entry:
+
+```yaml
+cameras:
+  head:
+    backend: argus
+    left: 0
+    right: 1
+    mode: 0
+    fps: 30
+    layout: blocks
+    exposure_us: 9000
+    analog_gain: 1.3
+    digital_gain: 1.0
+```
+
+Verify the mode and supported ranges on your camera. When any fixed control is requested,
+the plugin logs the exposure and gains reported by Argus for each sensor's first capture,
+including after recovery. Sensor quantization can make applied values differ slightly
+from requested values. There are no additional per-frame metadata queries after that log.
+White balance remains automatic. Fixed controls can reduce brightness pumping in a
+flashing scene, but may underexpose or overexpose a changing scene; they are not the default.
+Exposure also affects optical latency outside SDK-ready-to-viewer timing.
 
 ## What a camera publishes
 
@@ -124,7 +156,8 @@ An option the plugin does not know is an error. A sensor belongs to one camera.
   sensor's capture numbers.
 - **The rate is held.** The plugin fixes the frame duration, at `fps` or at the mode's
   fastest. Left free, Argus stretches the exposure, and the frame with it, in dim light.
-  Antibanding is off; exposure, gain and white balance are otherwise Argus's.
+  Antibanding is off. Exposure and gain are automatic unless fixed controls are supplied;
+  white balance remains automatic.
 - **Times.** `device_time_ns` is the sensor's start of frame on the board's counter, in
   nanoseconds, as Argus gives it. `timeline.capture_ns` is the same moment on the host's
   monotonic clock, for a pair the left sensor's; it marks the end of the first row's

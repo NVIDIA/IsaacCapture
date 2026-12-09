@@ -9,4 +9,8 @@ cameras:
     # Mode numbering depends on the driver; verify 2560x1984 with sender --list.
     mode: 0
     fps: 30
+    # Remove these controls to restore automatic exposure and gain.
+    exposure_us: 9000
+    analog_gain: 1.3
+    digital_gain: 1.0
     layout: blocks

@@ -107,6 +107,12 @@ TEST_CASE("the Argus backend refuses options it does not accept before it asks A
     REQUIRE_THROWS_WITH(open_argus("head:mode=100"), ContainsSubstring("mode"));
     REQUIRE_THROWS_WITH(open_argus("head:fps=1000"), ContainsSubstring("fps"));
     REQUIRE_THROWS_WITH(open_argus("head:memory=host"), ContainsSubstring("memory"));
+    for (const std::string& value : { "0", "-1", "1.5", "nan", "4294967296", "9000us" })
+        REQUIRE_THROWS_WITH(open_argus("head:exposure_us=" + value), ContainsSubstring("exposure_us"));
+    for (const std::string& key : { "analog_gain", "digital_gain" })
+        for (const std::string& value : { "0", "-1", "nan", "inf", "1e100", "1.3x", "" })
+            REQUIRE_THROWS_WITH(open_argus("head:" + key + "=" + value), ContainsSubstring(key));
+
 
     // A sensor is one camera's.
     const Backend backend = argus_backend();

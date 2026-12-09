@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -268,6 +269,7 @@ struct Eye
     std::vector<Argus::UniqueObj<Argus::Buffer>> buffers;
     std::vector<NvBufSurface*> surfaces;
     std::thread thread;
+    bool controls_reported = false;
 };
 
 void must(Argus::Status status, const char* what)
@@ -296,6 +298,9 @@ struct Wanted
     std::uint32_t mode = 0;
     std::uint32_t fps = 0; // 0 for the fastest the mode has
     DmabufLayout layout = DmabufLayout::ROWS;
+    std::optional<std::uint64_t> exposure_ns;
+    std::optional<float> analog_gain;
+    std::optional<float> digital_gain;
 };
 
 /**
@@ -326,6 +331,22 @@ Wanted read_options(const CameraConfig& config)
     wanted.mode = options.number("mode", 0, 0, 63);
     wanted.fps = options.number("fps", 0, 0, 240);
     const std::string layout = options.text("layout", "rows");
+    if (config.options.contains("exposure_us"))
+        wanted.exposure_ns = std::uint64_t(options.number("exposure_us", 0, 1, UINT32_MAX)) * 1000;
+    const auto gain = [&](const char* key) -> std::optional<float>
+    {
+        if (!config.options.contains(key))
+            return std::nullopt;
+        const std::string value = options.text(key, "");
+        float parsed = 0;
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !std::isfinite(parsed) || parsed <= 0)
+            options.fail(std::string("option '") + key + "' must be a finite positive gain multiplier");
+        return parsed;
+    };
+    wanted.analog_gain = gain("analog_gain");
+    wanted.digital_gain = gain("digital_gain");
+
     options.finish();
     if (layout != "rows" && layout != "blocks")
     {
@@ -342,7 +363,10 @@ public:
      * @throws CameraNotThere if a sensor or its mode is not there, or the sensor is taken.
      */
     ArgusSource(const std::string& id, const Wanted& wanted, std::shared_ptr<ArgusSystem> system)
-        : m_id(id), m_system(std::move(system)), m_logger(isaaccapture::Logger::get("isaaccapture.camera.ArgusSource"))
+        : m_id(id),
+          m_system(std::move(system)),
+          m_controls(wanted),
+          m_logger(isaaccapture::Logger::get("isaaccapture.camera.ArgusSource"))
     {
         const std::vector<std::uint32_t>& devices = wanted.devices;
         const bool pair = devices.size() == 2;
@@ -367,6 +391,18 @@ public:
             auto& mode = interface_of<Argus::ISensorMode>(eye->mode, "asking a sensor for a mode");
             const std::uint64_t duration_ns =
                 frame_duration_of(mode.getFrameDurationRange(), fps, devices[i], mode_index);
+            const auto require_range = [&](const auto& value, const auto& range, const char* name)
+            {
+                if (value && (*value < range.min() || *value > range.max()))
+                    throw CameraNotThere(std::string(name) + " is outside sensor " + std::to_string(devices[i]) +
+                                         " mode " + std::to_string(mode_index) + " range [" +
+                                         std::to_string(range.min()) + ", " + std::to_string(range.max()) + "]");
+            };
+            require_range(wanted.exposure_ns, mode.getExposureTimeRange(), "exposure (ns)");
+            require_range(wanted.analog_gain, mode.getAnalogGainRange(), "analog_gain");
+            require_range(wanted.digital_gain, properties.getIspDigitalGainRange(), "digital_gain");
+            if (wanted.exposure_ns && *wanted.exposure_ns > duration_ns)
+                throw CameraNotThere("exposure_us exceeds the requested frame duration");
             if (i == 0)
             {
                 m_frame_duration_ns = duration_ns;
@@ -546,6 +582,15 @@ private:
         auto& source =
             interface_of<Argus::ISourceSettings>(request.getSourceSettings(), "asking for the sensor's settings");
         must(source.setSensorMode(eye.mode), "choosing the sensor's mode");
+        if (m_controls.exposure_ns)
+            must(source.setExposureTimeRange(Argus::Range<std::uint64_t>(*m_controls.exposure_ns)), "fixing exposure");
+        if (m_controls.analog_gain)
+            must(source.setGainRange(Argus::Range<float>(*m_controls.analog_gain)), "fixing analog gain");
+        if (m_controls.digital_gain)
+            must(interface_of<Argus::IAutoControlSettings>(request.getAutoControlSettings(), "asking for auto controls")
+                     .setIspDigitalGainRange(Argus::Range<float>(*m_controls.digital_gain)),
+                 "fixing digital gain");
+
         // The frame rate is held: left free, the exposure stretches the frame in dim light,
         // and a camera that is triggered with others then no longer fits them.
         must(source.setFrameDurationRange(Argus::Range<std::uint64_t>(m_frame_duration_ns, m_frame_duration_ns)),
@@ -562,6 +607,7 @@ private:
     {
         eye.i_session->waitForIdle(IDLE_TIMEOUT_NS);
         eye.request.reset();
+        eye.controls_reported = false;
         eye.buffers.clear();
         for (NvBufSurface* surface : eye.surfaces)
         {
@@ -733,7 +779,7 @@ private:
     // What Argus says of an image it hands over. Nothing for an image it says nothing of, as
     // after a capture error: that one cannot be placed among the others and is dropped, and
     // the gap in the captures' numbers says so to readers.
-    std::optional<Captured> read(const Eye& eye, Argus::Buffer* buffer, std::int64_t ready_ns)
+    std::optional<Captured> read(Eye& eye, Argus::Buffer* buffer, std::int64_t ready_ns)
     {
         // Every question to Argus is a call to its daemon, so only what a frame set needs is
         // asked: the capture's number and its start of frame. The slot is known here.
@@ -762,6 +808,14 @@ private:
         if (const auto* const i_tsc = Argus::interface_cast<const Argus::Ext::ISensorTimestampTsc>(metadata))
         {
             image.start_of_frame_ns = i_tsc->getSensorSofTimestampTsc();
+        }
+        // One metadata read per sensor/start verifies applied values without per-frame RPCs.
+        if (!eye.controls_reported && (m_controls.exposure_ns || m_controls.analog_gain || m_controls.digital_gain))
+        {
+            m_logger->info("camera '{}' sensor {} first capture controls: exposure_us={} analog_gain={} digital_gain={}",
+                           m_id, eye.device_index, i_metadata->getSensorExposureTime() / 1000.0,
+                           i_metadata->getSensorAnalogGain(), i_metadata->getIspDigitalGain());
+            eye.controls_reported = true;
         }
         return image;
     }
@@ -849,6 +903,7 @@ private:
 
     std::string m_id;
     std::shared_ptr<ArgusSystem> m_system;
+    Wanted m_controls;
     std::shared_ptr<spdlog::logger> m_logger;
     GroupDescription m_group;
     std::uint64_t m_frame_duration_ns = 0;
