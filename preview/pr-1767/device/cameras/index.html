@@ -1,0 +1,1220 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Cameras &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'device/cameras/index';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Jetson cameras" href="jetson.html" />
+    <link rel="prev" title="SOMA Pose Transport" href="../body_tracking/soma.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../../_static/searchtools.js"></script>
+    <script src="../../_static/language_data.js"></script>
+    <script src="../../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="../joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../references/requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Cameras</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="cameras">
+<h1>Cameras<a class="headerlink" href="#cameras" title="Link to this heading">#</a></h1>
+<p>A teleoperation or data-capture setup uses cameras for the operator’s view of the robot,
+for the images a model runs on, and for the video that is recorded with a demonstration.
+Isaac Capture’s camera interface gives an application one way to read all of them, whether
+the frames come from a stereo camera on a workstation, the sensors of a Jetson, or a test
+pattern with no camera attached.</p>
+<p>The interface has two sides. A <strong>camera plugin</strong> is a small program that owns the cameras of
+one vendor’s SDK or of one camera framework, such as Argus or SIPL on a Jetson, and
+publishes their images. Your application is a <strong>reader</strong>: with <code class="docutils literal notranslate"><span class="pre">CameraReader</span></code>, in C++ or
+Python, it names the camera it wants and receives the images of each capture together, as a
+<strong>frame set</strong>. The application never touches a camera SDK or framework, several applications
+can read one camera at the same time, and changing the camera means changing a
+configuration file.</p>
+<p>Reading through a plugin adds almost no latency. The SDK or framework writes each image into
+memory that the plugin shares, and a reader is handed that same memory to look at in place:
+in host memory, on a GPU, or on a Jetson in a hardware buffer that also goes straight to the
+encoder. What passes between the plugin and a reader is a short message, never the pixels.</p>
+<figure class="align-center">
+<a class="reference internal image-reference" href="../../_images/camera-interface.svg"><img alt="A camera feeds a camera plugin, one per vendor or SDK, in which a backend writes into shared buffers. Readers, any number of them, read from those buffers." src="../../_images/camera-interface.svg" style="width: 100%;" />
+</a>
+</figure>
+<p>A reader runs on the machine its camera plugin runs on. To send a camera’s images to another
+machine or to a headset, see <a class="reference internal" href="../../references/televiz.html"><span class="doc">Televiz</span></a> and
+<a class="reference internal" href="../../references/camera_streaming.html"><span class="doc">Camera Streaming</span></a>.</p>
+<p>This page lists the supported cameras, gets you a first frame, and then covers how an
+application reads frames and how a camera plugin is run.</p>
+<section id="supported-cameras">
+<h2>Supported cameras<a class="headerlink" href="#supported-cameras" title="Link to this heading">#</a></h2>
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Jetson cameras</div>
+<p class="sd-card-text">CSI and GMSL cameras. <code class="docutils literal notranslate"><span class="pre">nv12</span></code> in the board’s hardware buffers.</p>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> · <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code></p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="jetson.html"><span class="doc">Jetson cameras</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+ZED cameras</div>
+<p class="sd-card-text">Stereolabs stereo cameras. Rectified left and right images, on the GPU.</p>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_zed</span></code></p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="zed.html"><span class="doc">ZED cameras</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+OAK cameras</div>
+<p class="sd-card-text">Luxonis OAK devices. The stereo pair or the colour sensor, as pixels.</p>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_oak</span></code></p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="oak.html"><span class="doc">OAK cameras</span></a></div>
+</div>
+</div>
+</div>
+<p>Without a camera, <code class="docutils literal notranslate"><span class="pre">camera_synthetic</span></code> publishes a test pattern whose every byte follows
+from the frame number. It needs no SDK and ships in the Python package, and the
+<a class="reference internal" href="#cameras-quick-start"><span class="std std-ref">quick start</span></a> below uses it. For a camera that has no plugin yet,
+see <a class="reference internal" href="add_camera.html"><span class="doc">Add a New Camera</span></a>.</p>
+</section>
+<section id="quick-start">
+<span id="cameras-quick-start"></span><h2>Quick start<a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
+<p>These four steps run on any Linux machine. With a real camera, the plugin’s name and the
+camera’s options differ, and a camera that publishes on a GPU, as a ZED camera does by
+default, is read as <a class="reference internal" href="#cameras-frames-on-a-gpu"><span class="std std-ref">Frames on a GPU</span></a> shows.</p>
+<p><strong>1. Name the camera.</strong> One file names the cameras of every camera plugin of a user: an id,
+the <code class="docutils literal notranslate"><span class="pre">backend</span></code> that serves it, and that backend’s options.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
+<span class="nt">cameras</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">head</span><span class="p">:</span><span class="w">                  </span><span class="c1"># the id readers ask for</span>
+<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">synthetic</span><span class="w">   </span><span class="c1"># the plugin that serves it</span>
+<span class="w">    </span><span class="nt">width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span><span class="w">          </span><span class="c1"># an option of that plugin</span>
+</pre></div>
+</div>
+<p><strong>2. Start the plugin.</strong> It serves the cameras of that file whose <code class="docutils literal notranslate"><span class="pre">backend</span></code> is its own.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-0">
+From Python</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.plugin_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">PluginManager</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">BUNDLED_PLUGINS_DIR</span>
+
+<span class="n">manager</span> <span class="o">=</span> <span class="n">PluginManager</span><span class="p">([</span><span class="nb">str</span><span class="p">(</span><span class="n">BUNDLED_PLUGINS_DIR</span><span class="p">)])</span>
+<span class="n">plugin</span> <span class="o">=</span> <span class="n">manager</span><span class="o">.</span><span class="n">start</span><span class="p">(</span><span class="s2">"camera_synthetic"</span><span class="p">,</span> <span class="s2">"camera"</span><span class="p">)</span>
+<span class="nb">input</span><span class="p">(</span><span class="s2">"The plugin runs. Press Enter to stop it.</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+<span class="n">plugin</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-1" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-1">
+By hand</label><div class="sd-tab-content docutils">
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_synthetic/app/camera_synthetic_plugin
+</pre></div>
+</div>
+</div>
+</div>
+<p><strong>3. Read the frames</strong> from any other process. The reader finds the plugin that publishes
+<code class="docutils literal notranslate"><span class="pre">head</span></code>; neither side is told where the other is.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-2" name="sd-tab-set-1" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-2">
+Python</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.camera</span><span class="w"> </span><span class="kn">import</span> <span class="n">CameraReader</span>
+
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">frames</span> <span class="ow">in</span> <span class="n">reader</span><span class="p">:</span>                <span class="c1"># the newest frame set</span>
+        <span class="n">left</span> <span class="o">=</span> <span class="n">frames</span><span class="o">.</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">array</span><span class="p">()</span>   <span class="c1"># the plugin's buffer, no copy</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-3" name="sd-tab-set-1" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-3">
+C++</label><div class="sd-tab-content docutils">
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="c1">// CMake target camera::camera, namespace core::camera</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;camera/camera_reader.hpp&gt;</span>
+
+<span class="n">CameraReader</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">);</span>
+<span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="w"> </span><span class="n">frames</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">reader</span><span class="p">.</span><span class="n">next</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">seconds</span><span class="p">(</span><span class="mi">1</span><span class="p">)))</span>
+<span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">ImageView</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">frames</span><span class="o">-&gt;</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">    </span><span class="n">process</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">plane</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">width</span><span class="p">,</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">height</span><span class="p">,</span>
+<span class="w">            </span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">planes</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">stride_bytes</span><span class="p">);</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+</div>
+</div>
+<p><strong>4. Check it.</strong> <code class="docutils literal notranslate"><span class="pre">camera_bench</span></code> is a reader that lists what is published and prints where
+each frame set spent its time. It is built beside the synthetic plugin, in
+<code class="docutils literal notranslate"><span class="pre">build/src/plugins/camera_synthetic/tools</span></code>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>camera_bench<span class="w">                             </span><span class="c1"># what this user's plugins publish</span>
+camera_bench<span class="w"> </span>--group<span class="o">=</span>head<span class="w"> </span>--frames<span class="o">=</span><span class="m">600</span><span class="w">   </span><span class="c1"># each step's time, per frame set</span>
+</pre></div>
+</div>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">Options of the synthetic camera</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 22.0%" />
+<col style="width: 16.0%" />
+<col style="width: 62.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p class="sd-card-text">Option</p></th>
+<th class="head"><p class="sd-card-text">Default</p></th>
+<th class="head"><p class="sd-card-text">Takes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code></p></td>
+<td><p class="sd-card-text">1280, 720</p></td>
+<td><p class="sd-card-text">16 to 8192</p></td>
+</tr>
+<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">fps</span></code></p></td>
+<td><p class="sd-card-text">60</p></td>
+<td><p class="sd-card-text">1 to 1000</p></td>
+</tr>
+<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">streams</span></code></p></td>
+<td><p class="sd-card-text">2</p></td>
+<td><p class="sd-card-text">1 to 8, captured together as one frame set</p></td>
+</tr>
+<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">format</span></code></p></td>
+<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">bgra8</span></code></p></td>
+<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">bgra8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code>, <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">nv12</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">memory</span></code></p></td>
+<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">host</span></code></p></td>
+<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">host</span></code>, or <code class="docutils literal notranslate"><span class="pre">gpu</span></code> for frames on a GPU, on the device <code class="docutils literal notranslate"><span class="pre">gpu</span></code> names</p></td>
+</tr>
+<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">imu</span></code></p></td>
+<td><p class="sd-card-text">0</p></td>
+<td><p class="sd-card-text">0 for no inertial sensor, or its samples per second, up to 2000</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="sd-card-text">A camera <code class="docutils literal notranslate"><span class="pre">head</span></code> with two streams publishes <code class="docutils literal notranslate"><span class="pre">head/left</span></code> and <code class="docutils literal notranslate"><span class="pre">head/right</span></code>. Frame
+<code class="docutils literal notranslate"><span class="pre">n</span></code> of stream <code class="docutils literal notranslate"><span class="pre">s</span></code> starts with <code class="docutils literal notranslate"><span class="pre">n</span></code> as eight little-endian bytes, and every other
+byte is <code class="docutils literal notranslate"><span class="pre">(n</span> <span class="pre">+</span> <span class="pre">17</span> <span class="pre">*</span> <span class="pre">s)</span> <span class="pre">&amp;</span> <span class="pre">0xff</span></code>; <code class="docutils literal notranslate"><span class="pre">camera_bench</span> <span class="pre">--check-synthetic</span></code> checks every byte.
+The plugin is <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_synthetic" rel="noopener noreferrer" target="_blank">src/plugins/camera_synthetic</a>.</p>
+</div>
+</details></section>
+<section id="read-frames">
+<h2>Read frames<a class="headerlink" href="#read-frames" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">CameraReader</span></code> is the same in C++ and in Python (<code class="docutils literal notranslate"><span class="pre">isaaccapture.camera</span></code>). Its full
+reference is “Reading cameras” in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/camera/README.md" rel="noopener noreferrer" target="_blank">src/core/camera/README.md</a>.</p>
+<section id="open-a-camera">
+<h3>Open a camera<a class="headerlink" href="#open-a-camera" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">open</span></code> takes the camera’s id. It asks the camera plugins of this user which one publishes
+the camera, and reads from that one. A reader never starts a plugin, and one reader reads
+one camera.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-4" name="sd-tab-set-2" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-4">
+Python</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.camera</span><span class="w"> </span><span class="kn">import</span> <span class="n">CameraGroupNotPublished</span><span class="p">,</span> <span class="n">CameraReader</span>
+
+<span class="c1"># The newest frame set each time: a viewer, a live encoder, a model.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># Every frame set in order, three held at a time: a recorder.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"in_order"</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span> <span class="k">as</span> <span class="n">recorder</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># From one plugin, by its instance name.</span>
+<span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">,</span> <span class="n">instance</span><span class="o">=</span><span class="s2">"zed"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="o">...</span>
+
+<span class="c1"># No running plugin publishes "head" yet: open again later.</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">reader</span> <span class="o">=</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">CameraGroupNotPublished</span><span class="p">:</span>
+    <span class="o">...</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-5" name="sd-tab-set-2" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-5">
+C++</label><div class="sd-tab-content docutils">
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="c1">// The newest frame set each time: a viewer, a live encoder, a model.</span>
+<span class="n">CameraReader</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">);</span>
+
+<span class="c1">// Or every frame set in order, three held at a time: a recorder.</span>
+<span class="n">ReaderOptions</span><span class="w"> </span><span class="n">every_frame</span><span class="p">;</span>
+<span class="n">every_frame</span><span class="p">.</span><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">DeliveryOrder</span><span class="o">::</span><span class="n">IN_ORDER</span><span class="p">;</span>
+<span class="n">every_frame</span><span class="p">.</span><span class="n">window</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="n">CameraReader</span><span class="w"> </span><span class="n">recorder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CameraReader</span><span class="o">::</span><span class="n">open</span><span class="p">(</span><span class="s">"head"</span><span class="p">,</span><span class="w"> </span><span class="n">every_frame</span><span class="p">);</span>
+</pre></div>
+</div>
+</div>
+</div>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 44.0%" />
+<col style="width: 26.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Error</p></th>
+<th class="head"><p>Meaning</p></th>
+<th class="head"><p>What to do</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">CameraGroupNotPublished</span></code></p></td>
+<td><p>No plugin that answers publishes the camera.</p></td>
+<td><p>Open again later.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">CameraReaderError</span></code></p></td>
+<td><p>The camera cannot be read as asked: two plugins publish it, the reader does not fit
+the plugin’s pool, or this build cannot map the camera’s memory.</p></td>
+<td><p>Fix what the message names.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">CameraDisconnected</span></code></p></td>
+<td><p>The plugin is gone.</p></td>
+<td><p>Open again once it runs.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">CameraWindowExhausted</span></code></p></td>
+<td><p>The reader already holds as many frame sets as its window.</p></td>
+<td><p>Give one back first.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="choose-the-order">
+<h3>Choose the order<a class="headerlink" href="#choose-the-order" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 20.0%" />
+<col style="width: 28.0%" />
+<col style="width: 52.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Order</p></th>
+<th class="head"><p>For</p></th>
+<th class="head"><p>What the reader gets</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">newest</span></code> (default)</p></td>
+<td><p>A viewer, a live encoder, a model</p></td>
+<td><p>The newest frame set at the moment it asks. Nothing waits for a busy reader, so it
+never gets an old frame, and <code class="docutils literal notranslate"><span class="pre">skipped</span></code> says how many it passed over.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">in_order</span></code></p></td>
+<td><p>A recorder</p></td>
+<td><p>Every frame set, in sequence, for as long as it keeps up. Give it a <strong>window</strong>, the
+number of frame sets it holds at once, large enough for its slowest step. A reader
+that falls further behind than that sees it in <code class="docutils literal notranslate"><span class="pre">skipped</span></code>. The pool has to hold
+twice the window: see “How many slots a camera needs” below.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="hold-a-frame-set-only-while-you-use-it">
+<h3>Hold a frame set only while you use it<a class="headerlink" href="#hold-a-frame-set-only-while-you-use-it" title="Link to this heading">#</a></h3>
+<p>A frame set is a hold on its buffers. The pixels stay as they are until it is given back,
+and the plugin cannot reuse those buffers meanwhile. In C++ it is given back when the
+<code class="docutils literal notranslate"><span class="pre">FrameSet</span></code> goes out of scope. In Python an array keeps its frame set held for as long as
+the array exists, and <code class="docutils literal notranslate"><span class="pre">for</span> <span class="pre">frames</span> <span class="pre">in</span> <span class="pre">reader</span></code> lets go of the previous one at each step.</p>
+<p>Give a frame set back only when nothing reads it any more. A read that was queued on a GPU,
+or an encoder that was handed the buffer, may still be at work after the call returns.</p>
+</section>
+<section id="when-no-frame-comes">
+<h3>When no frame comes<a class="headerlink" href="#when-no-frame-comes" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 38.0%" />
+<col style="width: 32.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>What happened</p></th>
+<th class="head"><p>What the reader sees</p></th>
+<th class="head"><p>What to do</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>No frame set within the timeout</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">next</span></code> returns nothing</p></td>
+<td><p>Call it again. The reader decides how long is too long.</p></td>
+</tr>
+<tr class="row-odd"><td><p>The camera was unplugged</p></td>
+<td><p>Timeouts, then frame sets again with <code class="docutils literal notranslate"><span class="pre">generation</span></code> one higher</p></td>
+<td><p>Keep the reader. Nothing has to be opened again.</p></td>
+</tr>
+<tr class="row-even"><td><p>The plugin stopped</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">CameraDisconnected</span></code></p></td>
+<td><p>Open again once the plugin runs.</p></td>
+</tr>
+<tr class="row-odd"><td><p>The reader was slower than the camera</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">skipped</span></code> above zero, and a gap in <code class="docutils literal notranslate"><span class="pre">sequence</span></code></p></td>
+<td><p>Nothing, for a live reader. A recorder opens <code class="docutils literal notranslate"><span class="pre">in_order</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p>A capture was dropped before it was published</p></td>
+<td><p>A gap in an image’s <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code></p></td>
+<td><p>If the plugin’s log says its pool was full, hold fewer frame sets or raise
+<code class="docutils literal notranslate"><span class="pre">--slots</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="know-how-old-a-frame-is">
+<h3>Know how old a frame is<a class="headerlink" href="#know-how-old-a-frame-is" title="Link to this heading">#</a></h3>
+<p>Every frame set carries a <code class="docutils literal notranslate"><span class="pre">timeline</span></code> on the host’s monotonic clock.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 76.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Time</p></th>
+<th class="head"><p>When</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">capture_ns</span></code></p></td>
+<td><p>The frame’s capture time. The stream’s <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> says which moment of the
+exposure it marks, and is unknown where the camera’s SDK does not say, as for a ZED
+camera.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code></p></td>
+<td><p>The SDK or framework handed the image to the plugin.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">published_ns</span></code></p></td>
+<td><p>The plugin published the frame set.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sent_ns</span></code></p></td>
+<td><p>The frame set was sent to this reader.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Each image of a frame set also carries <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code>, the time on its sensor’s own
+clock, and <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code>, the number of its capture.</p>
+</section>
+<section id="frames-on-a-gpu">
+<span id="cameras-frames-on-a-gpu"></span><h3>Frames on a GPU<a class="headerlink" href="#frames-on-a-gpu" title="Link to this heading">#</a></h3>
+<p>A camera may publish on a GPU, and <code class="docutils literal notranslate"><span class="pre">stream.on_gpu</span></code> says so. The reader then gets the image
+on the device, still without a copy.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-6" name="sd-tab-set-3" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-6">
+Python</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">plane</span> <span class="o">=</span> <span class="n">frames</span><span class="o">.</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">cuda_array</span><span class="p">()</span>   <span class="c1"># on the device plane.device</span>
+<span class="k">with</span> <span class="n">cupy</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">Device</span><span class="p">(</span><span class="n">plane</span><span class="o">.</span><span class="n">device</span><span class="p">):</span>
+    <span class="n">left</span> <span class="o">=</span> <span class="n">cupy</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">plane</span><span class="p">)</span>
+<span class="c1"># or: left = torch.as_tensor(plane, device=f"cuda:{plane.device}")</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-7" name="sd-tab-set-3" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-7">
+C++</label><div class="sd-tab-content docutils">
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="k">const</span><span class="w"> </span><span class="n">ImageView</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">frames</span><span class="o">-&gt;</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">on_gpu</span><span class="p">())</span>
+<span class="p">{</span>
+<span class="w">    </span><span class="n">process_on_gpu</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">cuda_plane</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">cuda_device_index</span><span class="p">,</span>
+<span class="w">                   </span><span class="n">left</span><span class="p">.</span><span class="n">stream</span><span class="o">-&gt;</span><span class="n">planes</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">stride_bytes</span><span class="p">);</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-8" name="sd-tab-set-3" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-8">
+Jetson encoder</label><div class="sd-tab-content docutils">
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="k">const</span><span class="w"> </span><span class="n">ImageView</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">frames</span><span class="o">-&gt;</span><span class="n">image</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="n">encoder</span><span class="p">.</span><span class="n">queue</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">dmabuf</span><span class="p">);</span><span class="w">   </span><span class="c1">// the image's buffer, as a DMA-BUF</span>
+<span class="c1">// keep `frames` until the encoder has read it</span>
+</pre></div>
+</div>
+</div>
+</div>
+<ul class="simple">
+<li><p>The memory is read-only. An operation in place needs a copy first.</p></li>
+<li><p>Keep the frame set until the device has finished reading it.</p></li>
+<li><p>On a workstation, a hardware encoder needs the image copied into memory of its own
+first. On a Jetson the encoder takes <code class="docutils literal notranslate"><span class="pre">dmabuf</span></code> as it is.</p></li>
+</ul>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">Camera parameters and inertial samples</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">What a camera knows of itself is in the group’s description. What it does not know is
+empty, not zero.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">lens</span> <span class="o">=</span> <span class="n">reader</span><span class="o">.</span><span class="n">group</span><span class="o">.</span><span class="n">streams</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">intrinsics</span>   <span class="c1"># None when the camera has none</span>
+<span class="n">flat</span> <span class="o">=</span> <span class="n">cv2</span><span class="o">.</span><span class="n">undistort</span><span class="p">(</span><span class="n">pixels</span><span class="p">,</span> <span class="n">lens</span><span class="o">.</span><span class="n">matrix</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">lens</span><span class="o">.</span><span class="n">distortion</span><span class="p">))</span>
+<span class="n">turned</span> <span class="o">=</span> <span class="n">frames</span><span class="o">.</span><span class="n">imu</span><span class="p">[</span><span class="s2">"angular_velocity"</span><span class="p">]</span>     <span class="c1"># (samples, 3), in rad/s</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">intrinsics</span></code>: a pinhole in pixels and the lens’s distortion, in OpenCV’s order.</p></li>
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">pose</span></code>: where the sensor is in the camera’s reference frame, in metres.</p></li>
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">shutter</span></code>, <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code>, <code class="docutils literal notranslate"><span class="pre">color_range</span></code>, <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code>: how the sensor
+exposes, and how a luma and chroma image is to be read.</p></li>
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">frames.imu</span></code>: the inertial samples since the frame set before, in SI units, on the
+same clock as the timeline.</p></li>
+</ul>
+</div>
+</details></section>
+</section>
+<section id="run-a-camera-plugin">
+<h2>Run a camera plugin<a class="headerlink" href="#run-a-camera-plugin" title="Link to this heading">#</a></h2>
+<p>Every camera plugin takes the same arguments and reads the same file, because all of that
+is the camera library. What differs is a camera’s options, which each plugin’s page lists.</p>
+<section id="name-the-cameras">
+<h3>Name the cameras<a class="headerlink" href="#name-the-cameras" title="Link to this heading">#</a></h3>
+<p>One file serves all the camera plugins of a user. Each plugin takes the cameras whose
+<code class="docutils literal notranslate"><span class="pre">backend</span></code> is its own and leaves the others to their plugins.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
+<span class="nt">cameras</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">head</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">zed</span><span class="w">          </span><span class="c1"># served by camera_zed_plugin</span>
+<span class="w">    </span><span class="nt">resolution</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hd720</span>
+<span class="w">  </span><span class="nt">wrist</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oak</span><span class="w">          </span><span class="c1"># served by camera_oak_plugin</span>
+<span class="w">    </span><span class="nt">sensor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">color</span>
+<span class="nt">slots</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">                  </span><span class="c1"># frames kept per stream</span>
+</pre></div>
+</div>
+<p>A plugin takes its cameras from the first of these that is given:</p>
+<ol class="arabic simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">--camera=ID[:KEY=VALUE,...]</span></code> on the command line, once per camera.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--config=FILE</span></code>, or the file above when it exists.</p></li>
+<li><p>Whatever it finds plugged in, for a plugin that can look. <code class="docutils literal notranslate"><span class="pre">--auto</span></code> asks for this
+outright.</p></li>
+</ol>
+</section>
+<section id="start-it">
+<h3>Start it<a class="headerlink" href="#start-it" title="Link to this heading">#</a></h3>
+<p>An application starts a camera plugin through the plugin manager, like every Isaac Capture
+plugin, and the handle it gets stops the plugin again. A plugin can also be run by hand or
+as a service. <code class="docutils literal notranslate"><span class="pre">SIGINT</span></code> and <code class="docutils literal notranslate"><span class="pre">SIGTERM</span></code> stop it cleanly.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-9" name="sd-tab-set-4" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-9">
+Python</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.plugin_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">PluginManager</span>
+
+<span class="n">manager</span> <span class="o">=</span> <span class="n">PluginManager</span><span class="p">([</span><span class="s2">"install/plugins"</span><span class="p">])</span>
+<span class="n">plugin</span> <span class="o">=</span> <span class="n">manager</span><span class="o">.</span><span class="n">start</span><span class="p">(</span><span class="s2">"camera_zed"</span><span class="p">,</span> <span class="s2">"camera"</span><span class="p">)</span>
+<span class="o">...</span>
+<span class="n">plugin</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-10" name="sd-tab-set-4" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-10">
+C++</label><div class="sd-tab-content docutils">
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">core</span><span class="o">::</span><span class="n">PluginManager</span><span class="w"> </span><span class="n">manager</span><span class="p">({</span><span class="w"> </span><span class="s">"install/plugins"</span><span class="w"> </span><span class="p">});</span>
+<span class="n">std</span><span class="o">::</span><span class="n">unique_ptr</span><span class="o">&lt;</span><span class="n">core</span><span class="o">::</span><span class="n">Plugin</span><span class="o">&gt;</span><span class="w"> </span><span class="n">plugin</span><span class="w"> </span><span class="o">=</span>
+<span class="w">    </span><span class="n">manager</span><span class="p">.</span><span class="n">start</span><span class="p">(</span><span class="s">"camera_zed"</span><span class="p">,</span><span class="w"> </span><span class="s">"camera"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s">"--camera=head"</span><span class="w"> </span><span class="p">});</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-11" name="sd-tab-set-4" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-11">
+By hand</label><div class="sd-tab-content docutils">
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/camera_zed/camera_zed_plugin<span class="w"> </span>--camera<span class="o">=</span>head
+</pre></div>
+</div>
+</div>
+</div>
+</section>
+<section id="arguments">
+<h3>Arguments<a class="headerlink" href="#arguments" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 34.0%" />
+<col style="width: 66.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Argument</p></th>
+<th class="head"><p>What it does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--camera=ID[:KEY=VALUE,...]</span></code></p></td>
+<td><p>One camera: the id readers ask for, and its options. Once per camera.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--config=FILE</span></code></p></td>
+<td><p>The cameras to serve, instead of <code class="docutils literal notranslate"><span class="pre">~/.config/isaaccapture/cameras.yaml</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--auto</span></code></p></td>
+<td><p>Serve what is found plugged in, whatever a file says.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--instance=NAME</span></code></p></td>
+<td><p>Listen on <code class="docutils literal notranslate"><span class="pre">camera-NAME.sock</span></code>, for a second plugin of the same kind with cameras of
+its own. Otherwise a plugin listens on <code class="docutils literal notranslate"><span class="pre">camera-&lt;backend&gt;.sock</span></code> in
+<code class="docutils literal notranslate"><span class="pre">$XDG_RUNTIME_DIR/isaaccapture</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--endpoint=PATH</span></code></p></td>
+<td><p>Listen on this socket file. A reader is then told the path.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--slots=N</span></code></p></td>
+<td><p>Frames kept per stream, 8 by default.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p><strong>A camera that is not there does not stop the plugin.</strong> The plugin runs with whichever
+of its cameras are there, looks for the others every two seconds, and opens a camera
+again that was unplugged. Its readers stay connected. Only a mistake in the
+configuration stops it: an option it does not know, or a file without a camera for it.</p>
+</div>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">How many slots a camera needs</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">A stream’s pool holds the newest frame set, what the camera’s SDK or framework needs in
+hand to go on capturing, and the windows of all its readers. A reader that does not fit
+is refused when it opens the camera, with the numbers. When readers want every frame in
+order, the frame sets waiting for them are kept in place of the newest one: as many as
+the largest of their windows. An in-order reader with a window of three therefore needs
+six slots, and what the SDK or framework keeps in hand. A Python reader’s window is two
+unless it asks for another, a C++ reader’s one. Readers that are open at the same time
+add up, so raise <code class="docutils literal notranslate"><span class="pre">--slots</span></code> for readers that hold more.</p>
+</div>
+</details></section>
+</section>
+<section id="let-an-agent-do-it">
+<h2>Let an agent do it<a class="headerlink" href="#let-an-agent-do-it" title="Link to this heading">#</a></h2>
+<p>The repository carries its rules for coding agents beside the code, as <code class="docutils literal notranslate"><span class="pre">AGENTS.md</span></code>
+files. To add camera input to an application, paste this into a coding agent:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Add camera input to my application with Isaac Capture's CameraReader.
+Follow "Reading cameras" in
+https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/camera/README.md
+Do not link a camera SDK, and do not start the plugin from the reader.
+Keep a frame set only while its pixels are in use.
+Check the result with camera_bench.
+
+My camera's id, its plugin, and what reads the frames: &lt;fill in&gt;
+</pre></div>
+</div>
+<div class="toctree-wrapper compound">
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="../body_tracking/soma.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">SOMA Pose Transport</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="jetson.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Jetson cameras</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#supported-cameras">Supported cameras</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#read-frames">Read frames</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#open-a-camera">Open a camera</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#choose-the-order">Choose the order</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#hold-a-frame-set-only-while-you-use-it">Hold a frame set only while you use it</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#when-no-frame-comes">When no frame comes</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#know-how-old-a-frame-is">Know how old a frame is</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#frames-on-a-gpu">Frames on a GPU</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-a-camera-plugin">Run a camera plugin</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#name-the-cameras">Name the cameras</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#start-it">Start it</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#arguments">Arguments</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#let-an-agent-do-it">Let an agent do it</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
