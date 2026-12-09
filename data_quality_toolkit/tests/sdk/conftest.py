@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from joint_world import clean_art, clean_artifacts_once, world  # noqa: F401 -- shared joint-quality fixtures
 from sdk_support import make_episode
 
 
