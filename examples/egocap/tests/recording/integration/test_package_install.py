@@ -29,7 +29,6 @@ _SHIPPED_PACKAGE_DIRS = {
     "recording_service": EGOCAP_ROOT / "recording" / "recording_service",
     "capture_server": EGOCAP_ROOT / "capture_server" / "capture_server",
     "egocap_web": EGOCAP_ROOT / "backend" / "egocap_web",
-    "batch_processing": EGOCAP_ROOT / "data_quality_toolkit" / "batch_processing",
 }
 
 

@@ -806,7 +806,6 @@ uv run pytest tests/recording -q --cov=recording/egocap --cov-branch --cov-fail-
 uv run pytest tests/capture_server -q --cov=capture_server/capture_server --cov-branch
 uv run pytest tests/recording_service -q --cov=recording/recording_service --cov-branch
 uv run pytest tests/backend -q
-uv run pytest tests/data_quality_toolkit -q --cov=data_quality_toolkit/batch_processing --cov-branch --cov-fail-under=100
 (cd frontend && npm install && npm run lint && npm run test)
 (cd recordings_frontend && npm install && npm run lint)
 ```

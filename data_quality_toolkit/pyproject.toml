@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "isaaccapture-data-quality-toolkit"
+version = "0.1.0"
+description = "Isaac Capture Data Quality SDK and batch application for saved episodes"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=1.26",
+  "zarr>=3.0",
+  "jsonschema>=4.21",
+  "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
+
+[tool.uv]
+# The package directory is itself `data_quality_toolkit`, so it is imported from the repository root
+# (see `pythonpath` below) rather than installed from this directory.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".."]
+
+[tool.ruff]
+line-length = 115
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
