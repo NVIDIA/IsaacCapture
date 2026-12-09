@@ -18,4 +18,4 @@ usd-core==26.8
 trimesh==5.1.0
 rtree==1.4.1
 imageio-ffmpeg==0.6.0
--e .[cuda]
+-e .[offline,cuda]

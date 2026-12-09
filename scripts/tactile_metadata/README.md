@@ -19,14 +19,22 @@ All edits remain local; live connections only receive Isaac Capture data.
 
 ## Set up and launch
 
-Use an existing Isaac Capture environment with Python 3.11 or newer. Install
-the shared UI requirements into that environment:
+Use Python 3.11 or newer. Install the shared UI requirements and the local
+SOMA converter into the same environment. On Apple Silicon, use macOS 14 or
+newer with the arm64 PyTorch wheel and the default `--soma-device cpu`.
 
 ```bash
 cd scripts/tactile_metadata
-python -m pip install -r ../../src/core/python/requirements-ui.txt
-python -m tactile_metadata_editor.cli
+python -m pip install -r ../../src/core/python/requirements-ui.txt \
+  -e ../../src/python/isaaccapture_egopost/keypoint_2_soma_converter
+SOMA_ASSETS="$HOME/.cache/isaaccapture/soma-x-v0.3.0"
+python -m soma_sequence_fit assets --identity-backend soma --out "$SOMA_ASSETS"
+python -m tactile_metadata_editor.cli --soma-assets "$SOMA_ASSETS"
 ```
+
+Reuse any directory containing the verified v0.3.0 assets with `--soma-assets`.
+The path in the example is the default. CPU fitting uses the native SOMA
+identity and requires PyTorch, without the converter's video or CUDA extras.
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). To use another port:
 
@@ -46,9 +54,8 @@ python -m tactile_metadata_editor.cli \
 `--side` defaults to `left` and initializes **Hand Side**. Paths beginning with
 `~` are expanded.
 
-Offline editing uses Viser, NumPy, yourdfpy, trimesh, and rtree. Live reception
-also requires the Isaac Capture SDK, a compatible OpenXR runtime, and an
-available HMD system in the same Python environment.
+Live reception also requires the Isaac Capture SDK in the same environment, a
+compatible OpenXR runtime, and an available HMD system.
 
 ## Data and coordinates
 
@@ -243,12 +250,26 @@ overwrite manual Static values while connected.
 Tactile force magnitude maps from blue at 0 N to red at 30 N, with values above
 30 N clamped. Missing or inactive force data uses the default taxel color.
 
+The SOMA mesh follows the primary skeleton for the current mode. In **Edit** it
+follows Editing segment positions, including after **New** or **Load**. In
+**Preview** it follows Preview segment positions, whether set manually or
+received through **Connect Live**. The position fit uses a fixed native SOMA
+identity and the current Segments Alignment. Segment rotation edits leave the
+landmark positions intact. **SOMA** in General reports fit status and labels
+the reference or last fitted mesh when landmarks are missing or live data is
+stale.
+
 ## Verify changes
 
-From `scripts/tactile_metadata`:
+From `scripts/tactile_metadata`, with the model assets installed:
 
 ```bash
-ruff format --check tactile_metadata_editor
-ruff check tactile_metadata_editor
-python -m compileall -q tactile_metadata_editor
+SOMA_ASSETS="$HOME/.cache/isaaccapture/soma-x-v0.3.0" OMP_NUM_THREADS=1 \
+  python -m unittest -v test_document test_editor test_sdk test_soma
 ```
+
+The SOMA tests use the real native model and start a local Viser server with
+deterministic HandTracker packets. They report fit times and observed mesh
+update frequency and run without an HMD or browser.
+
+From the repository root, run `SKIP=check-copyright-year pre-commit run --all-files`.

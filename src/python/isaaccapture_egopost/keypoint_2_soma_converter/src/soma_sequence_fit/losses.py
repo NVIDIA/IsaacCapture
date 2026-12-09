@@ -4,12 +4,13 @@
 """Image, landmark, metric-size and temporal fitting constraints."""
 
 import numpy as np
-import cv2
 import torch
 import torch.nn.functional as F
 
 
 def target_distance(mask, weights):
+    import cv2
+
     binary = (mask > 0.5).astype(np.uint8)
     edge = cv2.morphologyEx(binary, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     edge *= (weights > 0.5).astype(np.uint8)

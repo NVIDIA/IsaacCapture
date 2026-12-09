@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import json
-import cv2
 import numpy as np
 
 
@@ -29,6 +28,8 @@ class InputData:
 
 
 def load_inputs(video, points_file):
+    import cv2
+
     video, points_file = Path(video), Path(points_file)
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -99,6 +100,8 @@ def load_inputs(video, points_file):
 
 def video_frames(data):
     """Decode sequentially and reject silent frame count mismatches."""
+    import cv2
+
     cap = cv2.VideoCapture(str(data.video))
     n = 0
     try:

@@ -239,8 +239,8 @@ so masks stored with values `0` and `1` are read as empty.
 `--ignore-dir DIR` uses the same layout, resolution and encoding; white (`255`)
 pixels exclude occluder regions from image fitting.
 
-SAM3 uses Hugging Face Transformers. Transformers and torchvision are direct
-project dependencies, included by both setup routes above and by `pip install .`.
+SAM3 uses Hugging Face Transformers. Transformers and torchvision are included
+by both setup routes above and by `pip install '.[offline]'`.
 
 Select `--mask-backend sam3`. The default model is `facebook/sam3`; obtain access
 on Hugging Face and authenticate with `hf auth login` before the first download.
@@ -293,6 +293,7 @@ not copied into the new output directory.
 | `preprocess.py`, `segmentation.py` | Observations, masks and frame selection |
 | `model.py` | Asset download and adapter for the installed SOMA hand model |
 | `fitting.py`, `losses.py` | Optimization, size constraints and temporal objectives |
+| `live.py` | Stateful wrist-local 3D landmark fitting and mesh evaluation |
 | `render.py`, `fast_render.py` | Surface rendering and the optional Triton implementation |
 | `export.py`, `visualization.py` | Result files and skeleton comparisons |
 
@@ -300,3 +301,12 @@ not copied into the new output directory.
 - `pyproject.toml`, `requirements.txt`, `environment.yml`: installation metadata and setup.
 - `sample/comparison.jpg`: the last-frame comparison screenshot.
 - [`LICENSES/LicenseRef-OpenMDW-1.1.txt`](../../../../LICENSES/LicenseRef-OpenMDW-1.1.txt): the EgoHand OpenMDW-1.1 license.
+
+## Single-frame fitting
+
+Install the base package with `python -m pip install .` for the 3D-only API.
+Construct `soma_sequence_fit.live.FrameFitter(assets, side, device="cpu")` once
+per hand. Pass wrist-local meters in the 21-point order above and per-point
+confidence to `fit(points, confidence, side, frame_id)`. The result carries
+the native parameters, 25 joints, and the mesh for the supplied frame ID.
+`reset()` clears the warm start while retaining the fixed neutral SOMA identity.

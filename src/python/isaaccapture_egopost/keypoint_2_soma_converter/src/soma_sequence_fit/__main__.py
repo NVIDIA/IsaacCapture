@@ -13,10 +13,6 @@ import numpy as np
 import torch
 from .data import load_inputs, sha256_file, save_json
 from .model import NativeHand, fetch_assets
-from .preprocess import prepare, PREPROCESSING_VERSION, preprocessing_signature
-from .render import SilhouetteRenderer
-from .fitting import fit_side
-from .export import export_results
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +332,11 @@ def main(argv=None):
 
         write_comparison(args.video, args.points, args.fit, args.out)
         return
+    from .export import export_results
+    from .fitting import fit_side
+    from .preprocess import PREPROCESSING_VERSION, prepare, preprocessing_signature
+    from .render import SilhouetteRenderer
+
     validate_args(args)
     out = Path(args.out)
     if out.exists() and any(out.iterdir()):

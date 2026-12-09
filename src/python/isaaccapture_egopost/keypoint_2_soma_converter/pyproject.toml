@@ -17,20 +17,22 @@ dependencies = [
   "numpy>=1.26",
   "scipy>=1.11",
   "torch>=2.13.0",
-  "torchvision>=0.28.0",
-  "transformers==5.18.0",
-  "opencv-python-headless>=4.9",
-  "Pillow>=10",
-  "tqdm>=4.66",
   "huggingface-hub>=0.25",
   "warp-lang>=1.15",
   "usd-core>=25",
   "trimesh>=4",
   "rtree>=1.4.1",
-  "imageio-ffmpeg>=0.6",
 ]
 
 [project.optional-dependencies]
+offline = [
+  "torchvision>=0.28.0",
+  "transformers==5.18.0",
+  "opencv-python-headless>=4.9",
+  "Pillow>=10",
+  "tqdm>=4.66",
+  "imageio-ffmpeg>=0.6",
+]
 cuda = ["triton>=3.0"]
 test = ["pytest>=8"]
 

@@ -23,6 +23,7 @@ from .losses import (
     silhouette_loss,
     smooth_observation_targets,
 )
+from .model import rigid_init_weights
 from .preprocess import ObservationStore, select_diverse, surface_training_pool
 
 log = logging.getLogger(__name__)
@@ -77,13 +78,7 @@ def initialize(model, data, side, usable, args):
     translation = np.zeros((T, 3), np.float32)
     valid = usable.copy()
     scales = []
-    init_weights = np.full(21, 0.05)
-    init_weights[[5, 9, 13, 17]] = 1.0
-    init_weights[0] = 1.0 if model.wrist_source == "landmark" else 0.0
-    if model.wrist_source == "palm":
-        # The four MCPs are nearly collinear. The thumb base supplies the
-        # off-axis anchor needed to estimate a stable native palm orientation.
-        init_weights[1] = 1.0
+    init_weights = rigid_init_weights(model.wrist_source)
     for t in np.flatnonzero(valid):
         try:
             R, trans, s = align_points(

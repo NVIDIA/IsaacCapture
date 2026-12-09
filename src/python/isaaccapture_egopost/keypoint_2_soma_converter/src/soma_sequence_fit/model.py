@@ -55,6 +55,17 @@ def fetch_assets(destination, revision="v0.3.0", identity_backend="soma"):
     return destination
 
 
+def rigid_init_weights(wrist_source):
+    """Prefer palm anchors when initializing orientation from articulated points."""
+    weights = np.full(21, 0.05)
+    weights[[5, 9, 13, 17]] = 1.0
+    weights[0] = 1.0 if wrist_source == "landmark" else 0.0
+    if wrist_source == "palm":
+        # The thumb base gives the nearly collinear MCPs an off-axis anchor.
+        weights[1] = 1.0
+    return weights
+
+
 class NativeHand(nn.Module):
     def __init__(
         self,
@@ -77,14 +88,14 @@ class NativeHand(nn.Module):
         missing = [n for n in self.asset_files if not (assets / n).is_file()]
         if missing:
             raise FileNotFoundError(
-                f"Missing native assets: {missing}. Run the assets command first."
+                f"Missing native assets in {assets}: {missing}. Run the assets command first."
             )
         verify_assets(assets, self.asset_files)
         try:
             from soma import SOMAHandLayer
         except ImportError as e:
             raise ImportError(
-                "Install dependencies with python -m pip install -r requirements.txt."
+                "The native SOMA model requires py-soma-x and its runtime dependencies."
             ) from e
         self.layer = SOMAHandLayer(
             data_root=assets,
@@ -252,7 +263,7 @@ class NativeHand(nn.Module):
             global_scale=log_scale.exp().reshape(-1),
         )
 
-    def pose_prepared(self, latent, root_rotvec, translation):
+    def pose_prepared(self, latent, root_rotvec, translation, *, fk_only=False):
         """Pose the currently prepared identity without rerunning its backend."""
         rotations = self.decode(latent, root_rotvec)
         output = self.layer.pose(
@@ -261,12 +272,14 @@ class NativeHand(nn.Module):
             absolute_pose=True,
             global_translation=translation,
             apply_correctives=False,
+            fk_only=fk_only,
         )
         transforms = output["transforms"][:, self.joint_map]
         observations = output["joints"][:, self.joint_map] + (
             transforms[:, :, :3, :3] @ self.offsets[None, :, :, None]
         ).squeeze(-1)
-        return output["vertices"], output["joints"], observations, rotations
+        vertices = None if fk_only else output["vertices"]
+        return vertices, output["joints"], observations, rotations
 
     def forward(
         self, beta, latent, root_rotvec, translation, log_scale, bone_log_scales=None

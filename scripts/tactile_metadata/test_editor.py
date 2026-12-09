@@ -37,10 +37,13 @@ class EditorTests(unittest.TestCase):
         editor.preview_document = editor._preview_from(editor.document)
         editor.binding_source_live = SimpleNamespace(value=False)
         editor.info = SimpleNamespace(value="")
+        editor.soma = Mock()
+        editor.soma_status = SimpleNamespace(content="")
+        editor.hand_side = SimpleNamespace(value="left")
         editor.binding_phase, editor.pick_mode = None, None
         editor.events = queue.SimpleQueue()
         editor.server = SimpleNamespace(
-            gui=SimpleNamespace(_gui_input_handle_from_uuid={})
+            gui=SimpleNamespace(_gui_input_handle_from_uuid={}), scene=Mock()
         )
         editor.server.gui.add_button = lambda *args, **kwargs: self.make_input(editor)
         editor.edit_joint_widgets = {}

@@ -20,6 +20,7 @@ from viser import _messages
 
 from . import geometry as geo, sdk, storage
 from .document import Document, IDENTITY_POSE, JOINTS, Segment, State, Taxel
+from .soma_preview import MAX_FRAME_AGE, SomaPreview
 
 LOG = logging.getLogger("isaaccapture.tactile_metadata.editor")
 
@@ -57,6 +58,7 @@ class Editor:
         self.live_document: Document | None = None
         self.live_metadata_key = ""
         self.receiver: sdk.Receiver | None = None
+        self._preview_hand_time: float | None = None
         self.model: geo.Model | None = None
         self.urdf_alignment = geo.VISUALIZATION_FROM_URDF.copy()
         self.urdf_scale = 1.0
@@ -95,6 +97,9 @@ class Editor:
         self.selection_gizmo_dragging = False
         self.selection_gizmo_last_position: np.ndarray | None = None
         self.redraw = True
+        self.soma = SomaPreview(
+            args.soma_assets.expanduser(), args.soma_device, args.side
+        )
         self.server = viser.ViserServer(host="0.0.0.0", port=args.port)
         self.server.scene.set_up_direction("+y")
         for script in ("editor_interactions.js", "viewport_axes.js"):
@@ -145,6 +150,7 @@ class Editor:
                 "Hand Side", ("left", "right"), initial_value=hand_side
             )
             self._watch(self.hand_side, self._hand_side_changed)
+            self.soma_status = gui.add_markdown(f"SOMA: {self.soma.status}")
             self.metadata_path = gui.add_text("Metadata Path", "")
             self._action_button("New", self._new)
             self._action_button("Save", self._save)
@@ -1516,6 +1522,7 @@ class Editor:
         self.redraw = True
 
     def _update_live(self) -> None:
+        self._preview_hand_time = None
         if self.receiver is None:
             return
         self.live_status.content = "Current Status: " + self.receiver.status
@@ -1546,6 +1553,7 @@ class Editor:
                     segment.joint for segment in self.preview_document.segments
                 ]
                 self.preview_document.segments = updated
+                self._preview_hand_time = frame.get("read_time")
                 if signature != joints:
                     self._rebuild_preview_segments()
                     if self.mode_value == "Preview":
@@ -1567,6 +1575,41 @@ class Editor:
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             self.preview_error.value = f'<span style="color:#d32f2f">Live error: {html.escape(str(exc))}</span>'
         self.redraw = True
+
+    def _update_soma(self) -> None:
+        mode = self.mode_value
+        receiver = self.receiver if mode == "Preview" else None
+        live_time = None
+        live_problem = None
+        if receiver is not None:
+            if not receiver.active:
+                live_problem = (
+                    "Waiting for live hand"
+                    if receiver.status in ("Connecting", "Live")
+                    else "Live disconnected"
+                )
+            elif not isinstance(
+                self._preview_hand_time, (int, float)
+            ) or not math.isfinite(self._preview_hand_time):
+                live_problem = "Hand data invalid"
+            elif time.monotonic() - self._preview_hand_time > MAX_FRAME_AGE:
+                live_problem = "No recent hand data"
+            else:
+                live_time = self._preview_hand_time
+        # Use the same primary segment list as scene selection and drawing.
+        segments, _ = self._display_values()
+        alignment = self.document.alignment
+        self.soma.update(
+            (mode, self.hand_side.value, receiver),
+            segments,
+            alignment,
+            live_time,
+            live_problem,
+        )
+        self.soma.draw(self.server.scene, alignment)
+        content = f"SOMA: {self.soma.status}"
+        if self.soma_status.content != content:
+            self.soma_status.content = content
 
     def _sync_preview_values(self) -> None:
         for row, widgets in enumerate(self.preview_segment_widgets):
@@ -2254,6 +2297,7 @@ class Editor:
 
     def _draw(self) -> None:
         active_opacity = ACTIVE_DATASET_OPACITY
+        segments, editing_taxels = self._display_values()
         if self.model is not None:
             q = (
                 self.document.q
@@ -2272,8 +2316,8 @@ class Editor:
             self._hide_prefix("/preview")
             self._draw_dataset(
                 "/edit",
-                self.document.segments,
-                self.document.taxels,
+                segments,
+                editing_taxels,
                 active_opacity,
                 True,
             )
@@ -2296,7 +2340,7 @@ class Editor:
             )
             self._draw_dataset(
                 "/preview",
-                self.preview_document.segments,
+                segments,
                 preview_taxels,
                 active_opacity,
                 True,
@@ -2335,6 +2379,7 @@ class Editor:
                 except queue.Empty:
                     pass
                 self._update_live()
+                self._update_soma()
                 if self.redraw or self.receiver is not None:
                     self._draw()
                     self.redraw = False
@@ -2342,5 +2387,10 @@ class Editor:
         except KeyboardInterrupt:
             pass
         finally:
-            self._disconnect()
-            self.server.stop()
+            try:
+                self._disconnect()
+            finally:
+                try:
+                    self.soma.close()
+                finally:
+                    self.server.stop()

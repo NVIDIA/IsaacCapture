@@ -39,6 +39,21 @@ VISUALIZATION_FROM_URDF = np.array(
     dtype=float,
 )
 
+_WRIST = JOINTS.index("WRIST")
+_KEYPOINT_JOINTS = (
+    "WRIST",
+    "THUMB_METACARPAL",
+    "THUMB_PROXIMAL",
+    "THUMB_DISTAL",
+    "THUMB_TIP",
+    *(
+        f"{finger}_{joint}"
+        for finger in ("INDEX", "MIDDLE", "RING", "LITTLE")
+        for joint in ("PROXIMAL", "INTERMEDIATE", "DISTAL", "TIP")
+    ),
+)
+_KEYPOINT_INDICES = [JOINTS.index(joint) for joint in _KEYPOINT_JOINTS]
+
 
 def matrix(values: list[float]) -> NDArray[np.float64]:
     array = np.asarray(values, dtype=np.float64)
@@ -61,15 +76,44 @@ def pose(transform: np.ndarray) -> list[float]:
     ]
 
 
-def default_segments(side: str) -> list[Segment]:
+def _default_hand_poses(side: str) -> list[list[float]]:
     poses = [list(value) for value in DEFAULT_OPENXR_SEGMENT_POSES]
     if side == "left":
         for value in poses:
             value[0], value[4], value[5] = -value[0], -value[4], -value[5]
+    return poses
+
+
+def default_segments(side: str) -> list[Segment]:
     return [
         Segment(joint, pose(VISUALIZATION_FROM_HAND @ matrix(value)))
-        for joint, value in zip(JOINTS, poses)
+        for joint, value in zip(JOINTS, _default_hand_poses(side))
     ]
+
+
+def segment_keypoints(
+    segments: list[Segment], alignment: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract position constraints in the document's hand coordinates."""
+    by_joint = {segment.joint: segment for segment in segments}
+    if len(by_joint) != len(segments):
+        raise ValueError("Segment HandJoint values must be unique")
+    points = np.zeros((len(_KEYPOINT_JOINTS), 3), dtype=np.float32)
+    confidence = np.zeros(len(points), dtype=np.float32)
+    alignment = np.asarray(alignment, dtype=float)
+    for index, joint in enumerate(_KEYPOINT_JOINTS):
+        if joint not in by_joint:
+            continue
+        position = np.asarray(by_joint[joint].pose[:3], dtype=float)
+        if position.shape == (3,) and np.isfinite(position).all():
+            points[index] = (position - alignment[:3, 3]) @ alignment[:3, :3]
+            confidence[index] = 1.0
+    return points, confidence
+
+
+def reference_keypoints(side: str) -> tuple[np.ndarray, np.ndarray]:
+    points = np.asarray(_default_hand_poses(side))[_KEYPOINT_INDICES, :3]
+    return points, np.ones(len(points))
 
 
 def transform(position, rotation_degrees) -> np.ndarray:
@@ -353,16 +397,19 @@ def deform(
 
 
 def hand_segments(hand: dict, alignment: np.ndarray) -> list[Segment]:
-    values = []
-    for position, orientation, valid in zip(
-        hand["positions"], hand["orientations"], hand["is_valid"]
-    ):
-        values.append(matrix([*position, *orientation]) if valid else None)
-    if len(values) != len(JOINTS):
+    rows = [hand[name] for name in ("positions", "orientations", "is_valid")]
+    if any(len(values) != len(JOINTS) for values in rows):
         raise ValueError("HandTracker joint array has an invalid length")
-    if values[1] is None:
+    values = []
+    for position, orientation, valid in zip(*rows):
+        try:
+            value = matrix([*position, *orientation]) if valid else None
+        except ValueError:
+            value = None
+        values.append(value)
+    if values[_WRIST] is None:
         return []
-    wrist_inverse = np.linalg.inv(values[1])
+    wrist_inverse = np.linalg.inv(values[_WRIST])
     return [
         Segment(joint, pose(alignment @ wrist_inverse @ tracked))
         for joint, tracked in zip(JOINTS, values)
