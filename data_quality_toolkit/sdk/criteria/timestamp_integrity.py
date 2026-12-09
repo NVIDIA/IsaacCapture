@@ -15,7 +15,7 @@ from ..readers.base import EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="timestamp_integrity",
-    version="3.0",
+    version="3.1",
     purpose="Counts non-finite, repeated and reversed timestamps per stream, in recorded order.",
     requires=("a timestamp array per stream",),
     optional=("profile stream list",),
@@ -65,7 +65,14 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
     for name in sorted(data.timestamps):
         times = data.timestamps[name]
         if times.size == 0:
-            streams.append({"stream": name, "assessed": False, "reason": "the stream has no rows"})
+            streams.append(
+                {
+                    "stream": name,
+                    "required": profile.stream(name).required,
+                    "assessed": False,
+                    "reason": "the stream has no rows",
+                }
+            )
             continue
         counts = _stream_counts(times)
         for key, value in counts.items():

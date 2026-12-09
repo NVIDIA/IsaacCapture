@@ -109,3 +109,14 @@ def test_old_schema_version_results_are_not_valid_current_results(tmp_path):
     assert result["schema_version"] == RESULT_SCHEMA_VERSION == 2
     with pytest.raises(jsonschema.ValidationError):
         validate_result(CRITERIA["minimum_camera_rate"][0], {**result, "schema_version": 1})
+
+
+def test_validate_result_refuses_what_json_cannot_carry_unchanged(tmp_path):
+    """A non-serializable result, or one whose JSON round trip differs (colliding int/str keys), is invalid."""
+    dataset, ref = open_one(tmp_path, {CAM: np.arange(96) / 32.0}, profile(32.0))
+    result = evaluate(dataset, "minimum_camera_rate", ref)
+    descriptor = CRITERIA["minimum_camera_rate"][0]
+    validate_result(descriptor, result)
+    for evidence in ({"counts": {1: 4, "1": 5}}, {"bad": object()}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_result(descriptor, {**result, "evidence": evidence})

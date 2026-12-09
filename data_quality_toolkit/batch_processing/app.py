@@ -179,6 +179,8 @@ def saved_profile(run_id: str, work_dir: Path) -> dict[str, Any] | None:
         manifest = json.loads((run_dir(Path(os.path.abspath(work_dir)), run_id) / RUN_MANIFEST).read_text())
     except (OSError, ValueError):
         return None
+    if not isinstance(manifest, dict):
+        return None
     profile = manifest.get("profile")
     return profile if isinstance(profile, dict) else None
 

@@ -22,6 +22,7 @@ from data_quality_toolkit.batch_processing.app import (
     exit_code,
     new_run_id,
     resume_run,
+    saved_profile,
     start_run,
 )
 from data_quality_toolkit.batch_processing.artifacts import ArtifactStore
@@ -31,7 +32,7 @@ from data_quality_toolkit.batch_processing.progress import Progress
 from data_quality_toolkit.batch_processing.registry import ProcessUnavailable, Registry
 from data_quality_toolkit.batch_processing.runner import JobState, Runner
 from data_quality_toolkit.batch_processing.runstate import EVENT_LOG, EventLog, run_dir, run_lock
-from data_quality_toolkit.batch_processing.summary import build_summary
+from data_quality_toolkit.batch_processing.summary import _result_of, build_summary
 
 OUTCOMES = ("produced", "reused", "unavailable", "failed")
 
@@ -711,3 +712,20 @@ def test_resume_from_another_working_directory_finds_episodes_given_relative_pat
     assert code == EXIT_OK
     assert summary_of(tmp_path / "work", "r1")["outcomes"]["produced"] == 6
     assert root.is_dir()
+
+
+@pytest.mark.parametrize("text", ["[]", "3", "null", '{"profile": 3}'])
+def test_saved_profile_is_none_when_the_run_manifest_is_not_an_object_with_a_profile(tmp_path, text):
+    directory = run_dir(tmp_path, "r1")
+    directory.mkdir(parents=True)
+    (directory / "run.json").write_text(text)
+    assert saved_profile("r1", tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "text", ["[]", '{"metadata": null}', '{"metadata": [1]}', '{"metadata": {"status": "ok", "x": 1}}']
+)
+def test_result_of_tolerates_a_manifest_or_metadata_of_the_wrong_shape(tmp_path, text):
+    (tmp_path / "manifest.json").write_text(text)
+    expected = {"status": "ok"} if "ok" in text else {}
+    assert _result_of(str(tmp_path)) == expected

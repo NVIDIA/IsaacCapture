@@ -146,6 +146,16 @@ def test_scan_manifest_that_cannot_be_used(tmp_path, text, reason):
     assert reason in result.unreadable[0]["reason"]
 
 
+def test_scan_dataset_manifest_shard_that_is_not_a_list_is_unreadable_and_empty_list_is_valid(tmp_path):
+    make_episode(tmp_path / "ep")
+    manifest = tmp_path / "dataset.json"
+    manifest.write_text(json.dumps({"shards": {"bad": "ep", "empty": [], "ok": ["ep"]}}))
+    result = scan(manifest)
+    assert [u["path"] for u in result.unreadable] == [f"{manifest}#shards/bad"]
+    assert "bad" not in result.shards and result.shards["empty"] == []
+    assert len(result.episodes) == 1
+
+
 def test_scan_duplicate_manifest_entries_register_once(tmp_path):
     ep = make_episode(tmp_path / "ep")
     manifest = tmp_path / "m.json"

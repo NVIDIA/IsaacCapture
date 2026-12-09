@@ -69,6 +69,15 @@ def test_integrity_empty_stream_is_unassessed(tmp_path):
     assert entry(r, "streams", "pose")["assessed"] is True
 
 
+def test_integrity_empty_stream_entry_carries_required(tmp_path):
+    """An unassessed empty stream still states whether the profile requires it."""
+    prof = sdk.Profile(
+        streams={"empty": sdk.StreamProfile(required=False), "pose": sdk.StreamProfile(required=True)}
+    )
+    r = criterion(tmp_path, INTEGRITY, {"pose": clean_times(), "empty": []}, prof)
+    assert entry(r, "streams", "empty")["required"] is False
+
+
 def test_integrity_required_profile_stream_absent_is_unassessed(tmp_path):
     """A required profile stream missing from the episode is listed as unassessed."""
     prof = sdk.Profile(streams={"gone": sdk.StreamProfile()})
@@ -179,11 +188,13 @@ def test_rate_absent_non_camera_streams_are_ignored_and_absent_optional_camera_i
     assert entry(r, "cameras", CAM_L)["assessed"] is False and entry(r, "cameras", CAM_L)["required"] is False
 
 
-def test_rate_camera_in_profile_list_but_not_in_streams_and_absent_adds_no_entry(tmp_path):
-    """A listed camera that the profile has no settings for and the episode lacks is skipped silently."""
+def test_rate_camera_in_profile_list_but_not_in_streams_and_absent_is_listed_unassessed(tmp_path):
+    """A listed camera the episode lacks is reported as unassessed even when the profile has no settings for it."""
     prof = sdk.Profile(streams={CAM: sdk.StreamProfile(expected_hz=32.0)}, camera_streams=(CAM, CAM_L))
     r = criterion(tmp_path, RATE, {CAM: cam32()}, prof)
-    assert [c["stream"] for c in r["evidence"]["cameras"]] == [CAM]
+    assert [c["stream"] for c in r["evidence"]["cameras"]] == [CAM, CAM_L]
+    missing = entry(r, "cameras", CAM_L)
+    assert missing["assessed"] is False and missing["reason"] == "declared camera not present in the episode"
 
 
 def test_rate_only_profile_camera_streams_are_measured(tmp_path):

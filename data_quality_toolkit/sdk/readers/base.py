@@ -59,4 +59,3 @@ class Reader(Protocol):
 
     def open(self, ref: EpisodeRef) -> EpisodeData:
         """Read the episode, raising ``EvidenceUnavailable`` when it cannot be read."""
-        ...

@@ -286,8 +286,13 @@ def _scan_dataset_manifest(manifest: Path, result: ScanResult, register: Callabl
         return
     root = manifest.parent
     for shard_id, entries in shards.items():
+        if not isinstance(entries, list):
+            result.unreadable.append(
+                {"path": f"{manifest}#shards/{shard_id}", "reason": "a shard must be a list of episode paths"}
+            )
+            continue
         result.shards[str(shard_id)] = []
-        for raw in entries if isinstance(entries, list) else []:
+        for raw in entries:
             path = root / str(raw)
             result.folders_visited += 1
             if not is_episode(path):

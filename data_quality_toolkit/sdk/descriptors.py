@@ -264,4 +264,9 @@ def validate_result(descriptor: CriterionDescriptor | GateDescriptor, result: di
     numpy scalar) is caught before publication rather than after.
     """
     jsonschema.Draft202012Validator(descriptor.result_schema()).validate(result)
-    json.dumps(result, allow_nan=False)
+    try:
+        encoded = json.dumps(result, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise jsonschema.ValidationError(f"the result is not JSON serializable: {exc}") from exc
+    if json.loads(encoded) != result:
+        raise jsonschema.ValidationError("the result does not survive a JSON round trip unchanged")

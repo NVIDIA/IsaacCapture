@@ -95,8 +95,11 @@ def _result_of(artifact: str | None) -> dict[str, Any]:
     if not artifact:
         return {}
     try:
-        metadata = json.loads((Path(artifact) / MANIFEST_NAME).read_text()).get("metadata", {})
+        manifest = json.loads((Path(artifact) / MANIFEST_NAME).read_text())
     except (OSError, ValueError):
+        return {}
+    metadata = manifest.get("metadata") if isinstance(manifest, dict) else None
+    if not isinstance(metadata, dict):
         return {}
     return {k: metadata[k] for k in ("status", "verdict", "level", "score") if k in metadata}
 

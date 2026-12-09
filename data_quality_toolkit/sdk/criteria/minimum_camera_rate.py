@@ -16,7 +16,7 @@ from ..readers.base import EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="minimum_camera_rate",
-    version="2.0",
+    version="2.1",
     purpose="Level 0 when a camera's average rate over the episode is below the minimum rate threshold.",
     requires=("a timestamp array per camera", "a configured rate per camera"),
     optional=(
@@ -97,10 +97,7 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
         stream = profile.stream(name)
         entry: dict[str, Any] = {"stream": name, "required": stream.required, "camera_source": camera_source}
         if name not in data.timestamps:
-            if name in profile.streams or profile.camera_streams is None:
-                cameras.append(
-                    {**entry, "assessed": False, "reason": "declared camera not present in the episode"}
-                )
+            cameras.append({**entry, "assessed": False, "reason": "declared camera not present in the episode"})
             continue
         target, target_source = stream.expected_hz, f"profile:{profile.profile_id}"
         if target is None and data.recorded_config is not None and name in data.recorded_config.rates:
