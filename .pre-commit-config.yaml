@@ -14,6 +14,8 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        # Vendored byte for byte; the pinned upstream hash must keep matching.
+        exclude: ^deps/third_party/unitree_h2_plus/(H2_Plus\.urdf|LICENSE)$
       - id: check-symlinks
       - id: destroyed-symlinks
       - id: check-added-large-files
@@ -24,8 +26,9 @@ repos:
       - id: check-executables-have-shebangs
       - id: check-toml
       - id: end-of-file-fixer
-        # These LFS SVGs are assets; rewriting their final byte creates new LFS objects.
-        exclude: ^(docs/source/_static/camera-viz-controls|examples/vehicle_teleop/assets/vehicle_teleop_flow)\.svg$
+        # These LFS SVGs are assets; rewriting their final byte creates new LFS objects. The Unitree URDF and
+        # license are vendored byte for byte.
+        exclude: ^(docs/source/_static/camera-viz-controls|examples/vehicle_teleop/assets/vehicle_teleop_flow)\.svg$|^deps/third_party/unitree_h2_plus/(H2_Plus\.urdf|LICENSE)$
       - id: check-shebang-scripts-are-executable
       - id: detect-private-key
       - id: debug-statements
