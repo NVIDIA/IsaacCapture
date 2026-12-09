@@ -58,9 +58,12 @@ def score(members: Mapping[str, dict[str, Any]], profile: Profile) -> dict[str, 
         for c, m in members.items()
         if m["status"] != "completed" and c in optional
     ]
+    if not required:  # every member is optional and unmeasured: there is nothing to score
+        gaps.append("no member could be measured: " + "; ".join(unassessed))
     levels = {c: m["level"] for c, m in required.items()}
     maxima = {c: CRITERIA[c][0].max_level for c in required}
     verdict, failed, unmet = readiness(levels, maxima, profile.minimum_levels, incomplete=bool(gaps))
+    verdict = verdict or "Incomplete"  # readiness has no verdict for zero criteria; none measured is incomplete
     result.update(verdict=verdict, failed_criteria=failed, must_have_unmet=unmet)
     errors = [c for c, m in members.items() if m["status"] == "error"]
     if errors:

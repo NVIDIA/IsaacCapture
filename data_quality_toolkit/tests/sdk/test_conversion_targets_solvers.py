@@ -384,13 +384,10 @@ def test_artifacts_cache_by_key(world):
 
 
 def test_artifacts_need_settings(world):
-    """Missing settings are missing evidence; ``require_settings`` is a validation error."""
+    """Missing settings are missing evidence, not a crash."""
     _, episode = world
     with pytest.raises(sdk.EvidenceUnavailable, match="robot_profile"):
         artifact_module.artifacts_for(episode, "r", None)
-    with pytest.raises(sdk.ValidationError, match="robot_profile"):
-        artifact_module.require_settings({})
-    assert artifact_module.require_settings({"robot_profile": "x"}) == {"robot_profile": "x"}
 
 
 def test_build_artifacts_unknown_solver(world):

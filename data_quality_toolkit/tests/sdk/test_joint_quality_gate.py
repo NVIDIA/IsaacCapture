@@ -206,6 +206,18 @@ def test_source_gap_through_files_is_diagnostic_not_a_gate_failure(tmp_path):
     assert [(f["side"], f["frames"]) for f in findings] == [("right", [20, 49])]
 
 
+def test_all_members_optional_and_unmeasured_is_incomplete_not_a_crash(clean):
+    """With every member optional and none measurable there is nothing to score: Incomplete, composite null."""
+    dataset, _, members = clean
+    profile = sdk.Profile(profile_id="t/v1", joint_quality={"optional_members": list(ALL)})
+    rejudged = {c: {**unavailable(m), "profile_digest": profile.digest} for c, m in members.items()}
+    result = score(dataset, rejudged, profile)
+    assert result["verdict"] == "Incomplete" and result["composite_score"] is None
+    assert result["status"] == "unavailable" and result["limiting"] is None
+    assert result["coverage"]["missing_evidence"][0].startswith("no member could be measured")
+    assert len(result["coverage"]["unassessed_optional"]) == len(ALL)
+
+
 def test_profile_without_joint_quality_is_incomplete(tmp_path):
     """A profile that does not configure the gate yields Incomplete, never Ready."""
     ep = write_world(tmp_path / "s")

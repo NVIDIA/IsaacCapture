@@ -20,16 +20,10 @@ import numpy as np
 
 from ..errors import EvidenceUnavailable, ValidationError
 from .artifact import JointArtifacts
-from .evaluation import (
-    Evaluation,
-    artifact_identity,
-    commands_from_rows,
-    read_published,
-)
+from .evaluation import DATA_PATH, Evaluation, artifact_identity, commands_from_rows, read_published
 from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
 from .targets import pose_9d
 
-DATA_PATH = "data/chunk-000/episode_000000.parquet"
 DIAGNOSTICS_PATH = "meta/diagnostics.parquet"
 MANIFEST_PATH = "meta/conversion_manifest.json"
 
@@ -176,16 +170,6 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
     return ConversionResult(output, output / MANIFEST_PATH, output / DIAGNOSTICS_PATH, n)
 
 
-def read_actions(dataset_root: str | Path) -> tuple[np.ndarray, np.ndarray]:
-    """``(timestamps, actions)`` reopened from a published dataset: (N,) and (N, 76)."""
-    _, pq = _pyarrow()
-    table = pq.read_table(Path(dataset_root) / DATA_PATH)
-    return (
-        np.asarray(table.column("timestamp").to_pylist(), dtype=np.float64),
-        np.asarray(table.column("action").to_pylist(), dtype=np.float64),
-    )
-
-
 def _export_root(art: JointArtifacts, settings: dict[str, Any]) -> Path:
     """Where this result's published dataset lives: one directory per artifact identity."""
     import os
@@ -207,7 +191,7 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evalu
             root.parent.mkdir(parents=True, exist_ok=True)
             try:
                 write_dataset(art, root)
-            except ValidationError:
+            except (ValidationError, OSError):  # a concurrent worker's atomic rename may have won
                 if not (root / MANIFEST_PATH).is_file():
                     raise
         pub = read_published(root)
