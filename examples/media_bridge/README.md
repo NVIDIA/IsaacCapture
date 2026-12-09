@@ -11,8 +11,8 @@ plugins; the bridge supports host NV12/GRAY8 and, with format conversion,
 BGRA8/RGBA8 and CUDA pixels. Linux clients can use Jetson V4L2/NVENC or the
 optional FFmpeg/libx264 software encoder. No Python or GStreamer process is needed.
 
-The stock receiver returns CPU RGBA. GPU receive, CUDA IPC, immediate playout and
-clock-qualified partial-P2P measurement are separate experiments. Frame metadata
+The stock C++ receiver returns CPU RGBA. The [experimental RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
+adds GPU receive, CUDA IPC and clock-qualified partial-P2P measurement without SDK patches. Frame metadata
 alone does not synchronize the two machines. Audio/tactile streaming is future work;
 small application-defined records already work through opaque messages.
 
@@ -745,3 +745,124 @@ This adds recorder protocol compatibility. GPU processing and sender supervision
 are described above; egocap station/launcher integration and recorded-take validation remain
 separate work. Test the recorder's actual SDK metadata support before recording a
 take. No additional LiveKit SDK patches are required for these options.
+
+## Experimental patch-free RTP receive and CUDA IPC
+
+The unmodified LiveKit Go SDK receives
+RTP/H.264 and passes complete access units over a private Unix socket to a C++
+receive plugin. FFmpeg/NVDEC decodes into CUDA NV12; the existing GPU viewer can
+consume it directly or through CUDA IPC. Decoded pixels never pass through host
+memory on these GPU paths. Compressed bytes do pass through host memory.
+
+It does **not** load the patched LiveKit SDK. It uses the stock sender and LiveKit
+server from the setup above. The helper negotiates public packet-trailer support
+and preserves frame IDs, timestamps and optional application timing markers.
+Thus stereo pairing and clock-qualified PP2P work without SDK patches, too.
+It delivers complete frames immediately after bounded RTP reordering; it does not
+use libwebrtc's playout-delay controller. This experimental provider is receive-only;
+keep the existing provider for publishing and opaque messages.
+
+### Build on the host
+
+Install [Go 1.26.8 or newer](https://go.dev/doc/install), and the host SDK/build
+prerequisites above, plus `libavcodec-dev libavutil-dev libswscale-dev libglew-dev`
+and the NVIDIA CUDA Toolkit. The Go module pins the unmodified SDK revision and
+checksums; no vendor source patches are applied. Build in a separate directory:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export PATH="$HOME/media-bridge-deps/go/bin:$PATH"
+cd $IC_DIR
+cmake -S . -B build-media-bridge-rtp \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
+  -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON \
+  -DMEDIA_BRIDGE_LIVEKIT_RTP=ON \
+  -DMEDIA_BRIDGE_GPU=ON \
+  -DLiveKit_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1/lib/cmake/LiveKit"
+cmake --build build-media-bridge-rtp \
+  --target isaac_transport_livekit_rtp media_bridge_receiver --parallel 4
+(cd src/plugins/transport_livekit/rtp/go && \
+  go test -race ./... && \
+  go build -o "$IC_DIR/build-media-bridge-rtp/bin/media_bridge_rtp" .)
+```
+
+### Run the camera and sender on the client
+
+Keep the matching LiveKit server and bundles from Network setup. Start the camera
+plugin as above. Rebuild the stock sender and provider from this branch to match the frame ABI. Run only one sender:
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export CLIENT_BUNDLE="$HOME/media-bridge-livekit-client"
+source "$CLIENT_BUNDLE/connection.env"
+export SSL_CERT_FILE="$CLIENT_BUNDLE/ca.crt"
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" \
+  --group head --all-streams --bitrate 15000000 --idr-frames 30 \
+  --camera-timeout 15 --seconds 3600 --timestamp sdk-ready \
+  --color-range limited --color-matrix bt601 --latency \
+  --transport-plugin "$IC_DIR/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so" \
+  --url "$LIVEKIT_URL" --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+### Host terminal 1: clock qualification
+
+Use the client login and address configured above. `--host-key-alias` is only
+needed when using a previously verified SSH identity under another address.
+Pass `--host-key-alias VERIFIED_NAME` in that case. Do not disable host-key checking.
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export LOG_DIR="$HOME/media-bridge-results/rtp"
+export CLIENT_USER="[username_on_client]"
+export CLIENT_IP=192.168.90.2
+mkdir -p "$LOG_DIR"
+python3 "$IC_DIR/examples/media_bridge/tools/clock_probe.py" \
+  --client "$CLIENT_USER@$CLIENT_IP" --output "$LOG_DIR/clock.txt"
+```
+
+### Host terminal 2: RTP helper
+
+Stop any other receiver that uses this bundle's video token: two connections with
+one identity evict each other. The helper uses TLS verification through `ca.crt`.
+Its socket is owner-only and is removed on normal exit; an existing socket causes
+a clear startup failure rather than replacing a running helper.
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export HOST_BUNDLE="$HOME/media-bridge-livekit/host"
+source "$HOST_BUNDLE/connection.env"
+export SSL_CERT_FILE="$HOST_BUNDLE/ca.crt"
+"$IC_DIR/build-media-bridge-rtp/bin/media_bridge_rtp" \
+  --url "$LIVEKIT_URL" --token-file "$HOST_BUNDLE/video.token" \
+  --publisher client-camera --tracks head/left,head/right \
+  --socket "$XDG_RUNTIME_DIR/media-bridge-rtp.sock"
+```
+
+### Host terminal 3: stereo CUDA IPC viewer
+
+```bash
+export IC_DIR="$HOME/IsaacTeleop"
+export HOST_BUNDLE="$HOME/media-bridge-livekit/host"
+export LOG_DIR="$HOME/media-bridge-results/rtp"
+"$IC_DIR/build-media-bridge-rtp/examples/media_bridge/receiver/media_bridge_receiver" \
+  --transport-plugin "$IC_DIR/build-media-bridge-rtp/src/plugins/transport_livekit/rtp/cpp/libisaac_transport_livekit_rtp.so" \
+  --url "unix:$XDG_RUNTIME_DIR/media-bridge-rtp.sock" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right \
+  --display gpu-ipc --clock-file "$LOG_DIR/clock.txt" --seconds 3600
+```
+
+For direct GPU display, change `--display gpu-ipc` to `--display gpu`. To omit
+PP2P reporting, omit `--clock-file` and the clock-probe process. The viewer's token
+argument is retained for CLI compatibility; only the helper connects to LiveKit.
+For other cameras, match the helper/viewer track names to the sender's published
+tracks. Stereo matching requires real sender metadata; RTP timestamps alone are
+not used to invent matching camera identities.
+
+The adapter bounds reordering and compressed-frame queues, requests IDRs after
+loss, and resets decode references after discontinuities. Publisher stop/start is
+supported within the viewer's existing 15-second no-frame limit. A lost helper or
+room connection requires restarting the helper/viewer. PP2P ends at viewer submit,
+not display scanout; these results are not optical latency measurements.

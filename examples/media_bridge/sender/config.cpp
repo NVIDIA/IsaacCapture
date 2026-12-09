@@ -47,7 +47,8 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
     std::string file;
     std::vector<std::string> cli;
     std::set<std::string> overrides;
-    const std::set<std::string> switches = { "--help", "--list", "--all-streams", "--check-config", "--segment-output" };
+    const std::set<std::string> switches = { "--help",         "--list",           "--all-streams",
+                                             "--check-config", "--segment-output", "--latency" };
     for (int i = 1; i < argc; ++i)
     {
         const std::string key = argv[i];
@@ -113,7 +114,8 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             const auto key = entry.first.as<std::string>();
             if (!keys.insert(key).second)
                 throw std::invalid_argument("Duplicate sender config key: " + key);
-            if (!scalars.count(key) && !sequences.count(key) && key != "all-streams" && key != "track-map")
+            if (!scalars.count(key) && !sequences.count(key) && key != "all-streams" && key != "latency" &&
+                key != "track-map")
                 throw std::invalid_argument("Unknown sender config key: " + key);
             if (overrides.count("--" + key))
                 continue;
@@ -121,6 +123,11 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             {
                 if (entry.second.as<bool>() && !overrides.count("--stream"))
                     result.push_back("--all-streams");
+            }
+            else if (key == "latency")
+            {
+                if (entry.second.as<bool>())
+                    result.push_back("--latency");
             }
             else if (key == "track-map")
             {

@@ -1,5 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+#include "latency.hpp"
+#ifdef MEDIA_BRIDGE_GPU
+#    include "gpu_display.hpp"
+#endif
 #include "stereo_pair.hpp"
 #ifdef MEDIA_BRIDGE_XR
 #    include "xr_display.hpp"
@@ -107,10 +111,15 @@ public:
         if (SDL_UpdateTexture(textures[index], nullptr, frame.pixels.get(), w * 4) != 0)
             throw std::runtime_error(SDL_GetError());
     }
-    void present()
+    void report_title(const std::string& value)
+    {
+        if (window)
+            SDL_SetWindowTitle(window, value.c_str());
+    }
+    std::uint64_t present()
     {
         if (!enabled || !renderer)
-            return;
+            return 0;
         int w, h;
         if (SDL_GetRendererOutputSize(renderer, &w, &h) != 0 || SDL_RenderClear(renderer) != 0)
             throw std::runtime_error(SDL_GetError());
@@ -125,7 +134,9 @@ public:
             if (SDL_RenderCopy(renderer, textures[i], nullptr, &rect) != 0)
                 throw std::runtime_error(SDL_GetError());
         }
+        const auto submit = latency::now();
         SDL_RenderPresent(renderer);
+        return submit;
     }
 
 private:
@@ -141,9 +152,15 @@ int main(int argc, char** argv)
 {
     try
     {
+#ifdef MEDIA_BRIDGE_GPU
+        if (argc == 4 && std::string(argv[1]) == "--gpu-viewer")
+            return GpuDisplay::child(std::stoi(argv[2]), std::stoul(argv[3]));
+#endif
         std::string url, token_file, plugin_path, publisher = "client-camera", stereo;
         std::vector<std::string> tracks;
         double seconds = 3600;
+        std::string clock_file;
+        bool immediate = false;
         bool headless = false;
         std::string display_mode = "window";
         for (int i = 1; i < argc; ++i)
@@ -154,9 +171,14 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_receiver --transport-plugin /absolute/plugin.so --url wss://HOST:8443 --token-file FILE\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
-                       "  [--display window|xr]\n"
-                       "Transport-decoded CPU RGBA; XR requires an XR-enabled build and exactly two stereo tracks.\n";
+                       "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH]\n"
+                       "GPU modes use NVDEC and device NV12; default window uses CPU RGBA. XR requires an XR-enabled build and exactly two stereo tracks.\n";
                 return 0;
+            }
+            if (arg == "--immediate-playout")
+            {
+                immediate = true;
+                continue;
             }
             if (arg == "--headless")
             {
@@ -180,6 +202,8 @@ int main(int argc, char** argv)
                 stereo = value;
             else if (arg == "--display")
                 display_mode = value;
+            else if (arg == "--clock-file")
+                clock_file = value;
             else if (arg == "--seconds")
             {
                 std::size_t used = 0;
@@ -207,8 +231,15 @@ int main(int argc, char** argv)
                 throw std::invalid_argument("Both stereo eyes must be distinct selected tracks");
             eyes = { left - tracks.begin(), right - tracks.begin() };
         }
-        if (display_mode != "window" && display_mode != "xr")
-            throw std::invalid_argument("--display must be window or xr");
+        const bool gpu = display_mode == "gpu" || display_mode == "gpu-ipc";
+        if (headless && gpu)
+            throw std::invalid_argument("GPU display requires a visible window");
+#ifndef MEDIA_BRIDGE_GPU
+        if (gpu)
+            throw std::invalid_argument("Configure MEDIA_BRIDGE_GPU=ON for GPU display");
+#endif
+        if (display_mode != "window" && display_mode != "xr" && !gpu)
+            throw std::invalid_argument("--display must be window or xr, or gpu/gpu-ipc in a GPU build");
         const bool xr = display_mode == "xr";
         if (xr && (headless || !eyes || tracks.size() != 2))
             throw std::invalid_argument(
@@ -235,6 +266,14 @@ int main(int argc, char** argv)
         if (xr)
             xr_display = std::make_unique<XrDisplay>();
 #endif
+        if (headless && !clock_file.empty())
+            throw std::invalid_argument("Viewer-submit latency requires a visible window or XR display");
+#ifdef MEDIA_BRIDGE_GPU
+        std::unique_ptr<GpuDisplay> gpu_display;
+        if (gpu)
+            gpu_display = std::make_unique<GpuDisplay>(tracks, display_mode == "gpu-ipc");
+#endif
+        latency::Report latency_report(clock_file);
         mt::Plugin plugin(plugin_path);
         struct Track
         {
@@ -248,16 +287,25 @@ int main(int argc, char** argv)
         };
         std::vector<Track> channels;
         for (const auto& name : tracks)
-            channels.push_back({ plugin.subscriber({ url, token }, publisher, name) });
-        Display display(!headless && !xr, tracks);
+            channels.push_back({ plugin.subscriber({ url, token, immediate, gpu }, publisher, name) });
+        Display display(!headless && !xr && !gpu, tracks);
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.receiver");
-        logger->info("Receiving {} tracks: CPU RGBA; no CUDA IPC or qualified P2P timing", tracks.size());
+        logger->info(
+            "Receiving {} tracks: display={}; latency reporting={}", tracks.size(), display_mode, !clock_file.empty());
         const auto start = Clock::now();
         auto report = start, last_pair = start;
         std::uint64_t pairs = 0, previous_pairs = 0;
-        auto show = [&](std::size_t i)
+        std::vector<std::optional<mt::DecodedFrame>> presented(tracks.size());
+        std::vector<std::uint64_t> paired_at(tracks.size());
+        auto show = [&](std::size_t i, std::uint64_t pair_ready)
         {
-            display.upload(i, channels[i].pending.front());
+            paired_at[i] = pair_ready;
+#ifdef MEDIA_BRIDGE_GPU
+            if (gpu_display)
+                gpu_display->upload(i, channels[i].pending.front());
+            else
+#endif
+                display.upload(i, channels[i].pending.front());
             const auto now = Clock::now();
             if (channels[i].shown)
             {
@@ -267,6 +315,7 @@ int main(int argc, char** argv)
                     logger->debug("Viewer update gap: track={} gap_ms={:.2f}", tracks[i], gap);
             }
             channels[i].last_shown = now;
+            presented[i] = channels[i].pending.front();
             channels[i].pending.pop_front();
             ++channels[i].shown;
         };
@@ -279,6 +328,7 @@ int main(int argc, char** argv)
                 const bool ended = channel.reader->finished();
                 if (auto event = channel.reader->take())
                 {
+                    event->consumer_take_ns = latency::now();
                     ++channel.received;
                     channel.last_frame = Clock::now();
                     if (event->frame_id && event->sender_timestamp_us)
@@ -301,7 +351,7 @@ int main(int argc, char** argv)
                     channel.pending.push_back(std::move(*event));
                     if (!eyes || (i != eyes->first && i != eyes->second))
                     {
-                        show(i);
+                        show(i, latency::now());
                         changed = true;
                     }
                 }
@@ -320,12 +370,13 @@ int main(int argc, char** argv)
                     const auto match = stereo_match(left.pending.front(), right.pending.front());
                     if (match == StereoMatch::Pair)
                     {
+                        const auto pair_ready = latency::now();
 #ifdef MEDIA_BRIDGE_XR
                         if (xr_display)
                             xr_display->upload(left.pending.front(), right.pending.front());
 #endif
-                        show(eyes->first);
-                        show(eyes->second);
+                        show(eyes->first, pair_ready);
+                        show(eyes->second, pair_ready);
                         changed = true;
                         ++pairs;
                         last_pair = Clock::now();
@@ -352,12 +403,35 @@ int main(int argc, char** argv)
                     throw std::runtime_error(
                         "No matching stereo pair for 15 seconds; select eyes from the same camera group");
             }
-            if (changed)
-                display.present();
+            auto record_submission = [&](std::uint64_t submit)
+            {
+                for (std::size_t i = 0; i < presented.size(); ++i)
+                    if (presented[i])
+                    {
+                        latency_report.add(
+                            tracks[i], *presented[i], presented[i]->consumer_take_ns, paired_at[i], submit);
+                        presented[i].reset();
+                    }
+            };
+            if (changed && !xr)
+            {
+                auto submit = display.present();
+#ifdef MEDIA_BRIDGE_GPU
+                if (gpu_display)
+                {
+                    submit = gpu_display->present();
+                    if (gpu_display->closed())
+                        stopped = true;
+                }
+#endif
+                record_submission(submit);
+            }
 #ifdef MEDIA_BRIDGE_XR
             // OpenXR must be serviced at headset cadence, even without a new camera pair.
             if (xr_display)
             {
+                if (changed)
+                    record_submission(latency::now());
                 xr_display->present();
                 if (xr_display->closed())
                     break;
@@ -368,6 +442,7 @@ int main(int argc, char** argv)
                 logger->info("A selected video track ended");
                 break;
             }
+            latency_report.update();
             const auto now = Clock::now();
             if (now - report >= std::chrono::seconds(5))
             {
@@ -386,6 +461,17 @@ int main(int argc, char** argv)
                 if (eyes)
                     logger->info("Stereo pairs={} interval_fps={:.1f}", pairs,
                                  (pairs - previous_pairs) / std::chrono::duration<double>(now - report).count());
+                if (!clock_file.empty())
+                {
+                    std::ostringstream text;
+                    const auto title = latency_report.print(text);
+                    display.report_title(title);
+#ifdef MEDIA_BRIDGE_GPU
+                    if (gpu_display)
+                        gpu_display->report_title(title);
+#endif
+                    std::cout << text.str() << std::flush;
+                }
                 previous_pairs = pairs;
                 report = now;
             }

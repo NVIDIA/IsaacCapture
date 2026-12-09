@@ -93,10 +93,10 @@ With `MyTransport` implementing `Transport`, the provider exports:
 
 namespace mt = isaaccapture::media_transport;
 
-extern "C" const mt::PluginApi* isaac_media_transport_plugin_v2()
+extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
 {
     static const mt::PluginApi api{
-        2,
+        4,
         []() -> mt::Transport* { return new MyTransport; },
         [](mt::Transport* provider) { delete provider; }
     };

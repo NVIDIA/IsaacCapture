@@ -77,7 +77,7 @@ int main(int argc, char** argv)
         bool all_streams = false, explicit_track = false;
         double seconds = 15, camera_timeout = 5;
         std::uint32_t bitrate = 4000000;
-        bool list = false;
+        bool list = false, latency = false;
         for (int i = 1; i < static_cast<int>(args.size()); ++i)
         {
             const std::string arg = args[i];
@@ -92,7 +92,7 @@ int main(int argc, char** argv)
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url wss://HOST:8443 --token-file FILE --track cam]\n"
-                       "One H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
+                       "[--latency] adds SDK-ready through transport-submit timing metadata.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
             }
             if (arg == "--check-config")
@@ -103,6 +103,11 @@ int main(int argc, char** argv)
             if (arg == "--segment-output")
             {
                 segment_output = true;
+                continue;
+            }
+            if (arg == "--latency")
+            {
+                latency = true;
                 continue;
             }
             if (arg == "--list")
@@ -409,6 +414,20 @@ int main(int argc, char** argv)
                 throw std::runtime_error("Cannot open encoded output stream");
             }
         }
+        std::uint64_t boot_id = 14695981039346656037ULL;
+        if (latency)
+        {
+            std::ifstream boot("/proc/sys/kernel/random/boot_id");
+            std::string id;
+            std::getline(boot, id);
+            if (id.empty())
+                throw std::runtime_error("Cannot identify client clock boot");
+            for (unsigned char c : id)
+            {
+                boot_id ^= c;
+                boot_id *= 1099511628211ULL;
+            }
+        }
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.sender");
@@ -514,7 +533,9 @@ int main(int argc, char** argv)
                         }
                     }
                     std::vector<std::uint8_t> payload;
+                    const auto encoder_begin = now_ns();
                     timed("encode", track.name, [&] { payload = track.encoder->encode(stamp, key); });
+                    const auto encoder_end = now_ns();
                     if (keyframe(payload))
                         logger->debug(
                             "Encoded keyframe: track={} frame_id={} bytes={}", track.name, frame_id, payload.size());
@@ -528,6 +549,10 @@ int main(int argc, char** argv)
                         frame.timestamp_us = stamp;
                         frame.frame_id = frame_id;
                         frame.data = std::move(payload);
+                        if (latency)
+                            frame.timing = mt::FrameTiming{ { static_cast<std::uint64_t>(timeline.sdk_ready_ns),
+                                                              read_end, encoder_begin, encoder_end, now_ns(), 0 },
+                                                            boot_id };
                         bool accepted = false;
                         timed("publish", track.name, [&] { accepted = track.source->publish(std::move(frame)); });
                         if (!accepted)
