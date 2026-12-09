@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..errors import EvidenceUnavailable, ValidationError
+from . import cache
 from .episode import read_take
 from .robot import RobotProfile, load_robot_profile
 from .solvers import make_solver
@@ -68,28 +70,65 @@ def build_artifacts(
     )
 
 
+def targets_for(ref_path: Path, settings: dict[str, Any] | None) -> Targets:
+    """Read and target one episode without solving, so source validity can be judged on its own."""
+    if not settings or "robot_profile" not in settings:
+        raise EvidenceUnavailable("the profile has no joint_quality.robot_profile")
+    return compute_targets(read_take(ref_path), load_robot_profile(settings["robot_profile"]))
+
+
 _CACHE: OrderedDict[tuple, JointArtifacts] = OrderedDict()
 _LOCK = threading.Lock()
 _CACHE_SIZE = 8
+
+
+def _calibration_digests(episode: Path) -> dict[str, str]:
+    """Digests of the session's calibration files, so an in-place edit changes every cache key."""
+    from .episode import EXTRINSICS_FILE, WRIST_OFFSETS_FILE, _digest, calibration_dir
+
+    session = calibration_dir(Path(episode))
+    return {
+        name: _digest(session / name) if (session / name).is_file() else "absent"
+        for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)
+    }
 
 
 def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None) -> JointArtifacts:
     """The artifacts of an episode under a profile's ``joint_quality`` settings, converted once per key.
 
     The key covers the episode revision, the settings, and the robot profile and calibration digests, so an
-    in-place change of any invalidates it. Raises ``EvidenceUnavailable`` when the profile sets none up.
+    in-place change of any invalidates it. With ``settings['cache_dir']`` (or ``DQT_CACHE_DIR``) the result is
+    also kept on disk, shared across processes. Raises ``EvidenceUnavailable`` when the profile sets none up.
     """
     if not settings or "robot_profile" not in settings:
         raise EvidenceUnavailable("the profile has no joint_quality.robot_profile")
     robot = load_robot_profile(settings["robot_profile"])
-    key = (str(ref_path), revision, repr(sorted(settings.items())), robot.digest, CONVERTER_VERSION)
+    digest = cache.cache_key(
+        str(ref_path),
+        revision,
+        sorted(settings.items()),
+        robot.digest,
+        _calibration_digests(ref_path),
+        CONVERTER_VERSION,
+    )
     with _LOCK:
-        if key in _CACHE:
-            _CACHE.move_to_end(key)
-            return _CACHE[key]
-    built = build_artifacts(ref_path, settings["robot_profile"], settings.get("solver", "dls"))
+        if digest in _CACHE:
+            _CACHE.move_to_end(digest)
+            return _CACHE[digest]
+    directory = settings.get("cache_dir") or os.environ.get("DQT_CACHE_DIR")
+    entry = Path(directory) / f"{digest}.npz" if directory else None
+    built = None
+    if entry is not None and entry.is_file():
+        try:
+            built = cache.load(entry, robot)
+        except (OSError, ValueError, KeyError):
+            built = None
+    if built is None:
+        built = build_artifacts(ref_path, settings["robot_profile"], settings.get("solver", "dls"))
+        if entry is not None:
+            cache.save(built, entry)
     with _LOCK:
-        _CACHE[key] = built
+        _CACHE[digest] = built
         while len(_CACHE) > _CACHE_SIZE:
             _CACHE.popitem(last=False)
     return built

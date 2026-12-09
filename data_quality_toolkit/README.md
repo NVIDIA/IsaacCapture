@@ -106,6 +106,38 @@ timestamps; the evidence names the field used.
   A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
   raises `ValidationError` otherwise.
 
+## Joint quality gate and EgoCap-to-LeRobot conversion
+
+`joint_quality` asks whether a recorded movement can be followed by a robot as smooth commands within its limits.
+It converts one EgoCap episode with `convert_episode_to_lerobot` (`sdk/conversion/`), then scores six criteria:
+`conversion_data_quality`, `wrist_pose_fidelity`, `hand_articulation_fidelity`, `bimanual_placement_fidelity`,
+`command_smoothness` and `joint_feasibility`.
+
+```python
+from data_quality_toolkit.sdk import convert_episode_to_lerobot
+
+result = convert_episode_to_lerobot(
+    "/data/session/episode_0",
+    output_dir="/exports/touch_000",
+    robot_profile="/configs/robot.yaml",
+    solver="dls",
+    fps=30,
+)
+```
+
+Select it like any gate (`--process joint_quality`). The profile enables it with a `joint_quality` object:
+`robot_profile` (a YAML file naming the URDF, `base_link`, `tool_frames`, `arm_joints` and `hand_joints` per side,
+`base_from_camera`, replay limits), `solver`, optional `budgets` and `optional_members`. Without it every member is
+`unavailable`.
+
+- Targets are computed once from the recorded poses and the session's `head_camera_extrinsics.json` and
+  `wrist_calibration_offsets.json` (`pose_source` must be `openxr`); the conventions are in `conversion/targets.py`.
+- Evaluation uses the NumPy forward kinematics in `conversion/kinematics.py`, never the solver's own model.
+- Solvers are a name-to-factory registry (`conversion/solvers.py`). `dls` solves the arms and takes the hand angles from
+  an optional callable; without one `hand_articulation_fidelity` is `unavailable`, so list it under
+  `optional_members` to let the gate complete. `ic` needs the optional Sharpa dependencies and is not wired yet.
+- Writing or reading LeRobot Parquet needs `pyarrow`; the rest of the SDK does not.
+
 ## Adding a criterion and pinning it in a gate
 
 A criterion is a descriptor plus a pure function from the episode's timestamps and the profile to the outcome fields.

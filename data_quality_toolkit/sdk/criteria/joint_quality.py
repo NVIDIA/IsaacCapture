@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ..conversion.artifact import JointArtifacts, artifacts_for
+from ..conversion.artifact import JointArtifacts, artifacts_for, targets_for
 from ..conversion.kinematics import forward_batch
 from ..conversion.robot import SIDES
 from ..descriptors import CriterionDescriptor, MetricSpec
@@ -57,12 +57,13 @@ def _durations(times: np.ndarray) -> np.ndarray:
 
 
 def _fractions(ok: dict[str, np.ndarray], eligible: dict[str, np.ndarray], weights: np.ndarray):
-    """Per side: passing duration over eligible duration; sides with no eligible time are omitted."""
+    """Per side: passing duration over eligible duration; a side with no eligible time makes it unavailable."""
     out = {}
     for side, flags in ok.items():
         total = float(weights[eligible[side]].sum())
-        if total > 0:
-            out[side] = float(weights[eligible[side] & flags].sum()) / total
+        if total <= 0:
+            raise EvidenceUnavailable(f"no eligible time on the {side} side")
+        out[side] = float(weights[eligible[side] & flags].sum()) / total
     return out
 
 
@@ -152,12 +153,12 @@ def _longest_run_s(invalid: np.ndarray, weights: np.ndarray) -> tuple[float, int
 
 def compute_conversion_data_quality(data: EpisodeData, profile: Profile) -> dict[str, Any]:
     """Score 0 when a side's source is invalid for longer than the profile allows."""
-    art = _art(data, profile)
+    targets = targets_for(data.ref.path, profile.joint_quality)
     budgets = _budgets(profile)
-    weights = _durations(art.times)
+    weights = _durations(targets.times)
     worst, defects, findings = 0.0, 0, []
     for side in SIDES:
-        invalid = ~art.targets.valid[side]
+        invalid = ~targets.valid[side]
         gap, first, last = _longest_run_s(invalid, weights)
         defects += int(invalid.sum())
         if gap > budgets["max_invalid_gap_s"]:

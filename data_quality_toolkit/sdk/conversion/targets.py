@@ -93,7 +93,7 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
         target = tilt @ (camera_chain @ world)
         target[:, :3, 3] += np.asarray(robot.base_offset_m)
         wrist[side] = target
-        landmarks[side] = take.skeleton[side][:, nodes, :3, 3]
+        landmarks[side] = take.skeleton[side][:, nodes][:, :, :3, 3]
         finite = np.all(np.isfinite(target), axis=(1, 2))
         valid[side] = finite & take.tracked[side] & np.all(take.skeleton_valid[side][:, nodes], axis=1)
         reasons[side] = [
