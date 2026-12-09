@@ -251,3 +251,107 @@ def test_deploy_with_sipl_checks_the_shipped_platform_file_and_system_files(
 def test_deploy_without_sipl_has_no_sipl_check(monkeypatch, capsys):
     scripts = deploy_script(monkeypatch, capsys)
     assert not any("nvsipl_query" in s for s in scripts)
+
+
+def test_deploy_replace_stops_senders_and_deletes_only_the_release_before_preparing(
+    monkeypatch, capsys
+):
+    scripts = deploy_script(monkeypatch, capsys, "--replace")
+    stop, delete, prepare = scripts[0], scripts[1], scripts[2]
+    assert "kill -INT" in stop
+    assert delete.strip() == f"rm -rf {RELEASES_DIR}/rel"
+    assert "already exists" in prepare
+
+
+def test_deploy_without_replace_still_refuses_an_existing_release(monkeypatch, capsys):
+    scripts = deploy_script(monkeypatch, capsys)
+    assert not any(s.strip().startswith("rm -rf") for s in scripts)
+    assert "already exists" in scripts[0]
+
+
+def test_reboot_dry_run_checks_sudo_and_no_running_sender_before_rebooting(capsys):
+    lines = dry_run_lines(capsys, "reboot")
+    (script,) = remote_scripts(lines[:1])
+    assert "run 'stop' first" in script
+    assert "sudo -n true" in script
+    assert "sudo -n systemctl reboot" in lines[-1]
+
+
+def _reboot_environment(monkeypatch, script):
+    """Stand in for ssh and the clock; `script` is (returncode, stdout) per ssh call after the pre-check."""
+    calls = []
+    results = iter([(0, "")] + list(script))
+    clock = [0.0]
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        code, out = next(results)
+        return SimpleNamespace(returncode=code, stdout=out)
+
+    monkeypatch.setattr(deploy_sender.subprocess, "run", run)
+    monkeypatch.setattr(deploy_sender.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        deploy_sender.time,
+        "sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    return calls
+
+
+def test_reboot_returns_once_a_new_boot_answers(monkeypatch, capsys):
+    # Boot id before, the reboot request, a failed probe, the old boot, then a new boot.
+    calls = _reboot_environment(
+        monkeypatch,
+        [(0, "old\n"), (255, ""), (255, ""), (0, "old\n"), (0, "new\n")],
+    )
+    deploy_sender.cmd_reboot("user@host", 120, False)
+    assert "target is back" in capsys.readouterr().out
+    assert "sudo -n systemctl reboot" in calls[2][0][-1]
+
+
+def test_reboot_refused_on_the_target_is_not_reported_as_recovered(monkeypatch):
+    # The reboot is rejected and the old boot keeps answering.
+    _reboot_environment(monkeypatch, [(0, "old\n"), (1, "")] + [(0, "old\n")] * 50)
+    with pytest.raises(deploy_sender.DeployError, match="still on the old boot"):
+        deploy_sender.cmd_reboot("user@host", 60, False)
+
+
+def test_reboot_fails_when_ssh_never_comes_back(monkeypatch):
+    _reboot_environment(monkeypatch, [(0, "old\n"), (255, "")] + [(255, "")] * 50)
+    with pytest.raises(deploy_sender.DeployError, match=r"within 30 s.*did not accept"):
+        deploy_sender.cmd_reboot("user@host", 30, False)
+
+
+def test_reboot_refuses_when_the_boot_id_cannot_be_read(monkeypatch):
+    calls = _reboot_environment(monkeypatch, [(255, "")])
+    with pytest.raises(deploy_sender.DeployError, match="could not read the boot id"):
+        deploy_sender.cmd_reboot("user@host", 60, False)
+    assert len(calls) == 2  # pre-check and boot-id read only; no reboot request
+
+
+def test_reboot_bounds_every_ssh_call_by_the_remaining_budget(monkeypatch):
+    calls = _reboot_environment(monkeypatch, [(0, "old\n"), (255, ""), (0, "new\n")])
+    deploy_sender.cmd_reboot("user@host", 60, False)
+    assert all(kwargs.get("timeout") is not None for _, kwargs in calls)
+    assert all(kwargs["timeout"] <= 60 for _, kwargs in calls)
+
+
+def test_reboot_stalled_probe_counts_as_no_answer(monkeypatch):
+    clock = [0.0]
+    state = {"n": 0}
+
+    def run(command, **kwargs):
+        state["n"] += 1
+        if state["n"] == 1:
+            return SimpleNamespace(returncode=0, stdout="")
+        if state["n"] == 2:
+            return SimpleNamespace(returncode=0, stdout="old\n")
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(deploy_sender.subprocess, "run", run)
+    monkeypatch.setattr(deploy_sender.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        deploy_sender.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)
+    )
+    with pytest.raises(deploy_sender.DeployError, match="did not accept"):
+        deploy_sender.cmd_reboot("user@host", 40, False)

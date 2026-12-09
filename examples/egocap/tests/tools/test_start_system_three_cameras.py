@@ -134,7 +134,7 @@ def test_three_streams_start_one_sender_one_receiver_and_one_bridge_in_the_order
     assert to_the_orin == [
         ["stop"],
         ["stop-daemon"],
-        ["deploy", "--with-sipl", "--name", "egocap-start"],
+        ["deploy", "--with-sipl", "--replace", "--name", "egocap-start"],
         ["stop"],
     ]
     assert _child(recorded_main, "sender").command == [
