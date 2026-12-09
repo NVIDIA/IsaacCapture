@@ -391,9 +391,8 @@ echo "built and tested: {directory}/build/argus_sender  (not activated, no camer
         dry_run,
     )
     if with_sipl:
-        # The release carries the platform file; the drivers and tuning it needs are system-wide and come with the
-        # camera vendor's SIPL driver package, so check that they are there and that SIPL accepts the platform
-        # file, read-only.
+        # The release carries the platform file; the camera module drivers and the tuning file it needs are
+        # system-wide, not part of a release. Check, read-only, that they are present and that SIPL accepts the file.
         print(
             "==> checking the SIPL platform file and system prerequisites", flush=True
         )
@@ -403,7 +402,7 @@ echo "built and tested: {directory}/build/argus_sender  (not activated, no camer
 set -e
 cd {directory}
 for f in {" ".join(SIPL_SYSTEM_FILES)}; do
-    [[ -e $f ]] || {{ echo "missing $f; install the camera vendor's SIPL driver package on the target" >&2; exit 1; }}
+    [[ -e $f ]] || {{ echo "missing $f: the SHW5G SIPL camera module driver and tuning file, from the camera vendor's SIPL driver package, must be installed on the target (see deploy/README.md, SIPL system prerequisites)" >&2; exit 1; }}
 done
 command -v nvsipl_query >/dev/null || {{ echo "nvsipl_query is not installed on the target" >&2; exit 1; }}
 query=$(nvsipl_query -t src/configs/{SIPL_PLATFORM_FILE} -c {SIPL_PLATFORM_NAME}) \\
