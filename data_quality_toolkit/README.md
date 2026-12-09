@@ -109,9 +109,8 @@ timestamps; the evidence names the field used.
 ## Joint quality gate and EgoCap-to-LeRobot conversion
 
 `joint_quality` asks whether a recorded movement can be followed by a robot as smooth commands within its limits.
-It converts one EgoCap episode with `convert_episode_to_lerobot` (`sdk/conversion/`), then scores five criteria:
-`wrist_pose_fidelity`, `hand_articulation_fidelity`, `command_smoothness`, `joint_feasibility` and
-`label_integrity`. Source defects (dropouts, freezes, clock gaps) are graded by the Tracking and Timing checks;
+It converts one EgoCap episode with `convert_episode_to_lerobot` (`sdk/conversion/`), then scores four motion criteria:
+`wrist_pose_fidelity`, `hand_articulation_fidelity`, `command_smoothness` and `joint_feasibility`. Source defects (dropouts, freezes, clock gaps) are graded by the Tracking and Timing checks;
 the criteria here only name the stream and interval in their evidence. Left-right placement is a diagnostic in
 `wrist_pose_fidelity`, computed from the same residuals.
 
@@ -122,7 +121,7 @@ result = convert_episode_to_lerobot(
     "/data/session/episode_0",
     output_dir="/exports/touch_000",
     robot_profile="/configs/robot.yaml",
-    solver="dls",
+    solver="ic",
     fps=30,
 )
 ```
@@ -130,18 +129,20 @@ result = convert_episode_to_lerobot(
 Select it like any gate (`--process joint_quality`). The profile enables it with a `joint_quality` object:
 `robot_profile` (a YAML file naming the URDF, `base_link`, `tool_frames`, `arm_joints` and `hand_joints` per side,
 `base_from_camera`, `align_gravity`, replay limits), `solver`, `fps` (output rate of a raw episode), optional
-`budgets` and `optional_members`, and `commands`: `"published"` (default) scores the rows reopened from the published
-dataset, so writer defects show; `"mapping"` scores the in-memory commands (`label_integrity` is then advisory).
+`budgets` and `optional_members`, and `commands`: `"published"` (default) scores the joint rows reopened from the published
+dataset, so writer defects show; `"mapping"` scores the in-memory commands.
 Published datasets are written once per result under `export_dir`/`cache_dir`. Without the object every member is
 `unavailable`.
 
 - Targets are computed once from the recorded poses and the session's `head_camera_extrinsics.json` and
   `wrist_calibration_offsets.json` (`pose_source` must be `openxr`); the conventions are in `conversion/targets.py`.
 - Evaluation uses the NumPy forward kinematics in `conversion/kinematics.py`, never the solver's own model.
-- Solvers are a name-to-factory registry (`conversion/solvers.py`). `dls` solves the arms and takes the hand angles from
-  an optional callable; without one `hand_articulation_fidelity` is `unavailable`, so list it under
-  `optional_members` to let the gate complete. `ic` solves the fingers with the public Sharpa hand kinematics (`robotic_grounding`, imported
-  lazily; a missing install reports the evidence unavailable).
+- Solvers are a name-to-factory registry (`conversion/solvers.py`). `ic` solves the arms and the fingers (public Sharpa hand
+  kinematics, `robotic_grounding`, imported lazily; a missing install reports the evidence unavailable) and is the
+  solver to select when `hand_articulation_fidelity` must be scored. `dls` solves the arms and takes hand angles from
+  an optional callable; without one the hand criterion is `unavailable`, so list it under `optional_members`.
+- `hand_articulation_fidelity` runs the hand model's forward kinematics on the emitted finger angles and compares the
+  compared sites (thumb MCP and tip, and PIP and tip of each finger) with their scaled landmark targets, per side.
 - Writing or reading LeRobot Parquet needs `pyarrow`; the rest of the SDK does not.
 
 ## Adding a criterion and pinning it in a gate

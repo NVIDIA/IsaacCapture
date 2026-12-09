@@ -33,8 +33,19 @@ def arm_names(side: str) -> list[str]:
     return [f"{side}_arm_{i}" for i in range(7)]
 
 
+SHARPA_JOINTS = (
+    "thumb_CMC_FE thumb_CMC_AA thumb_MCP_FE thumb_MCP_AA thumb_IP "
+    "index_MCP_FE index_MCP_AA index_PIP index_DIP middle_MCP_FE middle_MCP_AA middle_PIP middle_DIP "
+    "ring_MCP_FE ring_MCP_AA ring_PIP ring_DIP pinky_CMC pinky_MCP_FE pinky_MCP_AA pinky_PIP pinky_DIP"
+).split()
+#: Set by a test that needs the world's hand joints to carry the public Sharpa names.
+USE_SHARPA_NAMES = False
+
+
 def hand_names(side: str) -> list[str]:
     """The twenty-two hand joint names of a side."""
+    if USE_SHARPA_NAMES:
+        return [f"{side}_{name}" for name in SHARPA_JOINTS]
     return [f"{side}_hand_{i}" for i in range(22)]
 
 

@@ -4,8 +4,8 @@
 """One evaluator for named, timestamped joint commands and the optional targets aligned to them.
 
 Forward kinematics and the residuals built on it are computed once per ``Evaluation`` and shared by every
-criterion. Commands come either from the in-memory conversion (a mapping assessment) or from the rows reopened
-from the published dataset (a training-label assessment), so writer defects are visible to the same checks.
+criterion. Commands come either from the in-memory conversion or from the joint rows reopened from the published
+dataset, so a writer defect shows up in the same motion checks.
 """
 
 from __future__ import annotations
@@ -21,12 +21,8 @@ import numpy as np
 
 from ..errors import EvidenceUnavailable
 from .kinematics import forward_batch
-from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH, RobotProfile
+from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, RobotProfile
 from .targets import Targets
-
-#: Float32 storage and the unit round trip allow this much disagreement between a command and its stored row.
-LABEL_TOLERANCE_RAD = 1e-4
-CADENCE_TOLERANCE = 0.01
 
 
 @dataclass
@@ -51,7 +47,7 @@ class Evaluation:
     commands: Commands
     targets: Targets | None = None
     status: dict[str, np.ndarray] | None = None
-    solved_landmarks: dict[str, np.ndarray] | None = None
+    hand_model: Any = None
     _fk: dict[str, np.ndarray] = field(default_factory=dict, repr=False)
 
     def columns(self, side: str) -> list[int]:
@@ -77,6 +73,17 @@ class Evaluation:
         rel = np.einsum("nji,njk->nik", fk[:, :3, :3], target[:, :3, :3])
         angle = np.degrees(np.arccos(np.clip((np.trace(rel, axis1=1, axis2=2) - 1) / 2, -1, 1)))
         return pos, angle
+
+    def hand_residuals_mm(self, side: str) -> tuple[np.ndarray, list[int]]:
+        """Distance (mm, (N, K)) from the forward kinematics of the emitted finger angles to the target landmarks.
+
+        Also returns the indices of the K compared landmarks among the targets' landmarks.
+        """
+        if self.targets is None or self.hand_model is None:
+            raise EvidenceUnavailable("the converter has no hand model, so emitted finger angles cannot be scored")
+        cols = [self.commands.names.index(j) for j in self.robot.hand_joints[side]]
+        resid = self.hand_model.residuals_mm(self.commands.angles[:, cols], self.targets.landmarks[side], side)
+        return resid, self.hand_model.compared_landmarks(side)
 
     @cached_property
     def relative_residual_mm(self) -> np.ndarray:
@@ -124,7 +131,7 @@ def evaluation_of(art: Any) -> Evaluation:
     """The shared evaluation of an artifacts object's in-memory commands, built once per artifacts instance."""
     if getattr(art, "_evaluation", None) is None:
         art._evaluation = Evaluation(
-            art.robot, Commands.from_artifacts(art), art.targets, art.status, art.solved_landmarks
+            art.robot, Commands.from_artifacts(art), art.targets, art.status, art.hand_model
         )
     return art._evaluation
 
@@ -221,80 +228,6 @@ def commands_from_rows(pub: Published, robot: RobotProfile) -> Commands:
             lo, hi = ACTION_SLICES[f"{side}_{part}"]
             angles[:, [index[j] for j in joints]] = action[:, lo:hi]
     return Commands(names, pub.timestamp, angles)
-
-
-def check_published(
-    pub: Published, robot: RobotProfile, expected: np.ndarray | None = None
-) -> list[dict[str, Any]]:
-    """Label-integrity checks on reopened rows: layout, units, cadence, alignment and agreement with intent.
-
-    Each check is ``{"check", "ok", "detail"}``. ``expected`` is the in-memory (N, J) command array in robot joint
-    order the rows were meant to carry.
-    """
-    checks: list[dict[str, Any]] = []
-
-    def add(name: str, ok: bool, detail: str = "") -> None:
-        checks.append({"check": name, "ok": bool(ok), "detail": detail})
-
-    n = pub.action.shape[0]
-    features = pub.info.get("features", {})
-    widths = [features.get("observation.state", {}).get("shape"), features.get("action", {}).get("shape")]
-    add(
-        "layout.widths",
-        widths == [[STATE_WIDTH], [ACTION_WIDTH]]
-        and pub.state.shape[1:] == (STATE_WIDTH,)
-        and pub.action.shape[1:] == (ACTION_WIDTH,),
-        f"declared {widths}, rows {pub.state.shape[1:]}/{pub.action.shape[1:]}",
-    )
-    declared = pub.modality.get("action", {})
-    add(
-        "layout.slices",
-        all(declared.get(k) == {"start": a, "end": b} for k, (a, b) in ACTION_SLICES.items()),
-        "action slice table",
-    )
-    add("layout.joint_names", list(pub.modality.get("joint_names", [])) == robot.joint_names(), "named order")
-    add(
-        "units",
-        pub.manifest.get("units") == {"position": "m", "angle": "rad", "time": "s"},
-        f"declared {pub.manifest.get('units')}",
-    )
-    dt = np.diff(pub.timestamp)
-    increasing = bool(np.all(dt > 0)) and np.all(np.isfinite(pub.timestamp))
-    add("timestamps.increasing", increasing, "strictly increasing and finite")
-    add("frames.index", np.array_equal(pub.frame_index, np.arange(n)), "frame_index is 0..N-1")
-    add("frames.count", pub.info.get("total_frames") == n, f"declared {pub.info.get('total_frames')}, rows {n}")
-    if increasing and dt.size:
-        measured, declared_fps = 1.0 / float(np.median(dt)), float(pub.info.get("fps", 0))
-        add(
-            "cadence",
-            declared_fps > 0 and abs(measured - declared_fps) <= CADENCE_TOLERANCE * declared_fps,
-            f"declared {declared_fps:g} Hz, median row rate {measured:.3f} Hz",
-        )
-    convention = pub.manifest.get("conventions", {}).get("action_alignment", "same_instant")
-    if convention in ("same_instant", "next_state"):
-        ok = True
-        for side in SIDES:
-            for part in ("arm", "hand"):
-                a, b = ACTION_SLICES[f"{side}_{part}"], STATE_SLICES[f"{side}_{part}"]
-                state, action = pub.state[:, slice(*b)], pub.action[:, slice(*a)]
-                if convention == "same_instant":
-                    ok &= bool(np.allclose(state, action, atol=LABEL_TOLERANCE_RAD))
-                else:
-                    ok &= bool(np.allclose(state[1:], action[:-1], atol=LABEL_TOLERANCE_RAD))
-        add("alignment", ok, f"action vs state under the declared {convention} convention")
-    else:
-        add("alignment", False, f"unknown action alignment convention {convention!r}")
-    add("values.finite", bool(np.all(np.isfinite(pub.action)) and np.all(np.isfinite(pub.state))), "no NaN or inf")
-    if expected is not None:
-        stored = commands_from_rows(pub, robot).angles
-        same_shape = stored.shape == expected.shape
-        gap = float(np.max(np.abs(stored - expected))) if same_shape else float("inf")
-        add(
-            "correspondence",
-            same_shape and gap <= LABEL_TOLERANCE_RAD,
-            f"largest stored-vs-intended gap {gap:.3g} rad",
-        )
-    return checks
 
 
 def artifact_identity(art: Any) -> str:

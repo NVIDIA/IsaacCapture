@@ -43,8 +43,6 @@ def save(art, path: Path) -> None:
         arrays[f"valid_{side}"] = t.valid[side]
         arrays[f"hand_valid_{side}"] = t.hand_valid[side]
         arrays[f"status_{side}"] = np.array([str(s) for s in art.status[side]])
-        if art.solved_landmarks is not None:
-            arrays[f"solved_{side}"] = art.solved_landmarks[side]
     meta = {
         "provenance": art.provenance,
         "hands_solved": art.hands_solved,
@@ -78,10 +76,7 @@ def load(path: Path, robot: RobotProfile):
             hand_valid={s: z[f"hand_valid_{s}"] for s in SIDES},
             reasons=meta["reasons"],
         )
-        solved = {s: z[f"solved_{s}"] for s in SIDES} if f"solved_{SIDES[0]}" in z else None
         status = {s: np.array(z[f"status_{s}"], dtype=object) for s in SIDES}
         angles = z["angles"]
     holds = {s: [(int(r), str(why)) for r, why in v] for s, v in meta["hold_reasons"].items()}
-    return JointArtifacts(
-        robot, targets, angles, status, holds, bool(meta["hands_solved"]), meta["provenance"], solved
-    )
+    return JointArtifacts(robot, targets, angles, status, holds, bool(meta["hands_solved"]), meta["provenance"])

@@ -23,7 +23,6 @@ from .artifact import JointArtifacts
 from .evaluation import (
     Evaluation,
     artifact_identity,
-    check_published,
     commands_from_rows,
     read_published,
 )
@@ -161,7 +160,6 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
                     "landmarks": "palm-local (palm frame of the source skeleton)",
                     "head_relative": "first headset frame",
                 },
-                "action_alignment": "same_instant",
                 "hands_solved": art.hands_solved,
             },
             "landmark_names": list(art.targets.landmark_names),
@@ -198,8 +196,8 @@ def _export_root(art: JointArtifacts, settings: dict[str, Any]) -> Path:
     return base / "lerobot" / artifact_identity(art)
 
 
-def published_evaluation(art: JointArtifacts, settings: dict[str, Any]):
-    """``(Evaluation, checks)`` of the reopened published rows of ``art``, published once per artifact identity.
+def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evaluation:
+    """The ``Evaluation`` of the joint rows reopened from the published dataset of ``art`` (written once).
 
     Every criterion of one episode shares this result, so conversion, writing and reading happen once.
     """
@@ -214,7 +212,7 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]):
                     raise
         pub = read_published(root)
         evaluation = Evaluation(
-            art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.solved_landmarks
+            art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.hand_model
         )
-        art._published = (evaluation, check_published(pub, art.robot, art.angles))
+        art._published = evaluation
     return art._published

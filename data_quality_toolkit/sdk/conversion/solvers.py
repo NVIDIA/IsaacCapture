@@ -162,7 +162,7 @@ class IcSolver(DlsSolver):
     """The public Sharpa hand kinematics for the fingers, the NumPy arm solver for the wrists."""
 
     name = "ic"
-    version = "2"
+    version = "3"
 
     def __init__(self, **options) -> None:
         """Resolve the optional hand dependency now so a missing install is reported before any episode runs."""
