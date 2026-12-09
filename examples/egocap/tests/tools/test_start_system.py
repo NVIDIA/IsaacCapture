@@ -3100,7 +3100,7 @@ def test_detect_deploys_once_with_detection_and_runs_the_detected_profile(
 ):
     _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect"]) == 0
-    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and d[1] == "x"]
+    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
     assert verbs[:3] == ["stop", "stop-daemon", "deploy"] and verbs.count("deploy") == 1
     deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
     assert "--with-sipl" in deploy and "--replace" in deploy
@@ -3124,7 +3124,7 @@ def test_detect_deploys_before_the_start_checks_refuse(monkeypatch, tmp_path: Pa
 def test_detect_with_skip_deploy_reads_the_releases_detected_profile(recorded_main, monkeypatch, tmp_path: Path):
     _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect", "--skip-deploy", "--release", "rel1"]) == 0
-    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and d[1] == "x"]
+    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
     assert "deploy" not in verbs and "show-detected" in verbs
     shown = next(d for d in recorded_main.deploys if "show-detected" in d)
     assert shown[shown.index("--name") + 1] == "rel1"
