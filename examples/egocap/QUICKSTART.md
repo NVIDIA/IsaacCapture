@@ -71,7 +71,7 @@ starts only CaptureServer and the backend; for that three-terminal route see
 ### Real tracking: needed before the real rig
 
 `--mock` is refused together with `--orin`, so the real-rig command always runs real capture. That needs the
-IsaacCapture Python package built in this checkout with `ISAAC_ROOT` set to the checkout root, the tracking hardware
+IsaacCapture Python package installed from this checkout, the tracking hardware
 (headset, and gloves for a glove station) and the CloudXR service running before the backend starts; see
 [`capture_server/README.md`](capture_server/README.md#setup-real) for the exact commands and validated versions. A
 station with gloves also needs `EGOCAP_CAPTURE_PLUGINS=manus` set for the launcher; the station file only lists the
@@ -96,7 +96,6 @@ latency tool. One command then deploys the sender to the Orin and runs everythin
 ```bash
 EGOCAP_CAPTURE_PLUGINS=manus \
 uv run python tools/start_system.py --orin user@192.0.2.10 --open \
-  --deploy-script ../camera_streamer/argus_sender/deploy/deploy_sender.py \
   --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
   --livekit-server /path/to/livekit-server \
   --station-config ~/egocap_station.yaml
