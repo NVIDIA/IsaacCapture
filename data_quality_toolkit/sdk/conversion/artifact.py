@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import threading
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,7 +93,22 @@ def targets_for(ref_path: Path, settings: dict[str, Any] | None) -> Targets:
 
 _CACHE: OrderedDict[tuple, JointArtifacts] = OrderedDict()
 _LOCK = threading.Lock()
-_BUILD_LOCKS: dict[str, threading.Lock] = {}
+
+
+class _BuildLock:
+    """A per-key lock that can be weakly referenced, so a key's entry disappears once nobody holds it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
+_BUILD_LOCKS: weakref.WeakValueDictionary[str, _BuildLock] = weakref.WeakValueDictionary()
 _CACHE_SIZE = 8
 
 
@@ -129,7 +145,9 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
         if digest in _CACHE:
             _CACHE.move_to_end(digest)
             return _CACHE[digest]
-        build_lock = _BUILD_LOCKS.setdefault(digest, threading.Lock())
+        build_lock = _BUILD_LOCKS.get(digest)
+        if build_lock is None:
+            build_lock = _BUILD_LOCKS[digest] = _BuildLock()
     with build_lock:  # concurrent callers of one key wait for a single conversion
         with _LOCK:
             if digest in _CACHE:
@@ -152,7 +170,6 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
             _CACHE[digest] = built
             while len(_CACHE) > _CACHE_SIZE:
                 _CACHE.popitem(last=False)
-            _BUILD_LOCKS.pop(digest, None)
     return built
 
 

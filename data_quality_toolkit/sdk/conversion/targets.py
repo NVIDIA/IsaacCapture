@@ -26,43 +26,47 @@ from .robot import SIDES, RobotProfile
 
 #: Rotates OpenXR coordinates into forward-left-up coordinates of the same body.
 C = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-#: Manus skeleton nodes (25: root, thumb 1-4, five per finger) whose palm-local positions are the landmarks.
-_FINGERS = ("index", "middle", "ring", "little")
+#: Palm-local landmarks: the skeleton nodes (25: root, thumb 1-4, five per finger) minus the finger metacarpals.
 LANDMARK_NODES = {
     **{f"thumb_{j}": 1 + i for i, j in enumerate(("cmc", "mcp", "ip", "tip"))},
     **{
-        f"{finger}_{joint}": 5 + 5 * f + i
-        for f, finger in enumerate(_FINGERS)
-        for i, joint in enumerate(("metacarpal", "proximal", "intermediate", "distal", "tip"))
+        f"{finger}_{joint}": 6 + 5 * f + i
+        for f, finger in enumerate(("index_finger", "middle_finger", "ring_finger", "pinky"))
+        for i, joint in enumerate(("mcp", "pip", "dip", "tip"))
     },
 }
-#: The finger knuckle (MCP) nodes that define the palm frame, and the root node it is anchored to.
-_MCP_NODES = {finger: 6 + 5 * f for f, finger in enumerate(_FINGERS)}
-_ROOT_NODE = 0
-_MIN_PALM_SPAN_M = 1e-3
+_MCP_NODES = (6, 11, 16, 21)  # index, middle, ring, pinky
+_INDEX_MCP, _RING_MCP, _ROOT_NODE = 6, 16, 0
+_EPS = 1e-8
 
 
-def palm_frame(skeleton: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Palm frames (N, 4, 4) of skeleton poses (N, 25, 4, 4) and a mask of well-conditioned rows.
+def palm_frame(positions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Palm rotations (N, 3, 3; columns are palm axes in the root frame) of root-relative positions (N, 25, 3).
 
-    The origin is the mean of the four finger knuckles; x runs from the root to the middle knuckle, y toward the
-    index side of the knuckle line, z completes the right-handed frame. Degenerate or non-finite rows are masked.
+    x runs from the wrist to the mean of the four knuckles; y is the knuckle-plane normal (smallest singular
+    vector), signed to agree with index x ring; z = x x y, then re-orthonormalised. Returns the rotations and a
+    mask of non-degenerate rows.
     """
-    pos = skeleton[:, :, :3, 3]
-    mcp = pos[:, [_MCP_NODES[f] for f in _FINGERS]]
-    origin = mcp.mean(axis=1)
-    x = pos[:, _MCP_NODES["middle"]] - pos[:, _ROOT_NODE]
-    y = pos[:, _MCP_NODES["index"]] - pos[:, _MCP_NODES["little"]]
+    mcp = positions[:, list(_MCP_NODES)]
+    finite = np.all(np.isfinite(mcp), axis=(1, 2)) & np.all(
+        np.isfinite(positions[:, [_INDEX_MCP, _RING_MCP]]), (1, 2)
+    )
+    mcp = np.nan_to_num(mcp)
+    x = mcp.mean(axis=1)
     x_norm = np.linalg.norm(x, axis=1)
-    x = x / np.where(x_norm > 0, x_norm, 1)[:, None]
-    y = y - np.sum(y * x, axis=1, keepdims=True) * x
-    y_norm = np.linalg.norm(y, axis=1)
-    y = y / np.where(y_norm > 0, y_norm, 1)[:, None]
-    z = np.cross(x, y)
-    frame = np.tile(np.eye(4), (pos.shape[0], 1, 1))
-    frame[:, :3, 0], frame[:, :3, 1], frame[:, :3, 2], frame[:, :3, 3] = x, y, z, origin
-    good = np.all(np.isfinite(frame), axis=(1, 2)) & (x_norm > _MIN_PALM_SPAN_M) & (y_norm > _MIN_PALM_SPAN_M)
-    return frame, good
+    x = x / np.maximum(x_norm, _EPS)[:, None]
+    normal = np.linalg.svd(mcp, full_matrices=False)[2][:, -1]
+    normal = normal / (np.linalg.norm(normal, axis=1, keepdims=True) + _EPS)
+    reference = np.cross(np.nan_to_num(positions[:, _INDEX_MCP]), np.nan_to_num(positions[:, _RING_MCP]))
+    ref_norm = np.linalg.norm(reference, axis=1)
+    sign = np.where(np.sum(normal * reference, axis=1) < 0, -1.0, 1.0)
+    normal = normal * sign[:, None]
+    z = np.cross(x, normal)
+    z = z / (np.linalg.norm(z, axis=1, keepdims=True) + _EPS)
+    rotation = np.stack([x, normal, z], axis=2)
+    u, _, vt = np.linalg.svd(rotation)
+    good = finite & (x_norm > _EPS) & (ref_norm > _EPS)
+    return u @ vt, good
 
 
 @dataclass
@@ -113,6 +117,28 @@ def pose_9d(poses: np.ndarray) -> np.ndarray:
     return np.concatenate([poses[..., :3, 3], poses[..., 0, :3], poses[..., 1, :3]], axis=-1)
 
 
+def _gravity_alignment(take: Take, robot: RobotProfile) -> np.ndarray:
+    """Rotation (3, 3) turning measured gravity, in the base frame, onto base +Z.
+
+    World +Z (up) is carried into the base through the first headset pose and the camera calibration.
+    """
+    head0 = openxr_to_flu(take.head[:1])[0]
+    up = (
+        robot.base_from_camera[:3, :3]
+        @ invert(take.t_headset_camera)[:3, :3]
+        @ head0[:3, :3].T
+        @ np.array([0, 0, 1.0])
+    )
+    up = up / np.linalg.norm(up)
+    axis = np.cross(up, [0.0, 0.0, 1.0])
+    sin, cos = np.linalg.norm(axis), up[2]
+    if sin < 1e-12:
+        return np.eye(3) if cos > 0 else np.diag([1.0, -1.0, -1.0])
+    k = axis / sin
+    skew = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + sin * skew + (1 - cos) * skew @ skew
+
+
 def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     """Wrist targets (N, 4, 4, metres, robot base) and palm-local landmarks (N, L, 3) for each side."""
     head = openxr_to_flu(take.head)
@@ -124,13 +150,13 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
         offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
         raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ invert(offset))
     finite = {s: np.all(np.isfinite(raw[s]), axis=(1, 2)) for s in SIDES}
-    # The gravity tilt turns the whole episode about the centroid of both wrists' valid positions.
+    # Gravity correction turns the whole episode about the centroid of both wrists' valid positions.
     points = np.concatenate([raw[s][finite[s] & take.tracked[s], :3, 3] for s in SIDES])
     centroid = points.mean(axis=0) if len(points) else np.zeros(3)
-    tilt = euler_xyz_pose((0.0, robot.gravity_tilt_deg, 0.0))
-    pivot = np.eye(4)
-    pivot[:3, 3] = centroid
-    about_centroid = pivot @ tilt @ invert(pivot)
+    about_centroid = np.eye(4)
+    if robot.align_gravity:
+        about_centroid[:3, :3] = _gravity_alignment(take, robot)
+        about_centroid[:3, 3] = centroid - about_centroid[:3, :3] @ centroid
     wrist, landmarks, valid, hand_valid, reasons = {}, {}, {}, {}, {}
     names = tuple(LANDMARK_NODES)
     nodes = list(LANDMARK_NODES.values())
@@ -138,13 +164,13 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
         target = np.where(finite[side][:, None, None], about_centroid @ raw[side], raw[side])
         target[:, :3, 3] += np.asarray(robot.base_offset_m)
         wrist[side] = target
-        frame, frame_ok = palm_frame(take.skeleton[side])
-        positions = take.skeleton[side][:, nodes][:, :, :3, 3]
-        landmarks[side] = np.einsum(
-            "nij,nlj->nli", frame[:, :3, :3].transpose(0, 2, 1), positions - frame[:, None, :3, 3]
-        )
+        skeleton = take.skeleton[side]
+        positions = skeleton[:, :, :3, 3] - skeleton[:, _ROOT_NODE : _ROOT_NODE + 1, :3, 3]
+        rotation, frame_ok = palm_frame(positions)
+        landmarks[side] = np.einsum("nji,nlj->nli", rotation, positions[:, nodes])
+        sentinel = np.all(skeleton[:, _ROOT_NODE] == 0, axis=(1, 2))
         needed = np.all(take.skeleton_valid[side][:, nodes + [_ROOT_NODE]], axis=1)
-        hand_valid[side] = frame_ok & needed & np.all(np.isfinite(landmarks[side]), axis=(1, 2))
+        hand_valid[side] = frame_ok & needed & ~sentinel & np.all(np.isfinite(landmarks[side]), axis=(1, 2))
         valid[side] = finite[side] & take.tracked[side]
         reasons[side] = ["controller untracked or non-finite"] * len(valid[side])
     return Targets(take.times, pose_9d(head0_inv @ head), wrist, landmarks, names, valid, hand_valid, reasons)
