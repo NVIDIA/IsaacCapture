@@ -62,8 +62,17 @@ Run every command from the repository root.
 
       python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
 
-3. **Check the install** with the :ref:`first run <televiz-first-run>`, which needs no camera
-   and no headset.
+3. **Check the install.** Neither check needs a camera or a headset.
+
+   .. code-block:: bash
+
+      # Fixed view
+      python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml --mode window --check
+      # Stabilized view, with cuVSLAM installed
+      python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --mode none --check
+
+   Each ends with ``check ok``. Then do a view's first run:
+   :ref:`fixed <recorded-camera-streaming>` or :ref:`stabilized <televiz-first-run>`.
 
 4. **Your camera.** `Cameras`_ lists what each camera needs and which view shows it.
 
@@ -136,13 +145,16 @@ added (:ref:`camera-streaming-jetson-cuda`):
   :code-file:`cameras/configs/synthetic_orin.yaml
   <examples/televiz/cameras/configs/synthetic_orin.yaml>` has it. No other shipped config sets
   it, and without it the example refuses the headset run and ``--check``
-  (add ``--mode none`` to check a shipped config as it is). In the CloudXR web client select
+  (to check a shipped config as it is, add ``--mode window`` for a fixed-view config and
+  ``--mode none`` for a stabilized one). In the CloudXR web client select
   **H.264** as **Video Codec**, or **H.265** if the client then says Running and shows no
   image.
 
 Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
 ``--check``, and the run without a display. A headset session and the window were not run on
 either board.
+
+.. _televiz-cameras-setup:
 
 .. dropdown:: All setup flags
 
@@ -249,7 +261,7 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
      - ``zed``
      - `ZED`_
      - Yes
-     - Yes
+     - Yes, except the X One: it gives one image
    * - OAK-D
      - ``oakd``
      - `OAK-D`_
@@ -427,6 +439,8 @@ the panel and **Hide** to dismiss it while the camera stream continues.
 
 Follow the :ref:`headset connection steps <connect-quest-pico>` for the server address,
 certificate acceptance, and connection.
+
+.. _camera-cloudxr-runtime:
 
 .. dropdown:: CloudXR runtime flags and settings
 

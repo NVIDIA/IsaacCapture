@@ -709,8 +709,9 @@ own RTP port). <a class="reference external" href="https://github.com/NVIDIA/Isa
 YAML per source kind. Abbreviated:</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>A list that holds <strong>exactly one stereo camera</strong> on a flat plane runs the
-<a class="reference internal" href="stabilized_view.html"><span class="doc">stabilized view</span></a> when cuVSLAM is installed. <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
+<p>A list that holds <strong>exactly one stereo camera</strong> on a flat plane, opened on this machine
+(<code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>), runs the <a class="reference internal" href="stabilized_view.html"><span class="doc">stabilized view</span></a> when cuVSLAM is
+installed. <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
 at the top level of the file keeps it fixed. The shipped <code class="docutils literal notranslate"><span class="pre">zed.yaml</span></code> and
 <code class="docutils literal notranslate"><span class="pre">synthetic_room.yaml</span></code> set it; add it to your own list. <code class="docutils literal notranslate"><span class="pre">--check</span></code> prints which view a
 file runs.</p>
@@ -944,7 +945,7 @@ same numbers.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
       <br/>
     
   </p>

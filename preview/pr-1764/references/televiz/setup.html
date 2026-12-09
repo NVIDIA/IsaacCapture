@@ -513,8 +513,16 @@ license: read <a class="reference internal" href="#televiz-cuvslam"><span class=
 </pre></div>
 </div>
 </li>
-<li><p><strong>Check the install</strong> with the <a class="reference internal" href="stabilized_view.html#televiz-first-run"><span class="std std-ref">first run</span></a>, which needs no camera
-and no headset.</p></li>
+<li><p><strong>Check the install.</strong> Neither check needs a camera or a headset.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Fixed view</span>
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/cameras/configs/replay.yaml<span class="w"> </span>--mode<span class="w"> </span>window<span class="w"> </span>--check
+<span class="c1"># Stabilized view, with cuVSLAM installed</span>
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/synthetic.yaml<span class="w"> </span>--mode<span class="w"> </span>none<span class="w"> </span>--check
+</pre></div>
+</div>
+<p>Each ends with <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">ok</span></code>. Then do a view’s first run:
+<a class="reference internal" href="fixed_view.html#recorded-camera-streaming"><span class="std std-ref">fixed</span></a> or <a class="reference internal" href="stabilized_view.html#televiz-first-run"><span class="std std-ref">stabilized</span></a>.</p>
+</li>
 <li><p><strong>Your camera.</strong> <a class="reference internal" href="#cameras">Cameras</a> lists what each camera needs and which view shows it.</p></li>
 </ol>
 <section id="cuvslam">
@@ -575,14 +583,15 @@ command and the stabilized view’s first run and start with <a class="reference
 <span class="pre">builtin</span></code> in a stabilized-view config, <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> on every camera of a camera list, as
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/configs/synthetic_orin.yaml" rel="noopener noreferrer" target="_blank">cameras/configs/synthetic_orin.yaml</a> has it. No other shipped config sets
 it, and without it the example refuses the headset run and <code class="docutils literal notranslate"><span class="pre">--check</span></code>
-(add <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> to check a shipped config as it is). In the CloudXR web client select
+(to check a shipped config as it is, add <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> for a fixed-view config and
+<code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> for a stabilized one). In the CloudXR web client select
 <strong>H.264</strong> as <strong>Video Codec</strong>, or <strong>H.265</strong> if the client then says Running and shows no
 image.</p></li>
 </ul>
 <p>Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
 <code class="docutils literal notranslate"><span class="pre">--check</span></code>, and the run without a display. A headset session and the window were not run on
 either board.</p>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-cameras-setup">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">All setup flags</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text">By default <code class="docutils literal notranslate"><span class="pre">setup</span></code> installs support for USB / UVC cameras and the OAK-D. Split mode, Jetson
@@ -699,7 +708,7 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
 <td><p><code class="docutils literal notranslate"><span class="pre">zed</span></code></p></td>
 <td><p><a class="reference internal" href="#zed">ZED</a></p></td>
 <td><p>Yes</p></td>
-<td><p>Yes</p></td>
+<td><p>Yes, except the X One: it gives one image</p></td>
 </tr>
 <tr class="row-odd"><td><p>OAK-D</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">oakd</span></code></p></td>
@@ -900,7 +909,7 @@ If already connected, leave and re-enter XR to apply it. Use the small <strong>S
 the panel and <strong>Hide</strong> to dismiss it while the camera stream continues.</p>
 <p>Follow the <a class="reference internal" href="../../teleop/quick_start.html#connect-quest-pico"><span class="std std-ref">headset connection steps</span></a> for the server address,
 certificate acceptance, and connection.</p>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="camera-cloudxr-runtime">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">CloudXR runtime flags and settings</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text">In XR mode the example attaches to the running CloudXR runtime, or starts one if none is
@@ -1120,7 +1129,7 @@ udev rule for an OAK-D, and <code class="docutils literal notranslate"><span cla
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
       <br/>
     
   </p>

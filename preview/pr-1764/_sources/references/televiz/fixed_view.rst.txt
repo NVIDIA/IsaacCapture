@@ -267,8 +267,9 @@ YAML per source kind. Abbreviated:
 
 .. note::
 
-   A list that holds **exactly one stereo camera** on a flat plane runs the
-   :doc:`stabilized view <stabilized_view>` when cuVSLAM is installed. ``pose: {type: none}``
+   A list that holds **exactly one stereo camera** on a flat plane, opened on this machine
+   (``source: local``), runs the :doc:`stabilized view <stabilized_view>` when cuVSLAM is
+   installed. ``pose: {type: none}``
    at the top level of the file keeps it fixed. The shipped ``zed.yaml`` and
    ``synthetic_room.yaml`` set it; add it to your own list. ``--check`` prints which view a
    file runs.

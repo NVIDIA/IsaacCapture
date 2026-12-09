@@ -125,12 +125,16 @@ of :code-file:`configs/calibrations/calibration_params.yaml
 
    ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4
 
+.. _televiz-stabilize-a-list:
+
 Stabilizing a fixed-view config
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 A :doc:`fixed view <fixed_view>` config can run stabilized as it is, without rewriting it in
 this view's form. The file must list exactly one camera, a stereo one (a ZED, an OAK-D in a
-stereo mode, or the drawn room), shown on a flat plane. Then:
+stereo mode, or the drawn room), shown on a flat plane. The camera must be opened on this
+machine (``source: local``, not ``source: rtp``), because the tracker reads the stereo
+calibration from the camera itself. Then:
 
 1. Install cuVSLAM (:ref:`televiz-cuvslam`).
 2. Delete the line ``pose: {type: none}`` from the file, if it has one. The shipped

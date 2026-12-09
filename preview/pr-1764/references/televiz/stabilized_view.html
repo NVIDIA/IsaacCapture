@@ -565,10 +565,12 @@ of <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/bl
 </div>
 </section>
 <section id="stabilizing-a-fixed-view-config">
-<h3>Stabilizing a fixed-view config<a class="headerlink" href="#stabilizing-a-fixed-view-config" title="Link to this heading">#</a></h3>
+<span id="televiz-stabilize-a-list"></span><h3>Stabilizing a fixed-view config<a class="headerlink" href="#stabilizing-a-fixed-view-config" title="Link to this heading">#</a></h3>
 <p>A <a class="reference internal" href="fixed_view.html"><span class="doc">fixed view</span></a> config can run stabilized as it is, without rewriting it in
 this view’s form. The file must list exactly one camera, a stereo one (a ZED, an OAK-D in a
-stereo mode, or the drawn room), shown on a flat plane. Then:</p>
+stereo mode, or the drawn room), shown on a flat plane. The camera must be opened on this
+machine (<code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>, not <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">rtp</span></code>), because the tracker reads the stereo
+calibration from the camera itself. Then:</p>
 <ol class="arabic simple">
 <li><p>Install cuVSLAM (<a class="reference internal" href="setup.html#televiz-cuvslam"><span class="std std-ref">cuVSLAM</span></a>).</p></li>
 <li><p>Delete the line <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code> from the file, if it has one. The shipped
@@ -906,7 +908,7 @@ stage is done with it, and <code class="docutils literal notranslate"><span clas
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
       <br/>
     
   </p>
