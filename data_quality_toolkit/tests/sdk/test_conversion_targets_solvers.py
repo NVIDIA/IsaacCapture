@@ -359,12 +359,14 @@ def test_hand_solver_fills_the_hand_columns(clean_art):
 
 
 def test_make_solver_and_ic(tmp_path):
-    """Unknown names are rejected; ``ic`` reports its missing dependency or unverified mapping."""
+    """Unknown names are rejected; ``ic`` builds, or reports its missing dependency."""
     assert make_solver("dls").name == "dls"
     with pytest.raises(sdk.ValidationError, match="unknown solver"):
         make_solver("nope")
-    with pytest.raises(sdk.EvidenceUnavailable):
-        make_solver("ic")
+    try:
+        assert make_solver("ic").name == "ic"
+    except sdk.EvidenceUnavailable as exc:  # the optional hand dependency is not installed
+        assert "isaaccapture[grounding]" in str(exc)
 
 
 # ---- artifacts ------------------------------------------------------------------------------------

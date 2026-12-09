@@ -142,13 +142,12 @@ def test_cli_lists_processes(capsys):
     assert "requires: base" in out and "'mode': " not in out and "mode='a'" in out
     assert default_registry().names() == sorted(
         [
-            "bimanual_placement_fidelity",
             "command_smoothness",
-            "conversion_data_quality",
             "hand_articulation_fidelity",
             "inventory",
             "joint_feasibility",
             "joint_quality",
+            "label_integrity",
             "minimum_camera_rate",
             "timestamp_integrity",
             "timing",

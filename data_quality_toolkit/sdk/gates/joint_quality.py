@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..criteria import CRITERIA
-from ..criteria.joint_quality import MEMBERS
+from ..criteria.joint_quality import MEMBERS, commands_source
 from ..descriptors import GateDescriptor
 from ..profile import Profile
 from ..results import gate_result
@@ -30,20 +30,23 @@ DESCRIPTOR = GateDescriptor(
         "cannot be measured it is reported and does not block the verdict."
     ),
     score_interpretation=(
-        "The lowest member score: the smallest share of assessed time any required check was within its budget, "
-        "or 0 when conversion found a recorded-data defect."
+        "The lowest member score: the smallest share of assessed time any required check was within its budget. "
+        "Recorded-data defects are graded by the Tracking, Timing and Calibration checks, not here."
     ),
     min_coverage="every required member completed",
 )
 
 
 def _optional(profile: Profile) -> set[str]:
-    """Members the profile treats as advisory."""
-    return set((profile.joint_quality or {}).get("optional_members") or [])
+    """Members the profile treats as advisory (label integrity too, when published rows are not evaluated)."""
+    optional = set((profile.joint_quality or {}).get("optional_members") or [])
+    if commands_source(profile) != "published":
+        optional.add("label_integrity")
+    return optional
 
 
 def score(members: Mapping[str, dict[str, Any]], profile: Profile) -> dict[str, Any]:
-    """The gate result from its six member results."""
+    """The gate result from its member results."""
     result = gate_result(DESCRIPTOR, members, profile)
     result["advisories"] = [a for m in members.values() for a in m["advisories"]]
     optional = _optional(profile)

@@ -39,6 +39,9 @@ class JointArtifacts:
     provenance: dict[str, Any] = field(default_factory=dict)
     #: Landmarks (N, L, 3) the solved hand reaches, per side, when the backend has a hand model; else ``None``.
     solved_landmarks: dict[str, np.ndarray] | None = None
+    #: Shared evaluations of this result, built on first use and reused by every criterion.
+    _evaluation: Any = field(default=None, repr=False, compare=False)
+    _published: Any = field(default=None, repr=False, compare=False)
 
     @property
     def fps(self) -> float:

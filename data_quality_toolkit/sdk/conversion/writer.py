@@ -20,6 +20,13 @@ import numpy as np
 
 from ..errors import EvidenceUnavailable, ValidationError
 from .artifact import JointArtifacts
+from .evaluation import (
+    Evaluation,
+    artifact_identity,
+    check_published,
+    commands_from_rows,
+    read_published,
+)
 from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
 from .targets import pose_9d
 
@@ -154,6 +161,7 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
                     "landmarks": "palm-local (palm frame of the source skeleton)",
                     "head_relative": "first headset frame",
                 },
+                "action_alignment": "same_instant",
                 "hands_solved": art.hands_solved,
             },
             "landmark_names": list(art.targets.landmark_names),
@@ -178,3 +186,35 @@ def read_actions(dataset_root: str | Path) -> tuple[np.ndarray, np.ndarray]:
         np.asarray(table.column("timestamp").to_pylist(), dtype=np.float64),
         np.asarray(table.column("action").to_pylist(), dtype=np.float64),
     )
+
+
+def _export_root(art: JointArtifacts, settings: dict[str, Any]) -> Path:
+    """Where this result's published dataset lives: one directory per artifact identity."""
+    import os
+    import tempfile
+
+    base = settings.get("export_dir") or settings.get("cache_dir") or os.environ.get("DQT_CACHE_DIR")
+    base = Path(base) if base else Path(tempfile.gettempdir()) / "dqt-published"
+    return base / "lerobot" / artifact_identity(art)
+
+
+def published_evaluation(art: JointArtifacts, settings: dict[str, Any]):
+    """``(Evaluation, checks)`` of the reopened published rows of ``art``, published once per artifact identity.
+
+    Every criterion of one episode shares this result, so conversion, writing and reading happen once.
+    """
+    if art._published is None:
+        root = _export_root(art, settings)
+        if not (root / MANIFEST_PATH).is_file():
+            root.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                write_dataset(art, root)
+            except ValidationError:
+                if not (root / MANIFEST_PATH).is_file():
+                    raise
+        pub = read_published(root)
+        evaluation = Evaluation(
+            art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.solved_landmarks
+        )
+        art._published = (evaluation, check_published(pub, art.robot, art.angles))
+    return art._published
