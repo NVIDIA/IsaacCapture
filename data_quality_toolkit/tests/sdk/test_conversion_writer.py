@@ -99,7 +99,7 @@ def pq():
 
 def test_v21_layout(clean_art, tmp_path, pq):
     """The dataset has the v2.1 files, widths, frame count, fps and a readable action table."""
-    result = writer.write_dataset(clean_art, tmp_path / "out", fps=30)
+    result = writer.write_dataset(clean_art, tmp_path / "out")
     root = result.dataset_root
     n = clean_art.angles.shape[0]
     assert result.frames == n and result.manifest_path.is_file() and result.diagnostics_path.is_file()

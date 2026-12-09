@@ -68,7 +68,7 @@ def pack(art: JointArtifacts) -> tuple[np.ndarray, np.ndarray]:
     return state, action
 
 
-def _info(frames: int, fps: int, art: JointArtifacts) -> dict[str, Any]:
+def _info(frames: int, fps: float, art: JointArtifacts) -> dict[str, Any]:
     """The v2.1 ``info.json``."""
     return {
         "codebase_version": "v2.1",
@@ -100,9 +100,7 @@ def _modality(art: JointArtifacts) -> dict[str, Any]:
     }
 
 
-def write_dataset(
-    art: JointArtifacts, output_dir: str | Path, fps: int = 30, task: str = "egocap"
-) -> ConversionResult:
+def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egocap") -> ConversionResult:
     """Stage, validate and publish the dataset; an existing ``output_dir`` is never replaced."""
     pa, pq = _pyarrow()
     output = Path(output_dir)
@@ -110,6 +108,8 @@ def write_dataset(
         raise ValidationError(f"{output} already exists; an existing export is preserved")
     staging = output.parent / f".{output.name}.{uuid.uuid4().hex[:8]}.tmp"
     n = art.angles.shape[0]
+    rounded = round(art.fps)
+    fps = rounded if abs(art.fps - rounded) <= 0.01 * rounded else art.fps
     state, action = pack(art)
     try:
         (staging / "data/chunk-000").mkdir(parents=True)
@@ -149,7 +149,11 @@ def write_dataset(
             "conventions": {
                 "pose_9d": "XYZ then the first two rows of the rotation matrix",
                 "landmarks": list(art.targets.landmark_names),
-                "frames": "robot base",
+                "frames": {
+                    "wrist_target": "robot base",
+                    "landmarks": "palm-local (palm frame of the source skeleton)",
+                    "head_relative": "first headset frame",
+                },
                 "hands_solved": art.hands_solved,
             },
             "landmark_names": list(art.targets.landmark_names),

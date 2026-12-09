@@ -19,12 +19,13 @@ def convert_episode_to_lerobot(
     output_dir: str | Path,
     robot_profile: str | Path,
     solver: str = "dls",
-    fps: int = 30,
+    fps: float | None = None,
 ) -> ConversionResult:
     """Convert one finalized episode to a LeRobot v2.1 dataset and return where it was published.
 
     Raises ``EvidenceUnavailable`` for missing source evidence (a stream, a calibration, a solver dependency) and
-    ``ValidationError`` for invalid arguments or an existing ``output_dir``. Solver dependencies are loaded lazily.
+    ``ValidationError`` for invalid arguments or an existing ``output_dir``. ``fps`` is the output rate of a raw
+    episode (default 30 Hz); an already aligned episode keeps its recorded rate. Solver dependencies load lazily.
     """
-    artifacts = build_artifacts(episode, robot_profile, solver)
-    return write_dataset(artifacts, output_dir, fps=fps)
+    artifacts = build_artifacts(episode, robot_profile, solver, fps)
+    return write_dataset(artifacts, output_dir)

@@ -40,17 +40,29 @@ class JointArtifacts:
     solved_landmarks: dict[str, np.ndarray] | None = None
 
     @property
+    def fps(self) -> float:
+        """Row rate of the converted episode in Hz."""
+        return float(self.provenance.get("fps", 30.0))
+
+    @property
     def times(self) -> np.ndarray:
         """Kept timestamps in seconds."""
         return self.targets.times
 
 
 def build_artifacts(
-    episode: str | Path, robot_profile: str | Path, solver: str = "dls", **solver_options: Any
+    episode: str | Path,
+    robot_profile: str | Path,
+    solver: str = "dls",
+    fps: float | None = None,
+    **solver_options: Any,
 ) -> JointArtifacts:
-    """Read, compute targets and solve one episode. Raises ``EvidenceUnavailable`` or ``ValidationError``."""
+    """Read, compute targets and solve one episode. Raises ``EvidenceUnavailable`` or ``ValidationError``.
+
+    ``fps`` is the output grid for raw episodes; for already aligned episodes the recorded rate is kept.
+    """
     robot = load_robot_profile(robot_profile)
-    take = read_take(episode)
+    take = read_take(episode) if fps is None else read_take(episode, fps=fps)
     targets = compute_targets(take, robot)
     backend = make_solver(solver, **solver_options)
     result = backend.solve(targets, robot)
@@ -62,6 +74,7 @@ def build_artifacts(
         "robot_digest": robot.digest,
         "calibration": take.calibration_ids,
         "time_basis": "kept timestamps of the aligned episode",
+        "fps": take.fps,
         "objective": result.objective,
         "hold_counts": {s: len(v) for s, v in result.hold_reasons.items()},
     }
@@ -130,7 +143,9 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
             except (OSError, ValueError, KeyError):
                 built = None
         if built is None:
-            built = build_artifacts(ref_path, settings["robot_profile"], settings.get("solver", "dls"))
+            built = build_artifacts(
+                ref_path, settings["robot_profile"], settings.get("solver", "dls"), settings.get("fps")
+            )
             if entry is not None:
                 cache.save(built, entry)
         with _LOCK:
