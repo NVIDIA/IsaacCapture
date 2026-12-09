@@ -466,13 +466,15 @@ edit a layout offline and use live hand poses and forces to check it on hardware
 <p>Activate a Python 3.11 or newer environment. From the Isaac Capture checkout,
 run the following commands.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>scripts/tactile_metadata
-python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>../../src/core/python/requirements-ui.txt
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'viser&gt;=1.1.1'</span><span class="w"> </span><span class="s1">'numpy&gt;=1.23.0'</span><span class="w"> </span>yourdfpy<span class="w"> </span>trimesh<span class="w"> </span>rtree
 python<span class="w"> </span>-m<span class="w"> </span>tactile_metadata_editor.cli
 </pre></div>
 </div>
 <p>Open <code class="docutils literal notranslate"><span class="pre">http://127.0.0.1:8080</span></code>. You can pass <code class="docutils literal notranslate"><span class="pre">--port</span></code> to change the port,
-<code class="docutils literal notranslate"><span class="pre">--metadata</span></code> to open an existing layout, <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">left</span></code> or <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">right</span></code>
-to select the hand, and <code class="docutils literal notranslate"><span class="pre">--urdf</span></code> to load a model on startup.</p>
+<code class="docutils literal notranslate"><span class="pre">--metadata</span></code> to open an existing layout, and <code class="docutils literal notranslate"><span class="pre">--urdf</span></code> to load a model on
+startup. <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">left</span></code> or <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">right</span></code> sets the initial <strong>Hand Side</strong>
+for new layouts and live tracking. Changing the side leaves the loaded layout
+as authored.</p>
 </section>
 <section id="create-and-bind-a-layout">
 <h2>Create and bind a layout<a class="headerlink" href="#create-and-bind-a-layout" title="Link to this heading">#</a></h2>
@@ -480,51 +482,61 @@ to select the hand, and <code class="docutils literal notranslate"><span class="
 <li><p>Under <strong>General</strong>, choose <strong>Hand Side</strong> and select <strong>New</strong> to start with
 neutral hand-joint poses for that side. To edit an existing layout, enter
 its JSON file in <strong>Metadata Path</strong> and select <strong>Load</strong>.</p></li>
-<li><p>In <strong>Edit</strong>, use the <strong>URDF</strong> tab to load a model and <strong>URDF Alignment</strong> to
-line it up with the hand. In <strong>Segments</strong>, use <strong>All Segments</strong> to adjust
-each joint’s bind position and rotation.</p></li>
-<li><p>In <strong>Taxels</strong>, set the grid dimensions and pose and select <strong>Add Taxels</strong>.
-With a model loaded, <strong>Capture URDF Surface Pose</strong> can set the grid pose
-by clicking the surface. Create taxels in the order the device will
-publish its force vectors.</p></li>
+<li><p>In <strong>Edit</strong> mode, open <strong>URDF</strong>, enter the model’s path in <strong>URDF Path</strong>,
+and select <strong>Load URDF</strong>. Use <strong>URDF Alignment</strong> to line up the model with the
+skeleton. In <strong>Segments</strong>, use <strong>All Segments</strong> to adjust the joint bind
+poses to match the glove’s calibrated bind configuration.</p></li>
+<li><p>In <strong>Taxels</strong>, set the grid dimensions and pose. With a model loaded,
+select <strong>Capture URDF Surface Pose</strong> and click the surface to set the grid
+center and orient its local +Z along the mesh normal. Select <strong>Add Taxels</strong>
+to append the grid in row-major order. The final taxel order must match
+the device’s force array.</p></li>
 <li><p>Select <strong>Start Binding to Segments</strong>, select the taxels in the viewport,
-then select <strong>Select Segments</strong> and pick up to four joints. Select
-<strong>Complete</strong> and adjust the weights in <strong>All Taxels</strong> as needed. Each
-taxel’s weights must sum to one.</p></li>
+then select <strong>Select Segments</strong> and pick one to four joints. Hold Shift
+to select multiple taxels or joints. <strong>Complete</strong> assigns weight one to
+the selected joint with the lowest segment index and zero to the others.
+Use <strong>All Taxels</strong> to adjust weights. Each taxel’s weights must be
+nonnegative and sum to one.</p></li>
 </ol>
-<p>Check the taxel locations and orientations against the glove. In the
-<a class="reference internal" href="index.html"><span class="doc">tactile data contract</span></a>, each taxel’s local +Z is the outward
-normal and +X is the calibrated tangent.</p>
+<p>Check the layout against the glove and the <a class="reference internal" href="index.html"><span class="doc">tactile data contract</span></a>.
+In the saved wrist frame, the <code class="docutils literal notranslate"><span class="pre">WRIST</span></code> bind pose must be identity if it is
+included. Each taxel’s local +Z must point outward and its local +X must match
+the calibrated tangent. Verify both axes after capturing a mesh surface.</p>
 </section>
 <section id="preview-the-bindings">
 <h2>Preview the bindings<a class="headerlink" href="#preview-the-bindings" title="Link to this heading">#</a></h2>
-<p>Switch to <strong>Preview</strong> and use the controls under <strong>Static</strong> to move hand
-segments. Check that the taxels follow the intended joints as the hand bends.
-<strong>Reset Values</strong> restores the preview from the current editing poses.</p>
+<p>For an offline check, switch to <strong>Preview</strong> and select <strong>Reset Values</strong> under
+<strong>Static</strong> to copy the current editing segment poses and URDF joint values to
+the preview. Use the <strong>Static</strong> segment controls to move or rotate individual
+segments and check that the taxels follow the intended joints.</p>
 <p>To preview live data, use an environment with the Isaac Capture SDK, a
 compatible OpenXR runtime and an available HMD system. Start the hand and
 tactile streams, choose the matching <strong>Hand Side</strong>, enter the producer’s
 <strong>Tactile Collection ID</strong>, and select <strong>Connect Live</strong>. Under <strong>Binding Metadata
 Source</strong>, choose <strong>Editor</strong> to test the layout you are editing, or <strong>Live</strong> to
-inspect the producer’s layout once its metadata arrives.</p>
+inspect the producer’s layout once its metadata arrives. Both options use the
+same tracked hand poses. To compare an edited layout with live forces, match
+the stream’s taxel count and order. Select <strong>Disconnect Live</strong> before returning
+to manual preview controls.</p>
 <figure class="align-default" id="id1">
 <a class="reference internal image-reference" href="../../_images/tactile-metadata-editor.jpg"><img alt="An operator touches a finger on a physical tactile hand beside the editor's live preview, which shows the hand skeleton and rows of taxels." src="../../_images/tactile-metadata-editor.jpg" style="width: 100%;" />
 </a>
 <figcaption>
-<p><span class="caption-text">Live preview places each taxel on the tracked hand using the selected bindings.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
+<p><span class="caption-text">Live preview uses the selected bindings to place taxels on the tracked hand.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
 </figcaption>
 </figure>
 </section>
 <section id="save-the-layout">
 <h2>Save the layout<a class="headerlink" href="#save-the-layout" title="Link to this heading">#</a></h2>
-<p>Enter an output JSON path in <strong>Metadata Path</strong> and select <strong>Save</strong>. Resolve
-validation errors in <strong>Info</strong> before using the layout in a producer. The saved
-JSON contains the schema fields, including wrist-relative bind poses, ordered
-taxels, indices and weights. URDF paths, alignments, and preview settings last
-for the current session.</p>
-<p>Use the saved layout to serialize the <code class="docutils literal notranslate"><span class="pre">TactileMetadata</span></code> table in your
-producer. Publish it on the companion metadata collection described in
-<a class="reference internal" href="index.html"><span class="doc">Tactile devices</span></a>. For detailed editor controls and file behavior, see the
+<p>Enter an output JSON path in <strong>Metadata Path</strong> and select <strong>Save</strong>. If the
+editor prompts you to save an invalid layout, select <strong>Cancel</strong> and check
+<strong>Info</strong> in <strong>Edit</strong> mode for validation errors. Resolve them before saving
+for publication. The saved JSON contains the schema fields, including
+wrist-relative bind poses, ordered taxels, indices and weights. URDF paths,
+alignments, and preview settings last for the current session.</p>
+<p>Serialize the saved JSON to a <code class="docutils literal notranslate"><span class="pre">TactileMetadata</span></code> FlatBuffer and publish it on
+the companion metadata collection described in <a class="reference internal" href="index.html"><span class="doc">Tactile devices</span></a>. For detailed
+editor controls and file behavior, see the
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/scripts/tactile_metadata/README.md" rel="noopener noreferrer" target="_blank">editor README</a>.</p>
 </section>
 </section>
