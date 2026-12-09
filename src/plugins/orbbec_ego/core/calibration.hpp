@@ -3,9 +3,8 @@
 
 #pragma once
 
-#include "inc/ego_camera/calibration.hpp"
-
 #include <libobsensor/ObSensor.hpp>
+#include <schema/orbbec_ego_calibration_generated.h>
 
 #include <memory>
 #include <stdexcept>
@@ -20,5 +19,10 @@ public:
 };
 
 void populate_stereo_calibration_from_yaml(const std::string& yaml, core::OrbbecEgoCalibrationT& calibration);
+
+// Parse the EGO SDK's cam0.T_cam_imu contract, filling only missing IMU extrinsics.
+// Throws std::runtime_error on invalid input before applying any fields.
+void populate_imu_calibration_from_yaml(const std::string& yaml, core::OrbbecEgoCalibrationT& calibration);
+
 std::string raw_data(const std::shared_ptr<ob::Device>& device, OBPropertyID id);
 } // namespace plugins::ego

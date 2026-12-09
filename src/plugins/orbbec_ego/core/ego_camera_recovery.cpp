@@ -153,7 +153,7 @@ void EgoCamera::Impl::attempt_reconnect()
     check_cancelled();
     const auto now = std::chrono::steady_clock::now();
     // The search timeout limits finding the device. The restarted streams have their own readiness deadlines.
-    if (!reconnect_imu_observation_)
+    if (!reconnect_imu_deadline_)
     {
         if (now >= recovery_deadline_)
         {
@@ -174,36 +174,32 @@ void EgoCamera::Impl::attempt_reconnect()
     }
     try
     {
-        if (reconnect_imu_observation_)
+        if (reconnect_imu_deadline_)
         {
             if (device_changes_->removed())
                 throw RecoverableCaptureError("Ego device removed during reconnect observation");
             rethrow_async_error();
-            const auto deadline = reconnect_imu_observation_->deadline;
+            const auto deadline = *reconnect_imu_deadline_;
             if (now < deadline)
             {
                 std::this_thread::sleep_until(std::min(now + kReconnectPollInterval, deadline));
                 return;
             }
             validate_reconnect_imu();
-            auto pipeline_config = std::move(reconnect_imu_observation_->pipeline_config);
-            reconnect_imu_observation_.reset();
-            finish_reconnect(pipeline_config);
+            reconnect_imu_deadline_.reset();
+            finish_reconnect();
             return;
         }
 
-        auto pipeline_config = start_reconnect_pipelines();
-        if (!pipeline_config)
+        if (!start_reconnect_pipelines())
             return;
         if (config_.enable_imu)
         {
             // IMU can deliver initial samples and then stall after video starts.
-            reconnect_imu_observation_ =
-                ReconnectImuObservation{ std::chrono::steady_clock::now() + kReconnectImuObservationWindow,
-                                         std::move(pipeline_config) };
+            reconnect_imu_deadline_ = std::chrono::steady_clock::now() + kReconnectImuObservationWindow;
             return;
         }
-        finish_reconnect(pipeline_config);
+        finish_reconnect();
     }
     catch (const CaptureCancelled&)
     {
@@ -244,14 +240,14 @@ void EgoCamera::Impl::attempt_reconnect()
     }
 }
 
-std::shared_ptr<ob::Config> EgoCamera::Impl::start_reconnect_pipelines()
+bool EgoCamera::Impl::start_reconnect_pipelines()
 {
     auto recovered_device = find_selected_device();
     if (!recovered_device)
     {
         recovery_device_present_ = false;
         publish_capture_status(CaptureAvailability::Absent, recovery_reason_);
-        return {};
+        return false;
     }
     recovery_device_present_ = true;
     publish_capture_status(CaptureAvailability::Recovering, recovery_reason_);
@@ -291,10 +287,10 @@ std::shared_ptr<ob::Config> EgoCamera::Impl::start_reconnect_pipelines()
     wait_for_auxiliary_readiness();
     producers_->video.open(device_);
     start_video(pipeline_config);
-    return pipeline_config;
+    return true;
 }
 
-void EgoCamera::Impl::finish_reconnect(const std::shared_ptr<ob::Config>& pipeline_config)
+void EgoCamera::Impl::finish_reconnect()
 {
     try
     {
@@ -317,7 +313,7 @@ void EgoCamera::Impl::finish_reconnect(const std::shared_ptr<ob::Config>& pipeli
     for (auto& [_, stats] : stats_)
         stats.epoch_frame_count = 0;
     sink_->begin_capture_epoch();
-    publish_calibration(pipeline_config);
+    publish_calibration();
     capture_epoch_started_ns_ = core::os_monotonic_now_ns();
     capture_active_.store(true, std::memory_order_release);
     // Startup readiness sees SDK frames before capture is enabled.

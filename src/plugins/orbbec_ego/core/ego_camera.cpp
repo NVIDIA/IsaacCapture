@@ -200,7 +200,7 @@ void EgoCamera::Impl::start()
         if (config_.preview)
             preview_ = std::make_unique<Preview>();
 #endif
-        publish_calibration(pipeline_config);
+        publish_calibration();
         start_device_state();
         if (config_.enable_imu)
             start_imu();
@@ -366,7 +366,7 @@ void EgoCamera::Impl::stop_capture_producers() noexcept
     accepting_callbacks_.store(false, std::memory_order_release);
     capture_active_.store(false, std::memory_order_release);
     producers_.reset();
-    reconnect_imu_observation_.reset();
+    reconnect_imu_deadline_.reset();
 }
 
 void EgoCamera::Impl::check_cancelled() const

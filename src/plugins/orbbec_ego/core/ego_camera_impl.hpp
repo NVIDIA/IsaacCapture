@@ -231,9 +231,9 @@ private:
     void stop_capture_for_reconnect();
     void begin_recovery(const std::string& reason);
     void attempt_reconnect();
-    std::shared_ptr<ob::Config> start_reconnect_pipelines();
+    bool start_reconnect_pipelines();
     void validate_reconnect_imu() const;
-    void finish_reconnect(const std::shared_ptr<ob::Config>& pipeline_config);
+    void finish_reconnect();
 
     // Device controls.
     void prepare_controls(const std::vector<PropertySetting>& settings);
@@ -284,7 +284,7 @@ private:
     DiagnosticOrigin diagnostic_origin(int64_t observed_at_ns) const;
     void publish_recovery_event(core::OrbbecEgoRecoveryStage stage, const std::string& reason);
     void capture_device_snapshot();
-    void publish_calibration(const std::shared_ptr<ob::Config>& pipeline_config);
+    void publish_calibration();
     void start_device_state();
     void publish_periodic_device_state(const std::string& final_error = {}, bool direct = false);
 
@@ -333,12 +333,7 @@ private:
     std::chrono::steady_clock::time_point last_device_poll_{};
     std::chrono::steady_clock::time_point recovery_deadline_{};
     std::chrono::steady_clock::time_point next_reconnect_attempt_{};
-    struct ReconnectImuObservation
-    {
-        std::chrono::steady_clock::time_point deadline;
-        std::shared_ptr<ob::Config> pipeline_config;
-    };
-    std::optional<ReconnectImuObservation> reconnect_imu_observation_;
+    std::optional<std::chrono::steady_clock::time_point> reconnect_imu_deadline_;
     int64_t capture_epoch_started_ns_ = 0;
     uint32_t capture_epoch_ = 0;
     std::atomic<bool> accepting_callbacks_{ true };

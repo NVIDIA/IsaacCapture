@@ -425,7 +425,7 @@ void EgoCamera::Impl::wait_for_active_auxiliary_readiness()
     throw std::runtime_error("Timed out waiting for auxiliary streams after video became active:" + missing);
 }
 
-void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pipeline_config)
+void EgoCamera::Impl::publish_calibration()
 {
     core::OrbbecEgoCalibrationT value;
     value.device_uid = device_->getDeviceInfo()->getUid();
@@ -433,33 +433,25 @@ void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pip
     std::string sdk_calibration_error;
     try
     {
-        const auto fill_structured_calibration = [this, &value](const std::shared_ptr<ob::Config>& config)
+        // Firmware calibration uses MJPG profiles regardless of the recording codec.
+        const auto calibration_config = std::make_shared<ob::Config>();
+        for (const auto& [stream, active_profile] : active_profiles_)
         {
-            const auto param = producers_->video.calibration(config);
-            value.color_left = camera_intrinsics(param, OB_SENSOR_COLOR_LEFT);
-            value.color_right = camera_intrinsics(param, OB_SENSOR_COLOR_RIGHT);
-            value.left_to_right = extrinsics(param, OB_SENSOR_COLOR_LEFT, OB_SENSOR_COLOR_RIGHT);
-            value.accel_to_left = extrinsics(param, OB_SENSOR_ACCEL, OB_SENSOR_COLOR_LEFT);
-            value.gyro_to_left = extrinsics(param, OB_SENSOR_GYRO, OB_SENSOR_COLOR_LEFT);
-        };
-        try
-        {
-            fill_structured_calibration(pipeline_config);
-        }
-        catch (const ob::Error&)
-        {
-            // Firmware calibration is indexed by MJPEG profiles even when the active stream is H.264/H.265.
-            auto calibration_config = std::make_shared<ob::Config>();
-            for (const auto& [stream, profile] : active_profiles_)
+            auto mjpg_profile = active_profile;
+            if (active_profile->getFormat() != OB_FORMAT_MJPG)
             {
-                const auto fallback =
-                    device_->getSensor(to_ob_sensor(stream))
-                        ->getStreamProfileList()
-                        ->getVideoStreamProfile(profile->getWidth(), profile->getHeight(), OB_FORMAT_MJPG, 0);
-                calibration_config->enableStream(fallback);
+                const auto profiles = device_->getSensor(to_ob_sensor(stream))->getStreamProfileList();
+                mjpg_profile = profiles->getVideoStreamProfile(
+                    active_profile->getWidth(), active_profile->getHeight(), OB_FORMAT_MJPG, OB_FPS_ANY);
             }
-            fill_structured_calibration(calibration_config);
+            calibration_config->enableStream(mjpg_profile);
         }
+        const auto param = producers_->video.calibration(calibration_config);
+        value.color_left = camera_intrinsics(param, OB_SENSOR_COLOR_LEFT);
+        value.color_right = camera_intrinsics(param, OB_SENSOR_COLOR_RIGHT);
+        value.left_to_right = extrinsics(param, OB_SENSOR_COLOR_LEFT, OB_SENSOR_COLOR_RIGHT);
+        value.accel_to_left = extrinsics(param, OB_SENSOR_ACCEL, OB_SENSOR_COLOR_LEFT);
+        value.gyro_to_left = extrinsics(param, OB_SENSOR_GYRO, OB_SENSOR_COLOR_LEFT);
     }
     catch (const ob::Error& error)
     {

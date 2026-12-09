@@ -13,7 +13,6 @@ set(ego_camera_core_sources
     frame_liveness.hpp
     calibration.cpp
     calibration.hpp
-    inc/ego_camera/calibration.hpp
     raw_calibration.hpp
     device_diagnostics.cpp
     device_diagnostics.hpp
