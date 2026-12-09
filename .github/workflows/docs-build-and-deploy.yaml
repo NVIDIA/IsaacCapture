@@ -94,12 +94,18 @@ jobs:
             client_targets="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             version="$(tr -d '[:space:]' < VERSION)"
-            release="refs/remotes/origin/release/$version"
-            if git rev-parse -q --verify "$release" >/dev/null && diverged "$release"; then
-              echo "::error file=VERSION::release/$version has commits main lacks; bump VERSION on main."
+            # Same format release-tag.yml enforces. Fail closed: deploy paths are built from this value.
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.x$ ]]; then
+              echo "::error file=VERSION::VERSION must be MAJOR.MINOR.x (got: '$version')."
               exit 1
+            else
+              release="refs/remotes/origin/release/$version"
+              if git rev-parse -q --verify "$release" >/dev/null && diverged "$release"; then
+                echo "::error file=VERSION::release/$version has commits main lacks; bump VERSION on main."
+                exit 1
+              fi
+              client_targets="main release-$version"
             fi
-            client_targets="main release-$version"
           elif [[ "$EVENT" == 'push' ]]; then
             slug="${GITHUB_REF_NAME//\//-}"
             if [[ "$(git show refs/remotes/origin/main:VERSION | tr -d '[:space:]')" == "${GITHUB_REF_NAME#release/}" ]] \
@@ -286,11 +292,20 @@ jobs:
           fi
 
           if [ "$GITHUB_REF_TYPE" = 'tag' ]; then
+            # Only plain MAJOR.MINOR.PATCH tags are interpolated into the HTML below.
             stable_slug="$(git ls-remote --tags origin 'v[1-9]*.[0-9]*.[0-9]*' \
               | awk -F'refs/tags/' '{print $2}' \
-              | sed 's/\^{}$//' | sort -uV | tail -n1)"
+              | sed 's/\^{}$//' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
+              | sort -uV | tail -n1)"
             if [ -z "$stable_slug" ]; then
               echo "::warning::No v* tags resolved; leaving client/stable/ untouched."
+              exit 0
+            fi
+            # Only promote a client that exists: staged by this run, or already on gh-pages.
+            if [ ! -f "$CLIENT_BASE/$stable_slug/index.html" ] \
+                && ! { git fetch --no-tags --depth=1 origin gh-pages >/dev/null 2>&1 \
+                  && git cat-file -e "FETCH_HEAD:client/$stable_slug/index.html" 2>/dev/null; }; then
+              echo "::warning::client/$stable_slug/ is not published; leaving client/stable/ untouched."
               exit 0
             fi
             mkdir -p "$CLIENT_BASE/stable"

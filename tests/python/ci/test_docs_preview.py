@@ -3,6 +3,7 @@
 
 import copy
 import importlib.util
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -194,6 +195,18 @@ class PreviewSelectionTests(unittest.TestCase):
         selected = self.select()
         self.assertEqual(selected["webapp_id"], 301)
         self.assertEqual(selected["docs_id"], "")
+
+    def test_outputs_are_single_line_key_value_pairs(self):
+        output = io.StringIO()
+        preview.write_outputs(output, {"number": 42, "docs_id": 300, "webapp_id": ""})
+        self.assertEqual(
+            output.getvalue().splitlines(),
+            ["publish=true", "number=42", "docs_id=300", "webapp_id="],
+        )
+        for value in ("a\nb=c", "a\rb=c"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    preview.write_outputs(io.StringIO(), {"head_sha": value})
 
 
 if __name__ == "__main__":
