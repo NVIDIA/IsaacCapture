@@ -178,9 +178,9 @@ global-shutter one would. Each stream is prepared in this order:
    of the same size.
 
 On one core of an x86 desktop (g++ 11, 2026-12), these steps take about as long for a copied
-stereo pair with `--downscale=2` as without: 0.39 and 0.36 ms for `GRAY8` 2560x1984, 0.34 and
-0.36 ms for `BGRA8` 1280x720, and 2.5 and 2.2 ms for `BGRA8` 2208x1242. Undistortion runs at
-the prepared size, so downscaling shortens it.
+stereo pair without `--downscale` as with `--downscale=2`: 0.39 and 0.36 ms for `GRAY8`
+2560x1984, 0.34 and 0.36 ms for `BGRA8` 1280x720, and 2.5 and 2.2 ms for `BGRA8` 2208x1242.
+Undistortion runs at the prepared size, so downscaling shortens it.
 
 ### Camera events
 
