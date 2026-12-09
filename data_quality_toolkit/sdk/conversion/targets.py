@@ -10,7 +10,8 @@ Conventions (also written to the conversion manifest):
 * ``T_world_wrist = T_world_controller @ inv([R|t])`` with ``R, t`` the saved pico offset; no further flange
   rotation is applied.
 * Targets are relative to the first headset frame: ``T_base_wrist = base_from_camera @ inv(T_headset_camera) @
-  inv(T_world_head[0]) @ T_world_wrist``, then the profile's gravity tilt about the wrist centroid and fixed base offset.
+  inv(T_world_head[0]) @ T_world_wrist``, then the profile's gravity tilt about the wrist
+  centroid and fixed base offset.
 """
 
 from __future__ import annotations

@@ -40,7 +40,6 @@ class Take:
     t_headset_camera: np.ndarray
     wrist_rotation: dict[str, np.ndarray]
     wrist_translation: dict[str, np.ndarray]
-    corr_deg: dict[str, tuple[float, float, float]]
     calibration_ids: dict[str, str]
 
 
@@ -118,18 +117,17 @@ def read_take(episode: str | Path) -> Take:
             )
     try:
         t_hc = np.asarray(extrinsics["T_headset_camera"], dtype=np.float64)
-        rotation, translation, corr = {}, {}, {}
+        rotation, translation = {}, {}
         for side in SIDES:
             entry = offsets[side]
             rotation[side] = np.asarray(entry[f"hand_{side}_pico_rotation"], dtype=np.float64)
             translation[side] = np.asarray(entry[f"hand_{side}_pico_translation"], dtype=np.float64)
-            corr[side] = tuple(float(v) for v in offsets.get(f"corr_{side}_deg", (0.0, -90.0, 0.0)))
     except (KeyError, TypeError, ValueError) as exc:
         raise EvidenceUnavailable(f"a calibration transform is missing or malformed: {exc!r}") from exc
     if t_hc.shape != (4, 4) or any(rotation[s].shape != (3, 3) or translation[s].shape != (3,) for s in SIDES):
         raise EvidenceUnavailable("a calibration transform has the wrong shape")
     ids = {name: _digest(session / name) for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)}
-    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, corr, ids)
+    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids)
 
 
 def _digest(path: Path) -> str:
