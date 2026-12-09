@@ -135,6 +135,25 @@ CameraReader retains the plugin's capture timeline; the stock
 transport currently stamps frames with `sdk_ready_ns`, not sensor exposure time,
 and does not provide clock-qualified partial-P2P measurements.
 
+**S56 exposure and gain:** the sample YAML defaults to fixed controls to favor
+stable streaming performance. Under `cameras.head` in
+[argus-s56-stereo.yaml](argus-s56-stereo.yaml):
+
+```yaml
+    exposure_us: 9000
+    analog_gain: 1.3
+    digital_gain: 1.0
+```
+
+These select 9 ms exposure, 1.3× analog gain and 1× ISP digital gain for both
+eyes. Comment out all three values to restore automatic exposure and gain,
+then restart the camera plugin. Automatic controls adapt to changing lighting,
+but may increase encoding latency and reduce streaming frame rate; fixed values
+improved performance in our S56 flashing-light tests. Adjust manual values for
+your lighting; they are not a latency guarantee. Sensor exposure itself is outside
+the online partial-P2P measurement. See the
+[Argus controls reference](../../src/plugins/camera_argus/README.md) for supported values.
+
 **OAK:** install the C++ DepthAI 3 SDK and USB udev rules following the
 [OAK plugin guide](../../src/plugins/camera_oak/README.md). Python `depthai` alone
 is insufficient. Existing working installations can be reused. Adjust these SDK
