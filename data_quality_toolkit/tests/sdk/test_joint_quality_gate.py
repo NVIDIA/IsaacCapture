@@ -24,7 +24,6 @@ ALL = (
     HAND,
     "command_smoothness",
     "joint_feasibility",
-    "label_integrity",
 )
 
 
@@ -70,8 +69,8 @@ def unavailable(member, reason="no data"):
     }
 
 
-def test_descriptor_pins_the_six_members():
-    """The gate names exactly the five member criteria at their registered versions."""
+def test_descriptor_pins_the_four_members():
+    """The gate names exactly the four motion criteria at their registered versions."""
     descriptor = GATES[GATE_ID][0]
     assert set(descriptor.members) == set(ALL)
     assert all(CRITERIA[c][0].version == v for c, v in descriptor.members.items())
@@ -86,7 +85,7 @@ def test_clean_world_end_to_end_is_ready(clean):
     assert result["composite_score"] == pytest.approx(1.0)
     assert result["coverage"]["missing_evidence"] == []
     unassessed = {g.split(":")[0] for g in result["coverage"]["unassessed_optional"]}
-    assert unassessed == {HAND, "label_integrity"}
+    assert unassessed == {HAND}
     assert set(result["members"]) == set(ALL)
     for cid, member in result["members"].items():
         validate_result(CRITERIA[cid][0], member)
@@ -103,7 +102,6 @@ def test_required_hand_member_makes_the_gate_incomplete(tmp_path):
     assert result["verdict"] == "Incomplete" and result["composite_score"] is None
     assert result["status"] == "unavailable"
     assert result["coverage"]["missing_evidence"][0].startswith(HAND)
-    assert not any(g.startswith("label_integrity") for g in result["coverage"]["missing_evidence"])
     assert result["limiting"] is None and "composite unavailable" in result["explanation"]
 
 
@@ -206,30 +204,6 @@ def test_source_gap_through_files_is_diagnostic_not_a_gate_failure(tmp_path):
     assert result["failed_criteria"] == []
     findings = result["members"]["wrist_pose_fidelity"]["evidence"]["source_findings"]
     assert [(f["side"], f["frames"]) for f in findings] == [("right", [20, 49])]
-
-
-def test_label_integrity_is_advisory_unless_rows_are_published(clean):
-    """Under commands='mapping' label integrity cannot be measured and never blocks; 'published' requires it."""
-    from data_quality_toolkit.sdk.gates.joint_quality import _optional
-
-    dataset, _, members = clean
-    assert members["label_integrity"]["status"] == "unavailable"
-    assert "label_integrity" in _optional(dataset.profile)
-    published = sdk.Profile(profile_id="t/v1", joint_quality={"commands": "published", "optional_members": []})
-    assert "label_integrity" not in _optional(published)
-    rejudged = {c: {**m, "profile_digest": published.digest} for c, m in members.items()}
-    missing = score(dataset, rejudged, published)
-    assert missing["verdict"] == "Incomplete"
-    assert any(g.startswith("label_integrity") for g in missing["coverage"]["missing_evidence"])
-
-
-def test_published_label_defect_fails_the_gate(clean):
-    """A completed label_integrity at level 0 (a writer defect) makes the gate Not Ready."""
-    dataset, _, members = clean
-    label = {**copy.deepcopy(members["label_integrity"]), "status": "completed", "diagnostic": None}
-    label.update(metrics={"checks_run": 11, "checks_failed": 1}, evidence={"checks": [], "failed": ["units"]})
-    result = score(dataset, {**members, "label_integrity": completed(label, 10 / 11, 0)})
-    assert result["verdict"] == "Not Ready" and result["failed_criteria"] == ["label_integrity"]
 
 
 def test_profile_without_joint_quality_is_incomplete(tmp_path):

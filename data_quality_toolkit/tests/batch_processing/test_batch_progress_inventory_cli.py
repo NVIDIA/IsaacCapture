@@ -147,7 +147,6 @@ def test_cli_lists_processes(capsys):
             "inventory",
             "joint_feasibility",
             "joint_quality",
-            "label_integrity",
             "minimum_camera_rate",
             "timestamp_integrity",
             "timing",

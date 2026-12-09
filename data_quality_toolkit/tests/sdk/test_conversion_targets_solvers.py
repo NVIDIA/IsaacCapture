@@ -288,7 +288,7 @@ def test_dls_reaches_reachable_targets(clean_art):
     for row in (0, 45, 89):
         reached = forward(chain, dict(zip(arm_names("right"), q[row], strict=True)))
         assert np.linalg.norm(reached[:3, 3] - art.targets.wrist["right"][row][:3, 3]) < 1e-3
-    assert art.hands_solved is False and art.solved_landmarks is None
+    assert art.hands_solved is False and art.hand_model is None
     assert art.provenance["backend"] == "dls" and art.provenance["hold_counts"] == {"left": 0, "right": 0}
 
 
