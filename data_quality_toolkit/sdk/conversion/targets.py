@@ -26,8 +26,43 @@ from .robot import SIDES, RobotProfile
 
 #: Rotates OpenXR coordinates into forward-left-up coordinates of the same body.
 C = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-#: Manus skeleton nodes (25, the OpenXR hand order without the palm) whose positions are the landmarks.
-LANDMARK_NODES = {"thumb_tip": 4, "index_tip": 9, "middle_tip": 14, "ring_tip": 19, "little_tip": 24}
+#: Manus skeleton nodes (25: root, thumb 1-4, five per finger) whose palm-local positions are the landmarks.
+_FINGERS = ("index", "middle", "ring", "little")
+LANDMARK_NODES = {
+    **{f"thumb_{j}": 1 + i for i, j in enumerate(("cmc", "mcp", "ip", "tip"))},
+    **{
+        f"{finger}_{joint}": 5 + 5 * f + i
+        for f, finger in enumerate(_FINGERS)
+        for i, joint in enumerate(("metacarpal", "proximal", "intermediate", "distal", "tip"))
+    },
+}
+#: The finger knuckle (MCP) nodes that define the palm frame, and the root node it is anchored to.
+_MCP_NODES = {finger: 6 + 5 * f for f, finger in enumerate(_FINGERS)}
+_ROOT_NODE = 0
+_MIN_PALM_SPAN_M = 1e-3
+
+
+def palm_frame(skeleton: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Palm frames (N, 4, 4) of skeleton poses (N, 25, 4, 4) and a mask of well-conditioned rows.
+
+    The origin is the mean of the four finger knuckles; x runs from the root to the middle knuckle, y toward the
+    index side of the knuckle line, z completes the right-handed frame. Degenerate or non-finite rows are masked.
+    """
+    pos = skeleton[:, :, :3, 3]
+    mcp = pos[:, [_MCP_NODES[f] for f in _FINGERS]]
+    origin = mcp.mean(axis=1)
+    x = pos[:, _MCP_NODES["middle"]] - pos[:, _ROOT_NODE]
+    y = pos[:, _MCP_NODES["index"]] - pos[:, _MCP_NODES["little"]]
+    x_norm = np.linalg.norm(x, axis=1)
+    x = x / np.where(x_norm > 0, x_norm, 1)[:, None]
+    y = y - np.sum(y * x, axis=1, keepdims=True) * x
+    y_norm = np.linalg.norm(y, axis=1)
+    y = y / np.where(y_norm > 0, y_norm, 1)[:, None]
+    z = np.cross(x, y)
+    frame = np.tile(np.eye(4), (pos.shape[0], 1, 1))
+    frame[:, :3, 0], frame[:, :3, 1], frame[:, :3, 2], frame[:, :3, 3] = x, y, z, origin
+    good = np.all(np.isfinite(frame), axis=(1, 2)) & (x_norm > _MIN_PALM_SPAN_M) & (y_norm > _MIN_PALM_SPAN_M)
+    return frame, good
 
 
 @dataclass
@@ -40,6 +75,7 @@ class Targets:
     landmarks: dict[str, np.ndarray]
     landmark_names: tuple[str, ...]
     valid: dict[str, np.ndarray]
+    hand_valid: dict[str, np.ndarray]
     reasons: dict[str, list[str]]
 
 
@@ -95,17 +131,20 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     pivot = np.eye(4)
     pivot[:3, 3] = centroid
     about_centroid = pivot @ tilt @ invert(pivot)
-    wrist, landmarks, valid, reasons = {}, {}, {}, {}
+    wrist, landmarks, valid, hand_valid, reasons = {}, {}, {}, {}, {}
     names = tuple(LANDMARK_NODES)
     nodes = list(LANDMARK_NODES.values())
     for side in SIDES:
         target = np.where(finite[side][:, None, None], about_centroid @ raw[side], raw[side])
         target[:, :3, 3] += np.asarray(robot.base_offset_m)
         wrist[side] = target
-        landmarks[side] = take.skeleton[side][:, nodes][:, :, :3, 3]
-        valid[side] = finite[side] & take.tracked[side] & np.all(take.skeleton_valid[side][:, nodes], axis=1)
-        reasons[side] = [
-            "controller untracked or non-finite" if not (f and t) else "skeleton joint invalid"
-            for f, t in zip(finite[side], take.tracked[side], strict=True)
-        ]
-    return Targets(take.times, pose_9d(head0_inv @ head), wrist, landmarks, names, valid, reasons)
+        frame, frame_ok = palm_frame(take.skeleton[side])
+        positions = take.skeleton[side][:, nodes][:, :, :3, 3]
+        landmarks[side] = np.einsum(
+            "nij,nlj->nli", frame[:, :3, :3].transpose(0, 2, 1), positions - frame[:, None, :3, 3]
+        )
+        needed = np.all(take.skeleton_valid[side][:, nodes + [_ROOT_NODE]], axis=1)
+        hand_valid[side] = frame_ok & needed & np.all(np.isfinite(landmarks[side]), axis=(1, 2))
+        valid[side] = finite[side] & take.tracked[side]
+        reasons[side] = ["controller untracked or non-finite"] * len(valid[side])
+    return Targets(take.times, pose_9d(head0_inv @ head), wrist, landmarks, names, valid, hand_valid, reasons)

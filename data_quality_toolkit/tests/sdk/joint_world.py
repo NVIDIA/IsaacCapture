@@ -137,6 +137,17 @@ def write_calibration(
     (session / "wrist_calibration_offsets.json").write_text(json.dumps(offsets))
 
 
+def open_hand() -> np.ndarray:
+    """Positions (25, 3) of a flat open hand: root at the origin, fingers along +x, index on the +y side."""
+    pos = np.zeros((25, 3))
+    for i in range(4):
+        pos[1 + i] = (0.02 + 0.02 * i, -0.04, 0.01)
+    for f in range(4):
+        for j in range(5):
+            pos[5 + 5 * f + j] = (0.03 + 0.03 * j, 0.03 - 0.02 * f, 0.0)
+    return pos
+
+
 def write_world(
     session: Path,
     name: str = "ep",
@@ -166,7 +177,7 @@ def write_world(
     for side in SIDES:
         streams[f"pico_controller/{side}_pose_interp"] = flu_to_openxr(wrist_poses(arm[side], side, urdf))
         skeleton = np.tile(np.eye(4), (n, 25, 1, 1))
-        skeleton[:, :, :3, 3] = 0.01 * (1 + np.arange(25))[None, :, None] * np.array([1.0, 0.5, 0.25])
+        skeleton[:, :, :3, 3] = open_hand()
         streams[f"manus_glove/{side}_hand_pose_interp"] = skeleton
     if mutate is not None:
         mutate(streams)
