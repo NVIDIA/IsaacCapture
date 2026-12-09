@@ -136,7 +136,8 @@ Published datasets are written once per result under `export_dir`/`cache_dir`. W
 
 - Targets are computed once from the recorded poses and the session's `head_camera_extrinsics.json` and
   `wrist_calibration_offsets.json` (`pose_source` must be `openxr`); the conventions are in `conversion/targets.py`.
-- Evaluation uses the NumPy forward kinematics in `conversion/kinematics.py`, never the solver's own model.
+- Arm commands are evaluated with the NumPy forward kinematics in `conversion/kinematics.py`, never the arm solver's
+  own model. Finger commands are evaluated with the Sharpa hand model's Pinocchio forward kinematics (`ic` only).
 - Solvers are a name-to-factory registry (`conversion/solvers.py`). `ic` solves the arms and the fingers (public Sharpa hand
   kinematics, `robotic_grounding`, imported lazily; a missing install reports the evidence unavailable) and is the
   solver to select when `hand_articulation_fidelity` must be scored. `dls` solves the arms and takes hand angles from
