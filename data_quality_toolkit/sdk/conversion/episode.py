@@ -18,6 +18,7 @@ import numpy as np
 import zarr
 
 from ..errors import EvidenceUnavailable
+from .resample import resample_poses, uniform_grid
 from .robot import SIDES
 
 #: Stored time arrays of the aligned (index-source) rows, in order of preference.
@@ -69,17 +70,8 @@ def calibration_dir(episode: Path) -> Path:
     return episode.parent
 
 
-def read_take(episode: str | Path) -> Take:
-    """Read an episode and its session calibration; raises ``EvidenceUnavailable`` naming what is missing."""
-    episode = Path(episode)
-    try:
-        root = zarr.open_group(str(episode), mode="r")
-    except Exception as exc:  # noqa: BLE001 -- any storage failure is missing evidence
-        raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
-    for group in ("pico_controller", "manus_glove"):
-        if group not in root:
-            raise EvidenceUnavailable(f"required stream group {group} is missing")
-    pico, manus = root["pico_controller"], root["manus_glove"]
+def _read_aligned(pico: zarr.Group, manus: zarr.Group):
+    """The recorder's own aligned rows (``*_interp`` fields at the kept times)."""
     head = _array(pico, "head_pose_interp", (4, 4), "pico_controller/head_pose_interp")
     controller = {s: _array(pico, f"{s}_pose_interp", (4, 4), f"pico_controller/{s}_pose_interp") for s in SIDES}
     skeleton = {
@@ -107,6 +99,75 @@ def read_take(episode: str | Path) -> Take:
     tracked = {
         s: np.all(np.isfinite(controller[s]), axis=(1, 2)) & np.any(controller[s] != 0, axis=(1, 2)) for s in SIDES
     }
+    return times, head, controller, skeleton, valid, tracked
+
+
+def _source_times(group: zarr.Group, label: str) -> np.ndarray:
+    """The capture times of a raw source group, or missing evidence."""
+    if "capture_time" not in group:
+        raise EvidenceUnavailable(f"{label} has no capture_time")
+    return np.asarray(group["capture_time"][:], dtype=np.float64)
+
+
+def _align_native(pico: zarr.Group, manus: zarr.Group, fps: float, max_gap_s: float):
+    """Resample the raw pico and manus streams, each on its own clock, onto one grid at ``fps``."""
+    tp, tm = _source_times(pico, "pico_controller"), _source_times(manus, "manus_glove")
+    for label, t in (("pico_controller", tp), ("manus_glove", tm)):
+        if t.size < 2 or not np.all(np.isfinite(t)):
+            raise EvidenceUnavailable(f"{label} has fewer than two finite capture times")
+    grid = uniform_grid(max(tp.min(), tm.min()), min(tp.max(), tm.max()), fps)
+    if grid.size == 0:
+        raise EvidenceUnavailable("the pico and manus streams do not overlap in time")
+    raw_head = _array(pico, "head_pose", (4, 4), "pico_controller/head_pose")
+    raw_ctrl = {s: _array(pico, f"{s}_pose", (4, 4), f"pico_controller/{s}_pose") for s in SIDES}
+    for label, a, t in [("head_pose", raw_head, tp), *[(f"{s}_pose", raw_ctrl[s], tp) for s in SIDES]]:
+        if a.shape[0] != t.size:
+            raise EvidenceUnavailable(f"pico_controller/{label} does not match its capture times")
+
+    def tracked_mask(poses: np.ndarray) -> np.ndarray:
+        """Finite, non-zero 4x4 poses."""
+        return np.all(np.isfinite(poses), axis=(1, 2)) & np.any(poses != 0, axis=(1, 2))
+
+    head, head_ok = resample_poses(tp, raw_head, tracked_mask(raw_head), grid, max_gap_s)
+    controller, tracked = {}, {}
+    for side in SIDES:
+        controller[side], tracked[side] = resample_poses(
+            tp, raw_ctrl[side], tracked_mask(raw_ctrl[side]), grid, max_gap_s
+        )
+        tracked[side] &= head_ok
+    skeleton, valid = {}, {}
+    for side in SIDES:
+        raw = _array(manus, f"{side}_hand_pose", (25, 4, 4), f"manus_glove/{side}_hand_pose")
+        if raw.shape[0] != tm.size:
+            raise EvidenceUnavailable(f"manus_glove/{side}_hand_pose does not match its capture times")
+        name = f"{side}_hand_joint_valid"
+        if name in manus:
+            node_ok = np.asarray(manus[name][:], dtype=bool)
+        else:
+            node_ok = np.any(raw != 0, axis=(2, 3))
+        node_ok = node_ok & np.all(np.isfinite(raw), axis=(2, 3))
+        skeleton[side], valid[side] = resample_poses(tm, raw, node_ok, grid, max_gap_s)
+    return grid, head, controller, skeleton, valid, tracked
+
+
+def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1) -> Take:
+    """Read an episode and its session calibration; raises ``EvidenceUnavailable`` naming what is missing.
+
+    Episodes with the recorder's ``*_interp`` rows are read as aligned; raw ones are resampled at ``fps``.
+    """
+    episode = Path(episode)
+    try:
+        root = zarr.open_group(str(episode), mode="r")
+    except Exception as exc:  # noqa: BLE001 -- any storage failure is missing evidence
+        raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
+    for group in ("pico_controller", "manus_glove"):
+        if group not in root:
+            raise EvidenceUnavailable(f"required stream group {group} is missing")
+    pico, manus = root["pico_controller"], root["manus_glove"]
+    if "head_pose_interp" in pico:
+        times, head, controller, skeleton, valid, tracked = _read_aligned(pico, manus)
+    else:
+        times, head, controller, skeleton, valid, tracked = _align_native(pico, manus, fps, max_gap_s)
     session = calibration_dir(episode)
     extrinsics = _read_json(session / EXTRINSICS_FILE)
     offsets = _read_json(session / WRIST_OFFSETS_FILE)
