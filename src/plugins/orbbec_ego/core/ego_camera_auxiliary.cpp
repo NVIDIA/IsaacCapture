@@ -131,8 +131,7 @@ void EgoCamera::Impl::publish_capture_status(CaptureAvailability availability, c
 {
     try
     {
-        if (auto* metadata = sink_->metadata_sink())
-            metadata->on_capture_status({ availability, core::os_monotonic_now_ns(), error });
+        sink_->metadata_sink().on_capture_status({ availability, core::os_monotonic_now_ns(), error });
     }
     catch (const std::exception& failure)
     {
@@ -259,11 +258,11 @@ void EgoCamera::Impl::drain_events()
         std::lock_guard<std::mutex> lock(queue_mutex_);
         pending.swap(events_);
     }
-    auto* metadata = sink_->metadata_sink();
+    auto& metadata = sink_->metadata_sink();
     for (auto& event : pending)
     {
         std::visit(
-            [this, metadata](auto& value)
+            [this, &metadata](auto& value)
             {
                 using Event = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<Event, ImuEvent>)
@@ -272,19 +271,12 @@ void EgoCamera::Impl::drain_events()
                         auxiliary_stats_.accel_samples += value.batch.samples.size();
                     else
                         auxiliary_stats_.gyro_samples += value.batch.samples.size();
-                    if (metadata)
-                        metadata->on_imu_batch(value.batch, value.local_ns, value.device_ns);
+                    metadata.on_imu_batch(value.batch, value.local_ns, value.device_ns);
                 }
                 else if constexpr (std::is_same_v<Event, CalibrationEvent>)
-                {
-                    if (metadata)
-                        metadata->on_calibration(value.calibration, value.local_ns, 0);
-                }
+                    metadata.on_calibration(value.calibration, value.local_ns, 0);
                 else if constexpr (std::is_same_v<Event, DeviceStateEvent>)
-                {
-                    if (metadata)
-                        metadata->on_device_state(value.state, value.local_ns, 0);
-                }
+                    metadata.on_device_state(value.state, value.local_ns, 0);
             },
             event);
     }
@@ -626,10 +618,7 @@ void EgoCamera::Impl::publish_periodic_device_state(const std::string& final_err
     auto state = capture_summary(diagnostic_origin(now), std::move(summary));
     // Producers are frozen at shutdown; bypass the stopped producer queue for the final summary.
     if (direct)
-    {
-        if (auto* metadata = sink_->metadata_sink())
-            metadata->on_device_state(state, now, 0);
-    }
+        sink_->metadata_sink().on_device_state(state, now, 0);
     else
         enqueue(DeviceStateEvent{ std::move(state), now });
     last_device_poll_ = std::chrono::steady_clock::now();

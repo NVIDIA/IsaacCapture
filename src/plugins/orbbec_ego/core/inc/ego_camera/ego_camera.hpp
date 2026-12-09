@@ -138,7 +138,7 @@ public:
     // The observer runs synchronously after the recording gate, with canonical bytes.
     void on_frame(const CapturedFrame& frame, const std::function<void(const CapturedFrame&)>& accepted_frame = {});
     void begin_capture_epoch();
-    IMetadataSink* metadata_sink();
+    IMetadataSink& metadata_sink();
     void close_media();
     void close_metadata();
     std::string metadata_error() const;

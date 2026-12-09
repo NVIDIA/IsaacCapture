@@ -5,6 +5,7 @@
 
 #include "diagnostics.hpp"
 #include "inc/ego_camera/ego_camera.hpp"
+#include "metadata_sink.hpp"
 
 #include <sys/stat.h>
 
@@ -99,7 +100,7 @@ class FrameSink::Impl
 {
 public:
     Impl(const std::vector<StreamConfig>& streams, std::unique_ptr<IMetadataSink> metadata_sink)
-        : metadata_sink_(std::move(metadata_sink))
+        : metadata_sink_(metadata_sink ? std::move(metadata_sink) : compose_metadata_sinks({}))
     {
         detail::validate_frame_outputs(streams);
         try
@@ -165,13 +166,10 @@ public:
             std::ferror(file) != 0)
             throw std::runtime_error("Failed while writing Ego encoded data");
 
-        if (!metadata_sink_ && !accepted_frame)
-            return;
         CapturedFrame recorded{ frame.metadata, std::move(encoded_data), frame.sample_time_local_common_clock_ns,
                                 frame.sample_time_raw_device_clock_ns };
         recorded.metadata.encoded_bytes = recorded.encoded_data.size();
-        if (metadata_sink_)
-            metadata_sink_->on_frame_metadata(recorded);
+        metadata_sink_->on_frame_metadata(recorded);
         if (accepted_frame)
             accepted_frame(recorded);
     }
@@ -182,9 +180,9 @@ public:
             writer.begin_capture_epoch();
     }
 
-    IMetadataSink* metadata_sink()
+    IMetadataSink& metadata_sink()
     {
-        return metadata_sink_.get();
+        return *metadata_sink_;
     }
 
     void close_media()
@@ -413,7 +411,7 @@ void FrameSink::begin_capture_epoch()
     impl_->begin_capture_epoch();
 }
 
-IMetadataSink* FrameSink::metadata_sink()
+IMetadataSink& FrameSink::metadata_sink()
 {
     return impl_->metadata_sink();
 }
@@ -425,15 +423,12 @@ void FrameSink::close_media()
 
 void FrameSink::close_metadata()
 {
-    if (auto* sink = impl_->metadata_sink())
-        sink->close();
+    impl_->metadata_sink().close();
 }
 
 std::string FrameSink::metadata_error() const
 {
-    if (const auto* sink = impl_->metadata_sink())
-        return sink->error();
-    return {};
+    return impl_->metadata_sink().error();
 }
 
 } // namespace plugins::ego

@@ -5,8 +5,6 @@
 
 #include "inc/ego_camera/ego_camera.hpp"
 
-#include <functional>
-
 namespace core
 {
 class OpenXRSession;
@@ -20,7 +18,4 @@ std::unique_ptr<IMetadataSink> make_schema_metadata_sink(std::shared_ptr<core::O
 std::unique_ptr<IMetadataSink> make_device_status_sink(std::shared_ptr<core::OpenXRSession> session,
                                                        const std::string& plugin_root_id);
 std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_ptr<IMetadataSink>> sinks);
-std::unique_ptr<IMetadataSink> attach_device_status_sink(
-    std::unique_ptr<IMetadataSink> schema_sink,
-    const std::function<std::unique_ptr<IMetadataSink>()>& create_status_sink);
 } // namespace plugins::ego

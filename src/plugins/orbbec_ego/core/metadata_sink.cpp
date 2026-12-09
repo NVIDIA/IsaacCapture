@@ -4,7 +4,6 @@
 #include "metadata_sink.hpp"
 
 #include "cancellation.hpp"
-#include "diagnostics.hpp"
 #include "frame_sink.hpp"
 
 #include <oxr/oxr_session.hpp>
@@ -12,6 +11,7 @@
 #include <pusherio/schema_pusher.hpp>
 
 #include <exception>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -100,27 +100,6 @@ std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_pt
     return std::make_unique<CompositeMetadataSink>(std::move(sinks));
 }
 
-std::unique_ptr<IMetadataSink> attach_device_status_sink(
-    std::unique_ptr<IMetadataSink> schema_sink, const std::function<std::unique_ptr<IMetadataSink>()>& create_status_sink)
-{
-    std::unique_ptr<IMetadataSink> status_sink;
-    try
-    {
-        status_sink = create_status_sink();
-    }
-    catch (const std::runtime_error& error)
-    {
-        // A status transport failure can leave monitoring unavailable while metadata is still healthy.
-        detail::log_warning() << "Ego device status unavailable at startup; capture continues: " << error.what();
-        return schema_sink;
-    }
-
-    std::vector<std::unique_ptr<IMetadataSink>> sinks;
-    sinks.push_back(std::move(schema_sink));
-    sinks.push_back(std::move(status_sink));
-    return compose_metadata_sinks(std::move(sinks));
-}
-
 std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& streams,
                                              const std::string& collection_prefix,
                                              const std::string& plugin_root_id,
@@ -134,11 +113,14 @@ std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& st
     auto session =
         std::make_shared<core::OpenXRSession>("OrbbecEgoCameraPlugin", core::SchemaPusher::get_required_extensions(),
                                               true, [&stop_requested] { check_capture_cancelled(stop_requested); });
+    // Create all requested publishers before FrameSink opens the video files.
     auto metadata_sink = make_schema_metadata_sink(session, streams, collection_prefix);
     if (!plugin_root_id.empty())
     {
-        metadata_sink = attach_device_status_sink(
-            std::move(metadata_sink), [&] { return make_device_status_sink(session, plugin_root_id); });
+        std::vector<std::unique_ptr<IMetadataSink>> sinks;
+        sinks.push_back(std::move(metadata_sink));
+        sinks.push_back(make_device_status_sink(session, plugin_root_id));
+        metadata_sink = compose_metadata_sinks(std::move(sinks));
     }
     return std::make_unique<FrameSink>(streams, std::move(metadata_sink));
 }

@@ -450,39 +450,6 @@ TEST_CASE("EGO metadata sink composition forwards events and closes both sinks o
     CHECK(status_observer->closed);
 }
 
-TEST_CASE("EGO recording continues after a status transport startup failure", "[ego][metadata][writer]")
-{
-    const TemporaryDirectory temp_dir;
-    const auto output = temp_dir.path() / "left.mjpg";
-    const plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
-    auto metadata = std::make_unique<RecordingMetadataSink>();
-    const auto* recorded = metadata.get();
-    int initialization_attempts = 0;
-    auto sink = plugins::ego::attach_device_status_sink(std::move(metadata),
-                                                        [&]() -> std::unique_ptr<plugins::ego::IMetadataSink>
-                                                        {
-                                                            ++initialization_attempts;
-                                                            throw std::runtime_error("status collection creation failed");
-                                                        });
-    REQUIRE(sink.get() == recorded);
-
-    plugins::ego::FrameSink frame_sink({ stream }, std::move(sink));
-    plugins::ego::CapturedFrame frame;
-    frame.metadata.stream = stream.camera;
-    frame.encoded_data = { 0xff, 0xd8, 0x01, 0xff, 0xd9 };
-    frame_sink.on_frame(frame);
-    frame.metadata.sequence_number = 1;
-    frame_sink.on_frame(frame);
-    frame_sink.close_media();
-    frame_sink.close_metadata();
-
-    CHECK(initialization_attempts == 1);
-    REQUIRE(recorded->frames.size() == 2);
-    CHECK(recorded->frames.back().metadata.sequence_number == 1);
-    CHECK(std::filesystem::file_size(output) == 2 * frame.encoded_data.size());
-    CHECK(frame_sink.metadata_error().empty());
-}
-
 TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs", "[ego][writer]")
 {
     const TemporaryDirectory temp_dir;
@@ -909,7 +876,7 @@ TEST_CASE("EGO FrameSink observers share the canonical recording gate", "[ego][w
     }
 }
 
-TEST_CASE("EGO FrameSink observers work without a metadata sink", "[ego][writer][preview]")
+TEST_CASE("EGO FrameSink observers work when no metadata sink is supplied", "[ego][writer][preview]")
 {
     const TemporaryDirectory temp_dir;
     const auto output = temp_dir.path() / "isaacteleop_ego_observer_no_metadata.mjpg";
@@ -928,6 +895,8 @@ TEST_CASE("EGO FrameSink observers work without a metadata sink", "[ego][writer]
                           CHECK(accepted.metadata.encoded_bytes == 4);
                           CHECK(accepted.encoded_data == frame.encoded_data);
                       });
+        sink.close_metadata();
+        CHECK(sink.metadata_error().empty());
     }
     CHECK(observations == 1);
 }
