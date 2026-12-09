@@ -32,7 +32,7 @@ expect_failure_message() {
 
 "$SCRIPT" --help >/dev/null
 expect_failure "$SCRIPT" doctor --sdk-root "$TMPDIR_TEST/missing-sdk"
-expect_failure "$SCRIPT" build --sdk-root "$TMPDIR_TEST/missing-sdk" --preset invalid
+expect_failure_message "Unknown command 'build'" "$SCRIPT" build
 MOCK_PLUGIN="$TMPDIR_TEST/mock_plugin"
 MOCK_ARGS="$TMPDIR_TEST/plugin_args"
 export MOCK_ARGS
@@ -130,7 +130,9 @@ EOF
     fi
 done
 
-"$PACKAGE_DIR/orbbec_ego.sh" doctor >/dev/null
+ln -s "$(type -P false)" "$TMPDIR_TEST/lsusb"
+PATH="$TMPDIR_TEST:$PATH" "$PACKAGE_DIR/orbbec_ego.sh" doctor > "$TMPDIR_TEST/doctor.log" 2>&1
+grep -F 'Connect the camera before running capabilities.' "$TMPDIR_TEST/doctor.log" >/dev/null
 
 # Every capture path requires a collection prefix before creating output.
 output="$TMPDIR_TEST/video.mjpg"

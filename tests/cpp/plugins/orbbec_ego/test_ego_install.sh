@@ -40,12 +40,6 @@ read -r fixture_sha256 _ < <("$REAL_SHA256SUM" "$MOCK_ARCHIVE")
 printf 'SDK_RELEASE="%s"\nSDK_NAME="%s"\nSDK_SHA256="%s"\n' \
     "$SDK_RELEASE" "$SDK_NAME" "$fixture_sha256" > "$REPO/src/plugins/orbbec_ego/sdk-release.env"
 
-cat > "$REPO/src/plugins/orbbec_ego/orbbec_ego.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$@" > "$BUILD_LOG"
-printf 'orbbec_ego.sh\n' >> "$MOCK_LOG"
-EOF
 cat > "$MOCK_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -56,8 +50,8 @@ esac
 EOF
 cat > "$MOCK_BIN/cmake" <<'EOF'
 #!/usr/bin/env bash
-echo "The installer must leave CMake invocation to the build command." >&2
-exit 1
+printf '%s\n' "$@" >> "$BUILD_LOG"
+printf 'cmake %s\n' "$1" >> "$MOCK_LOG"
 EOF
 cat > "$MOCK_BIN/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -147,13 +141,20 @@ grep -F 'Prerequisites and One time setup sections' "$TMPDIR_TEST/failure.log" >
 LOCAL_SDK="$TMPDIR_TEST/local SDK"
 make_sdk "$LOCAL_SDK"
 "$INSTALLER" --sdk-root "$LOCAL_SDK" --skip-deps --skip-udev --preset py3.12 \
-    --jobs 2 --preview --install-prefix "$TMPDIR_TEST/install prefix" >/dev/null
-printf '%s\n' build --sdk-root "$LOCAL_SDK" --preset py3.12 --jobs 2 \
-    --install-prefix "$TMPDIR_TEST/install prefix" --preview > "$TMPDIR_TEST/expected-build"
+    --jobs 2 --preview --install-prefix "install prefix" >/dev/null
+build_dir="$REPO/build-orbbec-ego-py3.12"
+printf '%s\n' -S "$REPO" -B "$build_dir" -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+    -DBUILD_VIZ=OFF -DBUILD_PLUGIN_ORBBEC_EGO_CAMERA=ON "-DORBBEC_SDK_ROOT=$LOCAL_SDK" -DORBBEC_EGO_ENABLE_PREVIEW=ON \
+    --build "$build_dir" --target orbbec_ego_camera_plugin --parallel 2 \
+    --install "$build_dir" --prefix "$REPO/install prefix" --component orbbec_ego > "$TMPDIR_TEST/expected-build"
 cmp "$BUILD_LOG" "$TMPDIR_TEST/expected-build"
-[[ "$(cat "$MOCK_LOG")" == orbbec_ego.sh ]]
+[[ "$(cat "$MOCK_LOG")" == $'cmake -S\ncmake --build\ncmake --install' ]]
+: > "$BUILD_LOG"
+: > "$MOCK_LOG"
 env ORBBEC_SDK_ROOT="$LOCAL_SDK" "$INSTALLER" --skip-deps --skip-udev >/dev/null
-grep -Fx "$LOCAL_SDK" "$BUILD_LOG" >/dev/null
+grep -Fx -- "-DORBBEC_SDK_ROOT=$LOCAL_SDK" "$BUILD_LOG" >/dev/null
+grep -Fx -- '-DORBBEC_EGO_ENABLE_PREVIEW=OFF' "$BUILD_LOG" >/dev/null
+[[ "$(cat "$MOCK_LOG")" == $'cmake -S\ncmake --build' ]]
 env ORBBEC_SDK_ROOT="$TMPDIR_TEST/missing" "$INSTALLER" --sdk-root "$LOCAL_SDK" --skip-deps --skip-udev >/dev/null
 
 expect_failure 'missing include/libobsensor/ObSensor.hpp' "$INSTALLER" --sdk-root "$TMPDIR_TEST/missing" --skip-deps --skip-udev
@@ -170,14 +171,14 @@ grep -Fx 'apt-get install -y ca-certificates curl usbutils libsdl2-dev libavcode
     "$MOCK_LOG" >/dev/null
 grep -F 'Container: skipping host udev setup' "$TMPDIR_TEST/container.log" >/dev/null
 grep -F 'host for EGO USB 2bc5:1201, then reconnect' "$TMPDIR_TEST/container.log" >/dev/null
-if grep -Eq '^install |^udevadm |^sudo .*orbbec_ego.sh|^curl ' "$MOCK_LOG"; then
+if grep -Eq '^install |^udevadm |^sudo .*cmake|^curl ' "$MOCK_LOG"; then
     echo 'Local container setup must avoid udev, download, and privileged build commands' >&2
     exit 1
 fi
 
 : > "$MOCK_LOG"
 expect_failure '' env MOCK_MISSING_DEPS=1 MOCK_SETUP_FAIL=1 "$INSTALLER" --container
-if grep -Eq '^curl |^orbbec_ego.sh$' "$MOCK_LOG"; then
+if grep -Eq '^curl |^cmake ' "$MOCK_LOG"; then
     echo 'A dependency installation failure must stop before downloading or building' >&2
     exit 1
 fi
@@ -188,7 +189,7 @@ grep -F "$SDK_URL" "$MOCK_LOG" >/dev/null
 grep -F -- '--fail --location --show-error --retry 3 --connect-timeout 30 --max-time 600' "$MOCK_LOG" >/dev/null
 [[ -f "$SDK_CACHE/$SDK_NAME.tar.gz" ]]
 [[ -f "$SDK_CACHE/$SDK_NAME/include/libobsensor/ObSensor.hpp" ]]
-grep -Fx "$SDK_CACHE/$SDK_NAME" "$BUILD_LOG" >/dev/null
+grep -Fx -- "-DORBBEC_SDK_ROOT=$SDK_CACHE/$SDK_NAME" "$BUILD_LOG" >/dev/null
 [[ "$(sed -n '2s/ .*//p' "$MOCK_LOG")" == sha256sum ]]
 
 # Each run verifies the archive and repairs changed extracted SDK files.
@@ -215,7 +216,7 @@ rm "$SDK_CACHE/$SDK_NAME.tar.gz"
 : > "$MOCK_LOG"
 expect_failure 'SDK SHA-256 mismatch' env MOCK_DOWNLOAD_CORRUPT=1 "$INSTALLER" --skip-deps --skip-udev
 [[ ! -f "$SDK_CACHE/$SDK_NAME.tar.gz" ]]
-if grep -Eq '^tar |^orbbec_ego.sh$' "$MOCK_LOG"; then
+if grep -Eq '^tar |^cmake ' "$MOCK_LOG"; then
     echo 'A checksum failure must stop before extraction or build' >&2
     exit 1
 fi

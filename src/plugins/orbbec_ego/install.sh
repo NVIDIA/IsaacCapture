@@ -48,7 +48,7 @@ sdk_root="${ORBBEC_SDK_ROOT:-}"
 preset="py3.11"
 jobs=""
 install_prefix=""
-preview=0
+preview=OFF
 container=0
 skip_deps=0
 skip_udev=0
@@ -67,7 +67,7 @@ while (( $# )); do
         --container) container=1; shift ;;
         --skip-deps) skip_deps=1; shift ;;
         --skip-udev) skip_udev=1; shift ;;
-        --preview) preview=1; shift ;;
+        --preview) preview=ON; shift ;;
         --help|-h) usage; exit 0 ;;
         *) die "Unknown option: $1. Run with --help for usage." ;;
     esac
@@ -104,7 +104,7 @@ command -v cmake >/dev/null 2>&1 || missing_prerequisite "CMake is not installed
 
 # EGO adds the SDK download dependencies and lsusb for doctor.
 packages=(ca-certificates curl usbutils)
-if (( preview )); then
+if [[ "$preview" == ON ]]; then
     packages+=(libsdl2-dev libavcodec-dev libavutil-dev libswscale-dev)
 fi
 if (( !skip_deps )); then
@@ -192,9 +192,20 @@ else
     echo "Unplug and reconnect the EGO camera so the new udev rules take effect."
 fi
 
-build_args=(build --sdk-root "$sdk_root" --preset "$preset")
-[[ -z "$jobs" ]] || build_args+=(--jobs "$jobs")
-[[ -z "$install_prefix" ]] || build_args+=(--install-prefix "$install_prefix")
-(( !preview )) || build_args+=(--preview)
 echo "==> Building the EGO plugin."
-"$SCRIPT_DIR/orbbec_ego.sh" "${build_args[@]}"
+build_dir="$SOURCE_ROOT/build-orbbec-ego-$preset"
+cmake -S "$SOURCE_ROOT" -B "$build_dir" \
+    -DISAAC_TELEOP_PYTHON_VERSION="${preset#py}" \
+    -DBUILD_VIZ=OFF -DBUILD_PLUGIN_ORBBEC_EGO_CAMERA=ON \
+    -DORBBEC_SDK_ROOT="$sdk_root" -DORBBEC_EGO_ENABLE_PREVIEW="$preview"
+parallel=(--parallel)
+[[ -z "$jobs" ]] || parallel+=("$jobs")
+cmake --build "$build_dir" --target orbbec_ego_camera_plugin "${parallel[@]}"
+
+plugin_path="$build_dir/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
+if [[ -n "$install_prefix" ]]; then
+    [[ "$install_prefix" == /* ]] || install_prefix="$SOURCE_ROOT/$install_prefix"
+    cmake --install "$build_dir" --prefix "$install_prefix" --component orbbec_ego
+    plugin_path="${install_prefix%/}/plugins/orbbec_ego/orbbec_ego_camera_plugin"
+fi
+printf 'Next: %q capabilities --plugin %q\n' "$SCRIPT_DIR/orbbec_ego.sh" "$plugin_path"

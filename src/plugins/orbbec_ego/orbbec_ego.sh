@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Build and inspect the EGO camera plugin. Use install.sh to download the
-# pinned SDK and prepare system dependencies and host udev rules.
+# Diagnose the EGO environment and inspect the connected camera.
 
 set -euo pipefail
 
@@ -24,13 +23,10 @@ usage() {
     cat <<'EOF'
 Usage:
   src/plugins/orbbec_ego/orbbec_ego.sh doctor [--sdk-root PATH] [--preset py3.11]
-  src/plugins/orbbec_ego/orbbec_ego.sh build --sdk-root PATH [--preview] [--preset py3.11] [--jobs N] [--clean] [--install-prefix PATH]
   src/plugins/orbbec_ego/orbbec_ego.sh capabilities [--preset py3.11] [--plugin PATH] [--device-uid UID]
 
 Examples:
   ./src/plugins/orbbec_ego/orbbec_ego.sh doctor --sdk-root /opt/OrbbecSDK
-  ./src/plugins/orbbec_ego/orbbec_ego.sh build --sdk-root /opt/OrbbecSDK --jobs 8
-  ./src/plugins/orbbec_ego/orbbec_ego.sh build --sdk-root /opt/OrbbecSDK --preview --jobs 8
   ./src/plugins/orbbec_ego/orbbec_ego.sh capabilities
 The plugin validates the exact requested stream combination against the SDK;
 unsupported combinations fail instead of falling back to another profile.
@@ -39,19 +35,11 @@ until sustained recording and strict-decode certification passes.
 EOF
 }
 
-preset_python_version() {
+validate_preset() {
     case "$1" in
-        py3.11) echo "3.11" ;;
-        py3.12) echo "3.12" ;;
-        py3.13) echo "3.13" ;;
+        py3.11|py3.12|py3.13) ;;
         *) die "Unknown preset '$1'. Expected py3.11, py3.12, or py3.13." ;;
     esac
-}
-
-build_dir_for_preset() {
-    local version
-    version="$(preset_python_version "$1")"
-    echo "$SOURCE_ROOT/build-orbbec-ego-py$version"
 }
 
 validate_sdk_root() {
@@ -78,9 +66,9 @@ resolve_plugin() {
     elif [[ -x "$SCRIPT_DIR/orbbec_ego_camera_plugin" ]]; then
         candidate="$SCRIPT_DIR/orbbec_ego_camera_plugin"
     else
-        candidate="$(build_dir_for_preset "$preset")/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
+        candidate="$SOURCE_ROOT/build-orbbec-ego-$preset/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
     fi
-    [[ -x "$candidate" ]] || die "Plugin is not executable: $candidate. Run 'build' first or pass --plugin PATH."
+    [[ -x "$candidate" ]] || die "Plugin is not executable: $candidate. Pass --plugin PATH to select an executable."
     echo "$candidate"
 }
 
@@ -106,7 +94,7 @@ command_doctor() {
             *) die "Unknown doctor option: $arg" ;;
         esac
     done
-    preset_python_version "$preset" >/dev/null
+    validate_preset "$preset"
 
     local failed=0
     echo "== EGO environment diagnosis =="
@@ -151,7 +139,7 @@ command_doctor() {
         echo "Plugin: $plugin"
     else
         if (( source_checkout )); then
-            warn "Plugin is not built yet. Run: $SCRIPT_DIR/orbbec_ego.sh build --sdk-root PATH"
+            warn "Plugin is not built yet. See the Install and Build section of $SCRIPT_DIR/README.md."
         else
             warn "Plugin is unavailable. Install a complete prebuilt package."
             failed=1
@@ -177,7 +165,7 @@ command_doctor() {
         local usb_line bus device node
         usb_line="$(lsusb -d 2bc5:1201 2>/dev/null || true)"
         if [[ -z "$usb_line" ]]; then
-            warn "No EGO USB device (2bc5:1201) found. Connect the camera before capabilities or record."
+            warn "No EGO USB device (2bc5:1201) found. Connect the camera before running capabilities."
         else
             echo "Detected EGO USB device(s) (2bc5:1201):"
             echo "$usb_line"
@@ -199,73 +187,7 @@ command_doctor() {
     if (( failed )); then
         return 1
     fi
-    echo "Doctor completed. Connect the camera and run capabilities before recording."
-}
-
-command_build() {
-    local sdk_root="${ORBBEC_SDK_ROOT:-}"
-    local preset="$DEFAULT_PRESET"
-    local jobs=""
-    local clean=0
-    local preview=0
-    local install_prefix=""
-    local -a cmake_args=()
-    while (( $# )); do
-        case "$1" in
-            --sdk-root) sdk_root="${2:-}"; shift 2 ;;
-            --preset) preset="${2:-}"; shift 2 ;;
-            --jobs) jobs="${2:-}"; shift 2 ;;
-            --clean) clean=1; shift ;;
-            --preview) preview=1; shift ;;
-            --install-prefix) install_prefix="${2:-}"; shift 2 ;;
-            --help|-h) usage; return 0 ;;
-            *) die "Unknown build option: $1" ;;
-        esac
-    done
-    [[ -f "$SOURCE_ROOT/CMakeLists.txt" ]] || die "The build command is only available from a source checkout."
-    preset_python_version "$preset" >/dev/null
-    validate_sdk_root "$sdk_root"
-    command -v cmake >/dev/null 2>&1 || die "CMake is not installed. Install it and rerun build."
-    local build_dir
-    build_dir="$(build_dir_for_preset "$preset")"
-    if [[ -n "$install_prefix" && "$install_prefix" != /* ]]; then
-        install_prefix="$SOURCE_ROOT/$install_prefix"
-    fi
-    if (( clean )); then
-        echo "Removing generated build directory: $build_dir"
-        cmake -E rm -rf "$build_dir"
-    fi
-    local preview_option=OFF
-    if (( preview )); then
-        preview_option=ON
-    fi
-    (
-        cd "$SOURCE_ROOT"
-        cmake -S "$SOURCE_ROOT" -B "$build_dir" \
-            -DISAAC_TELEOP_PYTHON_VERSION="$(preset_python_version "$preset")" \
-            -DBUILD_VIZ=OFF \
-            -DBUILD_PLUGIN_ORBBEC_EGO_CAMERA=ON \
-            -DORBBEC_SDK_ROOT="$sdk_root" \
-            -DORBBEC_EGO_ENABLE_PREVIEW="$preview_option"
-        local build_args=(--build "$build_dir" --target orbbec_ego_camera_plugin)
-        if [[ -n "$jobs" ]]; then
-            [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer."
-            build_args+=(--parallel "$jobs")
-        else
-            build_args+=(--parallel)
-        fi
-        cmake "${build_args[@]}"
-        if [[ -n "$install_prefix" ]]; then
-            cmake --install "$build_dir" --prefix "$install_prefix" --component orbbec_ego
-        fi
-    )
-    local plugin_path="$build_dir/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
-    if [[ -n "$install_prefix" ]]; then
-        plugin_path="${install_prefix%/}/plugins/orbbec_ego/orbbec_ego_camera_plugin"
-    fi
-    echo "Build completed."
-    printf 'Plugin: %s\n' "$plugin_path"
-    printf 'Next: %q capabilities --preset %q --plugin %q\n' "$SCRIPT_DIR/orbbec_ego.sh" "$preset" "$plugin_path"
+    echo "Doctor completed."
 }
 
 print_build_provenance() {
@@ -316,7 +238,7 @@ command_capabilities() {
             *) die "Unknown capabilities option: $1" ;;
         esac
     done
-    preset_python_version "$preset" >/dev/null
+    validate_preset "$preset"
     local plugin
     plugin="$(resolve_plugin "$preset" "$plugin_path")"
     emit_capabilities "$plugin" "$device_uid"
@@ -328,7 +250,6 @@ main() {
     shift
     case "$command" in
         doctor) command_doctor "$@" ;;
-        build) command_build "$@" ;;
         capabilities) command_capabilities "$@" ;;
         --help|-h|help) usage ;;
         *) die "Unknown command '$command'." ;;

@@ -9,7 +9,8 @@ The C++ plugin writes EGO ColorLeft and ColorRight video and publishes frame
 metadata, optional IMU samples, calibration, and device diagnostics through
 CloudXR. The Isaac Capture host session records selected trackers into MCAP.
 
-Use `orbbec_ego.sh` to build the plugin or inspect the connected device.
+Use `install.sh` to build the plugin and `orbbec_ego.sh` to diagnose the setup
+or inspect the connected device.
 
 ## Features
 
@@ -32,9 +33,10 @@ first, then run from the Isaac Capture repository root:
 ./src/plugins/orbbec_ego/install.sh --install-prefix "$PWD/install"
 ```
 
-The installer installs the EGO system dependencies,
-downloads the pinned EGO SDK below, verifies its SHA-256, installs the SDK's
-udev rules, and builds the plugin with `orbbec_ego.sh build`. Reconnect the camera after installation.
+The installer downloads the EGO SDK specified in [`sdk-release.env`](sdk-release.env)
+and verifies the archive's SHA-256 checksum. It also installs the EGO system
+dependencies and the SDK's udev rules, then builds the plugin with CMake.
+Reconnect the camera after installation.
 Repeated runs reuse the verified download. Add `--preview` for SDL preview.
 
 After reconnecting, inspect the camera with the native executable:
@@ -52,6 +54,7 @@ detection is unavailable. Run `install.sh --help` for other build options.
 
 ### Manual Prerequisites
 
+<!-- SDK source links with a commit hash go stale when sdk-release.env changes. -->
 Download the Linux x86_64 archive named `SDK_NAME.tar.gz` from the
 [`OrbbecSDK_v2-EGO` release](https://github.com/orbbec/OrbbecSDK_v2-EGO/releases)
 tagged `SDK_RELEASE` in [`sdk-release.env`](sdk-release.env). General OrbbecSDK
@@ -312,8 +315,7 @@ IMU-to-left-camera extrinsics, and original alignment/IMU YAML in MCAP.
 SDK calibration takes priority. When it is unavailable, the plugin fills missing
 camera fields from the alignment YAML and missing `accel_to_left` / `gyro_to_left`
 from the IMU YAML's `cam0.T_cam_imu`. Here `cam0` is `ColorLeft`; the rotation is
-row-major and the translation is in millimeters. This follows the pinned
-[EGO SDK's registration of IMU-to-camera and coincident gyro/accel extrinsics](https://github.com/orbbec/OrbbecSDK_v2-EGO/blob/d49af1694a05f533502e4697c5c7a7861e408973/src/device/ego/DataAcquisitionAlgParamManager.cpp#L597-L605).
+row-major and the translation is in millimeters.
 The fallback validates the rigid transform and preserves both original YAML
 strings. It does not change IMU samples, apply intrinsic corrections, or apply
 the YAML's time offset.
