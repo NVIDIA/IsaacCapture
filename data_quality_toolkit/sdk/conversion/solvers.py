@@ -162,19 +162,24 @@ class IcSolver(DlsSolver):
     """The public Sharpa hand kinematics for the fingers, the NumPy arm solver for the wrists."""
 
     name = "ic"
-    version = "1"
+    version = "2"
 
     def __init__(self, **options) -> None:
         """Resolve the optional hand dependency now so a missing install is reported before any episode runs."""
-        try:
-            from robotic_grounding.retarget.hand_kinematics import SharpaHandKinematics  # noqa: F401
-        except ImportError as exc:
-            raise EvidenceUnavailable(
-                "solver 'ic' needs the optional conversion dependencies (isaaccapture[grounding]): " + str(exc)
-            ) from exc
-        raise EvidenceUnavailable(
-            "solver 'ic': the Manus-to-MANO landmark mapping is not verified; pass solver='dls' with a hand_solver"
-        )
+        from .sharpa import SharpaHandSolver
+
+        self._hand = SharpaHandSolver()
+        super().__init__(**options)
+
+    def solve(self, targets: Targets, robot: RobotProfile) -> SolveResult:
+        """Solve with fresh hand state, so one episode never warm-starts from another."""
+        from .sharpa import SharpaHandSolver, ordered_for
+
+        self._hand = SharpaHandSolver()
+        self.hand_solver = ordered_for(self._hand, robot)
+        result = super().solve(targets, robot)
+        result.objective.update({s: "wrist pose; fingertip and joint positions" for s in SIDES})
+        return result
 
 
 SOLVERS: dict[str, Callable[..., Solver]] = {"dls": DlsSolver, "ic": IcSolver}
