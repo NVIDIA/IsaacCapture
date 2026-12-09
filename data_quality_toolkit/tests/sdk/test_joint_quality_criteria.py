@@ -43,6 +43,40 @@ def rot_z(deg):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
 
 
+class StubHandModel:
+    """A hand model whose residuals are an explicit per-row, per-landmark millimetre offset."""
+
+    names = ["thumb_mcp", "index_finger_pip", "pinky_tip"]
+
+    def __init__(self, art):
+        """Zero residuals on every row of both sides."""
+        self.offset = {s: np.zeros((art.times.size, len(self.names))) for s in SIDES}
+        self._art = art
+
+    def compared_landmarks(self, side):
+        """Indices of the compared landmarks among the targets' landmarks."""
+        return [self._art.targets.landmark_names.index(n) for n in self.names]
+
+    def residuals_mm(self, hand_angles, landmarks, side):
+        """The stored offsets."""
+        return self.offset[side]
+
+
+class AngleHandModel:
+    """A hand model whose residual is 1000 mm per radian of the fourth right hand joint."""
+
+    def __init__(self):
+        """No stored offsets: the residual comes from the angles."""
+
+    def compared_landmarks(self, side):
+        """One compared landmark."""
+        return [0]
+
+    def residuals_mm(self, hand_angles, landmarks, side):
+        """1000 mm per radian of joint 3, on the right hand only."""
+        return np.abs(hand_angles[:, [3]]) * 1000.0 * (side == "right")
+
+
 # ---- clean data -----------------------------------------------------------------------------------
 
 
@@ -86,7 +120,7 @@ def test_long_invalid_gap_is_diagnostic_only(run, clean_art):
 
 def test_hand_invalid_run_is_reported_on_the_hand_criterion(run, clean_art):
     """A hand skeleton invalid run is a manus_glove finding on hand fidelity, not on the wrist."""
-    clean_art.solved_landmarks = {s: clean_art.targets.landmarks[s].copy() for s in SIDES}
+    clean_art._hand_model = StubHandModel(clean_art)
     clean_art.targets.hand_valid["left"][10:20] = False
     hand = run(jq.compute_hand_articulation_fidelity)
     (finding,) = hand["evidence"]["source_findings"]
@@ -182,18 +216,19 @@ def test_frozen_solver_fails_wrist_and_feasibility(run, clean_art):
 # ---- hand_articulation_fidelity -------------------------------------------------------------------
 
 
-def test_hand_fidelity_unavailable_without_solved_landmarks(run):
-    """The no-hand-model DLS artifacts have no solved landmarks, so the criterion cannot measure."""
-    with pytest.raises(sdk.EvidenceUnavailable, match="no solved landmark trace"):
+def test_hand_fidelity_unavailable_without_a_hand_model(run):
+    """The no-hand-model DLS artifacts cannot score emitted finger angles, so the criterion is unavailable."""
+    with pytest.raises(sdk.EvidenceUnavailable, match="no hand model"):
         run(jq.compute_hand_articulation_fidelity)
 
 
-def test_hand_fidelity_with_solved_landmarks(run, clean_art):
-    """Landmarks reaching their targets score 1; a 30 mm miss on the left hand scores 0 on that side."""
-    clean_art.solved_landmarks = {s: clean_art.targets.landmarks[s].copy() for s in SIDES}
+def test_hand_fidelity_scores_the_modelled_residuals(run, clean_art):
+    """Residuals of zero score 1; a 30 mm miss on every left landmark scores 0 on that side."""
+    model = clean_art._hand_model = StubHandModel(clean_art)
     out = run(jq.compute_hand_articulation_fidelity)
     assert out["score"] == pytest.approx(1.0) and out["level"] == 2 and out["metrics"]["peak_landmark_mm"] == 0
-    clean_art.solved_landmarks["left"][:, :, 0] += 0.03
+    assert out["evidence"]["compared_landmarks"]["left"] == model.names
+    model.offset["left"][:, :] = 30.0
     out = run(jq.compute_hand_articulation_fidelity)
     assert out["score"] == 0.0 and out["level"] == 0 and out["evidence"]["limiting_side"] == "left"
     assert out["metrics"]["peak_landmark_mm"] == pytest.approx(30.0)
@@ -201,11 +236,23 @@ def test_hand_fidelity_with_solved_landmarks(run, clean_art):
 
 
 def test_hand_fidelity_one_bad_landmark_fails_the_row(run, clean_art):
-    """Every landmark must be within budget for a row to pass."""
-    clean_art.solved_landmarks = {s: clean_art.targets.landmarks[s].copy() for s in SIDES}
-    clean_art.solved_landmarks["right"][:45, 2, 1] += 0.02
+    """Every compared landmark must be within budget for a row to pass."""
+    model = clean_art._hand_model = StubHandModel(clean_art)
+    model.offset["right"][:45, 2] = 20.0
     out = run(jq.compute_hand_articulation_fidelity)
     assert out["score"] == pytest.approx(0.5) and out["evidence"]["limiting_side"] == "right"
+
+
+def test_hand_residuals_follow_the_emitted_angles(run, clean_art):
+    """The residual is computed from the commands the evaluation holds, not from a stored solver trace."""
+    clean_art._hand_model = AngleHandModel()
+    clean = run(jq.compute_hand_articulation_fidelity)
+    assert clean["score"] == pytest.approx(1.0)
+    col = clean_art.robot.joint_names().index(clean_art.robot.hand_joints["right"][3])
+    clean_art.angles[:, col] += 0.1
+    clean_art._evaluation = None
+    bad = run(jq.compute_hand_articulation_fidelity)
+    assert bad["metrics"]["peak_landmark_mm"] == pytest.approx(100.0) and bad["score"] == 0.0
 
 
 # ---- relative placement diagnostic ----------------------------------------------------------------
@@ -340,8 +387,8 @@ def test_hold_with_out_of_range_command_is_still_a_violation(run, clean_art):
 
 
 def test_joint_only_data_still_scores_smoothness_and_feasibility(run, clean_art):
-    """With no solved landmarks the joint criteria still complete and the hand criterion alone is unavailable."""
-    assert clean_art.solved_landmarks is None
+    """With no hand model the joint criteria still complete and the hand criterion alone is unavailable."""
+    assert clean_art.hand_model is None
     assert run(jq.compute_command_smoothness)["status"] == "completed"
     assert run(jq.compute_joint_feasibility)["status"] == "completed"
 
@@ -350,7 +397,7 @@ def test_joint_only_data_still_scores_smoothness_and_feasibility(run, clean_art)
 
 
 def test_results_validate_against_their_descriptors(tmp_path):
-    """The real pipeline: every member validates; hand fidelity and label integrity (mapping) are unavailable."""
+    """The real pipeline: every member validates; hand fidelity is unavailable without a hand model."""
     session = tmp_path / "s"
     ep = write_world(session)
     prof = sdk.Profile(profile_id="t/v1", joint_quality=joint_settings(session))
@@ -365,7 +412,6 @@ def test_results_validate_against_their_descriptors(tmp_path):
         validate_result(CRITERIA[cid][0], result)
         seen[cid] = result["status"]
     assert seen.pop("hand_articulation_fidelity") == "unavailable"
-    assert seen.pop("label_integrity") == "unavailable"
     assert set(seen.values()) == {"completed"}
 
 
@@ -390,105 +436,3 @@ def test_missing_stream_makes_members_unavailable(tmp_path):
 
     out = evaluate_criterion(*jq.MEMBERS["command_smoothness"], dataset.episodes[0], prof)
     assert out["status"] == "unavailable" and "left_hand_pose_interp" in out["diagnostic"]["reason"]
-
-
-# ---- label_integrity ------------------------------------------------------------------------------
-
-
-def test_label_integrity_is_unavailable_when_rows_are_not_evaluated(run):
-    """Under commands='mapping' no published rows are read, so the criterion is unavailable, never a pass."""
-    with pytest.raises(sdk.EvidenceUnavailable, match="mapping"):
-        run(jq.compute_label_integrity)
-
-
-@pytest.fixture
-def published(run, clean_art, tmp_path):
-    """``(profile, root)``: a published-commands profile exporting clean_art under tmp_path."""
-    pytest.importorskip("pyarrow")
-    from data_quality_toolkit.sdk.conversion.writer import _export_root
-
-    settings = {"commands": "published", "export_dir": str(tmp_path)}
-    profile = sdk.Profile(profile_id="t/v1", joint_quality=settings)
-    return profile, _export_root(clean_art, settings)
-
-
-def test_label_integrity_passes_clean_rows(run, published):
-    """Clean exported rows pass every named check at level 2, and the published-command criteria still pass."""
-    profile, _ = published
-    out = run(jq.compute_label_integrity, profile=profile)
-    assert (out["score"], out["level"], out["metrics"]["checks_failed"]) == (1.0, 2, 0)
-    names = {c["check"] for c in out["evidence"]["checks"]}
-    assert {"layout.widths", "layout.slices", "layout.joint_names", "units", "timestamps.increasing"} <= names
-    assert {"frames.index", "frames.count", "cadence", "alignment", "values.finite", "correspondence"} <= names
-    assert out["evidence"]["failed"] == [] and out["advisories"] == []
-    for compute in (jq.compute_wrist_pose_fidelity, jq.compute_command_smoothness, jq.compute_joint_feasibility):
-        assert run(compute, profile=profile)["level"] == 2
-
-
-def test_label_integrity_names_a_corrupt_manifest(run, clean_art, published):
-    """A writer defect in the published manifest fails exactly its named check and drops the level to 0."""
-    import json
-
-    profile, root = published
-    run(jq.compute_label_integrity, profile=profile)
-    manifest = root / "meta/conversion_manifest.json"
-    data = json.loads(manifest.read_text())
-    data["units"]["angle"] = "deg"
-    manifest.write_text(json.dumps(data))
-    clean_art._published = None
-    out = run(jq.compute_label_integrity, profile=profile)
-    assert out["level"] == 0 and out["evidence"]["failed"] == ["units"]
-    assert out["score"] < 1.0 and out["advisories"][0].startswith("units:")
-
-
-def test_label_integrity_names_a_corrupt_row(run, clean_art, published):
-    """A stored action that no longer matches the intended command fails correspondence (and alignment)."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    profile, root = published
-    run(jq.compute_label_integrity, profile=profile)
-    path = next(root.glob("data/chunk-*/*.parquet"))
-    table = pq.read_table(path)
-    action = np.array(table.column("action").to_pylist())
-    action[10, 0] += 0.5
-    table = table.set_column(
-        table.schema.get_field_index("action"),
-        "action",
-        pa.array(action.tolist(), type=table.schema.field("action").type),
-    )
-    pq.write_table(table, path)
-    clean_art._published = None
-    out = run(jq.compute_label_integrity, profile=profile)
-    assert out["level"] == 0 and "correspondence" in out["evidence"]["failed"]
-    assert "layout.widths" not in out["evidence"]["failed"]
-
-
-def test_check_published_flags_each_named_defect(published, clean_art):
-    """Each corrupted aspect of the reopened rows fails its own check and nothing else of the layout."""
-    import copy
-
-    from data_quality_toolkit.sdk.conversion.evaluation import check_published, read_published
-    from data_quality_toolkit.sdk.conversion.writer import published_evaluation
-
-    profile, root = published
-    published_evaluation(clean_art, profile.joint_quality)
-    pub = read_published(root)
-    robot, expected = clean_art.robot, clean_art.angles
-
-    def failed(mutate):
-        """Names of the checks that fail after ``mutate`` edits a copy of the rows."""
-        bad = copy.deepcopy(pub)
-        mutate(bad)
-        return {c["check"] for c in check_published(bad, robot, expected) if not c["ok"]}
-
-    assert failed(lambda p: None) == set()
-    assert failed(lambda p: p.timestamp.__setitem__(slice(None), p.timestamp[::-1])) >= {"timestamps.increasing"}
-    assert failed(lambda p: p.frame_index.__setitem__(5, 99)) == {"frames.index"}
-    assert failed(lambda p: p.info.__setitem__("total_frames", 3)) == {"frames.count"}
-    assert failed(lambda p: p.info.__setitem__("fps", 60)) == {"cadence"}
-    assert failed(lambda p: p.action.__setitem__((3, 0), np.nan)) >= {"values.finite"}
-    assert failed(lambda p: p.modality.__setitem__("joint_names", p.modality["joint_names"][::-1])) == {
-        "layout.joint_names"
-    }
-    assert failed(lambda p: p.manifest.__setitem__("units", {"position": "mm"})) == {"units"}

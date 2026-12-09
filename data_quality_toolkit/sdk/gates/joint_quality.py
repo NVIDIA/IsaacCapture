@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..criteria import CRITERIA
-from ..criteria.joint_quality import MEMBERS, commands_source
+from ..criteria.joint_quality import MEMBERS
 from ..descriptors import GateDescriptor
 from ..profile import Profile
 from ..results import gate_result
@@ -38,11 +38,8 @@ DESCRIPTOR = GateDescriptor(
 
 
 def _optional(profile: Profile) -> set[str]:
-    """Members the profile treats as advisory (label integrity too, when published rows are not evaluated)."""
-    optional = set((profile.joint_quality or {}).get("optional_members") or [])
-    if commands_source(profile) != "published":
-        optional.add("label_integrity")
-    return optional
+    """Members the profile treats as advisory."""
+    return set((profile.joint_quality or {}).get("optional_members") or [])
 
 
 def score(members: Mapping[str, dict[str, Any]], profile: Profile) -> dict[str, Any]:

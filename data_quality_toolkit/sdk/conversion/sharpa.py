@@ -24,6 +24,8 @@ _MANO_FROM_PALM = (1, 2, 0)
 #: public teleoperation retargeter so both produce the same hand for the same skeleton.
 _FINGER_SCALES = ((1, 2, 5, 1.4), (5, 6, 9, 1.3), (9, 10, 13, 1.1), (13, 14, 17, 1.2), (17, 18, 21, 1.6))
 _FINGERS = ("index", "middle", "ring", "pinky")
+#: MANO joint index of each source-joint name the kinematics' targets use.
+_SOURCE_JOINT = {f"{f}{j}": 1 + 4 * i + (j - 1) for i, f in enumerate(("thumb", *_FINGERS)) for j in range(1, 5)}
 
 
 def _load_kinematics():
@@ -81,21 +83,83 @@ class SharpaHandSolver:
         """The finger joints, in the order ``__call__`` returns them."""
         return list(self._kinematics(side).robot_finger_joint_names.values())
 
+    @staticmethod
+    def target_points(landmarks: np.ndarray, side: str) -> np.ndarray:
+        """Palm-local landmarks (..., 20, 3) as the IK sees them: MANO frame, wrist at origin, finger-scaled."""
+        points = np.zeros((*np.shape(landmarks)[:-2], 21, 3))
+        points[..., 1:, :] = np.asarray(landmarks, dtype=np.float64)[..., _MANO_FROM_PALM]
+        if side == "left":  # the left model is the right frame turned half a revolution about the finger axis
+            points[..., :2] *= -1.0
+        for anchor, start, stop, scale in _FINGER_SCALES:
+            points[..., start:stop, :] = (
+                points[..., anchor : anchor + 1, :]
+                + (points[..., start:stop, :] - points[..., anchor : anchor + 1, :]) * scale
+            )
+        return points
+
     def __call__(self, landmarks: np.ndarray, side: str) -> np.ndarray:
         """Finger angles for one row of palm-local landmarks."""
         kin = self._kinematics(side)
-        points = np.zeros((21, 3))
-        points[1:] = np.asarray(landmarks, dtype=np.float64)[:, _MANO_FROM_PALM]
-        if side == "left":  # the palm frame signs the normal by index x ring, so a left palm faces -y
-            points[:, 0] *= -1.0
-        for anchor, start, stop, scale in _FINGER_SCALES:
-            points[start:stop] = points[anchor] + (points[start:stop] - points[anchor]) * scale
+        points = self.target_points(landmarks, side)
         quats = np.tile([1.0, 0.0, 0.0, 0.0], (21, 1))
         qpos = kin.robot.q0.copy() if self._qpos[side] is None else self._qpos[side].copy()
         qpos[:3], qpos[3:7] = 0.0, [0.0, 0.0, 0.0, 1.0]
         result = kin.compute(points, quats, source_to_robot_scale=1.0, qpos=qpos)
         self._qpos[side] = np.asarray(result["q"]).copy()
         return self._qpos[side][7:].copy()
+
+    def compared(self, side: str) -> list[tuple[str, int]]:
+        """``(model site, 1-based MANO joint)`` pairs with a position objective, excluding the wrist itself."""
+        out = []
+        for site, (source, position_cost, _) in self._kinematics(side).target_to_source.items():
+            if source != "wrist" and position_cost > 0:
+                out.append((site, _SOURCE_JOINT[source]))
+        return out
+
+    def site_points(self, angles: np.ndarray, side: str) -> np.ndarray:
+        """Forward kinematics of finger angles (N, 22), model joint order: compared sites in the root frame.
+
+        The root is fixed at the identity, as in the solve, so these are directly comparable with the targets.
+        """
+        kin = self._kinematics(side)
+        frames = [kin.robot.model.getFrameId(site) for site, _ in self.compared(side)]
+        out = np.empty((angles.shape[0], len(frames), 3))
+        q = kin.robot.q0.copy()
+        q[:7] = [0, 0, 0, 0, 0, 0, 1]
+        for row, finger in enumerate(angles):
+            q[7:] = finger
+            kin.robot.framesForwardKinematics(q)
+            for k, frame in enumerate(frames):
+                out[row, k] = kin.robot.data.oMf[frame].translation
+        return out
+
+
+class SharpaHandModel:
+    """Forward kinematics of emitted finger commands against the targets the solver was given."""
+
+    def __init__(self, robot: RobotProfile, hand: SharpaHandSolver | None = None) -> None:
+        """Bind the Sharpa model to the robot's hand joint names; mismatched names are unavailable evidence."""
+        self._hand = hand or SharpaHandSolver()
+        self.robot = robot
+        self._order = {}
+        for side in SIDES:
+            source, target = self._hand.joint_names(side), list(robot.hand_joints[side])
+            if sorted(source) != sorted(target):
+                raise EvidenceUnavailable(
+                    f"robot {side} hand joints do not match the Sharpa model's "
+                    f"(differences: {sorted(set(target) ^ set(source))})"
+                )
+            self._order[side] = [target.index(name) for name in source]
+
+    def compared_landmarks(self, side: str) -> list[int]:
+        """Indices into the 20 palm-local landmarks that the model's sites are compared with."""
+        return [joint - 1 for _, joint in self._hand.compared(side)]
+
+    def residuals_mm(self, hand_angles: np.ndarray, landmarks: np.ndarray, side: str) -> np.ndarray:
+        """Per row and compared landmark, the distance (mm) from the model's site to its target point."""
+        model_points = self._hand.site_points(hand_angles[:, self._order[side]], side)
+        target = self._hand.target_points(landmarks, side)[:, [j for _, j in self._hand.compared(side)], :]
+        return np.linalg.norm(model_points - target, axis=2) * 1000.0
 
 
 def ordered_for(hand: SharpaHandSolver, robot: RobotProfile):

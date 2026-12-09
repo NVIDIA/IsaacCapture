@@ -10,7 +10,7 @@ are graded by their owning checks; here they only appear as diagnostics naming t
 
 All criteria of one episode share a single ``Evaluation``: forward kinematics and residuals are computed once,
 from the in-memory commands (``joint_quality.commands = "mapping"``) or from the reopened published rows
-(``"published"``, the default, which also exposes writer defects).
+(``"published"``, the default, so a writer defect shows in the same checks).
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def _evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, JointA
     art = _art(data, profile)
     if commands_source(profile) == "mapping":
         return evaluation_of(art), art
-    return published_evaluation(art, profile.joint_quality or {})[0], art
+    return published_evaluation(art, profile.joint_quality or {}), art
 
 
 def _findings(art: JointArtifacts, kind: str) -> list[dict[str, Any]]:
@@ -185,8 +185,8 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
 HAND_ARTICULATION_FIDELITY = CriterionDescriptor(
     id="hand_articulation_fidelity",
     version="1.0",
-    purpose="How far do the solved fingertips land from the mapped landmark targets in the palm frame?",
-    requires=("solved landmarks", "landmark targets"),
+    purpose="How far do the emitted finger commands, through the hand model, land from the landmark targets?",
+    requires=("joint commands", "landmark targets", "hand model"),
     optional=(),
     metrics={
         "assessed_seconds": MetricSpec("number", "Eligible duration assessed", "s", "always present", 0),
@@ -200,20 +200,17 @@ HAND_ARTICULATION_FIDELITY = CriterionDescriptor(
 
 
 def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Landmark residuals; unavailable when the converter has no hand model to compute solved landmarks."""
-    art, budgets = _art(data, profile), _budgets(profile)
-    if art.solved_landmarks is None:
-        raise EvidenceUnavailable(
-            "no solved landmark trace: the solver has no hand model forward kinematics (target fidelity needs it)"
-        )
+    """Residuals of the forward kinematics of the emitted finger angles against the target landmarks."""
+    ev, art = _evaluation(data, profile)
+    budgets = _budgets(profile)
     weights = _durations(art.times)
-    ok, peaks = {}, []
+    ok, peaks, compared = {}, [], {}
     for side in SIDES:
-        resid = np.linalg.norm(art.solved_landmarks[side] - art.targets.landmarks[side], axis=2) * 1000.0
+        resid, indices = ev.hand_residuals_mm(side)
+        compared[side] = [art.targets.landmark_names[i] for i in indices]
         ok[side] = np.all(resid <= budgets["landmark_mm"], axis=1)
-        peaks.append(
-            float(resid[art.targets.hand_valid[side]].max()) if art.targets.hand_valid[side].any() else 0.0
-        )
+        valid = art.targets.hand_valid[side]
+        peaks.append(float(resid[valid].max()) if valid.any() else 0.0)
     eligible = {s: art.targets.hand_valid[s] for s in SIDES}
     assessed = float(weights[np.any([eligible[s] for s in SIDES], axis=0)].sum())
     return _duration_result(
@@ -221,7 +218,7 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
         assessed,
         budgets,
         {"peak_landmark_mm": max(peaks)},
-        {"source_findings": _findings(art, "hand")},
+        {"compared_landmarks": compared, "source_findings": _findings(art, "hand")},
         [],
     )
 
@@ -341,41 +338,6 @@ def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, 
     )
 
 
-# --- label_integrity --------------------------------------------------------------------------------------------
-
-LABEL_INTEGRITY = CriterionDescriptor(
-    id="label_integrity",
-    version="1.0",
-    purpose="Do the published LeRobot rows carry the intended named commands at the declared rate and alignment?",
-    requires=("published dataset rows",),
-    optional=(),
-    metrics={
-        "checks_run": MetricSpec("integer", "Integrity checks run", "checks", "always present", 0),
-        "checks_failed": MetricSpec("integer", "Integrity checks that failed", "checks", "always present", 0),
-    },
-    score_formula="share of integrity checks that pass; any failure puts the criterion at level 0.",
-    score_interpretation="1 means the delivered rows match the declared layout, units, rate and commands.",
-    levels={0: "a delivered-label defect", 2: "all label checks pass"},
-)
-
-
-def compute_label_integrity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Names and order, units, timestamps and cadence, state/action alignment, and agreement with intent."""
-    if commands_source(profile) != "published":
-        raise EvidenceUnavailable("published rows are not evaluated (joint_quality.commands is 'mapping')")
-    art = _art(data, profile)
-    checks = published_evaluation(art, profile.joint_quality or {})[1]
-    failed = [c for c in checks if not c["ok"]]
-    return {
-        "status": "completed",
-        "score": 1.0 - len(failed) / len(checks),
-        "level": 0 if failed else 2,
-        "advisories": [f"{c['check']}: {c['detail']}" for c in failed],
-        "metrics": {"checks_run": len(checks), "checks_failed": len(failed)},
-        "evidence": {"checks": checks, "failed": [c["check"] for c in failed]},
-    }
-
-
 #: Every member criterion: id -> (descriptor, compute).
 MEMBERS: dict[str, tuple[CriterionDescriptor, Callable[[EpisodeData, Profile], dict[str, Any]]]] = {
     d.id: (d, c)
@@ -384,6 +346,5 @@ MEMBERS: dict[str, tuple[CriterionDescriptor, Callable[[EpisodeData, Profile], d
         (HAND_ARTICULATION_FIDELITY, compute_hand_articulation_fidelity),
         (COMMAND_SMOOTHNESS, compute_command_smoothness),
         (JOINT_FEASIBILITY, compute_joint_feasibility),
-        (LABEL_INTEGRITY, compute_label_integrity),
     )
 }

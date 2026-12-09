@@ -23,7 +23,7 @@ from .solvers import make_solver
 from .targets import Targets, compute_targets
 
 #: Converter implementation revision; part of every artifact identity.
-CONVERTER_VERSION = "2"
+CONVERTER_VERSION = "4"
 
 
 @dataclass
@@ -37,16 +37,24 @@ class JointArtifacts:
     hold_reasons: dict[str, list[tuple[int, str]]]
     hands_solved: bool
     provenance: dict[str, Any] = field(default_factory=dict)
-    #: Landmarks (N, L, 3) the solved hand reaches, per side, when the backend has a hand model; else ``None``.
-    solved_landmarks: dict[str, np.ndarray] | None = None
     #: Shared evaluations of this result, built on first use and reused by every criterion.
     _evaluation: Any = field(default=None, repr=False, compare=False)
     _published: Any = field(default=None, repr=False, compare=False)
+    _hand_model: Any = field(default=None, repr=False, compare=False)
 
     @property
     def fps(self) -> float:
         """Row rate of the converted episode in Hz."""
         return float(self.provenance.get("fps", 30.0))
+
+    @property
+    def hand_model(self) -> Any:
+        """Forward kinematics of emitted finger angles when the backend has a hand model, else ``None``."""
+        if self._hand_model is None and self.provenance.get("backend") == "ic":
+            from .sharpa import SharpaHandModel
+
+            self._hand_model = SharpaHandModel(self.robot)
+        return self._hand_model
 
     @property
     def times(self) -> np.ndarray:
