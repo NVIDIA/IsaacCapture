@@ -548,8 +548,7 @@ tracking (26 joints) to robot-specific hand joint angles.</p>
 </ul>
 <p class="sd-card-text"><strong>Requirements:</strong></p>
 <ul class="simple">
-<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">dex-retargeting</span></code>: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">dex-retargeting</span></code></p></li>
-<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">scipy</span></code>: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">scipy</span></code></p></li>
+<li><p class="sd-card-text">The <code class="docutils literal notranslate"><span class="pre">retargeters</span></code> extra: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">'isaaccapture[retargeters]'</span></code></p></li>
 <li><p class="sd-card-text">Robot hand URDF file</p></li>
 <li><p class="sd-card-text">dex_retargeting YAML configuration file</p></li>
 </ul>
@@ -606,14 +605,27 @@ target joint names, type (e.g. <code class="docutils literal notranslate"><span 
 <span class="w">  </span><span class="nt">wrist_link_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hand_base_link</span>
 </pre></div>
 </div>
-<p class="sd-card-text"><strong>DexBiManualRetargeter:</strong> Bimanual wrapper around two <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> instances. Create
-<code class="docutils literal notranslate"><span class="pre">DexHandRetargeterConfig</span></code> for left and right hands, then instantiate with
-<code class="docutils literal notranslate"><span class="pre">left_config</span></code>, <code class="docutils literal notranslate"><span class="pre">right_config</span></code>, and <code class="docutils literal notranslate"><span class="pre">target_joint_names</span></code> (combined left + right joint
-names):</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<p class="sd-card-text"><strong>DexBiManualRetargeter:</strong> Combines the <code class="docutils literal notranslate"><span class="pre">hand_joints</span></code> outputs of a left and a right
+<code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> into one <code class="docutils literal notranslate"><span class="pre">hand_joints</span></code> vector ordered by <code class="docutils literal notranslate"><span class="pre">target_joint_names</span></code>.
+Create one <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> per hand, pass each hand’s joint names to
+<code class="docutils literal notranslate"><span class="pre">DexBiManualRetargeter</span></code>, and connect its <code class="docutils literal notranslate"><span class="pre">left_hand_joints</span></code> and <code class="docutils literal notranslate"><span class="pre">right_hand_joints</span></code>
+inputs:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeting_engine.deviceio_source_nodes</span><span class="w"> </span><span class="kn">import</span> <span class="n">HandsSource</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">DexBiManualRetargeter</span><span class="p">,</span>
+    <span class="n">DexHandRetargeter</span><span class="p">,</span>
     <span class="n">DexHandRetargeterConfig</span><span class="p">,</span>
 <span class="p">)</span>
+
+<span class="n">left_hand_joints</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"L_thumb_proximal_yaw_joint"</span><span class="p">,</span>
+    <span class="s2">"L_thumb_proximal_pitch_joint"</span><span class="p">,</span>
+    <span class="s2">"L_index_proximal_joint"</span><span class="p">,</span>
+    <span class="s2">"L_middle_proximal_joint"</span><span class="p">,</span>
+    <span class="s2">"L_ring_proximal_joint"</span><span class="p">,</span>
+    <span class="s2">"L_pinky_proximal_joint"</span><span class="p">,</span>
+<span class="p">]</span>
+<span class="n">right_hand_joints</span> <span class="o">=</span> <span class="p">[</span><span class="n">name</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"L_"</span><span class="p">,</span> <span class="s2">"R_"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">left_hand_joints</span><span class="p">]</span>
 
 <span class="n">left_config</span> <span class="o">=</span> <span class="n">DexHandRetargeterConfig</span><span class="p">(</span>
     <span class="n">hand_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span><span class="p">,</span>
@@ -629,12 +641,24 @@ names):</p>
     <span class="n">hand_side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span>
 <span class="p">)</span>
 
+<span class="n">hands</span> <span class="o">=</span> <span class="n">HandsSource</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"hands"</span><span class="p">)</span>
+<span class="n">left</span> <span class="o">=</span> <span class="n">DexHandRetargeter</span><span class="p">(</span><span class="n">left_config</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"dex_hand_left"</span><span class="p">)</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span>
+    <span class="p">{</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">LEFT</span><span class="p">:</span> <span class="n">hands</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">LEFT</span><span class="p">)}</span>
+<span class="p">)</span>
+<span class="n">right</span> <span class="o">=</span> <span class="n">DexHandRetargeter</span><span class="p">(</span><span class="n">right_config</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"dex_hand_right"</span><span class="p">)</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span>
+    <span class="p">{</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">:</span> <span class="n">hands</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">)}</span>
+<span class="p">)</span>
+
 <span class="n">bimanual_retargeter</span> <span class="o">=</span> <span class="n">DexBiManualRetargeter</span><span class="p">(</span>
-    <span class="n">left_config</span><span class="o">=</span><span class="n">left_config</span><span class="p">,</span>
-    <span class="n">right_config</span><span class="o">=</span><span class="n">right_config</span><span class="p">,</span>
+    <span class="n">left_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span><span class="p">,</span>
+    <span class="n">right_joint_names</span><span class="o">=</span><span class="n">right_hand_joints</span><span class="p">,</span>
     <span class="n">target_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span> <span class="o">+</span> <span class="n">right_hand_joints</span><span class="p">,</span>
     <span class="n">name</span><span class="o">=</span><span class="s2">"dex_bimanual"</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="n">bimanual</span> <span class="o">=</span> <span class="n">bimanual_retargeter</span><span class="o">.</span><span class="n">connect</span><span class="p">({</span>
+    <span class="s2">"left_hand_joints"</span><span class="p">:</span> <span class="n">left</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"hand_joints"</span><span class="p">),</span>
+    <span class="s2">"right_hand_joints"</span><span class="p">:</span> <span class="n">right</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"hand_joints"</span><span class="p">),</span>
+<span class="p">})</span>
 </pre></div>
 </div>
 <p class="sd-card-text"><strong>Coordinate frame:</strong> The <code class="docutils literal notranslate"><span class="pre">handtracking_</span><wbr><span class="pre">to_</span><wbr><span class="pre">baselink_</span><wbr><span class="pre">frame_</span><wbr><span class="pre">transform</span></code> parameter is a 3x3
@@ -723,7 +747,18 @@ both hands with left and right VR controllers.</p>
 <p class="sd-card-text">For a complete hand retargeting example (e.g. <code class="docutils literal notranslate"><span class="pre">HandsSource</span></code> + <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> or
 <code class="docutils literal notranslate"><span class="pre">TriHandMotionControllerRetargeter</span></code>, connect and compute), see
 <code class="docutils literal notranslate"><span class="pre">g1_</span><wbr><span class="pre">trihand_</span><wbr><span class="pre">retargeting_</span><wbr><span class="pre">example.</span><wbr><span class="pre">py</span></code> and <code class="docutils literal notranslate"><span class="pre">dex_bimanual_example.py</span></code> in the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop" rel="noopener noreferrer" target="_blank">examples/teleop/python/isaaccapture_examples/teleop</a> directory.</p>
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop" rel="noopener noreferrer" target="_blank">examples/teleop/python/isaaccapture_examples/teleop</a> directory. With
+<code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> installed as in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/teleop/README.md" rel="noopener noreferrer" target="_blank">examples/teleop/README.md</a>, run them from the
+repository root; each starts CloudXR if none is serving, and <code class="docutils literal notranslate"><span class="pre">--help</span></code> lists its options:</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/teleop
+<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.g1_trihand_retargeting_example<span class="w"> </span>--accept-eula
+<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.dex_bimanual_example<span class="w"> </span>--accept-eula
+</pre></div>
+</div>
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">dex_bimanual_example</span></code> defaults to the placeholder hand files in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop/config/dex_retargeting" rel="noopener noreferrer" target="_blank">config/dex_retargeting</a>,
+whose joint values do not follow the hand. Pass your robot hand’s files with
+<code class="docutils literal notranslate"><span class="pre">--left-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--right-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--left-config</span></code>, and <code class="docutils literal notranslate"><span class="pre">--right-config</span></code>.</p>
 </div>
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">

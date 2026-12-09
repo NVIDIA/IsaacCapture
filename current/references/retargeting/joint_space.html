@@ -567,7 +567,12 @@ and flatten <code class="docutils literal notranslate"><span class="pre">ee_pose
 <p>The repo ships <code class="docutils literal notranslate"><span class="pre">examples/teleop/python/isaaccapture_examples/teleop/joint_space_device_example.py</span></code>:</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/teleop
 
-<span class="gp"># </span>Consumes<span class="w"> </span>the<span class="w"> </span>so101_leader<span class="w"> </span>plugin<span class="w"> </span>over<span class="w"> </span>OpenXR<span class="w"> </span><span class="o">(</span><span class="nb">source</span><span class="w"> </span>cloudxr.env<span class="w"> </span>first<span class="o">)</span>:
+<span class="gp"># </span>--launch-plugin<span class="w"> </span>starts<span class="w"> </span>so101_leader_plugin<span class="w"> </span>before<span class="w"> </span>the<span class="w"> </span>example<span class="w"> </span>connects<span class="w"> </span>to
+<span class="gp"># </span>CloudXR,<span class="w"> </span>so<span class="w"> </span>start<span class="w"> </span>the<span class="w"> </span>service<span class="w"> </span>and<span class="w"> </span>load<span class="w"> </span>its<span class="w"> </span>environment<span class="w"> </span>first:
+<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+<span class="gp">$ </span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+
+<span class="gp"># </span>Consumes<span class="w"> </span>the<span class="w"> </span>so101_leader<span class="w"> </span>plugin<span class="w"> </span>over<span class="w"> </span>OpenXR:
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.joint_space_device_example<span class="w"> </span>--launch-plugin<span class="w"> </span>--mode<span class="w"> </span>joint<span class="w"> </span>--frames<span class="w"> </span><span class="m">8</span>
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.joint_space_device_example<span class="w"> </span>--launch-plugin<span class="w"> </span>--mode<span class="w"> </span>ee<span class="w"> </span>--urdf<span class="w"> </span>/path/to/so101_new_calib.urdf
 </pre></div>
