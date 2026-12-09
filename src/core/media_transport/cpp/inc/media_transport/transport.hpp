@@ -3,6 +3,7 @@
 #pragma once
 #include "messages.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,6 +16,8 @@ namespace isaaccapture::media_transport
 struct Connection
 {
     std::string url, token;
+    bool immediate_playout = false;
+    bool gpu_decode = false;
 };
 /// One fixed-size H.264 track; camera capture, encoding and presentation belong to the application.
 struct VideoConfig
@@ -22,8 +25,15 @@ struct VideoConfig
     std::string track = "cam";
     std::uint32_t width = 0, height = 0, fps = 30, bitrate = 4000000;
 };
+// Experimental sender CLOCK_MONOTONIC markers, carried with the matching video frame.
+struct FrameTiming
+{
+    std::array<std::uint64_t, 6> sender_ns{}; // SDK ready, reader ready, encoder begin/end, publish, submit.
+    std::uint64_t boot_id = 0;
+};
 struct EncodedFrame
 {
+    std::optional<FrameTiming> timing;
     // Owns one Annex-B H.264 access unit. Timestamp uses the sender's monotonic clock.
     // Applications agree whether it marks capture or frame-ready time; providers do not qualify clocks.
     std::vector<std::uint8_t> data;
@@ -40,8 +50,21 @@ struct Feedback
 struct DecodedFrame
 {
     // Keep shared ownership while reading pixels, including after session/Plugin destruction.
-    // Tightly packed CPU RGBA only: byte_size covers width * height * 4 bytes.
     // Missing IDs/timestamps remain absent; remote monotonic time is not local-clock qualified.
+    std::optional<FrameTiming> timing;
+    std::uint64_t transport_available_ns = 0, decode_begin_ns = 0, decode_ready_ns = 0;
+    std::uint64_t consumer_take_ns = 0;
+    // pixels owns either tightly packed host RGBA or synchronized device NV12.
+    // NV12 UV begins at pitch * height; retain ownership through GPU consumption.
+    enum class Memory
+    {
+        HostRgba,
+        CudaNv12
+    };
+    Memory memory = Memory::HostRgba;
+    std::size_t pitch = 0;
+    int device = 0;
+    bool full_range = false, bt709 = true;
     std::shared_ptr<const std::uint8_t> pixels;
     std::size_t byte_size = 0;
     int width = 0, height = 0;
@@ -87,7 +110,7 @@ public:
                                                    const std::string& publisher,
                                                    const std::string& track) = 0;
 };
-// Export extern "C" const PluginApi* isaac_media_transport_plugin_v2() returning {2, create, destroy}.
+// Export extern "C" const PluginApi* isaac_media_transport_plugin_v4() returning {4, create, destroy}.
 // Build against matching headers, compiler, standard library and ABI settings. This is an
 // experimental same-toolchain C++ ABI, not a stable third-party binary interface.
 struct PluginApi

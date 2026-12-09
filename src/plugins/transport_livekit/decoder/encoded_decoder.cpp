@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#include "inc/livekit_decode/encoded_decoder.hpp"
+
+#include <livekit_timing/timing.hpp>
+#ifdef MEDIA_BRIDGE_GPU
+#    include <cuda.h>
+#endif
+extern "C"
+{
+#include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
+#ifdef MEDIA_BRIDGE_GPU
+#    include <libavutil/hwcontext_cuda.h>
+#endif
+#include <libavutil/imgutils.h>
+#include <libswscale/swscale.h>
+}
+#ifdef MEDIA_BRIDGE_GPU
+#    include <cuda_runtime_api.h>
+#endif
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <stdexcept>
+#include <vector>
+struct EncodedDecoder::State
+{
+    AVCodecContext* codec = nullptr;
+    AVCodecParserContext* parser = nullptr;
+    AVPacket* packet = nullptr;
+    AVFrame* frame = nullptr;
+    SwsContext* scale = nullptr;
+    bool gpu = false;
+    AVBufferRef* device = nullptr;
+    std::vector<std::pair<std::size_t, std::shared_ptr<const std::uint8_t>>> pool;
+    bool waiting_key = true;
+    std::optional<std::uint64_t> previous;
+    std::int64_t sequence = 0;
+    struct Metadata
+    {
+        std::optional<EncodedMetadata> metadata;
+        std::uint64_t arrival, decode_begin;
+    };
+    std::map<std::int64_t, Metadata> pending;
+    ~State()
+    {
+        av_parser_close(parser);
+        sws_freeContext(scale);
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        avcodec_free_context(&codec);
+        av_buffer_unref(&device);
+    }
+};
+EncodedDecoder::EncodedDecoder(bool gpu) : state(std::make_unique<State>())
+{
+    const auto* codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    if (!codec)
+        throw std::runtime_error("H.264 decoder unavailable");
+    state->codec = avcodec_alloc_context3(codec);
+    state->frame = av_frame_alloc();
+    state->packet = av_packet_alloc();
+    if (!state->codec || !state->frame || !state->packet)
+        throw std::bad_alloc();
+    state->gpu = gpu;
+    if (gpu)
+    {
+        state->parser = av_parser_init(AV_CODEC_ID_H264);
+        if (!state->parser)
+            throw std::runtime_error("H.264 parser unavailable");
+        state->parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
+    }
+    if (gpu)
+    {
+#ifndef MEDIA_BRIDGE_GPU
+        throw std::runtime_error("GPU decode is not built; enable MEDIA_BRIDGE_GPU");
+#else
+        // Attach FFmpeg to the runtime primary context; av_hwdevice_ctx_create
+        // otherwise insists on scheduling flags incompatible with an active GL context.
+        if (cudaSetDevice(0) != cudaSuccess || cudaFree(nullptr) != cudaSuccess)
+            throw std::runtime_error("Cannot initialize CUDA device 0");
+        state->device = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_CUDA);
+        if (!state->device)
+            throw std::bad_alloc();
+        auto* hw =
+            reinterpret_cast<AVCUDADeviceContext*>(reinterpret_cast<AVHWDeviceContext*>(state->device->data)->hwctx);
+        if (cuCtxGetCurrent(&hw->cuda_ctx) != CUDA_SUCCESS || !hw->cuda_ctx || av_hwdevice_ctx_init(state->device) < 0)
+            throw std::runtime_error("Cannot attach NVDEC to the CUDA primary context");
+        state->codec->hw_device_ctx = av_buffer_ref(state->device);
+        if (!state->codec->hw_device_ctx)
+            throw std::bad_alloc();
+        state->codec->get_format = [](AVCodecContext*, const AVPixelFormat* formats)
+        {
+            for (; *formats != AV_PIX_FMT_NONE; ++formats)
+                if (*formats == AV_PIX_FMT_CUDA)
+                    return *formats;
+            return AV_PIX_FMT_NONE; // Never silently fall back to host decoding.
+        };
+#endif
+    }
+    state->codec->thread_count = 1;
+    state->codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
+    if (avcodec_open2(state->codec, codec, nullptr) < 0)
+        throw std::runtime_error("Cannot open H.264 decoder");
+}
+EncodedDecoder::~EncodedDecoder() = default;
+bool EncodedDecoder::decode(EncodedEvent& event,
+                            std::uint64_t& decode_begin,
+                            [[maybe_unused]] isaaccapture::media_transport::DecodedFrame& output)
+{
+    auto& s = *state;
+    if (event.discontinuity)
+    {
+        avcodec_flush_buffers(s.codec);
+        s.pending.clear();
+        s.previous.reset();
+        s.waiting_key = true;
+    }
+    const auto sequence_id = event.metadata && event.metadata->user_data ?
+                                 timing::access_unit_sequence(*event.metadata->user_data) :
+                                 std::nullopt;
+    if (sequence_id)
+    {
+        const auto id = *sequence_id;
+        // A dropped access unit can invalidate H.264 references; resume only at an IDR.
+        if (s.previous && id != *s.previous + 1)
+        {
+            avcodec_flush_buffers(s.codec);
+            s.pending.clear();
+            s.waiting_key = true;
+        }
+        s.previous = id;
+    }
+    if (event.encoded_payload.empty() || event.encoded_payload.size() > 16 * 1024 * 1024)
+        throw std::runtime_error("Invalid encoded access unit size");
+    av_packet_unref(s.packet);
+    if (av_new_packet(s.packet, static_cast<int>(event.encoded_payload.size())) < 0)
+        throw std::bad_alloc();
+    std::memcpy(s.packet->data, event.encoded_payload.data(), event.encoded_payload.size());
+    if (s.parser)
+    {
+        std::uint8_t* parsed = nullptr;
+        int parsed_size = 0;
+        if (av_parser_parse2(s.parser, s.codec, &parsed, &parsed_size, s.packet->data, s.packet->size, AV_NOPTS_VALUE,
+                             AV_NOPTS_VALUE, 0) < 0)
+            throw DecodeError("Cannot parse H.264 access unit");
+        // LiveKit's 16-pixel shutdown placeholder is below NVDEC's minimum.
+        // Parse its dimensions without decoding/uploading CPU pixels or emitting per-frame failures.
+        if (s.parser->width > 0 && (s.parser->width < 48 || s.parser->height < 16))
+        {
+            if (!s.waiting_key)
+                avcodec_flush_buffers(s.codec);
+            s.pending.clear();
+            s.waiting_key = true;
+            return false;
+        }
+    }
+    if (s.waiting_key && !event.encoded_keyframe)
+        return false;
+    s.waiting_key = false;
+    const auto sequence = ++s.sequence;
+    s.packet->pts = sequence;
+    s.pending.emplace(sequence, State::Metadata{ event.metadata, event.native_available_ns, decode_begin });
+    if (s.pending.size() > 64)
+        throw std::runtime_error("Decoder metadata queue exhausted");
+    if (avcodec_send_packet(s.codec, s.packet) < 0)
+        throw DecodeError("H.264 decoder rejected access unit");
+    const int result = avcodec_receive_frame(s.codec, s.frame);
+    if (result == AVERROR(EAGAIN))
+        return false;
+    if (result < 0)
+        throw DecodeError("H.264 decode failed");
+    const auto found = s.pending.find(s.frame->pts);
+    if (found == s.pending.end())
+        throw std::runtime_error("Decoded frame has no matching identity");
+    event.metadata = found->second.metadata;
+    event.native_available_ns = found->second.arrival;
+    decode_begin = found->second.decode_begin;
+    s.pending.erase(found);
+    const int w = s.frame->width, h = s.frame->height;
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
+        throw std::runtime_error("Invalid decoded dimensions");
+    if (s.gpu)
+    {
+#ifdef MEDIA_BRIDGE_GPU
+        auto check = [](cudaError_t e)
+        {
+            if (e != cudaSuccess)
+                throw std::runtime_error(std::string("GPU decode: ") + cudaGetErrorString(e));
+        };
+        if (s.frame->format != AV_PIX_FMT_CUDA || !s.frame->hw_frames_ctx || w % 2 || h % 2 ||
+            reinterpret_cast<AVHWFramesContext*>(s.frame->hw_frames_ctx->data)->sw_format != AV_PIX_FMT_NV12)
+            throw std::runtime_error("GPU output requires even-sized NV12");
+        check(cudaSetDevice(0));
+        const std::size_t bytes = std::size_t(w) * h * 3 / 2;
+        std::shared_ptr<const std::uint8_t> buffer;
+        for (auto& slot : s.pool)
+            if (slot.first == bytes && slot.second.use_count() == 1)
+            {
+                buffer = slot.second;
+                break;
+            }
+        if (!buffer)
+        {
+            // Resolution changes may retire idle buffers, never a consumer's active lease.
+            std::erase_if(
+                s.pool, [bytes](const auto& slot) { return slot.first != bytes && slot.second.use_count() == 1; });
+            if (s.pool.size() >= 16)
+                throw std::runtime_error("GPU frame lease pool exhausted; consumer retained frames");
+            void* ptr = nullptr;
+            check(cudaMalloc(&ptr, bytes));
+            buffer = { static_cast<const std::uint8_t*>(ptr), [](const std::uint8_t* p)
+                       {
+                           cudaSetDevice(0);
+                           cudaFree(const_cast<std::uint8_t*>(p));
+                       } };
+            s.pool.emplace_back(bytes, buffer);
+        }
+        auto* dest = const_cast<std::uint8_t*>(buffer.get());
+        check(cudaMemcpy2D(dest, w, s.frame->data[0], s.frame->linesize[0], w, h, cudaMemcpyDeviceToDevice));
+        check(cudaMemcpy2D(
+            dest + std::size_t(w) * h, w, s.frame->data[1], s.frame->linesize[1], w, h / 2, cudaMemcpyDeviceToDevice));
+        check(cudaDeviceSynchronize());
+        output.memory = isaaccapture::media_transport::DecodedFrame::Memory::CudaNv12;
+        output.pixels = std::move(buffer);
+        output.width = w;
+        output.height = h;
+        output.pitch = w;
+        output.byte_size = bytes;
+        output.full_range = s.frame->color_range == AVCOL_RANGE_JPEG;
+        if (s.frame->colorspace != AVCOL_SPC_UNSPECIFIED && s.frame->colorspace != AVCOL_SPC_BT709 &&
+            s.frame->colorspace != AVCOL_SPC_BT470BG && s.frame->colorspace != AVCOL_SPC_SMPTE170M)
+            throw std::runtime_error("GPU viewer supports BT.601/BT.709 NV12 only");
+        // Match swscale's default BT.601 when the encoded stream omits color metadata.
+        output.bt709 = s.frame->colorspace == AVCOL_SPC_BT709;
+        event.encoded_payload.clear();
+        av_frame_unref(s.frame);
+        return true;
+#endif
+    }
+    s.scale = sws_getCachedContext(s.scale, w, h, static_cast<AVPixelFormat>(s.frame->format), w, h, AV_PIX_FMT_RGBA,
+                                   SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+    if (!s.scale)
+        throw std::runtime_error("Cannot convert decoded video to RGBA");
+    auto pixels = std::make_shared<std::vector<std::uint8_t>>(std::size_t(w) * h * 4);
+    output.width = w;
+    output.height = h;
+    output.byte_size = pixels->size();
+    output.pixels = { pixels, pixels->data() };
+    std::uint8_t* dest[] = { pixels->data(), nullptr, nullptr, nullptr };
+    int stride[] = { w * 4, 0, 0, 0 };
+    if (sws_scale(s.scale, s.frame->data, s.frame->linesize, 0, h, dest, stride) != h)
+        throw std::runtime_error("Incomplete decoded image");
+    event.encoded_payload.clear();
+    av_frame_unref(s.frame);
+    return true;
+}

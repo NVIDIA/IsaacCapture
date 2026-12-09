@@ -88,3 +88,12 @@ SPDX-License-Identifier: Apache-2.0
   Do not duplicate API reference manuals or camera-specific startup guides.
 - Desktop configure commands must reset optional XR display flags when reusing a build tree.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.
+
+- GPU receiver paths must preserve explicit memory-space and frame-lease contracts.
+  IPC acknowledgments follow completed GPU reads and handle closure, not message receipt.
+  Keep CPU and GPU reporting boundaries comparable; never label NV12 readiness as RGBA.
+
+- Comparison builds must not share FETCHCONTENT_BASE_DIR: it contains dependency
+  build artifacts as well as sources. Reuse only FETCHCONTENT_SOURCE_DIR_* inputs.
+
+- GPU display tests must use the active X11 display and its authorization; do not assume :0.

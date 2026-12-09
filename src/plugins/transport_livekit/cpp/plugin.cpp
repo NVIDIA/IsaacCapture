@@ -4,12 +4,14 @@
 #include <livekit/livekit.h>
 #include <livekit/stats.h>
 #include <livekit/video_stream.h>
+#include <livekit_timing/timing.hpp>
 #include <log_bridge/logger.hpp>
 #include <media_transport/transport.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <mutex>
@@ -28,7 +30,9 @@ struct SdkLease
     {
         std::lock_guard lock(sdk_mutex);
         if (!sdk_users)
+        {
             livekit::initialize(livekit::LogLevel::Warn);
+        }
         ++sdk_users;
     }
     ~SdkLease()
@@ -129,6 +133,8 @@ public:
     explicit VideoRoom(const mt::Connection& c)
     {
         validate(c);
+        if (c.immediate_playout)
+            throw std::runtime_error("Immediate playout is not supported by the stock C++ receive provider");
         room.setDelegate(this);
         livekit::RoomOptions options;
         options.auto_subscribe = false;
@@ -286,25 +292,52 @@ private:
 class Reader
 {
 public:
-    explicit Reader(const std::shared_ptr<livekit::Track>& track)
+    explicit Reader(const std::shared_ptr<livekit::Track>& track, bool gpu)
     {
         livekit::VideoStream::Options options;
         options.capacity = 1;
         options.format = livekit::VideoBufferType::RGBA;
         stream = livekit::VideoStream::fromTrack(track, options);
         worker = std::thread(
-            [this]
+            [this, gpu]
             {
                 try
                 {
-                    livekit::VideoFrameEvent event;
+                    livekit::VideoFrameEvent event{};
+                    if (gpu)
+                        throw std::runtime_error("GPU decode requires the LiveKit RTP receive provider");
                     while (stream->read(event))
                     {
+                        mt::DecodedFrame out;
+                        auto begin = timing::now();
+                        std::uint64_t arrival = 0; // Stock decoded callbacks cannot identify encoded arrival.
+                        const auto ready = timing::now();
+                        if (!gpu)
+                        {
+                            if (event.frame.type() != livekit::VideoBufferType::RGBA)
+                                throw std::runtime_error("Unexpected pixel format");
+                            auto pixels = std::make_shared<livekit::VideoFrame>(std::move(event.frame));
+                            out.width = pixels->width();
+                            out.height = pixels->height();
+                            out.byte_size = pixels->dataSize();
+                            out.pixels = std::shared_ptr<const std::uint8_t>(pixels, pixels->data());
+                        }
+                        out.transport_available_ns = arrival;
+                        out.decode_begin_ns = begin;
+                        out.decode_ready_ns = ready;
+                        const auto& metadata = event.metadata;
+                        if (metadata)
+                        {
+                            out.frame_id = metadata->frame_id;
+                            out.sender_timestamp_us = metadata->user_timestamp_us;
+                            if (metadata->user_data)
+                                out.timing = timing::unpack(*metadata->user_data);
+                        }
                         std::lock_guard guard(mutex);
                         ++received;
                         if (latest)
                             ++overwritten;
-                        latest = std::move(event);
+                        latest = std::move(out);
                     }
                 }
                 catch (const std::exception& e)
@@ -322,7 +355,7 @@ public:
         if (worker.joinable())
             worker.join();
     }
-    std::optional<livekit::VideoFrameEvent> take()
+    std::optional<mt::DecodedFrame> take()
     {
         std::lock_guard guard(mutex);
         if (!error.empty())
@@ -346,7 +379,7 @@ private:
     std::shared_ptr<livekit::VideoStream> stream;
     std::thread worker;
     std::mutex mutex;
-    std::optional<livekit::VideoFrameEvent> latest;
+    std::optional<mt::DecodedFrame> latest;
     std::string error;
     bool ended = false;
     std::uint64_t received = 0, overwritten = 0;
@@ -415,11 +448,19 @@ public:
         livekit::VideoFrameMetadata metadata;
         metadata.frame_id = frame.frame_id;
         metadata.user_timestamp_us = frame.timestamp_us;
+        if (frame.timing)
+        {
+            frame.timing->sender_ns[5] = timing::now();
+            metadata.user_data = timing::pack(*frame.timing);
+        }
+        metadata.user_data =
+            timing::envelope(++access_unit_sequence, metadata.user_data.value_or(std::vector<std::uint8_t>{}));
         out.metadata = metadata;
         return source->captureFrame(out);
     }
 
 private:
+    std::uint64_t access_unit_sequence = 0;
     void report_stats()
     {
         auto logger = isaaccapture::Logger::get("isaaccapture.transport.livekit");
@@ -472,8 +513,8 @@ private:
 class Subscriber final : public mt::Subscriber
 {
 public:
-    Subscriber(std::shared_ptr<VideoRoom> connection, const std::string& publisher, const std::string& track)
-        : connection(std::move(connection))
+    Subscriber(std::shared_ptr<VideoRoom> connection, const std::string& publisher, const std::string& track, bool gpu)
+        : connection(std::move(connection)), gpu(gpu)
     {
         if (publisher.empty() || track.empty())
             throw std::invalid_argument("Select a publisher and track");
@@ -488,27 +529,12 @@ public:
     {
         if (!reader)
             if (auto track = selection->selected())
-                reader = std::make_unique<Reader>(track);
+                reader = std::make_unique<Reader>(track, gpu);
         if (!reader)
             return {};
-        auto event = reader->take();
-        if (!event)
-            return {};
-        if (event->frame.type() != livekit::VideoBufferType::RGBA)
-            throw std::runtime_error("Unexpected LiveKit pixel format");
-        auto pixels = std::make_shared<livekit::VideoFrame>(std::move(event->frame));
-        mt::DecodedFrame out;
-        out.width = pixels->width();
-        out.height = pixels->height();
-        out.byte_size = pixels->dataSize();
-        out.pixels = std::shared_ptr<const std::uint8_t>(pixels, pixels->data());
-        if (event->metadata)
-        {
-            out.frame_id = event->metadata->frame_id;
-            out.sender_timestamp_us = event->metadata->user_timestamp_us;
-        }
-        return out;
+        return reader->take();
     }
+
     bool finished() override
     {
         return connection->finished() || selection->finished() || (reader && reader->finished());
@@ -541,6 +567,7 @@ public:
 private:
     std::shared_ptr<VideoRoom> connection;
     std::shared_ptr<Selection> selection;
+    bool gpu;
     std::unique_ptr<Reader> reader;
     bool stats_requested = false;
     std::string decoder;
@@ -598,7 +625,7 @@ public:
     }
     std::unique_ptr<mt::Subscriber> subscriber(const mt::Connection& c, const std::string& p, const std::string& t) override
     {
-        return std::make_unique<Subscriber>(video_room(c), p, t);
+        return std::make_unique<Subscriber>(video_room(c), p, t, c.gpu_decode);
     }
 
 private:
@@ -623,9 +650,9 @@ private:
     std::map<std::pair<std::string, std::string>, std::weak_ptr<VideoRoom>> rooms;
 };
 }
-extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport_plugin_v2()
+extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport_plugin_v4()
 {
-    static const isaaccapture::media_transport::PluginApi api{ 2, []() -> mt::Transport* { return new Transport; },
+    static const isaaccapture::media_transport::PluginApi api{ 4, []() -> mt::Transport* { return new Transport; },
                                                                [](mt::Transport* p) { delete p; } };
     return &api;
 }

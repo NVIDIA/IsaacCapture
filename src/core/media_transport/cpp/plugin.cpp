@@ -15,17 +15,17 @@ Plugin::Plugin(const std::string& path)
         throw std::runtime_error(std::string("Cannot load transport plugin: ") + dlerror());
     auto library = std::shared_ptr<void>(raw, [](void* p) { dlclose(p); });
     dlerror();
-    auto entry = reinterpret_cast<PluginEntry>(dlsym(raw, "isaac_media_transport_plugin_v2"));
+    auto entry = reinterpret_cast<PluginEntry>(dlsym(raw, "isaac_media_transport_plugin_v4"));
     const char* error = dlerror();
     if (error || !entry)
-        throw std::runtime_error("Transport plugin is missing isaac_media_transport_plugin_v2");
+        throw std::runtime_error("Transport plugin is missing isaac_media_transport_plugin_v4");
     const PluginApi* api = nullptr;
     Transport* instance = nullptr;
     // Destroy provider exceptions before dlclose: their what()/destructor may live in the DSO.
     try
     {
         api = entry();
-        if (!api || api->version != 2 || !api->create || !api->destroy)
+        if (!api || api->version != 4 || !api->create || !api->destroy)
             throw std::runtime_error("Unsupported transport plugin ABI");
         instance = api->create();
     }
