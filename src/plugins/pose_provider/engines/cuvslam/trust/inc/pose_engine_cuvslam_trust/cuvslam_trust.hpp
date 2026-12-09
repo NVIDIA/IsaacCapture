@@ -56,6 +56,7 @@ enum class CuvslamTrustStep
     FailZeroCovariance, //!< Fail: the covariance diagonal is all zero, as cuVSLAM reports for an empty map.
     FailNonFinitePose, //!< Fail: a component of the pose is NaN or infinite.
     FailJump, //!< Fail: the pose moved faster than a camera can since the previous Tracking pose.
+    FailGap, //!< Fail: the group came too long after the previous Tracking group for the odometry to bridge.
 };
 
 /** @brief Counts consecutive trusted groups at start-up, then checks every later group; one per run. */
@@ -70,6 +71,10 @@ public:
     {
         if (trusted_groups_ == kStartupGroups)
         {
+            if (time_ns - last_time_ns_ > kMaxStepNs)
+            {
+                return CuvslamTrustStep::FailGap;
+            }
             if (covariance == nullptr || !valid_diagonal(*covariance))
             {
                 return CuvslamTrustStep::Fail;
@@ -106,6 +111,17 @@ public:
         last_time_ns_ = time_ns;
         return CuvslamTrustStep::Anchor;
     }
+
+    /** @brief The previous Tracking group's time; a Fail leaves it unchanged. */
+    int64_t last_time_ns() const
+    {
+        return last_time_ns_;
+    }
+
+    // cuVSLAM 17.0.1 stereo odometry can bridge a longer step wrongly: it keeps Tracking without the turn made in the
+    // step for the rest of the run, at times with the pose unchanged, which possible_step() cannot see. In replays the
+    // fastest turn was bridged at a 100 ms step and lost at 133 ms; live runs at 30-60 Hz never stepped over 50 ms.
+    static constexpr int64_t kMaxStepNs = 125'000'000;
 
 private:
     // Handheld recordings with cuVSLAM 17.0.1: good tracking stayed below 10 m^2, including the "no estimate

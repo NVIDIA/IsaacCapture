@@ -250,12 +250,15 @@ How well a run tracks depends on the engine and on what the camera sees.
 - **Start-up.** Samples are not valid until the engine reports that it tracks. Hold the camera
   still and aim it at a textured, well-lit scene while it starts.
 - **Lost tracking can end the run.** The run fails on an engine error, and on whatever else the
-  adapter treats as one; the cuVSLAM adapter fails it when tracking is lost or a pose jumps faster
-  than a camera moves. Nothing restarts a run; start a new one, which starts a new map.
+  adapter treats as one; the cuVSLAM adapter fails it when tracking is lost, when a pose jumps
+  faster than a camera moves, and when a frame is captured more than 125 ms after the previous
+  one, since its odometry can miss a turn made in a longer gap. A camera at 8 frames per second
+  or slower therefore cannot be tracked with it. Nothing restarts a run; start a new one, which
+  starts a new map.
 - **A valid pose can still be wrong.** An engine can keep reporting that it tracks when its poses
-  are off, for example after a short gap in the frames or on a dark, noisy image, and they can stay
-  off for the rest of the run. An application that must catch this needs its own check on the
-  poses.
+  are off, for example after a gap in the frames during a fast turn, even one too short to end the
+  run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
+  that must catch this needs its own check on the poses.
 - **Drift.** Unless the engine closes loops, the pose drifts with the distance traveled. Move
   steadily: a blurred image tracks poorly.
 
@@ -279,7 +282,10 @@ A failed run logs ``Run failed (COMPONENT): REASON``; the reason says what to fi
   device profile named ``auto-*`` has no system until a headset connects; use a fixed one, such as
   the default ``Quest3``.
 - **The printer shows only "[tracking lost]"**, or **"Run failed (Engine): ... lost tracking"** —
-  see `Tracking`_: aim at a textured, well-lit scene, hold still at start, and start a new run.
+  see `Tracking`_: aim at a textured, well-lit scene, hold still at start, and start a new run. If
+  the reason says an image group came too long after the previous one, frames were missing or the
+  camera runs at 8 frames per second or slower. The ``Finished`` line that follows counts the
+  frames lost and dropped, but not captures the camera skipped without numbering them.
 - **camera_oak_plugin fails to start with "symbol lookup error: ... undefined symbol: ..."** — a
   ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on ``LD_LIBRARY_PATH``,
   ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS

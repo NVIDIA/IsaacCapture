@@ -384,6 +384,11 @@ selects the GPU cases.
   continue in a new world frame. It also fails on a pose that moved faster than 7 m/s or turned
   faster than 1000 degrees per second since the previous one, a step under 5 ms counting as 5 ms:
   measured hand-held and head-mounted motion stays well under that, and every jump seen was above.
+  A group that is captured more than 125 ms after the previous one also fails the run as lost
+  tracking, whatever left the gap: lost or skipped captures, or dropped frames or image groups.
+  Across a longer gap cuVSLAM can miss the turn made in it and keep reporting `Tracking`, off by
+  that turn for the rest of the run. The limit passes two lost frames in a row at 30 Hz and six at
+  60 Hz; a camera at 8 Hz or slower cannot be tracked by this adapter.
 - **`engine_settings`:** `image_capacity=<n>` (default 2: one group in flight, one waiting) and
   `pose_capacity=<n>` (default 16), separated by `;` or newlines, set with `--engine-settings`,
   for example `--engine-settings='image_capacity=8;pose_capacity=32'`; without it the defaults

@@ -8,10 +8,12 @@
 #include <sys/eventfd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -33,6 +35,14 @@ std::string trim(std::string_view text)
     }
     const auto last = text.find_last_not_of(" \t\r");
     return std::string(text.substr(first, last - first + 1));
+}
+
+// @p ns in milliseconds, to one decimal.
+std::string milliseconds(int64_t ns)
+{
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), "%.1f", double(ns) * 1e-6);
+    return text.data();
 }
 
 bool finite_positive(double value)
@@ -166,7 +176,7 @@ EngineCapabilities CuvslamPoseEngine::capabilities() const
 
 EngineIdentity CuvslamPoseEngine::identity() const
 {
-    return EngineIdentity{ "pose_engine_cuvslam", "1", "cuVSLAM",
+    return EngineIdentity{ "pose_engine_cuvslam", "2", "cuVSLAM",
                            std::string(cuvslam::GetVersion(nullptr, nullptr, nullptr)) };
 }
 
@@ -470,6 +480,12 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
     case CuvslamTrustStep::FailJump:
         failure = "cuVSLAM's pose at image group " + std::to_string(group.group_id) +
                   " moved faster than a camera can since the previous one";
+        return std::nullopt;
+    case CuvslamTrustStep::FailGap:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) + ": it came " +
+                  milliseconds(group.fusion_time_ns - trust_.last_time_ns()) +
+                  " ms after the previous group, more than the " +
+                  std::to_string(CuvslamTrust::kMaxStepNs / 1'000'000) + " ms its odometry can bridge";
         return std::nullopt;
     case CuvslamTrustStep::Anchor:
         T_cuvslamworld_slamworld_ = pose;

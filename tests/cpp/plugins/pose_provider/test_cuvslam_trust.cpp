@@ -261,6 +261,44 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step faster than
     }
 }
 
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step longer than its odometry can bridge",
+          "[unit][pose_provider]")
+{
+    constexpr int64_t kMaxStep = 125 * kMs;
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+
+    SECTION("the limit is 125 ms")
+    {
+        CHECK(anchored().next(&prior, {}, kMaxStep) == CuvslamTrustStep::Track);
+    }
+    SECTION("a longer step fails with the pose unchanged and a normal covariance")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, {}, kMaxStep + 1) == CuvslamTrustStep::FailGap);
+        CHECK(trust.last_time_ns() == 0);
+    }
+    SECTION("the gap is named before a missing pose")
+    {
+        CHECK(anchored().next(nullptr, {}, kMaxStep + 1) == CuvslamTrustStep::FailGap);
+    }
+    SECTION("each step is measured from the previous group")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, {}, kMaxStep * 4 / 5) == CuvslamTrustStep::Track);
+        CHECK(trust.next(&prior, {}, kMaxStep * 8 / 5) == CuvslamTrustStep::Track);
+    }
+    SECTION("start-up steps are not checked")
+    {
+        CuvslamTrust trust;
+        for (int i = 1; i < kStartupGroups; ++i)
+        {
+            REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+        }
+        CHECK(trust.next(&prior, {}, 1000 * kMs) == CuvslamTrustStep::Anchor);
+        CHECK(trust.next(&prior, {}, 1033 * kMs) == CuvslamTrustStep::Track);
+    }
+}
+
 TEST_CASE("The cuVSLAM adapter's poses are relative to Body at the first Tracking pose", "[unit][pose_provider]")
 {
     // The anchor is turned 90 degrees about Z; the pose is turned a further 90 degrees about the anchor's X axis and
