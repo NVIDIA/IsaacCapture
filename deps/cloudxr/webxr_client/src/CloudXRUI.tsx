@@ -116,6 +116,8 @@ interface CloudXRUIProps {
   onDismissSystemNotice?: () => void;
   /** Reports an asynchronous panel setup failure (font or icon load, panel creation). */
   onError?: (message: string) => void;
+  /** Reports that panel setup finished, so a failure reported earlier by `onError` no longer applies. */
+  onPanelReady?: () => void;
 }
 
 // Scratch objects for the head-yaw math (no allocation per frame while tracking or dragging).
@@ -377,6 +379,7 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
         aimController,
       });
       inputRef.current = input;
+      latest.current.onPanelReady?.();
     };
     setup().catch((error: unknown) => {
       if (!cancelled) {

@@ -36,7 +36,7 @@ import { computed, signal } from '@preact/signals-react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { createXRStore, noEvents, PointerEvents, useXR, XR, XROrigin } from '@react-three/xr';
 import type { XRDevice } from 'iwer';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v5 } from 'uuid';
 
 import { checkCapabilities } from '@helpers/BrowserCapabilities';
@@ -217,7 +217,16 @@ function AppContent() {
   // Session status management
   const [sessionStatus, setSessionStatus] = useState('Disconnected');
   // Error message management
-  const setErrorMessage = useSessionError(cloudXR2DUI);
+  const setSessionErrorMessage = useSessionError(cloudXR2DUI);
+  // The message last set, so a recovered panel clears only its own failure, never a later stream error.
+  const lastErrorMessageRef = useRef('');
+  const setErrorMessage = useCallback(
+    (message: string) => {
+      lastErrorMessageRef.current = message;
+      setSessionErrorMessage(message);
+    },
+    [setSessionErrorMessage]
+  );
   // CloudXR session reference
   const [cloudXRSession, setCloudXRSession] = useState<CloudXR.Session | null>(null);
   // The space CloudXR resolved for the current session, so the recorder can express
@@ -558,10 +567,15 @@ function AppContent() {
   // hideStatusIfShowing once the status moves on - without erasing a different message (e.g. the
   // real error onError shows right after a give-up) that may have already replaced it.
   const lastReconnectingStatusRef = useRef<string | null>(null);
-  const panelErrorRef = useRef(false);
+  const panelErrorRef = useRef<string | null>(null);
   const handlePanelError = (message: string) => {
-    panelErrorRef.current = true;
+    panelErrorRef.current = message;
     setErrorMessage(message);
+  };
+  const handlePanelReady = () => {
+    const failure = panelErrorRef.current;
+    panelErrorRef.current = null;
+    if (failure !== null && lastErrorMessageRef.current === failure) setErrorMessage('');
   };
 
   // Only ``(true, 'Connected')`` corresponds to onStreamStarted; everything
@@ -570,7 +584,7 @@ function AppContent() {
     setIsConnected(connected);
     setSessionStatus(status);
     // A panel setup failure is not a stream error: the stream connecting does not fix it.
-    if (connected && status === 'Connected' && !panelErrorRef.current) setErrorMessage('');
+    if (connected && status === 'Connected' && panelErrorRef.current === null) setErrorMessage('');
     const streaming = connected && status === 'Connected';
     const streamPhase = streamPhaseForStatus(connected, status);
     controlChannelRef.current?.sendStreamStatus(streaming, streamPhase, status);
@@ -1323,6 +1337,7 @@ function AppContent() {
                   systemNoticeLevel={systemNoticeLevel}
                   onDismissSystemNotice={dismissSystemNotice}
                   onError={handlePanelError}
+                  onPanelReady={handlePanelReady}
                 />
               )}
             </>
