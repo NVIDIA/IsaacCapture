@@ -42,6 +42,8 @@ class Take:
     wrist_rotation: dict[str, np.ndarray]
     wrist_translation: dict[str, np.ndarray]
     calibration_ids: dict[str, str]
+    #: Row rate in Hz: the requested grid for raw episodes, the median recorded rate for aligned ones.
+    fps: float = 30.0
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -166,6 +168,8 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
     pico, manus = root["pico_controller"], root["manus_glove"]
     if "head_pose_interp" in pico:
         times, head, controller, skeleton, valid, tracked = _read_aligned(pico, manus)
+        steps = np.diff(times)
+        fps = float(1.0 / np.median(steps)) if steps.size and np.median(steps) > 0 else fps
     else:
         times, head, controller, skeleton, valid, tracked = _align_native(pico, manus, fps, max_gap_s)
     session = calibration_dir(episode)
@@ -188,7 +192,7 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
     if t_hc.shape != (4, 4) or any(rotation[s].shape != (3, 3) or translation[s].shape != (3,) for s in SIDES):
         raise EvidenceUnavailable("a calibration transform has the wrong shape")
     ids = {name: _digest(session / name) for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)}
-    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids)
+    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids, fps)
 
 
 def _digest(path: Path) -> str:

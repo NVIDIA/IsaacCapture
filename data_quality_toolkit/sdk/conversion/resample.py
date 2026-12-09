@@ -59,6 +59,9 @@ def _slerp(q0: np.ndarray, q1: np.ndarray, t: np.ndarray) -> np.ndarray:
     return out / np.linalg.norm(out, axis=1, keepdims=True)
 
 
+_EXACT_S = 1e-9
+
+
 def uniform_grid(start: float, stop: float, fps: float) -> np.ndarray:
     """Instants from ``start`` to ``stop`` inclusive at ``fps``; empty when the interval is empty."""
     if not (stop > start) or fps <= 0:
@@ -83,11 +86,19 @@ def resample_poses(
     span = times[hi] - times[lo]
     frac = np.where(span > 0, (grid - times[lo]) / np.where(span > 0, span, 1), 0.0)
     inside = (grid >= times[0]) & (grid <= times[-1]) & (span <= max_gap_s)
+    exact = np.where(
+        np.abs(times[hi] - grid) <= _EXACT_S, hi, np.where(np.abs(times[lo] - grid) <= _EXACT_S, lo, -1)
+    )
     out = np.zeros((grid.shape[0], flat_p.shape[1], 4, 4))
     ok = np.zeros((grid.shape[0], flat_p.shape[1]), dtype=bool)
     for j in range(flat_p.shape[1]):
+        # A grid instant that is an observed sample takes that sample as measured, whatever its neighbours.
+        hit = exact >= 0
+        measured = np.zeros(grid.shape[0], dtype=bool)
+        measured[hit] = flat_v[exact[hit], j] & np.all(np.isfinite(flat_p[exact[hit], j]), axis=(1, 2))
+        out[measured, j], ok[measured, j] = flat_p[exact[measured], j], True
         p0, p1 = flat_p[lo, j], flat_p[hi, j]
-        good = inside & flat_v[lo, j] & flat_v[hi, j]
+        good = inside & ~hit & flat_v[lo, j] & flat_v[hi, j]
         good &= np.all(np.isfinite(p0), axis=(1, 2)) & np.all(np.isfinite(p1), axis=(1, 2))
         if not good.any():
             continue
