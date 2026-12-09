@@ -65,7 +65,7 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
     }
 
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
-    Pipeline preflight("control preflight");
+    Pipeline preflight("control preflight pipeline stop");
     preflight.open(device_);
     // EGO encoded streams can time out in SDK pull mode while callback delivery works.
     preflight.start(make_video_config(active_profiles_, streams_),
@@ -75,13 +75,12 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
                             readiness->observe(*frame_set);
                     });
     readiness->wait(config_.stop_requested);
-    if (const auto error = preflight.stop(); !error.empty())
-        throw std::runtime_error(error);
+    preflight.stop();
 
     for (const auto& setting : settings)
         validate_property_value(device_, find_property(device_, setting.name), setting.value);
     // Streaming can reset controls, and an SDK write can change a value before it reports an error.
-    applied_controls_.remember(std::move(originals));
+    applied_controls_->remember(std::move(originals));
     for (const auto& setting : settings)
     {
         const auto item = find_property(device_, setting.name);
@@ -103,52 +102,9 @@ void EgoCamera::Impl::verify_active_controls()
     }
 }
 
-EgoCamera::Impl::AppliedControls::~AppliedControls() noexcept
-{
-    try
-    {
-        if (const auto failure = restore(); !failure.empty())
-            detail::log_error() << failure;
-    }
-    catch (const std::exception& error)
-    {
-        detail::log_error() << "Ego control restoration failed: " << error.what();
-    }
-    catch (...)
-    {
-        detail::log_error() << "Ego control restoration failed: unknown error";
-    }
-}
-
 void EgoCamera::Impl::AppliedControls::remember(std::vector<PropertySetting> originals)
 {
     originals_ = std::move(originals);
-}
-
-std::string EgoCamera::Impl::AppliedControls::restore()
-{
-    if (originals_.empty())
-        return {};
-    const auto originals = std::exchange(originals_, {});
-    camera_.reacquire_device();
-    std::string restore_error;
-    for (auto it = originals.rbegin(); it != originals.rend(); ++it)
-    {
-        try
-        {
-            const auto item = find_property(camera_.device_, it->name);
-            write_property(camera_.device_, item, it->value, false);
-            verify_property_readback(camera_.device_, item, it->value, "restore");
-            detail::log_info() << "Restored " << item.name << "=" << it->value << std::endl;
-        }
-        catch (const std::exception& error)
-        {
-            if (!restore_error.empty())
-                restore_error += "; ";
-            restore_error += "failed to restore " + it->name + ": " + error.what();
-        }
-    }
-    return restore_error;
 }
 
 } // namespace plugins::ego

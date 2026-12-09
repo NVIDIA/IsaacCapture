@@ -334,48 +334,49 @@ void EgoCamera::Impl::start_imu()
     auto imu_config = std::make_shared<ob::Config>();
     imu_config->enableAccelStream(accel_scale(config_.accel_full_scale_g), imu_rate(config_.imu_rate));
     imu_config->enableGyroStream(gyro_scale(config_.gyro_full_scale_dps), imu_rate(config_.imu_rate));
-    imu_pipeline_.open(device_);
-    imu_pipeline_.start(imu_config,
-                        [this](std::shared_ptr<ob::FrameSet> frame_set)
-                        {
-                            if (!accepting_callbacks_.load(std::memory_order_acquire))
-                                return;
-                            try
-                            {
-                                if (const auto raw = frame_set ? frame_set->getFrame(OB_FRAME_ACCEL) : nullptr)
-                                {
-                                    last_accel_arrival_ns_.store(core::os_monotonic_now_ns(), std::memory_order_release);
-                                    if (!accel_ready_.exchange(true, std::memory_order_acq_rel))
-                                        auxiliary_readiness_wake_.notify_all();
-                                    if (capture_active_.load(std::memory_order_acquire))
-                                    {
-                                        const auto frame = raw->as<ob::AccelFrame>();
-                                        add_imu_sample(core::OrbbecEgoImuSensor_Accel, frame->getValue(),
-                                                       read_imu_temperature(*frame), frame->getTimeStampUs());
-                                        if (!active_accel_ready_.exchange(true, std::memory_order_acq_rel))
-                                            auxiliary_readiness_wake_.notify_all();
-                                    }
-                                }
-                                if (const auto raw = frame_set ? frame_set->getFrame(OB_FRAME_GYRO) : nullptr)
-                                {
-                                    last_gyro_arrival_ns_.store(core::os_monotonic_now_ns(), std::memory_order_release);
-                                    if (!gyro_ready_.exchange(true, std::memory_order_acq_rel))
-                                        auxiliary_readiness_wake_.notify_all();
-                                    if (capture_active_.load(std::memory_order_acquire))
-                                    {
-                                        const auto frame = raw->as<ob::GyroFrame>();
-                                        add_imu_sample(core::OrbbecEgoImuSensor_Gyro, frame->getValue(),
-                                                       read_imu_temperature(*frame), frame->getTimeStampUs());
-                                        if (!active_gyro_ready_.exchange(true, std::memory_order_acq_rel))
-                                            auxiliary_readiness_wake_.notify_all();
-                                    }
-                                }
-                            }
-                            catch (...)
-                            {
-                                set_async_error(std::current_exception(), "IMU callback failed: ");
-                            }
-                        });
+    producers_->imu.open(device_);
+    producers_->imu.start(
+        imu_config,
+        [this](std::shared_ptr<ob::FrameSet> frame_set)
+        {
+            if (!accepting_callbacks_.load(std::memory_order_acquire))
+                return;
+            try
+            {
+                if (const auto raw = frame_set ? frame_set->getFrame(OB_FRAME_ACCEL) : nullptr)
+                {
+                    last_accel_arrival_ns_.store(core::os_monotonic_now_ns(), std::memory_order_release);
+                    if (!accel_ready_.exchange(true, std::memory_order_acq_rel))
+                        auxiliary_readiness_wake_.notify_all();
+                    if (capture_active_.load(std::memory_order_acquire))
+                    {
+                        const auto frame = raw->as<ob::AccelFrame>();
+                        add_imu_sample(core::OrbbecEgoImuSensor_Accel, frame->getValue(), read_imu_temperature(*frame),
+                                       frame->getTimeStampUs());
+                        if (!active_accel_ready_.exchange(true, std::memory_order_acq_rel))
+                            auxiliary_readiness_wake_.notify_all();
+                    }
+                }
+                if (const auto raw = frame_set ? frame_set->getFrame(OB_FRAME_GYRO) : nullptr)
+                {
+                    last_gyro_arrival_ns_.store(core::os_monotonic_now_ns(), std::memory_order_release);
+                    if (!gyro_ready_.exchange(true, std::memory_order_acq_rel))
+                        auxiliary_readiness_wake_.notify_all();
+                    if (capture_active_.load(std::memory_order_acquire))
+                    {
+                        const auto frame = raw->as<ob::GyroFrame>();
+                        add_imu_sample(core::OrbbecEgoImuSensor_Gyro, frame->getValue(), read_imu_temperature(*frame),
+                                       frame->getTimeStampUs());
+                        if (!active_gyro_ready_.exchange(true, std::memory_order_acq_rel))
+                            auxiliary_readiness_wake_.notify_all();
+                    }
+                }
+            }
+            catch (...)
+            {
+                set_async_error(std::current_exception(), "IMU callback failed: ");
+            }
+        });
     detail::log_info() << "Ego IMU started at " << config_.imu_rate << " Hz" << std::endl;
 }
 
@@ -442,7 +443,7 @@ void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pip
     {
         const auto fill_structured_calibration = [this, &value](const std::shared_ptr<ob::Config>& config)
         {
-            const auto param = video_pipeline_.calibration(config);
+            const auto param = producers_->video.calibration(config);
             value.color_left = camera_intrinsics(param, OB_SENSOR_COLOR_LEFT);
             value.color_right = camera_intrinsics(param, OB_SENSOR_COLOR_RIGHT);
             value.left_to_right = extrinsics(param, OB_SENSOR_COLOR_LEFT, OB_SENSOR_COLOR_RIGHT);
@@ -541,26 +542,26 @@ void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pip
 void EgoCamera::Impl::start_device_state()
 {
     check_cancelled();
-    device_state_.start(device_,
-                        [this](const OBEgoStateReport& report)
-                        {
-                            if (!accepting_callbacks_.load(std::memory_order_acquire))
-                                return;
-                            if (!capture_active_.load(std::memory_order_acquire))
-                                return;
-                            try
-                            {
-                                const auto now = core::os_monotonic_now_ns();
-                                auto state =
-                                    sdk_report(diagnostic_origin(now), report.sequence, report.work_state,
-                                               report.state_flags, report.error_flags, report.storage_free_bytes);
-                                enqueue(DeviceStateEvent{ std::move(state), now });
-                            }
-                            catch (...)
-                            {
-                                set_async_error(std::current_exception(), "Device-state callback failed: ");
-                            }
-                        });
+    producers_->device_state.start(device_,
+                                   [this](const OBEgoStateReport& report)
+                                   {
+                                       if (!accepting_callbacks_.load(std::memory_order_acquire))
+                                           return;
+                                       if (!capture_active_.load(std::memory_order_acquire))
+                                           return;
+                                       try
+                                       {
+                                           const auto now = core::os_monotonic_now_ns();
+                                           auto state = sdk_report(diagnostic_origin(now), report.sequence,
+                                                                   report.work_state, report.state_flags,
+                                                                   report.error_flags, report.storage_free_bytes);
+                                           enqueue(DeviceStateEvent{ std::move(state), now });
+                                       }
+                                       catch (...)
+                                       {
+                                           set_async_error(std::current_exception(), "Device-state callback failed: ");
+                                       }
+                                   });
 }
 
 void EgoCamera::Impl::publish_periodic_device_state(const std::string& final_error, bool direct)

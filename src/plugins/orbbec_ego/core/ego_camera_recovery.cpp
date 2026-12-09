@@ -95,13 +95,9 @@ void EgoCamera::Impl::reset_stream_readiness()
     video_liveness_.reset();
 }
 
-void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
+void EgoCamera::Impl::stop_capture_for_reconnect()
 {
-    if (const auto errors = stop_capture_producers(device_removal_confirmed); !errors.empty())
-    {
-        append_error(cleanup_error_, errors);
-        detail::log_warning() << errors;
-    }
+    stop_capture_producers();
     drain_video_frames(false);
     flush_imu(core::OrbbecEgoImuSensor_Accel);
     flush_imu(core::OrbbecEgoImuSensor_Gyro);
@@ -114,13 +110,13 @@ void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
 void EgoCamera::Impl::begin_recovery(const std::string& reason)
 {
     publish_capture_status(
-        device_changes_.removed() ? CaptureAvailability::Absent : CaptureAvailability::Recovering, reason);
+        device_changes_->removed() ? CaptureAvailability::Absent : CaptureAvailability::Recovering, reason);
     if (config_.reconnect_timeout_seconds == 0)
         throw RecoverableCaptureError(reason + "; automatic reconnect is disabled");
     if (recovering_)
         return;
     recovering_ = true;
-    recovery_device_present_ = !device_changes_.removed();
+    recovery_device_present_ = !device_changes_->removed();
     recovery_reason_ = reason;
     recovery_last_error_.clear();
     const auto now = std::chrono::steady_clock::now();
@@ -130,7 +126,7 @@ void EgoCamera::Impl::begin_recovery(const std::string& reason)
     detail::log_error() << "Ego device serial=" << selected_device_serial_ << " uid=" << selected_device_uid_
                         << " capture interrupted (" << reason << "); waiting up to "
                         << config_.reconnect_timeout_seconds << " seconds for the same physical device" << std::endl;
-    stop_capture_for_reconnect(device_changes_.removed());
+    stop_capture_for_reconnect();
 }
 
 void EgoCamera::Impl::validate_reconnect_imu() const
@@ -180,7 +176,7 @@ void EgoCamera::Impl::attempt_reconnect()
     {
         if (reconnect_imu_observation_)
         {
-            if (device_changes_.removed())
+            if (device_changes_->removed())
                 throw RecoverableCaptureError("Ego device removed during reconnect observation");
             rethrow_async_error();
             const auto deadline = reconnect_imu_observation_->deadline;
@@ -231,14 +227,13 @@ void EgoCamera::Impl::attempt_reconnect()
     {
         recovery_last_error_ = describe_capture_error(std::current_exception());
         const auto sink_failure = sink_->metadata_error();
-        const bool device_removal_confirmed = device_changes_.removed();
-        if (device_removal_confirmed)
+        if (device_changes_->removed())
             recovery_device_present_ = false;
         detail::log_error() << "Ego reconnect attempt " << auxiliary_stats_.reconnect_attempts << " failed for "
                             << device_context() << ": " << recovery_last_error_ << std::endl;
         try
         {
-            stop_capture_for_reconnect(device_removal_confirmed);
+            stop_capture_for_reconnect();
         }
         catch (const std::exception& cleanup_error)
         {
@@ -273,7 +268,7 @@ std::shared_ptr<ob::Config> EgoCamera::Impl::start_reconnect_pipelines()
     }
     device_ = adopt_ego_device(std::move(recovered_device));
     selected_device_uid_ = recovered_uid;
-    device_changes_.track(recovered_uid);
+    device_changes_->track(recovered_uid);
     for (const auto& stream : streams_)
     {
         const auto profile = select_profile(device_, stream, config_);
@@ -287,13 +282,14 @@ std::shared_ptr<ob::Config> EgoCamera::Impl::start_reconnect_pipelines()
     }
 
     reset_stream_readiness();
+    producers_.emplace(*device_changes_);
     accepting_callbacks_.store(true, std::memory_order_release);
     const auto pipeline_config = make_video_config(active_profiles_, streams_);
     start_device_state();
     if (config_.enable_imu)
         start_imu();
     wait_for_auxiliary_readiness();
-    video_pipeline_.open(device_);
+    producers_->video.open(device_);
     start_video(pipeline_config);
     return pipeline_config;
 }

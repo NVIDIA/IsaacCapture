@@ -185,6 +185,7 @@ public:
     EgoCamera& operator=(const EgoCamera&) = delete;
 
     void update();
+    // Finalize queued video and metadata and report output failures to the caller.
     void close();
     void print_stats() const;
     const std::map<core::OrbbecEgoCameraStream, StreamStats>& stats() const;

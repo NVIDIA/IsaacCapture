@@ -37,38 +37,27 @@ bool already_inactive(const ob::Error& error)
            std::string_view(error.what()).starts_with("Device is deactivated/disconnected! DeviceComponentId:");
 }
 
-std::string try_cleanup(std::string_view operation, const auto& action, bool device_removal_confirmed = false)
+void log_sdk_release(std::string_view operation, const auto& release, bool device_removed = false) noexcept
 {
     try
     {
-        action();
-        return {};
-    }
-    catch (const ob::Error& error)
-    {
-        if (device_removal_confirmed && already_inactive(error))
+        try
         {
-            detail::log_info() << "Ego " << operation << " already inactive after confirmed removal: " << error.what();
-            return {};
+            release();
         }
-        return "Ego " + std::string(operation) + " failed: " + error.what();
-    }
-    catch (const std::exception& error)
-    {
-        return "Ego " + std::string(operation) + " failed: " + error.what();
-    }
-    catch (...)
-    {
-        return "Ego " + std::string(operation) + " failed: unknown error";
-    }
-}
-
-void log_cleanup(const auto& release) noexcept
-{
-    try
-    {
-        if (const auto error = release(); !error.empty())
-            detail::log_error() << error;
+        catch (const std::exception& error)
+        {
+            const auto* sdk_error = dynamic_cast<const ob::Error*>(&error);
+            if (device_removed && sdk_error && already_inactive(*sdk_error))
+                detail::log_info()
+                    << "Ego " << operation << " already inactive after confirmed removal: " << error.what();
+            else
+                detail::log_error() << "Ego " << operation << " failed: " << error.what();
+        }
+        catch (...)
+        {
+            detail::log_error() << "Ego " << operation << " failed: unknown error";
+        }
     }
     catch (...)
     {
@@ -205,7 +194,8 @@ void EgoCamera::Impl::start()
         if (!settings.empty())
             prepare_controls(settings);
         capture_device_snapshot();
-        video_pipeline_.open(device_);
+        producers_.emplace(*device_changes_);
+        producers_->video.open(device_);
 #if ORBBEC_EGO_ENABLE_PREVIEW
         if (config_.preview)
             preview_ = std::make_unique<Preview>();
@@ -223,7 +213,7 @@ void EgoCamera::Impl::start()
         capture_active_.store(true, std::memory_order_release);
         publish_periodic_device_state();
         wait_for_active_auxiliary_readiness();
-        device_changes_.start(*context_, selected_device_uid_);
+        device_changes_->start(*context_, selected_device_uid_);
         publish_capture_status(CaptureAvailability::Streaming);
         detail::log_info() << "Ego pipeline started for " << selected_device_uid_ << std::endl;
     }
@@ -233,8 +223,7 @@ void EgoCamera::Impl::start()
     }
     catch (...)
     {
-        startup_error_ = describe_capture_error(std::current_exception());
-        const auto reason = device_context() + " startup failed: " + startup_error_;
+        const auto reason = device_context() + " startup failed: " + describe_capture_error(std::current_exception());
         publish_capture_status(CaptureAvailability::Failed, reason);
         detail::log_error() << reason;
         throw;
@@ -247,14 +236,12 @@ std::string EgoCamera::Impl::device_context() const
            describe_profiles(initial_video_profiles_) + "]";
 }
 
-EgoCamera::Impl::~Impl()
-{
-    log_cleanup([this] { return try_cleanup("shutdown", [this] { shutdown(false); }); });
-}
+EgoCamera::Impl::~Impl() = default;
 
 EgoCamera::Impl::Pipeline::~Pipeline() noexcept
 {
-    log_cleanup([this] { return stop(); });
+    log_sdk_release(
+        name_, [this] { stop(); }, device_changes_ && device_changes_->removed());
 }
 
 void EgoCamera::Impl::Pipeline::open(const std::shared_ptr<ob::Device>& device)
@@ -273,24 +260,35 @@ OBCalibrationParam EgoCamera::Impl::Pipeline::calibration(const std::shared_ptr<
     return pipeline_->getCalibrationParam(config);
 }
 
-std::string EgoCamera::Impl::Pipeline::stop(bool device_removal_confirmed)
+void EgoCamera::Impl::Pipeline::stop()
 {
     auto pipeline = std::move(pipeline_);
     if (!std::exchange(started_, false))
-        return {};
+        return;
     const auto started = std::chrono::steady_clock::now();
-    const auto error = try_cleanup(
-        std::string(name_) + " pipeline stop", [&] { pipeline->stop(); }, device_removal_confirmed);
+    pipeline->stop();
     pipeline.reset();
     detail::log_info()
-        << "Ego " << name_ << " pipeline stop completed in "
+        << "Ego " << name_ << " completed in "
         << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() << " ms";
-    return error;
 }
 
 EgoCamera::Impl::DeviceStateRegistration::~DeviceStateRegistration() noexcept
 {
-    log_cleanup([this] { return stop(); });
+    if (!device_)
+        return;
+    log_sdk_release(
+        "device-state callback clear",
+        [this]
+        {
+            {
+                // Wait for a running callback before clearing the SDK registration.
+                std::lock_guard lock(callback_->mutex);
+                callback_->callback = {};
+            }
+            device_->clearEgoStateCallback();
+        },
+        device_changes_.removed());
 }
 
 void EgoCamera::Impl::DeviceStateRegistration::start(const std::shared_ptr<detail::EgoSdkDevice>& device,
@@ -308,24 +306,10 @@ void EgoCamera::Impl::DeviceStateRegistration::start(const std::shared_ptr<detai
         });
 }
 
-std::string EgoCamera::Impl::DeviceStateRegistration::stop(bool device_removal_confirmed)
-{
-    auto device = std::move(device_);
-    if (!device)
-        return {};
-    {
-        auto state = std::move(callback_);
-        // Wait for a running callback and prevent late delivery even if the SDK clear fails.
-        std::lock_guard lock(state->mutex);
-        state->callback = {};
-    }
-    return try_cleanup(
-        "device-state callback clear", [&] { device->clearEgoStateCallback(); }, device_removal_confirmed);
-}
-
 EgoCamera::Impl::DeviceChangeRegistration::~DeviceChangeRegistration() noexcept
 {
-    log_cleanup([this] { return stop(); });
+    if (context_)
+        log_sdk_release("device-change callback unregister", [this] { context_->unregisterDeviceChangedCallback(id_); });
 }
 
 void EgoCamera::Impl::DeviceChangeRegistration::start(ob::Context& context, const std::string& uid)
@@ -341,14 +325,6 @@ void EgoCamera::Impl::DeviceChangeRegistration::start(ob::Context& context, cons
     context_ = &context;
 }
 
-std::string EgoCamera::Impl::DeviceChangeRegistration::stop()
-{
-    auto* context = std::exchange(context_, nullptr);
-    if (!context)
-        return {};
-    return try_cleanup("device-change callback unregister", [&] { context->unregisterDeviceChangedCallback(id_); });
-}
-
 void EgoCamera::Impl::DeviceChangeRegistration::track(const std::string& uid)
 {
     std::lock_guard lock(state_->mutex);
@@ -361,27 +337,36 @@ bool EgoCamera::Impl::DeviceChangeRegistration::removed() const
     return state_->removed.load(std::memory_order_acquire);
 }
 
-void EgoCamera::Impl::append_error(std::string& errors, std::string_view message)
+EgoCamera::Impl::AppliedControls::~AppliedControls() noexcept
 {
-    if (message.empty())
+    if (originals_.empty())
         return;
-    if (!errors.empty())
-        errors += "; ";
-    errors += message;
+    log_sdk_release("control restoration",
+                    [this]
+                    {
+                        camera_.reacquire_device();
+                        for (auto it = originals_.rbegin(); it != originals_.rend(); ++it)
+                        {
+                            log_sdk_release("control property restore",
+                                            [this, &it]
+                                            {
+                                                const auto item = find_property(camera_.device_, it->name);
+                                                write_property(camera_.device_, item, it->value, false);
+                                                verify_property_readback(camera_.device_, item, it->value, "restore");
+                                                detail::log_info() << "Restored " << item.name << "=" << it->value;
+                                            });
+                        }
+                    });
 }
 
-std::string EgoCamera::Impl::stop_capture_producers(bool device_removal_confirmed)
+void EgoCamera::Impl::stop_capture_producers() noexcept
 {
     // Freeze callbacks before stopping producers so SDK stop latency cannot
     // turn post-stop frames into queue overflow or a longer recording tail.
     accepting_callbacks_.store(false, std::memory_order_release);
     capture_active_.store(false, std::memory_order_release);
-    std::string errors;
-    append_error(errors, device_state_.stop(device_removal_confirmed));
-    append_error(errors, video_pipeline_.stop(device_removal_confirmed));
-    append_error(errors, imu_pipeline_.stop(device_removal_confirmed));
+    producers_.reset();
     reconnect_imu_observation_.reset();
-    return errors;
 }
 
 void EgoCamera::Impl::check_cancelled() const
@@ -391,85 +376,77 @@ void EgoCamera::Impl::check_cancelled() const
 
 void EgoCamera::Impl::close()
 {
-    shutdown(true);
-}
-
-void EgoCamera::Impl::shutdown(bool completed_capture)
-{
-    const auto shutdown_started = std::chrono::steady_clock::now();
-    if (shutdown_complete_)
+    if (std::exchange(closed_, true))
         return;
-    std::string shutdown_error = cleanup_error_;
-    if (recovering_)
-        append_error(shutdown_error, "Ego capture stopped before device recovery completed");
-    append_error(shutdown_error, stop_capture_producers());
-    append_error(shutdown_error, device_changes_.stop());
+    const auto shutdown_started = std::chrono::steady_clock::now();
+    stop_capture_producers();
+    device_changes_.reset();
 
-    const auto finish = [&shutdown_error](std::string_view operation, const auto& action)
-    { append_error(shutdown_error, try_cleanup(operation, action)); };
-    finish("video drain", [this] { drain_video_frames(false); });
-    finish("media sidecar close", [this] { sink_->close_media(); });
-    // Video loss is reported, not fatal.
-    for (const auto& [stream, stats] : stats_)
+    std::exception_ptr failure;
+    try
     {
-        if (stats.sequence_gaps != 0)
-        {
-            detail::log_warning() << "Ego " << core::EnumNameOrbbecEgoCameraStream(stream) << " recorded "
-                                  << stats.sequence_gaps << " sequence gaps";
-        }
+        drain_video_frames(false);
     }
-    finish("IMU flush",
-           [this]
-           {
-               flush_imu(core::OrbbecEgoImuSensor_Accel);
-               flush_imu(core::OrbbecEgoImuSensor_Gyro);
-           });
-    finish("event drain", [this] { drain_events(); });
-    uint64_t dropped_video_frame_sets = 0;
+    catch (...)
     {
-        std::lock_guard<std::mutex> lock(video_queue_mutex_);
-        dropped_video_frame_sets = auxiliary_stats_.dropped_video_frame_sets;
+        failure = std::current_exception();
     }
-    if (dropped_video_frame_sets != 0)
-        detail::log_warning() << "Ego capture dropped " << dropped_video_frame_sets << " video frame sets";
-    if (const auto failure = async_error(); failure.exception)
+    try
     {
-        const auto reason = describe_capture_error(failure.exception);
-        if (reason != cleanup_error_)
-            append_error(shutdown_error, reason);
+        sink_->close_media();
     }
+    catch (...)
     {
-        std::lock_guard<std::mutex> lock(queue_mutex_);
-        if (auxiliary_stats_.dropped_events != 0)
-        {
-            append_error(shutdown_error,
-                         "Ego capture dropped " + std::to_string(auxiliary_stats_.dropped_events) + " metadata events");
-        }
+        if (!failure)
+            failure = std::current_exception();
     }
-    if (const auto failure = sink_->metadata_error(); !failure.empty())
-        append_error(shutdown_error, "Ego metadata publication failed: " + failure);
-    finish("control restoration", [this, &shutdown_error] { append_error(shutdown_error, applied_controls_.restore()); });
+    applied_controls_.reset();
     active_profiles_.clear();
     device_.reset();
     context_.reset();
-    // Aborted capture must not produce a healthy final summary, even if cleanup succeeds.
-    auto final_diagnostic_error = shutdown_error;
-    if (final_diagnostic_error.empty() && !completed_capture)
-        final_diagnostic_error = startup_error_.empty() ? "Capture aborted before completion" : startup_error_;
-    finish("final diagnostic summary",
-           [this, &final_diagnostic_error] { publish_periodic_device_state(final_diagnostic_error, true); });
-    finish("metadata close", [this] { sink_->close_metadata(); });
-    shutdown_complete_ = true;
+
+    try
+    {
+        flush_imu(core::OrbbecEgoImuSensor_Accel);
+        flush_imu(core::OrbbecEgoImuSensor_Gyro);
+        drain_events();
+        if (!failure)
+            failure = async_error().exception;
+        auto reason = failure ? describe_capture_error(failure) : capture_error_;
+        if (reason.empty() && recovering_)
+        {
+            reason = "Ego capture stopped before device recovery completed";
+            detail::log_warning() << reason;
+        }
+        publish_periodic_device_state(reason, true);
+    }
+    catch (...)
+    {
+        if (!failure)
+            failure = std::current_exception();
+    }
+
+    try
+    {
+        sink_->close_metadata();
+    }
+    catch (...)
+    {
+        if (!failure)
+            failure = std::current_exception();
+    }
+    if (failure)
+        std::rethrow_exception(failure);
     detail::log_info()
         << "Ego shutdown completed in "
         << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - shutdown_started).count()
         << " ms.";
-    if (!shutdown_error.empty())
-        throw std::runtime_error(shutdown_error);
 }
 
 void EgoCamera::Impl::update()
 {
+    if (closed_)
+        return;
 #if ORBBEC_EGO_ENABLE_PREVIEW
     if (preview_)
     {
@@ -488,8 +465,8 @@ void EgoCamera::Impl::update()
     }
     catch (...)
     {
-        cleanup_error_ = describe_capture_error(std::current_exception());
-        publish_capture_status(CaptureAvailability::Failed, device_context() + ": " + cleanup_error_);
+        capture_error_ = describe_capture_error(std::current_exception());
+        publish_capture_status(CaptureAvailability::Failed, device_context() + ": " + capture_error_);
         throw;
     }
 }
@@ -503,7 +480,7 @@ void EgoCamera::Impl::update_capture()
         attempt_reconnect();
         return;
     }
-    const bool device_removed = device_changes_.removed();
+    const bool device_removed = device_changes_->removed();
     // Only removal and liveness failures select the recovery path here.
     if (!device_removed)
         rethrow_async_error();
