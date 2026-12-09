@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import type { WebGLRenderer, WebGLRenderTarget } from 'three';
+import { Color, type WebGLRenderer, type WebGLRenderTarget } from 'three';
 
 /** Begin/end hooks for CloudXR's `onWebGLStateChangeBegin` / `onWebGLStateChangeEnd`. */
 export interface RendererHandoff {
@@ -34,6 +34,9 @@ export interface RendererHandoff {
  * the renderer's viewport/scissor getters back: they return canvas-level values and would
  * overwrite the XR target's boxes.
  *
+ * `resetState()` also resets the GL clear color, so the renderer's own clear color and alpha are applied
+ * again (the headless marker is drawn by `renderer.clear()`).
+ *
  * Boundaries: `resetState()` does not restore indexed uniform-buffer bindings (CloudXR uses points
  * 0 and 1; no `UniformsGroup` here uses them), and no depth is cleared, so local UI is
  * depth-tested against whatever depth the streamed pass left.
@@ -45,6 +48,7 @@ export function createRendererHandoff(renderer: WebGLRenderer): RendererHandoff 
   let target: WebGLRenderTarget | null = null;
   let cubeFace = 0;
   let mipLevel = 0;
+  const clearColor = new Color(); // private to `end()`; allocated once
   return {
     begin(): void {
       target = renderer.getRenderTarget();
@@ -53,6 +57,7 @@ export function createRendererHandoff(renderer: WebGLRenderer): RendererHandoff 
     },
     end(): void {
       renderer.resetState();
+      renderer.setClearColor(renderer.getClearColor(clearColor), renderer.getClearAlpha());
       renderer.setRenderTarget(target, cubeFace, mipLevel);
     },
   };
