@@ -177,42 +177,28 @@ def _pyarrow_parquet():
     return pq
 
 
+#: Where the single episode's rows live in a published dataset.
+DATA_PATH = "data/chunk-000/episode_000000.parquet"
+
+
 @dataclass
 class Published:
-    """A reopened published dataset."""
+    """The joint rows of a published dataset: row timestamps (s) and the (N, 76) action vectors."""
 
-    info: dict[str, Any]
-    modality: dict[str, Any]
-    manifest: dict[str, Any]
     timestamp: np.ndarray
-    frame_index: np.ndarray
-    state: np.ndarray
     action: np.ndarray
 
 
 def read_published(dataset_root: str | Path) -> Published:
-    """Reopen a published dataset's metadata and rows; raises ``EvidenceUnavailable`` when unreadable."""
-    root, pq = Path(dataset_root), _pyarrow_parquet()
+    """Reopen a published dataset's timestamp and action columns; ``EvidenceUnavailable`` when unreadable."""
+    pq = _pyarrow_parquet()
     try:
-        info = json.loads((root / "meta/info.json").read_text())
-        modality = json.loads((root / "meta/modality.json").read_text())
-        manifest = json.loads((root / "meta/conversion_manifest.json").read_text())
-        path = root / info["data_path"].format(episode_chunk=0, episode_index=0)
-        table = pq.read_table(path)
-        column = {
-            name: np.asarray(table.column(name).to_pylist(), dtype=np.float64) for name in table.column_names
-        }
+        table = pq.read_table(Path(dataset_root) / DATA_PATH, columns=["timestamp", "action"])
+        timestamp = table.column("timestamp").to_numpy().astype(np.float64)
+        action = np.stack(table.column("action").to_numpy(zero_copy_only=False)).astype(np.float64)
     except (OSError, ValueError, KeyError) as exc:
         raise EvidenceUnavailable(f"published dataset cannot be read: {exc}") from exc
-    return Published(
-        info,
-        modality,
-        manifest,
-        column["timestamp"],
-        column["frame_index"],
-        column["observation.state"],
-        column["action"],
-    )
+    return Published(timestamp, action)
 
 
 def commands_from_rows(pub: Published, robot: RobotProfile) -> Commands:
@@ -231,12 +217,19 @@ def commands_from_rows(pub: Published, robot: RobotProfile) -> Commands:
 
 
 def artifact_identity(art: Any) -> str:
-    """A stable identity of the converted result, shared by every consumer of the same artifacts."""
-    h = hashlib.sha256()
-    for part in (
-        art.robot.digest,
-        np.ascontiguousarray(art.angles).tobytes(),
-        np.ascontiguousarray(art.times).tobytes(),
-    ):
-        h.update(part if isinstance(part, bytes) else part.encode())
+    """The identity a published dataset is stored under: the conversion inputs the artifacts were built from.
+
+    ``artifacts_for`` sets it from the episode revision, settings, robot and calibration digests and converter
+    version. Artifacts built directly are identified by their robot digest, provenance and every result array.
+    """
+    if getattr(art, "identity", ""):
+        return art.identity
+    h = hashlib.sha256(art.robot.digest.encode())
+    h.update(json.dumps(art.provenance, sort_keys=True, default=str).encode())
+    arrays = [art.angles, art.times, art.targets.head_relative]
+    for side in SIDES:
+        arrays += [art.targets.wrist[side], art.targets.landmarks[side], art.targets.valid[side]]
+        arrays += [art.targets.hand_valid[side], np.array([str(x) for x in art.status[side]])]
+    for array in arrays:
+        h.update(np.ascontiguousarray(array).tobytes())
     return h.hexdigest()[:24]

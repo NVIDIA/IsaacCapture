@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ..errors import EvidenceUnavailable, ValidationError
+from ..errors import EvidenceUnavailable
 from . import cache
 from .episode import read_take
 from .robot import RobotProfile, load_robot_profile
@@ -41,6 +41,8 @@ class JointArtifacts:
     _evaluation: Any = field(default=None, repr=False, compare=False)
     _published: Any = field(default=None, repr=False, compare=False)
     _hand_model: Any = field(default=None, repr=False, compare=False)
+    #: Set by ``artifacts_for`` to the conversion-input key; names this result's published dataset.
+    identity: str = field(default="", repr=False, compare=False)
 
     @property
     def fps(self) -> float:
@@ -93,13 +95,6 @@ def build_artifacts(
     return JointArtifacts(
         robot, targets, result.angles, result.status, result.hold_reasons, result.hands_solved, provenance
     )
-
-
-def targets_for(ref_path: Path, settings: dict[str, Any] | None) -> Targets:
-    """Read and target one episode without solving, so source validity can be judged on its own."""
-    if not settings or "robot_profile" not in settings:
-        raise EvidenceUnavailable("the profile has no joint_quality.robot_profile")
-    return compute_targets(read_take(ref_path), load_robot_profile(settings["robot_profile"]))
 
 
 _CACHE: OrderedDict[tuple, JointArtifacts] = OrderedDict()
@@ -177,15 +172,9 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
             )
             if entry is not None:
                 cache.save(built, entry)
+        built.identity = digest
         with _LOCK:
             _CACHE[digest] = built
             while len(_CACHE) > _CACHE_SIZE:
                 _CACHE.popitem(last=False)
     return built
-
-
-def require_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
-    """The settings, or a validation error that names what a profile must give."""
-    if not isinstance(settings, dict) or "robot_profile" not in settings:
-        raise ValidationError("joint_quality needs at least robot_profile")
-    return settings

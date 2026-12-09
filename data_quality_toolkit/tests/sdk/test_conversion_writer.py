@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk.conversion import convert_episode_to_lerobot, writer
+from data_quality_toolkit.sdk.conversion.evaluation import artifact_identity, read_published
 from data_quality_toolkit.sdk.conversion.robot import (
     ACTION_SLICES,
     ACTION_WIDTH,
@@ -118,7 +119,8 @@ def test_v21_layout(clean_art, tmp_path, pq):
     assert info["features"]["observation.state"]["shape"] == [85] and info["features"]["action"]["shape"] == [76]
     table = pq.read_table(root / "data/chunk-000/episode_000000.parquet")
     assert table.num_rows == n and len(table.column("observation.state")[0]) == 85
-    t, actions = writer.read_actions(root)
+    published = read_published(root)
+    t, actions = published.timestamp, published.action
     assert actions.shape == (n, 76) and t[0] == 0.0 and t[1] == pytest.approx(1 / 30, abs=1e-6)
     assert actions == pytest.approx(writer.pack(clean_art)[1], abs=1e-6)
     modality = json.loads((root / "meta/modality.json").read_text())
@@ -167,3 +169,61 @@ def test_convert_episode_to_lerobot_end_to_end(world, tmp_path, pq):
     assert result.frames == 90 and (out / "meta/info.json").is_file()
     with pytest.raises(sdk.ValidationError, match="already exists"):
         convert_episode_to_lerobot(episode, output_dir=out, robot_profile=session / "robot.yaml")
+
+
+def test_identity_follows_the_conversion_inputs_not_just_the_commands(clean_art):
+    """Identical commands from different targets, status or provenance never share a published dataset."""
+    import copy
+
+    base = artifact_identity(clean_art)
+    other = copy.deepcopy(clean_art)
+    assert artifact_identity(other) == base
+    other.status["left"][5] = "held"
+    assert artifact_identity(other) != base
+    shifted = copy.deepcopy(clean_art)
+    shifted.targets.wrist["right"][:, 0, 3] += 0.01
+    assert artifact_identity(shifted) != base
+    recalibrated = copy.deepcopy(clean_art)
+    recalibrated.provenance = {**clean_art.provenance, "calibration": {"x": "other"}}
+    assert artifact_identity(recalibrated) != base
+    keyed = copy.deepcopy(clean_art)
+    keyed.identity = "conversion-input-key"
+    assert artifact_identity(keyed) == "conversion-input-key"
+
+
+def test_artifacts_for_keys_the_export_by_the_conversion_inputs(world):
+    """A new episode revision or setting gives a different identity even when the commands are identical."""
+    from data_quality_toolkit.sdk.conversion import artifact as artifact_module
+    from joint_world import joint_settings
+
+    session, episode = world
+    settings = joint_settings(session)
+    one = artifact_module.artifacts_for(episode, "rev1", settings)
+    two = artifact_module.artifacts_for(episode, "rev2", settings)
+    assert one.identity and two.identity and one.identity != two.identity
+    assert artifact_identity(one) == one.identity
+
+
+def test_concurrent_publisher_that_won_the_rename_is_tolerated(clean_art, tmp_path, pq, monkeypatch):
+    """When another worker publishes first, the loser's rename error is ignored and the winner's rows are read."""
+    settings = {"export_dir": str(tmp_path)}
+    real = writer.write_dataset
+
+    def racing(art, root, *args, **kwargs):
+        real(art, root, *args, **kwargs)  # the "winner" publishes ...
+        raise OSError("directory not empty")  # ... and this worker's rename fails
+
+    monkeypatch.setattr(writer, "write_dataset", racing)
+    evaluation = writer.published_evaluation(clean_art, settings)
+    assert evaluation.commands.angles.shape[0] == clean_art.angles.shape[0]
+
+
+def test_a_failed_publication_with_no_winner_still_raises(clean_art, tmp_path, pq, monkeypatch):
+    """An OSError with no complete dataset behind it is a real failure."""
+
+    def failing(art, root, *args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(writer, "write_dataset", failing)
+    with pytest.raises(OSError, match="disk full"):
+        writer.published_evaluation(clean_art, {"export_dir": str(tmp_path)})
