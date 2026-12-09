@@ -45,7 +45,6 @@ def test_read_take_shapes(world):
     assert take.times.shape == (90,) and take.head.shape == (90, 4, 4)
     assert take.skeleton["left"].shape == (90, 25, 4, 4)
     assert take.tracked["left"].all() and take.skeleton_valid["right"].all()
-    assert take.corr_deg["left"] == (0.0, 0.0, 0.0)
     assert set(take.calibration_ids) == {"head_camera_extrinsics.json", "wrist_calibration_offsets.json"}
 
 
@@ -183,20 +182,21 @@ def test_targets_are_relative_to_the_first_head_pose(tmp_path):
     assert targets.head_relative[1] == pytest.approx([0, 0, 0, 1, 0, 0, 0, 1, 0])
 
 
-def test_base_offset_tilt_and_calibration_offsets(tmp_path):
-    """The fixed base offset is added after the camera down-tilt about Y."""
+def test_tilt_pivots_about_the_wrist_centroid_then_the_base_offset_is_added(tmp_path):
+    """With both wrists at one point the centroid is that point: the tilt turns orientation, not position."""
     over = {"base_offset_m": [0.0, 0.0, 0.1], "gravity_tilt_deg": 90.0}
     targets, _ = targets_for(tmp_path, controller=pose((0, 0, -1)), robot_overrides=over)
-    # FLU position (1,0,0) tilted 90 degrees about Y goes to (0,0,-1); the offset lifts it by 0.1.
-    assert targets.wrist["left"][0][:3, 3] == pytest.approx([0, 0, -0.9], abs=1e-12)
+    wrist = targets.wrist["left"][0]
+    assert wrist[:3, 3] == pytest.approx([1.0, 0.0, 0.1], abs=1e-12)
+    assert wrist[:3, :3] == pytest.approx(euler_xyz_pose((0, 90, 0))[:3, :3], abs=1e-12)
 
 
-def test_wrist_offset_translation_and_corr_rotation(tmp_path):
-    """The pico offset is undone in the controller frame, then the corr turn is applied."""
-    targets, _ = targets_for(tmp_path, controller=pose((0, 0, -1)), corr=(0, 0, 90), translation=(0.1, 0, 0))
+def test_wrist_offset_translation_is_undone_in_the_controller_frame(tmp_path):
+    """The target is controller @ inverse(offset), with no further flange rotation."""
+    targets, _ = targets_for(tmp_path, controller=pose((0, 0, -1)), translation=(0.1, 0, 0))
     wrist = targets.wrist["left"][0]
     assert wrist[:3, 3] == pytest.approx([0.9, 0.0, 0.0], abs=1e-12)
-    assert wrist[:3, :3] == pytest.approx(euler_xyz_pose((0, 0, 90))[:3, :3], abs=1e-12)
+    assert wrist[:3, :3] == pytest.approx(np.eye(3), abs=1e-12)
 
 
 def test_zero_controller_is_untracked(tmp_path):
