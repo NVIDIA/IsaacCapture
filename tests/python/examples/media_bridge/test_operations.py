@@ -140,7 +140,7 @@ def wait_pid(path):
             if text:
                 return int(text)
         time.sleep(0.02)
-    pytest.fail("Child did not start")
+    raise AssertionError("Child did not start")
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])

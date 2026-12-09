@@ -7,6 +7,7 @@
 #include <log_bridge/logger.hpp>
 #include <media_transport/transport.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -148,8 +149,19 @@ public:
         std::lock_guard lock(mutex);
         if (ended)
             throw std::runtime_error("LiveKit room has ended");
+        std::erase_if(inboxes, [](const auto& inbox) { return inbox.expired(); });
         inboxes.push_back(result);
         return result;
+    }
+    void remove_messages(const std::shared_ptr<mt::MessageInbox>& target)
+    {
+        std::lock_guard lock(mutex);
+        std::erase_if(inboxes,
+                      [&](const auto& weak)
+                      {
+                          auto inbox = weak.lock();
+                          return !inbox || inbox == target;
+                      });
     }
     bool finished()
     {
@@ -488,6 +500,10 @@ public:
         : connection(std::move(room_connection)), inbox(connection->messages(config)), config(config)
     {
     }
+    ~Messages() override
+    {
+        connection->remove_messages(inbox);
+    }
     void send(const std::vector<std::uint8_t>& payload, mt::Delivery delivery) override
     {
         mt::validate_payload(payload, delivery);
@@ -543,7 +559,7 @@ private:
             else
                 ++it;
         auto& entry = rooms[key];
-        if (auto existing = entry.lock())
+        if (auto existing = entry.lock(); existing && !existing->finished())
             return existing;
         auto created = std::make_shared<VideoRoom>(c);
         entry = created;

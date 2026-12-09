@@ -96,7 +96,7 @@ async def recover(bundle):
                 if len(sessions) > count and list(sessions.values())[-1] >= 30:
                     return len(sessions)
                 await asyncio.sleep(0.1)
-            pytest.fail(f"Video did not recover: {sessions}")
+            raise AssertionError(f"Video did not recover: {sessions}")
 
         camera = runner = None
         with (

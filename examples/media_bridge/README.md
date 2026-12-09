@@ -79,7 +79,7 @@ cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
   -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
 cmake --build build-media-bridge --parallel 4 \
-  --target media_bridge_sender media_bridge_messages isaac_transport_livekit_native
+  --target media_bridge_sender media_bridge_run media_bridge_messages isaac_transport_livekit_native
 ```
 
 **Without NVENC:** install `libavcodec-dev libavutil-dev libswscale-dev` and an
@@ -521,6 +521,13 @@ from the host over SSH. Both start the sender on the client; neither starts a
 receiver. Running both with the same LiveKit identity makes them disconnect each
 other repeatedly. Start the host receiver separately using **Host Site Processes**.
 
+Before either option, build the launcher on the client:
+
+```bash
+cmake --build "$IC_DIR/build-media-bridge" \
+  --target media_bridge_sender media_bridge_run --parallel 4
+```
+
 ### Option A: Run the sender on the client
 
 On a **prepared client**, keep the camera plugin running. Copy the template once,
@@ -540,8 +547,6 @@ export MEDIA_BRIDGE_RUN="$IC_DIR/build-media-bridge/examples/media_bridge/superv
   --restart-attempts 5 --restart-delay 1 --seconds 3600
 ```
 
-Build the new launcher once on the client with
-`cmake --build build-media-bridge --target media_bridge_sender media_bridge_run --parallel 4`.
 `--check-config` checks parsing and basic option constraints, not camera discovery,
 calibration files, credentials or network readiness. The default profile preserves
 the two `head` stereo track names, with processing disabled. For another camera,
@@ -592,7 +597,11 @@ bash "$IC_DIR/examples/media_bridge/tools/deploy_and_run.sh" \
 ```
 
 The script uploads into a private temporary directory on the client, runs the
-native supervisor over SSH, and removes that temporary copy on exit. Your original
+native supervisor over SSH, and removes uploaded files from the client on normal
+exit or a handled hangup. Recordings created there are retained, and the client
+prints their directory; prefer an absolute persistent `output` path. A failed
+upload or an interrupted connection before launch may leave credentials behind;
+the script reports the staging path for inspection/removal after reconnecting. Your original
 client bundle is unchanged. Both sites need `ssh` and `rsync`; the client needs the
 matching built sender, supervisor, transport plugin and SDK from one-time setup.
 The client camera plugin and the host LiveKit server/receiver (or egocap recorder)
