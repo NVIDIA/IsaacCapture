@@ -158,7 +158,7 @@ const PICO4ULTRA_PROFILE: DeviceProfile = {
     perEyeHeight: 1792,
     reprojectionGridCols: 64,
     reprojectionGridRows: 64,
-    deviceFrameRate: 90,
+    deviceFrameRate: 72,
     maxStreamingBitrateKbps: 100000,
     codec: 'av1',
     enablePoseSmoothing: true,
@@ -172,7 +172,13 @@ const PICO_SPACE_PRO_PROFILE: DeviceProfile = {
   ...PICO4ULTRA_PROFILE,
   id: 'picospacepro',
   label: 'PICO Space Pro',
-  description: 'Uses the PICO 4 Ultra defaults.',
+  // Space Pro reconnects without reloading the page.
+  autoRefreshMode: 'never',
+  description: 'PICO Space Pro defaults with 90 FPS streaming.',
+  cloudxr: {
+    ...PICO4ULTRA_PROFILE.cloudxr!,
+    deviceFrameRate: 90,
+  },
 };
 
 export const DEVICE_PROFILES: Record<DeviceProfileId, DeviceProfile> = {

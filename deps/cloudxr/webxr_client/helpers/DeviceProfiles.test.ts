@@ -18,21 +18,25 @@
 import { DEVICE_PROFILES, getDeviceProfile, resolveDeviceProfileId } from './DeviceProfiles';
 
 describe('device profile defaults', () => {
-  it('refreshes every PICO session, including errors, and leaves other profiles off', () => {
+  it('enables automatic refresh only for the PICO 4 Ultra profile', () => {
     for (const profile of Object.values(DEVICE_PROFILES)) {
       expect(profile.autoRefreshMode ?? 'never').toBe(
-        profile.id === 'pico4ultra' || profile.id === 'picospacepro' ? 'any' : 'never'
+        profile.id === 'pico4ultra' ? 'any' : 'never'
       );
     }
   });
 
-  it('loads the saved PICO Space Pro profile with the PICO connection and streaming defaults', () => {
+  it('loads the saved PICO Space Pro profile with HTTPS and 90 FPS streaming', () => {
     const profile = getDeviceProfile(resolveDeviceProfileId('picospacepro'));
 
     expect(profile.id).toBe('picospacepro');
     expect(profile.connection?.httpsRequired).toBe(true);
     expect(profile.web).toEqual(DEVICE_PROFILES.pico4ultra.web);
-    expect(profile.cloudxr).toEqual(DEVICE_PROFILES.pico4ultra.cloudxr);
+    expect(profile.cloudxr?.deviceFrameRate).toBe(90);
+  });
+
+  it('defaults the PICO 4 Ultra to 72 FPS', () => {
+    expect(getDeviceProfile('pico4ultra').cloudxr?.deviceFrameRate).toBe(72);
   });
 
   it('keeps every profile bitrate within the 100 Mbps StreamSDK ceiling', () => {
