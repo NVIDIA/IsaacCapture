@@ -406,7 +406,8 @@ for f in {" ".join(SIPL_SYSTEM_FILES)}; do
     [[ -e $f ]] || {{ echo "missing $f; install the camera vendor's SIPL driver package on the target" >&2; exit 1; }}
 done
 command -v nvsipl_query >/dev/null || {{ echo "nvsipl_query is not installed on the target" >&2; exit 1; }}
-nvsipl_query -t src/configs/{SIPL_PLATFORM_FILE} -c {SIPL_PLATFORM_NAME} | grep -q "Resolution: 2560x1984" \\
+query=$(nvsipl_query -t src/configs/{SIPL_PLATFORM_FILE} -c {SIPL_PLATFORM_NAME}) \\
+    && grep -q "Resolution: 2560x1984" <<<"$query" \\
     || {{ echo "SIPL does not accept src/configs/{SIPL_PLATFORM_FILE} for {SIPL_PLATFORM_NAME}" >&2; exit 1; }}
 echo "SIPL accepts src/configs/{SIPL_PLATFORM_FILE} ({SIPL_PLATFORM_NAME})"
 """,

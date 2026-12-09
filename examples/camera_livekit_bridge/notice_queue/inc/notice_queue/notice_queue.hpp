@@ -22,9 +22,10 @@ struct QueuedNotice
 };
 
 // Adds a notice just read to `queue`, oldest first, and drops what it makes unusable: an entry whose slot it reuses,
-// and entries now as many notices old as the publisher's ring is deep (their slots are about to be, or already are,
-// overwritten). The queue therefore never holds more than the ring's depth, however long the burst. Returns how many
-// entries were dropped.
+// and entries too old to copy safely. A ring of more than two slots keeps one slot of headroom: the worker's check
+// after a copy drops a picture once ring_slots notices have arrived since it, and one more notice normally arrives
+// during the copy. Without the headroom a sustained backlog would reach the check on every pick and publish nothing.
+// Late pictures are dropped, never queued behind newer ones. Returns how many entries were dropped.
 inline std::size_t enqueue_notice(std::deque<QueuedNotice>& queue,
                                   uint64_t& total_read,
                                   std::size_t ring_slots,
@@ -43,7 +44,8 @@ inline std::size_t enqueue_notice(std::deque<QueuedNotice>& queue,
             ++it;
     }
     queue.push_back({ std::move(notice), ordinal });
-    while (ring_slots > 1 && !queue.empty() && total_read - queue.front().ordinal + 1 >= ring_slots)
+    const std::size_t headroom = ring_slots > 2 ? 1 : 0;
+    while (ring_slots > 1 && !queue.empty() && total_read - queue.front().ordinal + 1 >= ring_slots - headroom)
     {
         queue.pop_front();
         ++dropped;

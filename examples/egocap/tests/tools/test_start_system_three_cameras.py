@@ -130,7 +130,7 @@ def test_three_streams_start_one_sender_one_receiver_and_one_bridge_in_the_order
     names = [child.name for child in recorded_main.children]
     assert names == ["sender", "livekit", "capture-server", "backend", "receiver", "bridge", "timesync-follower"]
     # One deployment and one sender process for all three cameras: the sender takes them from one file.
-    to_the_orin = [command[3:] for command in recorded_main.deploys if command[1] == "x"]
+    to_the_orin = [command[3:] for command in recorded_main.deploys if str(command[1]) == str(ss.DEPLOY_SCRIPT)]
     assert to_the_orin == [
         ["stop"],
         ["stop-daemon"],
@@ -139,7 +139,7 @@ def test_three_streams_start_one_sender_one_receiver_and_one_bridge_in_the_order
     ]
     assert _child(recorded_main, "sender").command == [
         sys.executable,
-        "x",
+        str(ss.DEPLOY_SCRIPT),
         "user@192.0.2.10",
         "run",
         "--name",
@@ -452,7 +452,7 @@ def test_skip_deploy_reuses_the_release_for_all_three_cameras_and_still_uploads_
     recorded_main, tmp_path: Path
 ):
     assert ss.main(_argv(_profile(tmp_path), "--skip-deploy", "--release", "kept")) == 0
-    to_the_orin = [command[3:] for command in recorded_main.deploys if command[1] == "x"]
+    to_the_orin = [command[3:] for command in recorded_main.deploys if str(command[1]) == str(ss.DEPLOY_SCRIPT)]
     assert to_the_orin == [["stop"], ["stop-daemon"], ["stop"]]
     sender = _child(recorded_main, "sender").command
     assert sender[3:7] == ["run", "--name", "kept", "--config"]
@@ -590,8 +590,10 @@ def test_every_deploy_command_of_a_three_camera_start_is_accepted_by_the_real_de
         if name.startswith("cmd_"):
             monkeypatch.setattr(tool, name, lambda *a, _name=name, **k: dispatched.append(_name))
     assert ss.main(_argv(_profile(tmp_path), "--no-rectify")) == 0
-    issued = [command[2:] for command in recorded_main.deploys if command[1] == "x"]
-    issued += [child.command[2:] for child in recorded_main.children if child.command[1] == "x"]
+    issued = [command[2:] for command in recorded_main.deploys if str(command[1]) == str(ss.DEPLOY_SCRIPT)]
+    issued += [
+        child.command[2:] for child in recorded_main.children if str(child.command[1]) == str(ss.DEPLOY_SCRIPT)
+    ]
     for command in issued:
         assert tool.main(command) == 0, command
     assert dispatched.count("cmd_run") == 1 and dispatched.count("cmd_deploy") == 1
