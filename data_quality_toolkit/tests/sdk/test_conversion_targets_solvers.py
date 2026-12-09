@@ -376,3 +376,31 @@ def test_math_sanity_of_flu_helper():
     oxr = flu_to_openxr(flu)
     assert oxr[:3, :3] @ [0, 1.0, 0] == pytest.approx([0, 1.0, 0], abs=1e-12)
     assert math.isclose(abs(oxr[0, 2]), 1.0)
+
+
+def test_concurrent_callers_of_one_key_convert_once(tmp_path, monkeypatch):
+    """Threads asking for the same artifacts together share one conversion."""
+    import threading
+
+    ep = write_world(tmp_path)
+    calls = []
+    real = artifact_module.build_artifacts
+
+    def counting(*args, **kwargs):
+        """Count real conversions."""
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(artifact_module, "build_artifacts", counting)
+    artifact_module._CACHE.clear()
+    settings = joint_settings(tmp_path)
+    out = []
+    threads = [
+        threading.Thread(target=lambda: out.append(artifact_module.artifacts_for(ep, "rev", settings)))
+        for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1 and all(o is out[0] for o in out)
