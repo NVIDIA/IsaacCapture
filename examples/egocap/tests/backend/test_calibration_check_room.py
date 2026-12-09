@@ -22,6 +22,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from capture_server import protocol as p
+from capture_server.clock_exchange import ClockMapping
+from capture_server.livekit_receiver import ReceivedFrame
 from egocap.calibration.files import HEAD_EXTRINSICS, HEAD_INTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap_web import calibration_check as check_module
 from egocap_web import calibration_check_pictures as pictures_module
@@ -40,8 +42,6 @@ from egocap_web.calibration_check import (
 )
 from egocap_web.calibration_check_pictures import WAITING, DeliveredPictures, RoomPictures, VideoRoom
 from egocap_web.calibration_frames import NewestFrames, WatchedLiveKitSource
-from egocap_web.clock_exchange import ClockMapping
-from egocap_web.livekit_receiver import ReceivedFrame
 from egocap_web.livekit_recording import CLOCK_MAPPING, FIRST_FRAME, JOINING, LiveKitRecordingSource
 from tests.backend.test_calibration_check import BOARD, LOOK_S, POSE_S, World, board_at, refused, tree
 from tests.backend.test_calibration_service import CAMERA_TAKE

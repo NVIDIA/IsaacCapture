@@ -13,11 +13,11 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from capture_server import livekit_receiver as lr
 from capture_server import protocol
 from capture_server.livekit_streams import load_livekit_streams
 from egocap.calibration.files import ROLE_INTRINSICS, ROLE_LENS_INTRINSICS
 from egocap.calibration.rectification_files import STREAMS_STATE_ENV, write_plan, write_streams_state
-from egocap_web import livekit_receiver as lr
 from egocap_web.livekit_recording import recordable_livekit_streams
 from egocap_web.streams_state import SESSION_RECORD_NAME, SessionFiles, streams_state_from_env, streams_unknown
 from tests.backend import test_livekit_receiver as receiving

@@ -50,6 +50,8 @@ const RECORDING_COMMAND_TIMEOUT_MS: Record<RecordingActionName, number> = {
   // For a take of an earlier session each also opens and closes that session.
   recover_pending: 120_000,
   discard_pending: 45_000,
+  // Only asks the server to start; the check itself runs for tens of seconds and reports through the status.
+  run_network_check: 5_000,
 };
 
 /** sessionStorage key for the entered control token -- scoped to this

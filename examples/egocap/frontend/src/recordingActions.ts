@@ -26,5 +26,7 @@ export function buildRecordingActions(sendRecordingCommand: SendRecordingCommand
     onNewBatch: (target: RecordingBatchIdentity, practice: boolean) => sendRecordingCommand("new_batch", newBatchPayload(target, practice)),
     onRecoverPending: (target: RecordingEpisodeIdentity) => sendRecordingCommand("recover_pending", episodeTargetPayload(target)),
     onDiscardPending: (target: RecordingEpisodeIdentity) => sendRecordingCommand("discard_pending", episodeTargetPayload(target)),
+    onRunNetworkCheck: (target: RecordingBatchIdentity) =>
+      sendRecordingCommand("run_network_check", batchTargetPayload(target)),
   };
 }

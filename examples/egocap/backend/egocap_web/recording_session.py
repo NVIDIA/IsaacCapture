@@ -351,6 +351,7 @@ class RecordingSessionCoordinator:
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
         capture_is_synthetic: Callable[[], bool | None] | None = None,
         practice_marker: Path | None = None,
+        network_gate: Callable[[], str | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
         # The file that says, across a restart of the backend, that the batch being recorded is a practice
@@ -359,6 +360,9 @@ class RecordingSessionCoordinator:
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
+        # Why CaptureServer's camera delivery check does not allow a take, or None. Asked at admission and again
+        # after storage opens, because the verdict can change while storage opens; never during a take.
+        self._network_gate = network_gate
         # Whether what the capture side serves now is synthetic (a mock, a replay), by its own report; None
         # while that is not known. Injected like the readiness check and for the same reason. It is asked when
         # a take starts and written into that take's record: no command carries it, so the page can neither
@@ -763,6 +767,7 @@ class RecordingSessionCoordinator:
         ready, reason = self.readiness()
         if not ready:
             raise TakeHeld(reason or "required sources are not ready")
+        self._require_network_ready("", TakeHeld)
         # After readiness: what holds every operator comes first, and is said first.
         held = self.operator_gate(operator, devices) if self.operator_gate is not None else None
         if held is not None:
@@ -810,6 +815,14 @@ class RecordingSessionCoordinator:
             # A start that fails or is cancelled after prepare must not leave the room joined.
             await self._livekit_source.stop()
             raise
+
+    def _require_network_ready(
+        self, when: str, refusal: type[CoordinatorBusyError] = CoordinatorBusyError
+    ) -> None:
+        """Refuse the start while the server's delivery check does not allow it; ``when`` prefixes the reason."""
+        reason = self._network_gate() if self._network_gate is not None else None
+        if reason is not None:
+            raise refusal(f"{when}{reason}")
 
     async def _start_episode_with_storage(self, frozen_context: TaskContext) -> EpisodeInfo:
         """Start the take from where it was asked for: hold what is captured, then open what writes it.
@@ -885,6 +898,7 @@ class RecordingSessionCoordinator:
         ready, _ = self._readiness_check()
         if not ready or self._closing:
             raise CoordinatorBusyError("start was superseded while storage was opening")
+        self._require_network_ready("start was superseded while storage was opening: ")
         before = service.snapshot().last_result
         try:
             with self._clock.stage("files and encoders"):
@@ -917,6 +931,7 @@ class RecordingSessionCoordinator:
         # check is real-time backend-local capture state, re-run here
         # rather than trusted from before the await.
         ready, _ = self._readiness_check()
+        network_reason = self._network_gate() if self._network_gate is not None else None
         # Also recheck closing intent: a close() could have been requested
         # concurrently while this start was still in flight -- activating
         # a brand new ingress for a session that's already shutting down
@@ -925,6 +940,7 @@ class RecordingSessionCoordinator:
         # closed by a capture loss, or have overflowed, while storage opened.
         if (
             not ready
+            or network_reason is not None
             or self._closing
             or service.snapshot().phase is not RecordingPhase.RECORDING
             or not ingress.accepting
@@ -943,7 +959,9 @@ class RecordingSessionCoordinator:
                 raise CoordinatorBusyError(f"the take could not hold what capture delivered: {ingress.failure}")
             if feed_failures:
                 raise CoordinatorBusyError(f"LiveKit video is not ready: {feed_failures[0]}")
-            raise CoordinatorBusyError("start was superseded before activation")
+            raise CoordinatorBusyError(
+                "start was superseded before activation" + (f": {network_reason}" if network_reason else "")
+            )
         episode_id = episode.episode_id
         # From here a failure of the ingress or of the video feed settles the take, through one path.
         episode_of.append((service, episode_id))

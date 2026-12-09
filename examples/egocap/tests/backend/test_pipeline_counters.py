@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from egocap_web.livekit_receiver import ReceivedFrame
+from capture_server.livekit_receiver import ReceivedFrame
 from egocap_web.livekit_recording import LiveKitRecordingFeed
 from egocap_web.recording_adapter import RecordingIngress
 from egocap_web.recording_session import RecordingSessionCoordinator

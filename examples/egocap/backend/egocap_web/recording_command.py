@@ -31,7 +31,7 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -380,6 +380,7 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     # an earlier session are resolved by the same two commands.
     "recover_pending": _validate_episode_target,
     "discard_pending": _validate_episode_target,
+    "run_network_check": _validate_batch_target,
 }
 
 
@@ -498,6 +499,11 @@ class RecordingContext:
     #: None when nothing is known of that take (see auto_align.py's ``last_take_state``). Published under the
     #: last take's outcome. Called on the event loop at any time, so it must answer from memory.
     alignment: Callable[[str], dict[str, Any] | None] | None = field(default=None, repr=False, kw_only=True)
+    #: Why CaptureServer's camera delivery check does not allow a take, or None. Like the setup gate it decides
+    #: admission and never interrupts a take; it is not station downtime, because the verdict ages out by design.
+    network_gate: Callable[[], str | None] | None = field(default=None, repr=False, kw_only=True)
+    #: Asks CaptureServer to run its delivery check again; None when this backend has no capture connection to ask.
+    run_network_check: Callable[[], Awaitable[None]] | None = field(default=None, repr=False, kw_only=True)
     batch_id: str = field(default_factory=_new_batch_id)
     #: The batch's takes by outcome. ``saved_count`` is good takes only; a take the checks marked bad adds to
     #: ``flagged_count`` or ``quarantined_count``, a rejected one (media removed or data kept) to
@@ -714,6 +720,8 @@ class RecordingContext:
         blocked = self.setup_block()
         if blocked is not None:
             ready, reason = False, blocked
+        elif ready and self.network_gate is not None and (waiting := self.network_gate()) is not None:
+            ready, reason = False, waiting
         decision_state = self._decision_state(coordinator_snapshot, ready, reason)
         if decision_state != self._last_decision_state:
             self._last_decision_state = decision_state
@@ -916,6 +924,23 @@ class RecordingContext:
                 return "ok", None
             if command.action == "discard_episode":
                 await self.coordinator.discard_episode(command.payload["episode_id"])
+                return "ok", None
+            if command.action == "run_network_check":
+                if self.run_network_check is None:
+                    return "rejected", "this station has no network check to run"
+                # A second decoder during a take or its start would load the host the take is recorded on.
+                busy = self.coordinator.snapshot()
+                if (
+                    busy.active_operation is not None
+                    or interrupted_take(busy.service)
+                    or (busy.service is not None and busy.service.episode is not None)
+                ):
+                    return "rejected", "finish or stop the current take before running the network check"
+                try:
+                    await self.run_network_check()
+                except Exception as exc:  # noqa: BLE001 -- no accepted session, a send timeout or a closed connection
+                    _logger.warning("network test could not be requested: %s", exc)
+                    return "rejected", "the network test could not be requested from CaptureServer"
                 return "ok", None
             if command.action == "new_batch":
                 # A genuinely active take must be explicitly stopped/

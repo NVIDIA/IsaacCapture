@@ -272,7 +272,13 @@ def stream_track(name: str) -> str:
 
 
 def streams_yaml(
-    url: str, room: str, publisher: str, streams: Sequence[tuple[str, int, int]], fps: int, basis: str
+    url: str,
+    room: str,
+    publisher: str,
+    streams: Sequence[tuple[str, int, int]],
+    fps: int,
+    basis: str,
+    network_check: bool = False,
 ) -> str:
     """The CaptureServer ``--livekit-streams`` file: one (name, width, height) per stream the bridge publishes.
 
@@ -291,6 +297,9 @@ def streams_yaml(
             ],
         }
     }
+    if network_check:
+        # An empty mapping asks for the check with its starting limits; they are unvalidated proposals.
+        descriptor["livekit"]["network_check"] = {}
     return yaml.safe_dump(descriptor, sort_keys=False)
 
 
@@ -2193,6 +2202,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=3600,
         help="how long the Orin sender runs; when it ends the whole stack stops, so a take in progress is cut off",
     )
+    parser.add_argument(
+        "--network-check",
+        action="store_true",
+        help="have CaptureServer test camera delivery before recording is allowed (starting limits, unvalidated)",
+    )
     parser.add_argument("--open", action="store_true", help="open the page in a browser once it is up")
     return parser.parse_args(argv)
 
@@ -2233,6 +2247,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The camera chain (sender, receiver, bridge, LiveKit) runs for the Orin, or for --mock when the tools to
         # carry its video are given; without them --mock is just CaptureServer's own synthetic cameras.
         chain = bool(args.orin) or (args.mock and bool(args.bridge and args.livekit_server))
+        # The check needs the LiveKit camera chain; without it no streams file is given to CaptureServer.
+        if args.network_check and not chain:
+            raise StartupError(
+                "--network-check needs the camera chain: use --orin, or --mock with --bridge and --livekit-server"
+            )
         if chain and args.mock and not args.mock_sender.is_file():
             raise StartupError(
                 "--mock with --bridge and --livekit-server needs the mock sender; "
@@ -2311,7 +2330,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             for one in streams
         ]
         (workdir / "streams.yaml").write_text(
-            streams_yaml(livekit_url, room, publisher, declared, sender.fps, basis)
+            streams_yaml(
+                livekit_url, room, publisher, declared, sender.fps, basis, network_check=args.network_check
+            )
         )
         (workdir / "receiver.yaml").write_text(
             receiver_yaml(
@@ -2443,7 +2464,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
                 *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
             ],
-            env={"PYTHONPATH": pythonpath},
+            # The credentials let the delivery check join the LiveKit room as a subscriber.
+            env={
+                "PYTHONPATH": pythonpath,
+                "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
+                "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
+            },
             cwd=EGOCAP_ROOT,
         )
         stack.wait_until(

@@ -290,6 +290,7 @@ LIVEKIT_REASONS = [
     "the video room could not be joined; see the backend log",
     "wrist_left: its sender is not publishing it",
     "head-cam.2: no frame for 3 s",
+    "head-cam.2: the camera was republished since the network check; run it again",
 ]
 
 
@@ -329,10 +330,11 @@ async def test_the_sentences_the_livekit_source_refuses_a_start_with_are_the_one
 
     source = inspect.getsource(livekit_recording.LiveKitRecordingSource)
     raised = [line for line in source.splitlines() if "raise RuntimeError(" in line and "problem" not in line]
-    # Three per stream, the first-frame timeout, the join timeout, and the standing source's own sentence.
-    assert len(raised) == 6
+    # Three per stream, the first-frame timeout, the join timeout, the standing source's own sentence, and the
+    # two of the check that a camera's track is the one the network check measured (lost, republished).
+    assert len(raised) == 8
     # The standing source says one of five more: joining, reconnecting, cannot join, not published, silent.
-    assert len(livekit_recording._START_REFUSALS) == len(LIVEKIT_REASONS) == 13
+    assert len(livekit_recording._START_REFUSALS) == len(LIVEKIT_REASONS) == 14
 
 
 # --- a recordings disk that refuses a write is named, from the error number ---------------------------
