@@ -3062,3 +3062,79 @@ def test_network_check_with_the_mock_chain_is_accepted(recorded_main, tmp_path: 
         "--network-check",
     ]
     assert ss.main(argv) == 0
+
+
+def _detected_profile(tmp_path: Path) -> str:
+    # The default profile with a bitrate no other test uses, so the sender's file shows where it came from.
+    path = _profile_with(tmp_path, lambda c: [s["output"].update(bitrate_mbps=7) for s in c["streams"]])
+    return path.read_text()
+
+
+def _stub_orin_commands(monkeypatch, recorded_main, detected_text: str) -> None:
+    # deploy writes the detected profile to --detected-out; show-detected prints it.
+    def run(command, **kwargs):
+        command = list(command)
+        recorded_main.deploys.append(command)
+        if "--detected-out" in command:
+            Path(command[command.index("--detected-out") + 1]).write_text(detected_text)
+        return SimpleNamespace(returncode=0, stdout=detected_text if "show-detected" in command else "")
+
+    monkeypatch.setattr(ss.subprocess, "run", run)
+
+
+def test_detect_without_orin_is_refused(recorded_main, capsys):
+    assert ss.main(["--mock", "--detect"]) == 1
+    assert "--detect needs --orin" in capsys.readouterr().err
+    assert recorded_main.deploys == [] and recorded_main.children == []
+
+
+def test_detect_with_a_non_sipl_profile_is_refused(recorded_main, capsys, tmp_path: Path):
+    argus = _profile_with(tmp_path, lambda c: c.update(capture_backend="argus"))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect", "--sender-config", str(argus)]) == 1
+    assert "--detect needs a sender profile for the SIPL backend" in capsys.readouterr().err
+    assert recorded_main.deploys == [] and recorded_main.children == []
+
+
+def test_detect_deploys_once_with_detection_and_runs_the_detected_profile(
+    recorded_main, monkeypatch, tmp_path: Path
+):
+    _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect"]) == 0
+    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
+    assert verbs[:3] == ["stop", "stop-daemon", "deploy"] and verbs.count("deploy") == 1
+    deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
+    assert "--with-sipl" in deploy and "--replace" in deploy
+    template = deploy[deploy.index("--detect-camera-template") + 1]
+    assert template == str(ss.DEFAULT_SENDER_CONFIG)
+    detected_out = Path(deploy[deploy.index("--detected-out") + 1])
+    assert detected_out == recorded_main.workdir / "detected-sender.yaml"
+    sender = yaml.safe_load((recorded_main.workdir / "sender.yaml").read_text())
+    assert sender["streams"][0]["output"]["bitrate_mbps"] == 7
+
+
+def test_detect_deploys_before_the_start_checks_refuse(monkeypatch, tmp_path: Path, recorded_main, capsys):
+    _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
+    monkeypatch.setattr(ss, "FRONTEND_INDEX", tmp_path / "dist" / "index.html")
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect"]) == 1
+    assert "frontend is not built" in capsys.readouterr().err
+    assert sum("deploy" in d[3:4] and "--detect-camera-template" in d for d in recorded_main.deploys) == 1
+    assert recorded_main.children == []
+
+
+def test_detect_with_skip_deploy_reads_the_releases_detected_profile(recorded_main, monkeypatch, tmp_path: Path):
+    _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect", "--skip-deploy", "--release", "rel1"]) == 0
+    verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
+    assert "deploy" not in verbs and "show-detected" in verbs
+    shown = next(d for d in recorded_main.deploys if "show-detected" in d)
+    assert shown[shown.index("--name") + 1] == "rel1"
+    assert (recorded_main.workdir / "detected-sender.yaml").read_text() == _detected_profile(tmp_path)
+    sender = yaml.safe_load((recorded_main.workdir / "sender.yaml").read_text())
+    assert sender["streams"][0]["output"]["bitrate_mbps"] == 7
+
+
+def test_without_detect_the_deploy_carries_no_detection_flags(recorded_main):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
+    assert "--detect-camera-template" not in deploy and "--detected-out" not in deploy
+    assert not any("show-detected" in d for d in recorded_main.deploys)

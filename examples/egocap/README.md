@@ -530,7 +530,11 @@ the Orin, so nothing real is started and `--orin` is refused. The mock sender is
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
-Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
+Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. `--detect` (with
+`--orin` and a SIPL profile) first finds which camera route the Orin's camera is attached to, by a bounded capture on
+each route in the platform files, deploys the sender with the profile for the route that produced frames, and runs that
+profile; the start's checks then run against it. `--sender-config` is the template, and with `--skip-deploy` the
+release's own detected profile is read back. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
 cut off; the launcher prints the stop time at startup. The deploy tool and the timesync tool are found in this repository
 (`--deploy-script` and `--timesync-tool` override them); `--orin` needs the timesync tool and refuses to start without it.
