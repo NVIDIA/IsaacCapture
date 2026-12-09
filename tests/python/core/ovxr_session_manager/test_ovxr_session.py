@@ -1317,6 +1317,9 @@ def test_submission_callback_failure_does_not_skip_consumers(monkeypatch):
         def on_frame_submitted(self):
             notified.append(True)
 
+        def close(self):
+            return None
+
     def failing_callback():
         raise RuntimeError("observer failed")
 
