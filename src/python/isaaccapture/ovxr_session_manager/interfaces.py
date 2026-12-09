@@ -92,7 +92,9 @@ class OvxrSessionBinding:
     """Exact application-owned objects borrowed by one OVXR context.
 
     The optional submission callback runs on the OVXR owner thread after
-    a successful rendered frame submission.
+    a successful rendered frame submission. It must return promptly.
+    Ordinary exceptions it raises are logged and do not stop rendering or
+    skip frame consumer notifications.
     """
 
     renderer: object

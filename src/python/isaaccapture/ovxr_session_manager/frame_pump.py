@@ -284,7 +284,10 @@ class OvxrFramePump:
                 active_plan = None
                 self._pending_plan = None
                 if self._binding.on_frame_submitted is not None:
-                    self._binding.on_frame_submitted()
+                    try:
+                        self._binding.on_frame_submitted()
+                    except Exception:
+                        _LOGGER.exception("Optional frame submission callback failed")
                 for consumer in self._frame_consumers:
                     consumer.on_frame_submitted()
             active_plan = None

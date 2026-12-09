@@ -1307,6 +1307,50 @@ def test_submission_callback_runs_without_frame_consumers(monkeypatch):
     assert submissions == [threading.get_native_id()] * 2
 
 
+def test_submission_callback_failure_does_not_skip_consumers(monkeypatch):
+    notified = []
+
+    class Consumer:
+        def on_frame_submitted(self):
+            notified.append(True)
+
+    def failing_callback():
+        raise RuntimeError("observer failed")
+
+    class Host(_FakeHost):
+        def attach_on_render_thread(self, capability):
+            return replace(
+                super().attach_on_render_thread(capability),
+                frame_consumers=(Consumer(),),
+                on_frame_submitted=failing_callback,
+            )
+
+    class Context(_FakeContext):
+        def begin_frame(self):
+            return 0, _bound_plan()
+
+        def submit_frame(self, _plan, *, additional_layers=()):
+            return 0, SimpleNamespace(submitted=True)
+
+    api = _fake_ovxr()
+    api.Context = Context
+    monkeypatch.setattr(frame_pump, "_import_ovxr", lambda: api)
+    monkeypatch.setattr(frame_pump, "native_renderer_handle", lambda _renderer: 7)
+    monkeypatch.setattr(frame_pump, "completed_outputs", lambda *_: None)
+
+    host = Host()
+    pump = ovxr_session.OvxrSession(host, _config())._pump
+    pump.attach(host.offer_render_owner_transfer())
+    try:
+        pump.create_context()
+        pump.render(host.publish_complete_scene("step-1"))
+        pump.render_reused()
+    finally:
+        pump.close()
+
+    assert len(notified) == 2
+
+
 def test_consumer_start_failure_retires_borrowed_owners():
     host = _FakeHost()
     failure = RuntimeError("consumer start failed")
