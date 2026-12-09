@@ -421,12 +421,14 @@ selects the GPU cases.
   the odometry's pose, which SLAM's follows between corrections. SLAM closes loops on its own
   thread, at most one a second, and keeps a map of at most 40 keyframes in memory; nothing is
   saved or loaded. In cuVSLAM 17.0.1, tracking waits while SLAM optimizes its map after a loop
-  closure, and a group that arrives while `image_capacity` groups are pending is dropped. A
-  correction moves the pose in one step; the run log records each one that moved it by more than
-  1 mm or 0.01 degrees, which float rounding stays far below. A false loop closure that cuVSLAM
-  accepts moves the pose like a true one, and loop closures depend on the SLAM thread's timing, so
-  two runs on the same images can differ. SLAM keeps a record of every frame, so its memory grows
-  with the run's length.
+  closure, and a group that arrives while `image_capacity` groups are pending is dropped: one in
+  about 10,000 in a 5-minute hand-held OAK-D walk at 1280x800 and 30 Hz (December 2026), where a
+  larger `image_capacity` leaves more room. A correction moves the pose in one step; the run log
+  records each one that moved it by more than 1 mm or 0.01 degrees, which float rounding stays far
+  below. A false loop closure that cuVSLAM accepts moves the pose like a true one, and loop
+  closures depend on the SLAM thread's timing, so two runs on the same images can differ. SLAM's
+  host memory grows with the run's length, by about 40 MB a minute in that walk, while the
+  odometry's stays flat.
 - **`engine_settings`:** `mode=odometry` (default) or `mode=slam`, `image_capacity=<n>` (default 2:
   one group in flight, one waiting) and `pose_capacity=<n>` (default 16), separated by `;` or
   newlines, set with `--engine-settings`, for example `--engine-settings='mode=slam'`; without it
