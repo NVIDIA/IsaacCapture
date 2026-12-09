@@ -1310,7 +1310,10 @@ def test_submission_callback_runs_without_frame_consumers(monkeypatch):
 def test_submission_callback_failure_does_not_skip_consumers(monkeypatch):
     notified = []
 
-    class Consumer:
+    class Consumer(ovxr_session.OvxrFrameConsumer):
+        def on_outputs(self, frame):
+            return None
+
         def on_frame_submitted(self):
             notified.append(True)
 
