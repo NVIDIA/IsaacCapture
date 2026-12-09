@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import gc
 import math
 
 import numpy as np
@@ -442,4 +443,5 @@ def test_failed_builds_leave_no_lock_behind(tmp_path):
     for i in range(5):
         with pytest.raises(sdk.EvidenceUnavailable):
             artifact_module.artifacts_for(tmp_path / f"missing_{i}", f"rev{i}", settings)
+    gc.collect()  # a traceback keeps the failed call's frame alive until collected
     assert len(artifact_module._BUILD_LOCKS) == 0
