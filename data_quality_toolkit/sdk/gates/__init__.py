@@ -11,11 +11,12 @@ from typing import Any
 from ..criteria import CRITERIA
 from ..descriptors import GateDescriptor
 from ..profile import Profile
-from . import timing
+from . import joint_quality, timing
 
 #: id -> (descriptor, gate rule). A gate rule is a pure function of the member results and the profile.
 GATES: dict[str, tuple[GateDescriptor, Callable[[Mapping[str, dict[str, Any]], Profile], dict[str, Any]]]] = {
     timing.DESCRIPTOR.id: (timing.DESCRIPTOR, timing.score),
+    joint_quality.DESCRIPTOR.id: (joint_quality.DESCRIPTOR, joint_quality.score),
 }
 
 

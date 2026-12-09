@@ -48,6 +48,9 @@ class Profile:
     minimum_rate_threshold: float = 0.86
     #: Must-have criteria: criterion id -> the lowest level that counts as met. A gate reports any that are unmet.
     minimum_levels: Mapping[str, int] = field(default_factory=dict)
+    #: Settings of the ``joint_quality`` gate: ``robot_profile`` (path), ``solver``, ``fps`` and the per-criterion
+    #: ``budgets``. ``None`` when the profile does not grade joint quality; the gate is then unavailable.
+    joint_quality: Mapping[str, Any] | None = None
 
     def stream(self, name: str) -> StreamProfile:
         """The profile of one stream, defaulting to required with no configured rate."""
@@ -59,6 +62,7 @@ class Profile:
         data["streams"] = {name: asdict(sp) for name, sp in sorted(self.streams.items())}
         data["minimum_levels"] = dict(sorted(self.minimum_levels.items()))
         data["camera_streams"] = None if self.camera_streams is None else list(self.camera_streams)
+        data["joint_quality"] = None if self.joint_quality is None else json.loads(json.dumps(self.joint_quality))
         return data
 
     @property
@@ -76,7 +80,15 @@ class Profile:
         if not isinstance(data, Mapping):
             raise ValidationError("a profile must be a JSON object")
         unknown = sorted(
-            set(data) - {"profile_id", "streams", "camera_streams", "minimum_rate_threshold", "minimum_levels"}
+            set(data)
+            - {
+                "profile_id",
+                "streams",
+                "camera_streams",
+                "minimum_rate_threshold",
+                "minimum_levels",
+                "joint_quality",
+            }
         )
         if unknown:
             raise ValidationError(f"unknown profile fields: {', '.join(unknown)}")
@@ -99,6 +111,10 @@ class Profile:
             if not isinstance(names, list | tuple) or not all(isinstance(n, str) and n for n in names):
                 raise ValidationError("camera_streams must be a list of stream names")
             values["camera_streams"] = tuple(names)
+        if data.get("joint_quality") is not None:
+            if not isinstance(data["joint_quality"], Mapping):
+                raise ValidationError("joint_quality must be an object")
+            values["joint_quality"] = dict(data["joint_quality"])
         profile = cls(streams=streams, **values)
         profile.validate()
         return profile

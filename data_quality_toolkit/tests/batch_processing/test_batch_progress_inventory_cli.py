@@ -140,7 +140,21 @@ def test_cli_lists_processes(capsys):
     assert main(["processes"], make_registry(Recorder())) == 0
     out = capsys.readouterr().out
     assert "requires: base" in out and "'mode': " not in out and "mode='a'" in out
-    assert default_registry().names() == ["inventory", "minimum_camera_rate", "timestamp_integrity", "timing"]
+    assert default_registry().names() == sorted(
+        [
+            "bimanual_placement_fidelity",
+            "command_smoothness",
+            "conversion_data_quality",
+            "hand_articulation_fidelity",
+            "inventory",
+            "joint_feasibility",
+            "joint_quality",
+            "minimum_camera_rate",
+            "timestamp_integrity",
+            "timing",
+            "wrist_pose_fidelity",
+        ]
+    )
 
 
 def test_cli_run_and_resume_through_main(tmp_path, capsys):
