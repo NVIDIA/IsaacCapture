@@ -7,10 +7,10 @@ Conventions (also written to the conversion manifest):
 
 * Recorded controller and head poses are OpenXR (X right, Y up, Z back); they are conjugated into
   forward-left-up axes by ``C`` before anything else.
-* ``T_world_wrist = T_world_controller @ inv([R|t]) @ R_corr`` with ``R, t`` the saved pico offset and ``R_corr``
-  the fixed-axis xyz Euler turn of the file's ``corr_<side>_deg``.
+* ``T_world_wrist = T_world_controller @ inv([R|t])`` with ``R, t`` the saved pico offset; no further flange
+  rotation is applied.
 * Targets are relative to the first headset frame: ``T_base_wrist = base_from_camera @ inv(T_headset_camera) @
-  inv(T_world_head[0]) @ T_world_wrist``, then the profile's camera down-tilt about Y and fixed base offset.
+  inv(T_world_head[0]) @ T_world_wrist``, then the profile's gravity tilt about the wrist centroid and fixed base offset.
 """
 
 from __future__ import annotations
@@ -81,23 +81,30 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     head = openxr_to_flu(take.head)
     head0_inv = invert(head[0])
     camera_chain = robot.base_from_camera @ invert(take.t_headset_camera) @ head0_inv
+    raw = {}
+    for side in SIDES:
+        offset = np.eye(4)
+        offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
+        raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ invert(offset))
+    finite = {s: np.all(np.isfinite(raw[s]), axis=(1, 2)) for s in SIDES}
+    # The gravity tilt turns the whole episode about the centroid of both wrists' valid positions.
+    points = np.concatenate([raw[s][finite[s] & take.tracked[s], :3, 3] for s in SIDES])
+    centroid = points.mean(axis=0) if len(points) else np.zeros(3)
     tilt = euler_xyz_pose((0.0, robot.gravity_tilt_deg, 0.0))
+    pivot = np.eye(4)
+    pivot[:3, 3] = centroid
+    about_centroid = pivot @ tilt @ invert(pivot)
     wrist, landmarks, valid, reasons = {}, {}, {}, {}
     names = tuple(LANDMARK_NODES)
     nodes = list(LANDMARK_NODES.values())
     for side in SIDES:
-        offset = np.eye(4)
-        offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
-        in_controller = invert(offset) @ euler_xyz_pose(take.corr_deg[side])
-        world = openxr_to_flu(take.controller[side]) @ in_controller
-        target = tilt @ (camera_chain @ world)
+        target = np.where(finite[side][:, None, None], about_centroid @ raw[side], raw[side])
         target[:, :3, 3] += np.asarray(robot.base_offset_m)
         wrist[side] = target
         landmarks[side] = take.skeleton[side][:, nodes][:, :, :3, 3]
-        finite = np.all(np.isfinite(target), axis=(1, 2))
-        valid[side] = finite & take.tracked[side] & np.all(take.skeleton_valid[side][:, nodes], axis=1)
+        valid[side] = finite[side] & take.tracked[side] & np.all(take.skeleton_valid[side][:, nodes], axis=1)
         reasons[side] = [
             "controller untracked or non-finite" if not (f and t) else "skeleton joint invalid"
-            for f, t in zip(finite, take.tracked[side], strict=True)
+            for f, t in zip(finite[side], take.tracked[side], strict=True)
         ]
     return Targets(take.times, pose_9d(head0_inv @ head), wrist, landmarks, names, valid, reasons)
