@@ -42,7 +42,8 @@ export interface RendererHandoff {
  * depth-tested against whatever depth the streamed pass left.
  *
  * @param renderer - The three.js renderer that shares its GL context with CloudXR.
- * @returns The begin/end hooks; neither allocates.
+ * @returns The begin/end hooks. Neither allocates in this module; `resetState()` itself recreates several
+ * three.js containers and a `Color` each time `end()` runs.
  */
 export function createRendererHandoff(renderer: WebGLRenderer): RendererHandoff {
   let target: WebGLRenderTarget | null = null;
