@@ -130,6 +130,7 @@ def write_dataset(
         diagnostics = {"frame_index": np.arange(n), "source_time": art.times}
         for side in SIDES:
             diagnostics[f"{side}_valid"] = art.targets.valid[side]
+            diagnostics[f"{side}_hand_valid"] = art.targets.hand_valid[side]
             diagnostics[f"{side}_status"] = [str(s) for s in art.status[side]]
             diagnostics[f"{side}_wrist_target"] = pose_9d(art.targets.wrist[side]).tolist()
             diagnostics[f"{side}_landmarks"] = art.targets.landmarks[side].reshape(n, -1).tolist()
