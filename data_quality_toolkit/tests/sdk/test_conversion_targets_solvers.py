@@ -148,7 +148,9 @@ def targets_for(
             streams["pico_controller/head_pose_interp"][:] = head
         if controller is not None:
             for side in SIDES:
-                streams[f"pico_controller/{side}_pose_interp"][:] = controller
+                streams[f"pico_controller/{side}_pose_interp"][:] = (
+                    controller[side] if isinstance(controller, dict) else controller
+                )
 
     arm = {s: np.tile(NEUTRAL_ARM, (2, 1)) for s in SIDES}
     ep = write_world(
@@ -183,13 +185,21 @@ def test_targets_are_relative_to_the_first_head_pose(tmp_path):
     assert targets.head_relative[1] == pytest.approx([0, 0, 0, 1, 0, 0, 0, 1, 0])
 
 
-def test_tilt_pivots_about_the_wrist_centroid_then_the_base_offset_is_added(tmp_path):
-    """With both wrists at one point the centroid is that point: the tilt turns orientation, not position."""
-    over = {"base_offset_m": [0.0, 0.0, 0.1], "gravity_tilt_deg": 90.0}
-    targets, _ = targets_for(tmp_path, controller=pose((0, 0, -1)), robot_overrides=over)
-    wrist = targets.wrist["left"][0]
-    assert wrist[:3, 3] == pytest.approx([1.0, 0.0, 0.1], abs=1e-12)
-    assert wrist[:3, :3] == pytest.approx(euler_xyz_pose((0, 90, 0))[:3, :3], abs=1e-12)
+def test_measured_gravity_levels_a_tilted_start_and_the_base_offset_is_added(tmp_path):
+    """A head rolled 30 degrees at the first frame is undone: level wrists stay level in the base frame."""
+    roll = math.radians(30)
+    rot = np.array([[math.cos(roll), -math.sin(roll), 0], [math.sin(roll), math.cos(roll), 0], [0, 0, 1]])
+    controllers = {"left": pose((-0.5, 0, -1)), "right": pose((0.5, 0, -1))}
+    head = pose((0, 0, 0), rot)
+    over = {"base_offset_m": [0.0, 0.0, 0.1]}
+    level, _ = targets_for(tmp_path / "a", head=head, controller=controllers, robot_overrides=over)
+    z = {s: level.wrist[s][0][2, 3] for s in SIDES}
+    assert z["left"] == pytest.approx(z["right"], abs=1e-9)
+    assert z["left"] + 0.0 > 0.0  # lifted by the base offset about the centroid at zero height
+    raw, _ = targets_for(
+        tmp_path / "b", head=head, controller=controllers, robot_overrides={**over, "align_gravity": False}
+    )
+    assert abs(raw.wrist["left"][0][2, 3] - raw.wrist["right"][0][2, 3]) == pytest.approx(math.sin(roll), abs=1e-9)
 
 
 def test_wrist_offset_translation_is_undone_in_the_controller_frame(tmp_path):
@@ -220,15 +230,33 @@ def test_invalid_rows_and_palm_local_landmarks(tmp_path):
     assert targets.valid["left"].tolist() == [True, False, True, True, True, True, True]
     assert targets.hand_valid["left"].tolist() == [True, True, True, False, True, True, True]
     assert targets.valid["right"].tolist() == [True, True, False, True, True, True, True]
-    assert targets.landmarks["left"].shape == (7, 24, 3)  # rows first, not nodes first
-    # Palm-local: a rigid frame change keeps the distance from the knuckle centroid.
-    expected = np.linalg.norm(open_hand()[1] - open_hand_origin())
-    assert np.linalg.norm(targets.landmarks["left"][0, 0]) == pytest.approx(expected)
+    assert targets.landmarks["left"].shape == (7, 20, 3)  # rows first, not nodes first
+    # The wrist is the palm origin, so the root-to-knuckle distances are unchanged.
+    assert np.linalg.norm(targets.landmarks["left"][0, 0]) == pytest.approx(np.linalg.norm(open_hand()[1]))
 
 
-def open_hand_origin():
-    """The palm origin of the test hand: the mean of the four knuckles."""
-    return open_hand()[[6, 11, 16, 21]].mean(axis=0)
+def test_palm_landmarks_follow_the_reference_convention_on_asymmetric_hands(tmp_path):
+    """Each hand's mean knuckle lies on the palm x axis, at its true root distance, whatever the hand's pose."""
+    turn = math.radians(70)
+    rot = np.array([[math.cos(turn), 0, math.sin(turn)], [0, 1, 0], [-math.sin(turn), 0, math.cos(turn)]])
+
+    def edit(streams):
+        """Left: the open hand. Right: a rotated, wider-spread, shorter-fingered hand."""
+        right = open_hand() * np.array([0.8, 1.4, 1.0])
+        streams["manus_glove/right_hand_pose_interp"][:, :, :3, 3] = right @ rot.T
+
+    ep = write_world(tmp_path, n=3, mutate=edit)
+    targets = compute_targets(read_take(ep), load_robot_profile(tmp_path / "robot.yaml"))
+    index = {name: i for i, name in enumerate(targets.landmark_names)}
+    knuckles = [index[n] for n in ("index_finger_mcp", "middle_finger_mcp", "ring_finger_mcp", "pinky_mcp")]
+    hands = {"left": open_hand(), "right": open_hand() * np.array([0.8, 1.4, 1.0])}
+    for side, hand in hands.items():
+        mean_knuckle = targets.landmarks[side][0, knuckles].mean(axis=0)
+        distance = np.linalg.norm(hand[[6, 11, 16, 21]].mean(axis=0))
+        assert mean_knuckle == pytest.approx([distance, 0, 0], abs=1e-9)
+        for i, node in zip(knuckles, (6, 11, 16, 21), strict=True):
+            assert np.linalg.norm(targets.landmarks[side][0, i]) == pytest.approx(np.linalg.norm(hand[node]))
+    assert targets.hand_valid["left"].all() and targets.hand_valid["right"].all()
 
 
 def test_degenerate_or_nonfinite_skeleton_rejects_the_hand_not_the_wrist(tmp_path):
@@ -324,7 +352,7 @@ def test_hand_solver_fills_the_hand_columns(clean_art):
         return np.full(22, 0.25)
 
     result = DlsSolver(hand_solver=hand).solve(clean_art.targets, clean_art.robot)
-    assert result.hands_solved and ((24, 3), "left") in seen
+    assert result.hands_solved and ((20, 3), "left") in seen
     names = clean_art.robot.joint_names()
     assert (result.angles[:, names.index("left_hand_3")] == 0.25).all()
 
@@ -403,4 +431,15 @@ def test_concurrent_callers_of_one_key_convert_once(tmp_path, monkeypatch):
         t.start()
     for t in threads:
         t.join()
-    assert len(calls) == 1 and all(o is out[0] for o in out)
+    assert len(out) == 4 and len(calls) == 1 and all(o is out[0] for o in out)
+
+
+def test_failed_builds_leave_no_lock_behind(tmp_path):
+    """Many distinct failing episodes do not accumulate per-key locks."""
+    write_world(tmp_path)
+    artifact_module._CACHE.clear()
+    settings = joint_settings(tmp_path)
+    for i in range(5):
+        with pytest.raises(sdk.EvidenceUnavailable):
+            artifact_module.artifacts_for(tmp_path / f"missing_{i}", f"rev{i}", settings)
+    assert len(artifact_module._BUILD_LOCKS) == 0

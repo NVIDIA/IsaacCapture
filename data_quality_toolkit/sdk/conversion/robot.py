@@ -55,9 +55,10 @@ class RobotProfile:
     #: Robot base from the first headset camera frame, 4x4, metres.
     base_from_camera: np.ndarray
     neutral: dict[str, float] = field(default_factory=dict)
-    #: Fixed translation (m) added to every wrist target in the base frame, and the camera down-tilt in degrees.
+    #: Fixed translation (m) added to every wrist target in the base frame.
     base_offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    gravity_tilt_deg: float = 0.0
+    #: Turn measured gravity onto base +Z, about the two-wrist centroid.
+    align_gravity: bool = True
     velocity_limit_rad_s: float = 6.0
     acceleration_limit_rad_s2: float = 60.0
     digest: str = ""
@@ -122,7 +123,7 @@ def load_robot_profile(path: str | Path) -> RobotProfile:
             base_from_camera=_matrix(data["base_from_camera"], "base_from_camera"),
             neutral={str(k): float(v) for k, v in (data.get("neutral") or {}).items()},
             base_offset_m=tuple(float(v) for v in data.get("base_offset_m", (0.0, 0.0, 0.0))),
-            gravity_tilt_deg=float(data.get("gravity_tilt_deg", 0.0)),
+            align_gravity=bool(data.get("align_gravity", True)),
             velocity_limit_rad_s=float(data.get("velocity_limit_rad_s", 6.0)),
             acceleration_limit_rad_s2=float(data.get("acceleration_limit_rad_s2", 60.0)),
             digest=hashlib.sha256(
