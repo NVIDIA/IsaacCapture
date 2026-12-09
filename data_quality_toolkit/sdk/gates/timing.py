@@ -16,9 +16,9 @@ from .readiness import readiness
 
 DESCRIPTOR = GateDescriptor(
     id="timing",
-    version="3.1",
+    version="3.2",
     purpose="Do the streams carry clean, advancing timestamps, and do the cameras reach their configured rate?",
-    members={"timestamp_integrity": "3.1", "minimum_camera_rate": "2.1"},
+    members={"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
     gate_rule_id="timing_gate_rule",
     gate_rule_version="3.0",
     scoring_rule=(

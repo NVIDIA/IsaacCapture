@@ -147,6 +147,34 @@ def test_gate_rule_rejects_members_from_another_profile(tmp_path):
         score_timing(sdk.open_dataset(dataset.episodes[0].path, other), members)
 
 
+def test_criterion_and_gate_results_carry_the_profile_digest(tmp_path):
+    """Every result envelope records the digest of the profile it was judged under."""
+    prof = profile(32.0)
+    dataset, ref = open_one(tmp_path, {CAM: cam32()}, prof)
+    members = members_of(dataset, ref)
+    assert all(m["profile_digest"] == prof.digest for m in members.values())
+    assert score_timing(dataset, members)["profile_digest"] == prof.digest
+
+
+def test_gate_rule_rejects_members_judged_under_changed_settings_of_the_same_profile_id(tmp_path):
+    """Same profile_id with another limit or stream rate is a different judgement, so members are refused."""
+    dataset, ref = open_one(tmp_path, {CAM: cam32()}, profile(32.0))
+    members = members_of(dataset, ref)
+    for changed in (profile(32.0, minimum_rate_threshold=0.5), profile(30.0)):
+        assert changed.profile_id == dataset.profile.profile_id and changed.digest != dataset.profile.digest
+        with pytest.raises(sdk.ValidationError, match="different settings"):
+            score_timing(sdk.open_dataset(dataset.episodes[0].path, changed), members)
+
+
+def test_gate_rule_rejects_members_with_differing_profile_digests(tmp_path):
+    """Members evaluated under different settings are not mixed, whichever profile scores them."""
+    dataset, ref = open_one(tmp_path, {CAM: cam32()}, profile(32.0))
+    members = members_of(dataset, ref)
+    members["minimum_camera_rate"] = {**members["minimum_camera_rate"], "profile_digest": "0" * 12}
+    with pytest.raises(sdk.ValidationError, match="different episode, revision, reader or profile"):
+        score_timing(dataset, members)
+
+
 def test_gate_rule_rejects_a_member_of_the_wrong_version_or_id(tmp_path):
     """A member whose criterion version or id differs from the pin is refused."""
     dataset, ref = open_one(tmp_path, {CAM: cam32()}, profile(32.0))
@@ -192,7 +220,7 @@ def test_gate_rule_rejects_gate_rule_output_that_fails_the_gate_schema(tmp_path,
         id="bad_gate",
         version="1.0",
         purpose="GateRule breaks the schema.",
-        members={"timestamp_integrity": "3.1"},
+        members={"timestamp_integrity": "3.2"},
         gate_rule_id="bad",
         gate_rule_version="1.0",
         scoring_rule="none",

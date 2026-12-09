@@ -103,7 +103,7 @@ timestamps; the evidence names the field used.
   member is unavailable, or a required stream or camera cannot be assessed, the composite is `null`, the verdict is
   `Incomplete` and `coverage.missing_evidence` lists why.
   `limiting` names the member (and camera) with the lowest score; `advisories` lists non-scoring findings.
-  A gate scores only the pinned members' valid results for one episode, revision, reader and profile, and
+  A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
   raises `ValidationError` otherwise.
 
 ## Adding a criterion and pinning it in a gate

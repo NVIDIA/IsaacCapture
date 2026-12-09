@@ -88,10 +88,11 @@ def apply_gate_rule(
             ) from exc
     first = next(iter(members.values()))
     for criterion_id, member in members.items():
-        if (member["episode_id"], member["source"], member["profile"]) != (
+        if (member["episode_id"], member["source"], member["profile"], member["profile_digest"]) != (
             first["episode_id"],
             first["source"],
             first["profile"],
+            first["profile_digest"],
         ):
             raise ValidationError(
                 f"member {criterion_id} is from a different episode, revision, reader or profile"
@@ -99,6 +100,11 @@ def apply_gate_rule(
     if first["profile"] != profile.profile_id:
         raise ValidationError(
             f"members were judged against profile {first['profile']!r}, not {profile.profile_id!r}"
+        )
+    if first["profile_digest"] != profile.digest:
+        raise ValidationError(
+            f"members were judged under different settings than profile {profile.profile_id!r} now has "
+            f"(digest {first['profile_digest']}, not {profile.digest})"
         )
     out = gate_rule(members, profile)
     try:

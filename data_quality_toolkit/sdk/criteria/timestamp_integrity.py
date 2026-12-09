@@ -15,7 +15,7 @@ from ..readers.base import EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="timestamp_integrity",
-    version="3.1",
+    version="3.2",
     purpose="Counts non-finite, repeated and reversed timestamps per stream, in recorded order.",
     requires=("a timestamp array per stream",),
     optional=("profile stream list",),

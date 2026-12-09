@@ -17,7 +17,7 @@ from typing import Any
 import jsonschema
 
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-RESULT_SCHEMA_VERSION = 2
+RESULT_SCHEMA_VERSION = 3
 
 STATUSES = ("completed", "unavailable", "error")
 #: A gate's readiness verdict. Criteria carry a score and a level, never a verdict.
@@ -90,6 +90,7 @@ class CriterionDescriptor:
                 "episode_id",
                 "criterion",
                 "profile",
+                "profile_digest",
                 "source",
                 "status",
                 "score",
@@ -109,6 +110,7 @@ class CriterionDescriptor:
                     "properties": {"id": {"const": self.id}, "version": {"const": self.version}},
                 },
                 "profile": {"type": "string"},
+                "profile_digest": {"type": "string"},
                 "source": {"type": "object", "required": ["episode_revision", "reader"]},
                 "status": {"enum": list(STATUSES)},
                 "evidence": {"type": "object"},
@@ -189,6 +191,7 @@ class GateDescriptor:
                 "gate",
                 "gate_rule",
                 "profile",
+                "profile_digest",
                 "source",
                 "status",
                 "verdict",

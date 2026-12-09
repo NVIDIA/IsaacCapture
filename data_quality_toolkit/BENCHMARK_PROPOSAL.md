@@ -15,9 +15,9 @@ claim here should be read as a published benchmark.
 
 | Item | Status in the revision under review |
 | --- | --- |
-| `timestamp_integrity` (version 3.1) | Implemented |
-| `minimum_camera_rate` (version 2.1) | Implemented |
-| `timing` gate (version 3.1, gate rule `timing_gate_rule` 3.0) | Implemented, with exactly those two members |
+| `timestamp_integrity` (version 3.2) | Implemented |
+| `minimum_camera_rate` (version 2.2) | Implemented |
+| `timing` gate (version 3.2, gate rule `timing_gate_rule` 3.0) | Implemented, with exactly those two members |
 | The other criteria and six gates | Proposed; descriptors, formulas and rubrics may change in review |
 | Reference dataset, manifest, expected results and comparison command | Proposed; nothing is published |
 | Native saved-episode reader, batch command line, profile format, result schema | Implemented |
@@ -212,13 +212,13 @@ representative episodes before release. Status is as of the revision under revie
 
 ## 5. The implemented timing criteria in detail
 
-**`timestamp_integrity` 3.1.** Reads each stream's capture timestamps in recorded order (receive timestamps when a
+**`timestamp_integrity` 3.2.** Reads each stream's capture timestamps in recorded order (receive timestamps when a
 stream has no capture timestamps; the evidence names the field). A row is a defect if it is non-finite, equals the
 previous finite timestamp, or is earlier than it. Score `1 - defect_rows / rows`, pooled over streams that have rows.
 Level 2 whenever the criterion completes: defects lower the score and are listed as an advisory, never as a lower
 level. Unavailable (null score and level) when no stream has timestamps.
 
-**`minimum_camera_rate` 2.1.** For each declared camera that is present, the measured rate is
+**`minimum_camera_rate` 2.2.** For each declared camera that is present, the measured rate is
 `(n - 1) / (last - first)` over its timestamps as recorded, with every row counting toward `n`, so a camera that
 starts late is measured over its own span. With fewer than two rows, or a non-positive span, the measured rate is 0;
 if the first or last timestamp is not finite the rate is undefined and the camera is unassessed. The ratio is the
@@ -229,7 +229,7 @@ gives none from the recording's own configuration file; a camera with neither is
 assessed the result is unavailable. Evidence lists each camera's measured and configured rate, ratio, interval count,
 span, and the source (profile, or configuration file with its digest) of the camera list, the target and the threshold.
 
-**`timing` gate 3.1.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
+**`timing` gate 3.2.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
 unavailable or errored, or a required stream or camera cannot be assessed, even when the other member is at level 0
 (`failed_criteria` still lists it, so a station can reject at once); else `Not Ready` if a member is at level 0;
 else `Ready`. Members below a profile must-have minimum are listed in `must_have_unmet`. When a member is unavailable the composite is null and
@@ -305,9 +305,9 @@ produced with.
   "dataset": "timing-reference-v0",
   "pins": {
     "reader": "native-2",
-    "criteria": {"timestamp_integrity": "3.1", "minimum_camera_rate": "2.1"},
-    "gate": {"id": "timing", "version": "3.1", "gate_rule": "timing_gate_rule 3.0"},
-    "result_schema_version": 2
+    "criteria": {"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
+    "gate": {"id": "timing", "version": "3.2", "gate_rule": "timing_gate_rule 3.0"},
+    "result_schema_version": 3
   },
   "fixtures": [
     {
@@ -342,8 +342,9 @@ advisories, coverage, and the gate composite, verdict, failed criteria and limit
 ```json
 {
   "episode_id": "syn-threshold-259",
-  "gate": {"id": "timing", "version": "3.1"},
+  "gate": {"id": "timing", "version": "3.2"},
   "profile": "benchmark-example/v1",
+  "profile_digest": "3f9a1c5d7b20",
   "status": "completed",
   "verdict": "Ready",
   "failed_criteria": [],

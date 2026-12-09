@@ -106,9 +106,9 @@ def test_old_schema_version_results_are_not_valid_current_results(tmp_path):
     """A result stamped with an earlier schema version fails validation, so it cannot be reused as current."""
     dataset, ref = open_one(tmp_path, {CAM: np.arange(96) / 32.0}, profile(32.0))
     result = evaluate(dataset, "minimum_camera_rate", ref)
-    assert result["schema_version"] == RESULT_SCHEMA_VERSION == 2
+    assert result["schema_version"] == RESULT_SCHEMA_VERSION == 3
     with pytest.raises(jsonschema.ValidationError):
-        validate_result(CRITERIA["minimum_camera_rate"][0], {**result, "schema_version": 1})
+        validate_result(CRITERIA["minimum_camera_rate"][0], {**result, "schema_version": 2})
 
 
 def test_validate_result_refuses_what_json_cannot_carry_unchanged(tmp_path):

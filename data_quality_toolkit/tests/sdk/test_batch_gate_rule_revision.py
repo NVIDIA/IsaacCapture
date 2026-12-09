@@ -75,9 +75,9 @@ def test_process_schemas_and_revisions_name_the_current_result_version():
     from data_quality_toolkit.batch_processing.processes import default_registry
 
     registry = default_registry()
-    versions = {"timestamp_integrity": "3.1", "minimum_camera_rate": "2.1"}
+    versions = {"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"}
     for name, version in versions.items():
-        assert registry.get(name).schema == "criterion-result-v2"
+        assert registry.get(name).schema == "criterion-result-v3"
         assert registry.get(name).revision.startswith(f"{name}-{version}+")
-    assert registry.get("timing").schema == "gate-result-v2"
-    assert registry.get("timing").revision.startswith("timing-3.1+timing_gate_rule-3.0+")
+    assert registry.get("timing").schema == "gate-result-v3"
+    assert registry.get("timing").revision.startswith("timing-3.2+timing_gate_rule-3.0+")

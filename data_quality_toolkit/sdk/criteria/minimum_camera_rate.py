@@ -16,7 +16,7 @@ from ..readers.base import EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="minimum_camera_rate",
-    version="2.1",
+    version="2.2",
     purpose="Level 0 when a camera's average rate over the episode is below the minimum rate threshold.",
     requires=("a timestamp array per camera", "a configured rate per camera"),
     optional=(
