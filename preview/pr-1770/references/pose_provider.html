@@ -682,8 +682,9 @@ still and aim it at a textured, well-lit scene while it starts.</p></li>
 adapter treats as one; the cuVSLAM adapter fails it when tracking is lost, when a pose jumps
 faster than a camera moves, and when a frame is captured more than 125 ms after the previous
 one, since its odometry can miss a turn made in a longer gap. A camera at 8 frames per second
-or slower therefore cannot be tracked with it. Nothing restarts a run; start a new one, which
-starts a new map.</p></li>
+or slower therefore cannot be tracked with it. A single frame in which the engine finds nothing
+to track, as can happen with covered lenses, a blank surface or an over-exposed image, also ends
+the run. Nothing restarts a run; start a new one, which starts a new map.</p></li>
 <li><p><strong>A valid pose can still be wrong.</strong> An engine can keep reporting that it tracks when its poses
 are off, for example after a gap in the frames during a fast turn, even one too short to end the
 run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
@@ -713,7 +714,9 @@ the default <code class="docutils literal notranslate"><span class="pre">Quest3<
 see <a class="reference internal" href="#tracking">Tracking</a>: aim at a textured, well-lit scene, hold still at start, and start a new run. If
 the reason says an image group came too long after the previous one, frames were missing or the
 camera runs at 8 frames per second or slower. The <code class="docutils literal notranslate"><span class="pre">Finished</span></code> line that follows counts the
-frames lost and dropped, but not captures the camera skipped without numbering them.</p></li>
+frames lost and dropped, but not captures the camera skipped without numbering them. If the
+reason says the engine found no landmarks, the view had nothing to track: uncover the lenses, or
+aim away from a blank surface or a bright light.</p></li>
 <li><p><strong>camera_oak_plugin fails to start with “symbol lookup error: … undefined symbol: …”</strong> — a
 ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on <code class="docutils literal notranslate"><span class="pre">LD_LIBRARY_PATH</span></code>,
 ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
