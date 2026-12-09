@@ -79,6 +79,7 @@ def targets_for(ref_path: Path, settings: dict[str, Any] | None) -> Targets:
 
 _CACHE: OrderedDict[tuple, JointArtifacts] = OrderedDict()
 _LOCK = threading.Lock()
+_BUILD_LOCKS: dict[str, threading.Lock] = {}
 _CACHE_SIZE = 8
 
 
@@ -115,22 +116,28 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
         if digest in _CACHE:
             _CACHE.move_to_end(digest)
             return _CACHE[digest]
-    directory = settings.get("cache_dir") or os.environ.get("DQT_CACHE_DIR")
-    entry = Path(directory) / f"{digest}.npz" if directory else None
-    built = None
-    if entry is not None and entry.is_file():
-        try:
-            built = cache.load(entry, robot)
-        except (OSError, ValueError, KeyError):
-            built = None
-    if built is None:
-        built = build_artifacts(ref_path, settings["robot_profile"], settings.get("solver", "dls"))
-        if entry is not None:
-            cache.save(built, entry)
-    with _LOCK:
-        _CACHE[digest] = built
-        while len(_CACHE) > _CACHE_SIZE:
-            _CACHE.popitem(last=False)
+        build_lock = _BUILD_LOCKS.setdefault(digest, threading.Lock())
+    with build_lock:  # concurrent callers of one key wait for a single conversion
+        with _LOCK:
+            if digest in _CACHE:
+                return _CACHE[digest]
+        directory = settings.get("cache_dir") or os.environ.get("DQT_CACHE_DIR")
+        entry = Path(directory) / f"{digest}.npz" if directory else None
+        built = None
+        if entry is not None and entry.is_file():
+            try:
+                built = cache.load(entry, robot)
+            except (OSError, ValueError, KeyError):
+                built = None
+        if built is None:
+            built = build_artifacts(ref_path, settings["robot_profile"], settings.get("solver", "dls"))
+            if entry is not None:
+                cache.save(built, entry)
+        with _LOCK:
+            _CACHE[digest] = built
+            while len(_CACHE) > _CACHE_SIZE:
+                _CACHE.popitem(last=False)
+            _BUILD_LOCKS.pop(digest, None)
     return built
 
 
