@@ -144,7 +144,7 @@ class DlsSolver:
                     else:
                         status[side][row] = "held" if have else "invalid"
                         holds[side].append((row, "arm IK did not converge"))
-                    if self.hand_solver is not None:
+                    if self.hand_solver is not None and targets.hand_valid[side][row]:
                         last_hand = np.asarray(
                             self.hand_solver(targets.landmarks[side][row], side), dtype=np.float64
                         )

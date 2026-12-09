@@ -250,8 +250,10 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
     for side in SIDES:
         resid = np.linalg.norm(art.solved_landmarks[side] - art.targets.landmarks[side], axis=2) * 1000.0
         ok[side] = np.all(resid <= budgets["landmark_mm"], axis=1)
-        peaks.append(float(resid[art.targets.valid[side]].max()) if art.targets.valid[side].any() else 0.0)
-    eligible = {s: art.targets.valid[s] for s in SIDES}
+        peaks.append(
+            float(resid[art.targets.hand_valid[side]].max()) if art.targets.hand_valid[side].any() else 0.0
+        )
+    eligible = {s: art.targets.hand_valid[s] for s in SIDES}
     assessed = float(weights[np.any([eligible[s] for s in SIDES], axis=0)].sum())
     return _duration_result(
         _fractions(ok, eligible, weights), assessed, budgets, {"peak_landmark_mm": max(peaks)}, {}, []

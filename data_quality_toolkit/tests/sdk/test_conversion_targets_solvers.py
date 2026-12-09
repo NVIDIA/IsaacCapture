@@ -31,6 +31,7 @@ from joint_world import (
     arm_names,
     flu_to_openxr,
     joint_settings,
+    open_hand,
     write_calibration,
     write_world,
 )
@@ -172,7 +173,7 @@ def test_identity_calibration_target_is_the_flu_controller_pose(tmp_path):
     for side in SIDES:
         assert targets.wrist[side][0] == pytest.approx(pose((1.0, -0.5, 0.25)))
     assert targets.head_relative[0] == pytest.approx([0, 0, 0, 1, 0, 0, 0, 1, 0])
-    assert targets.valid["left"].all() and targets.landmark_names[0] == "thumb_tip"
+    assert targets.valid["left"].all() and targets.landmark_names[0] == "thumb_cmc"
 
 
 def test_targets_are_relative_to_the_first_head_pose(tmp_path):
@@ -205,7 +206,7 @@ def test_zero_controller_is_untracked(tmp_path):
     assert not targets.valid["left"].any() and not targets.valid["right"].any()
 
 
-def test_invalid_rows_and_landmarks(tmp_path):
+def test_invalid_rows_and_palm_local_landmarks(tmp_path):
     """Untracked or non-finite controllers and invalid landmark nodes make a row invalid; landmarks are read."""
 
     def edit(streams):
@@ -216,10 +217,33 @@ def test_invalid_rows_and_landmarks(tmp_path):
 
     ep = write_world(tmp_path, n=7, mutate=edit)
     targets = compute_targets(read_take(ep), load_robot_profile(tmp_path / "robot.yaml"))
-    assert targets.valid["left"].tolist() == [True, False, True, False, True, True, True]
+    assert targets.valid["left"].tolist() == [True, False, True, True, True, True, True]
+    assert targets.hand_valid["left"].tolist() == [True, True, True, False, True, True, True]
     assert targets.valid["right"].tolist() == [True, True, False, True, True, True, True]
-    assert targets.landmarks["left"].shape == (7, 5, 3)  # rows first, not nodes first
-    assert targets.landmarks["left"][0, 0] == pytest.approx(np.array([1.0, 0.5, 0.25]) * 0.05)
+    assert targets.landmarks["left"].shape == (7, 24, 3)  # rows first, not nodes first
+    # Palm-local: a rigid frame change keeps the distance from the knuckle centroid.
+    expected = np.linalg.norm(open_hand()[1] - open_hand_origin())
+    assert np.linalg.norm(targets.landmarks["left"][0, 0]) == pytest.approx(expected)
+
+
+def open_hand_origin():
+    """The palm origin of the test hand: the mean of the four knuckles."""
+    return open_hand()[[6, 11, 16, 21]].mean(axis=0)
+
+
+def test_degenerate_or_nonfinite_skeleton_rejects_the_hand_not_the_wrist(tmp_path):
+    """A collapsed or NaN skeleton has no palm frame: the hand is invalid while the wrist stays valid."""
+
+    def edit(streams):
+        """Collapse the left skeleton at row 1 and poison the right one at row 2."""
+        streams["manus_glove/left_hand_pose_interp"][1, :, :3, 3] = 0.0
+        streams["manus_glove/right_hand_pose_interp"][2, 6, 0, 3] = np.nan
+
+    ep = write_world(tmp_path, n=4, mutate=edit)
+    targets = compute_targets(read_take(ep), load_robot_profile(tmp_path / "robot.yaml"))
+    assert targets.hand_valid["left"].tolist() == [True, False, True, True]
+    assert targets.hand_valid["right"].tolist() == [True, True, False, True]
+    assert targets.valid["left"].all() and targets.valid["right"].all()
 
 
 # ---- solvers --------------------------------------------------------------------------------------
@@ -300,7 +324,7 @@ def test_hand_solver_fills_the_hand_columns(clean_art):
         return np.full(22, 0.25)
 
     result = DlsSolver(hand_solver=hand).solve(clean_art.targets, clean_art.robot)
-    assert result.hands_solved and ((5, 3), "left") in seen
+    assert result.hands_solved and ((24, 3), "left") in seen
     names = clean_art.robot.joint_names()
     assert (result.angles[:, names.index("left_hand_3")] == 0.25).all()
 

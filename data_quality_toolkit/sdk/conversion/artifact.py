@@ -22,7 +22,7 @@ from .solvers import make_solver
 from .targets import Targets, compute_targets
 
 #: Converter implementation revision; part of every artifact identity.
-CONVERTER_VERSION = "1"
+CONVERTER_VERSION = "2"
 
 
 @dataclass

@@ -41,6 +41,7 @@ def save(art, path: Path) -> None:
         arrays[f"wrist_{side}"] = t.wrist[side]
         arrays[f"landmarks_{side}"] = t.landmarks[side]
         arrays[f"valid_{side}"] = t.valid[side]
+        arrays[f"hand_valid_{side}"] = t.hand_valid[side]
         arrays[f"status_{side}"] = np.array([str(s) for s in art.status[side]])
         if art.solved_landmarks is not None:
             arrays[f"solved_{side}"] = art.solved_landmarks[side]
@@ -74,6 +75,7 @@ def load(path: Path, robot: RobotProfile):
             landmarks={s: z[f"landmarks_{s}"] for s in SIDES},
             landmark_names=tuple(str(n) for n in z["landmark_names"]),
             valid={s: z[f"valid_{s}"] for s in SIDES},
+            hand_valid={s: z[f"hand_valid_{s}"] for s in SIDES},
             reasons=meta["reasons"],
         )
         solved = {s: z[f"solved_{s}"] for s in SIDES} if f"solved_{SIDES[0]}" in z else None
