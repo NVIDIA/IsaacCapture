@@ -485,7 +485,9 @@ def test_the_app_looks_up_whether_the_tracker_is_installed(
     path = write(tmp_path, {"cameras": [ZED]})
     monkeypatch.setattr(planner, "tracker_installed", lambda: True)
     assert televiz.main([path, "--check", "--mode", "none"]) == 0
-    assert "pipeline stages" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "stabilized view: camera 'zed' is tracked" in out
+    assert "pipeline stages" in out
     monkeypatch.setattr(planner, "tracker_installed", lambda: False)
     assert televiz.main([path, "--check"]) == 0
     assert "fixed view: cuVSLAM is not installed" in capsys.readouterr().out

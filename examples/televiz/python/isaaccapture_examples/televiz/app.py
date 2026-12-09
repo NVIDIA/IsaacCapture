@@ -482,6 +482,7 @@ def main(argv: Optional[list] = None) -> int:
             except ConfigError as exc:
                 log.error("%s: %s", args.config, exc)
                 return 2
+        print(plan.reason)  # names the view, as a fixed-view check does
         print(config.describe())
         pipeline = build_pipeline(config, session=None)
         print("pipeline stages:", " -> ".join(s.name for s in pipeline.stages))

@@ -471,7 +471,8 @@ LOCAL
                           binds 0.0.0.0). --mode overrides display.mode:
                           xr renders to the headset (the default), window
                           to a desktop window. A list of one stereo
-                          camera runs the stabilized view once cuVSLAM
+                          camera, opened locally and shown on a flat
+                          plane, runs the stabilized view once cuVSLAM
                           is installed, unless it sets pose: {type:
                           none}; every other list runs the fixed view,
                           one plane per camera.

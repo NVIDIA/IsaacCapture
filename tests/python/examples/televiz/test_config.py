@@ -203,7 +203,11 @@ def test_mode_none_runs_a_config_that_has_no_tracker(tmp_path, monkeypatch, caps
     monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
     path = _write(tmp_path, NO_TRACKER)
     assert televiz.main([str(path), "--mode", "none", "--check"]) == 0
-    assert "pipeline stages: camera:zed\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "no view: the camera in source.camera runs alone, with no tracker\n"
+    )
+    assert "pipeline stages: camera:zed\n" in out
     assert televiz.main([str(path), "--check"]) == 2  # xr, by default
 
 

@@ -129,6 +129,11 @@ def plan_run(
             f"{path}: pose.camera names {config.pose.camera!r}, and the camera "
             f"in source.camera is {name!r}: the key is for a `cameras` list"
         )
+    if config.pose.type == "none":
+        # Allowed without a display only: the camera stage runs alone.
+        return RunPlan(
+            config, "no view: the camera in source.camera runs alone, with no tracker"
+        )
     return RunPlan(config, "stabilized view: the camera in source.camera is tracked")
 
 
