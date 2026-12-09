@@ -170,13 +170,14 @@ def test_errored_member_makes_the_gate_error(clean):
 
 def test_must_have_levels_are_reported(clean):
     """A minimum level a member does not reach is listed without changing the composite."""
-    dataset, _, members = clean
-    partial = {**members, "wrist_pose_fidelity": completed(members["wrist_pose_fidelity"], 0.9, 1)}
+    dataset, ref, _ = clean
     prof = sdk.Profile(
         profile_id=dataset.profile.profile_id,
         joint_quality=dataset.profile.joint_quality,
         minimum_levels={"wrist_pose_fidelity": 2},
     )
+    under = {c: evaluate_criterion(*CRITERIA[c], ref, prof) for c in GATES[GATE_ID][0].members}
+    partial = {**under, "wrist_pose_fidelity": completed(under["wrist_pose_fidelity"], 0.9, 1)}
     result = score(dataset, partial, prof)
     assert result["must_have_unmet"] == ["wrist_pose_fidelity"] and result["verdict"] == "Partial"
 
