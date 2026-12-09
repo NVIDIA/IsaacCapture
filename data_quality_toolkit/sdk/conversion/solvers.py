@@ -56,15 +56,24 @@ class Solver(Protocol):
 def _pose_error(current: np.ndarray, target: np.ndarray) -> np.ndarray:
     """A 6-vector: position difference, then the rotation vector taking ``current`` to ``target``."""
     rotation = target[:3, :3] @ current[:3, :3].T
-    angle = np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1))
+    skew = np.array(
+        [rotation[2, 1] - rotation[1, 2], rotation[0, 2] - rotation[2, 0], rotation[1, 0] - rotation[0, 1]]
+    )
+    sin_term = np.linalg.norm(skew) / 2
+    cos_term = (np.trace(rotation) - 1) / 2
+    angle = float(np.arctan2(sin_term, cos_term))
     if angle < 1e-9:
         vec = np.zeros(3)
+    elif np.pi - angle < 1e-6:
+        # Near 180 degrees the skew part vanishes; the axis is the dominant column of R + I.
+        sym = (rotation + rotation.T) / 2 - cos_term * np.eye(3)
+        col = int(np.argmax(np.diag(sym)))
+        axis = sym[:, col] / np.sqrt(max(sym[col, col], 1e-12))
+        if skew @ axis < 0:
+            axis = -axis
+        vec = angle * axis / np.linalg.norm(axis)
     else:
-        axis = np.array(
-            [rotation[2, 1] - rotation[1, 2], rotation[0, 2] - rotation[2, 0], rotation[1, 0] - rotation[0, 1]]
-        )
-        norm = np.linalg.norm(axis)
-        vec = angle * axis / norm if norm > 1e-12 else np.zeros(3)
+        vec = angle * skew / (2 * sin_term)
     return np.concatenate([target[:3, 3] - current[:3, 3], vec])
 
 
