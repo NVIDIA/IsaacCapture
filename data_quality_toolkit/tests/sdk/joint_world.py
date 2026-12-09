@@ -195,7 +195,7 @@ def write_world(
 
 def joint_settings(session: Path, **extra) -> dict:
     """The profile's ``joint_quality`` settings for a world written into ``session``."""
-    return {"robot_profile": str(session / "robot.yaml"), "solver": "dls", **extra}
+    return {"robot_profile": str(session / "robot.yaml"), "solver": "dls", "commands": "mapping", **extra}
 
 
 @pytest.fixture(scope="session")

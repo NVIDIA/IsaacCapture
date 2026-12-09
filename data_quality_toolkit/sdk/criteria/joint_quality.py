@@ -1,11 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The six ``joint_quality`` member criteria: does the converted robot trajectory follow the recorded movement?
+"""The ``joint_quality`` member criteria: does the converted robot trajectory follow the recorded movement?
 
 Each duration criterion scores assessed eligible time within its budget, per required side, taking the lower
 side. Level 0 is below the minimum fraction, 1 meets the minimum, 2 meets the full-credit fraction. A criterion
-with no evidence to measure is ``unavailable``, never a pass.
+with no evidence to measure is ``unavailable``, never a pass. Source defects (dropouts, freezes, clock gaps)
+are graded by their owning checks; here they only appear as diagnostics naming the stream and interval.
+
+All criteria of one episode share a single ``Evaluation``: forward kinematics and residuals are computed once,
+from the in-memory commands (``joint_quality.commands = "mapping"``) or from the reopened published rows
+(``"published"``, the default, which also exposes writer defects).
 """
 
 from __future__ import annotations
@@ -15,9 +20,10 @@ from typing import Any
 
 import numpy as np
 
-from ..conversion.artifact import JointArtifacts, artifacts_for, targets_for
-from ..conversion.kinematics import forward_batch
+from ..conversion.artifact import JointArtifacts, artifacts_for
+from ..conversion.evaluation import Evaluation, evaluation_of, source_findings
 from ..conversion.robot import SIDES
+from ..conversion.writer import published_evaluation
 from ..descriptors import CriterionDescriptor, MetricSpec
 from ..errors import EvidenceUnavailable
 from ..profile import Profile
@@ -28,8 +34,6 @@ DEFAULT_BUDGETS: dict[str, float] = {
     "wrist_position_mm": 20.0,
     "wrist_rotation_deg": 10.0,
     "landmark_mm": 15.0,
-    "bimanual_mm": 25.0,
-    "max_invalid_gap_s": 0.5,
     "minimum_fraction": 0.85,
     "full_fraction": 0.95,
 }
@@ -95,85 +99,23 @@ def _art(data: EpisodeData, profile: Profile) -> JointArtifacts:
     return artifacts_for(data.ref.path, data.ref.revision, profile.joint_quality)
 
 
-def _fk(art: JointArtifacts, side: str) -> np.ndarray:
-    """Forward kinematics of the commanded arm, from the model, in the base frame: (N, 4, 4)."""
-    names = art.robot.joint_names()
-    cols = [names.index(j) for j in art.robot.arm_joints[side]]
-    chain = art.robot.urdf.chain(art.robot.base_link, art.robot.tool_frames[side])
-    return forward_batch(chain, art.robot.arm_joints[side], art.angles[:, cols])
+def commands_source(profile: Profile) -> str:
+    """``"published"`` (reopened rows, the default) or ``"mapping"`` (the in-memory commands)."""
+    return str((profile.joint_quality or {}).get("commands", "published"))
 
 
-def _wrist_errors(art: JointArtifacts):
-    """Per side: position error (mm) and rotation error (deg) of the commanded wrist against its target."""
-    out = {}
-    for side in SIDES:
-        fk, target = _fk(art, side), art.targets.wrist[side]
-        pos = np.linalg.norm(fk[:, :3, 3] - target[:, :3, 3], axis=1) * 1000.0
-        rel = np.einsum("nji,njk->nik", fk[:, :3, :3], target[:, :3, :3])
-        angle = np.degrees(np.arccos(np.clip((np.trace(rel, axis1=1, axis2=2) - 1) / 2, -1, 1)))
-        out[side] = (pos, angle)
-    return out
+def _evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, JointArtifacts]:
+    """The shared evaluation of this episode's commands, and the artifacts it belongs to."""
+    art = _art(data, profile)
+    if commands_source(profile) == "mapping":
+        return evaluation_of(art), art
+    return published_evaluation(art, profile.joint_quality or {})[0], art
 
 
-# --- conversion_data_quality ------------------------------------------------------------------------------------
-
-CONVERSION_DATA_QUALITY = CriterionDescriptor(
-    id="conversion_data_quality",
-    version="1.0",
-    purpose="Did conversion find a defect in the recorded data that makes the joint trajectory unreliable?",
-    requires=("aligned head, controller and Manus streams", "session calibration files"),
-    optional=(),
-    metrics={
-        "defect_rows": MetricSpec(
-            "integer", "Rows with a non-finite or untracked source pose", "rows", "always present", 0
-        ),
-        "longest_gap_s": MetricSpec("number", "Longest run of invalid rows on one side", "s", "always present", 0),
-    },
-    score_formula="score = 0 when a side has an invalid run longer than max_invalid_gap_s, else 1.",
-    score_interpretation="1 means every required source check passed; 0 means a recorded-data defect was found.",
-    levels={0: "a recorded-data defect violates the profile", 2: "all required data checks pass"},
-    parameters={"max_invalid_gap_s": DEFAULT_BUDGETS["max_invalid_gap_s"]},
-)
-
-
-def _longest_run_s(invalid: np.ndarray, weights: np.ndarray) -> tuple[float, int, int]:
-    """Duration, first and last row of the longest invalid run."""
-    best, cur, cur_start = (0.0, 0, 0), 0.0, 0
-    for i, bad in enumerate(invalid):
-        if bad:
-            if cur == 0.0:
-                cur_start = i
-            cur += float(weights[i])
-            if cur > best[0]:
-                best = (cur, cur_start, i)
-        else:
-            cur = 0.0
-    return best
-
-
-def compute_conversion_data_quality(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Score 0 when a side's source is invalid for longer than the profile allows."""
-    targets = targets_for(data.ref.path, profile.joint_quality)
-    budgets = _budgets(profile)
-    weights = _durations(targets.times)
-    worst, defects, findings = 0.0, 0, []
-    for side in SIDES:
-        invalid = ~targets.valid[side]
-        gap, first, last = _longest_run_s(invalid, weights)
-        defects += int(invalid.sum())
-        if gap > budgets["max_invalid_gap_s"]:
-            findings.append({"side": side, "frames": [first, last], "seconds": gap, "rule": "max_invalid_gap_s"})
-        worst = max(worst, gap)
-    return {
-        "status": "completed",
-        "score": 0.0 if findings else 1.0,
-        "level": 0 if findings else 2,
-        "advisories": [
-            f"{f['side']}: invalid source for {f['seconds']:.2f} s (frames {f['frames']})" for f in findings
-        ],
-        "metrics": {"defect_rows": defects, "longest_gap_s": worst},
-        "evidence": {"findings": findings},
-    }
+def _findings(art: JointArtifacts, kind: str) -> list[dict[str, Any]]:
+    """Source intervals conversion saw invalid for the given stream kind, as diagnostics (never graded here)."""
+    stream = "pico_controller" if kind == "wrist" else "manus_glove"
+    return [f for f in source_findings(art) if f["stream"] == stream]
 
 
 # --- wrist_pose_fidelity ----------------------------------------------------------------------------------------
@@ -202,9 +144,13 @@ WRIST_POSE_FIDELITY = CriterionDescriptor(
 
 
 def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Time within the position and rotation budgets, per required side."""
-    art, budgets = _art(data, profile), _budgets(profile)
-    weights, errors = _durations(art.times), _wrist_errors(art)
+    """Time within the position and rotation budgets, per required side.
+
+    The right-minus-left residual, from the same per-wrist residuals, is reported as a diagnostic.
+    """
+    ev, art = _evaluation(data, profile)
+    budgets, weights = _budgets(profile), _durations(ev.commands.times)
+    errors = {s: ev.wrist_error(s) for s in SIDES}
     ok = {
         s: (e[0] <= budgets["wrist_position_mm"]) & (e[1] <= budgets["wrist_rotation_deg"])
         for s, e in errors.items()
@@ -214,8 +160,23 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
     peak_p = max(float(errors[s][0][eligible[s]].max()) for s in SIDES if eligible[s].any())
     peak_r = max(float(errors[s][1][eligible[s]].max()) for s in SIDES if eligible[s].any())
     assessed = float(weights[np.any([eligible[s] for s in SIDES], axis=0)].sum())
+    both = eligible["left"] & eligible["right"]
+    relative: dict[str, Any] = {}
+    if both.any():
+        norm = np.linalg.norm(ev.relative_residual_mm, axis=1)
+        worst = int(np.argmax(np.where(both, norm, -1)))
+        relative = {
+            "peak_mm": float(norm[worst]),
+            "worst_frame": worst,
+            "worst_residual_mm_xyz": ev.relative_residual_mm[worst].tolist(),
+        }
     return _duration_result(
-        fractions, assessed, budgets, {"peak_position_mm": peak_p, "peak_rotation_deg": peak_r}, {}, []
+        fractions,
+        assessed,
+        budgets,
+        {"peak_position_mm": peak_p, "peak_rotation_deg": peak_r},
+        {"relative_placement": relative, "source_findings": _findings(art, "wrist")},
+        [],
     )
 
 
@@ -256,51 +217,13 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
     eligible = {s: art.targets.hand_valid[s] for s in SIDES}
     assessed = float(weights[np.any([eligible[s] for s in SIDES], axis=0)].sum())
     return _duration_result(
-        _fractions(ok, eligible, weights), assessed, budgets, {"peak_landmark_mm": max(peaks)}, {}, []
+        _fractions(ok, eligible, weights),
+        assessed,
+        budgets,
+        {"peak_landmark_mm": max(peaks)},
+        {"source_findings": _findings(art, "hand")},
+        [],
     )
-
-
-# --- bimanual_placement_fidelity --------------------------------------------------------------------------------
-
-BIMANUAL_PLACEMENT_FIDELITY = CriterionDescriptor(
-    id="bimanual_placement_fidelity",
-    version="1.0",
-    purpose="Is the right-minus-left wrist vector the robot reaches the one the targets ask for?",
-    requires=("joint commands", "wrist targets", "robot model"),
-    optional=(),
-    metrics={
-        "assessed_seconds": MetricSpec("number", "Eligible duration assessed", "s", "always present", 0),
-        "peak_bimanual_mm": MetricSpec("number", "Largest norm of the vector residual", "mm", "always present", 0),
-    },
-    score_formula="time with ||(FK_R - FK_L) - (target_R - target_L)|| in budget / time both wrists valid.",
-    score_interpretation="0.90 means the relative placement of the hands was within budget for 90% of the time.",
-    levels=_LEVELS,
-    parameters={k: DEFAULT_BUDGETS[k] for k in ("bimanual_mm", "minimum_fraction", "full_fraction")},
-)
-
-
-def compute_bimanual_placement_fidelity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Norm of the right-minus-left residual, signed XYZ kept for the strongest excursion."""
-    art, budgets = _art(data, profile), _budgets(profile)
-    weights = _durations(art.times)
-    fk_vec = _fk(art, "right")[:, :3, 3] - _fk(art, "left")[:, :3, 3]
-    tgt_vec = art.targets.wrist["right"][:, :3, 3] - art.targets.wrist["left"][:, :3, 3]
-    resid = (fk_vec - tgt_vec) * 1000.0
-    norm = np.linalg.norm(resid, axis=1)
-    eligible = art.targets.valid["left"] & art.targets.valid["right"]
-    if not eligible.any():
-        raise EvidenceUnavailable("no row has both wrists valid")
-    flags = norm <= budgets["bimanual_mm"]
-    score = float(weights[eligible & flags].sum() / weights[eligible].sum())
-    worst = int(np.argmax(np.where(eligible, norm, -1)))
-    return {
-        "status": "completed",
-        "score": score,
-        "level": _level(score, budgets),
-        "advisories": [],
-        "metrics": {"assessed_seconds": float(weights[eligible].sum()), "peak_bimanual_mm": float(norm[worst])},
-        "evidence": {"worst_frame": worst, "worst_residual_mm_xyz": resid[worst].tolist()},
-    }
 
 
 # --- command_smoothness -----------------------------------------------------------------------------------------
@@ -310,7 +233,7 @@ COMMAND_SMOOTHNESS = CriterionDescriptor(
     version="1.0",
     purpose="Are the exported joint velocities and accelerations within the robot's motion limits?",
     requires=("joint commands", "timestamps"),
-    optional=("wrist targets",),
+    optional=(),
     metrics={
         "assessed_seconds": MetricSpec("number", "Duration assessed", "s", "always present", 0),
         "peak_velocity_rad_s": MetricSpec("number", "Largest joint speed", "rad/s", "always present", 0),
@@ -326,27 +249,28 @@ COMMAND_SMOOTHNESS = CriterionDescriptor(
 
 
 def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Per-joint velocity and acceleration over the actual sample intervals against the robot's limits."""
-    art, budgets = _art(data, profile), _budgets(profile)
-    t = art.times
-    if t.size < 3 or np.any(np.diff(t) <= 0):
-        raise EvidenceUnavailable("timestamps do not advance, so velocities cannot be formed")
-    weights = _durations(t)
-    vel = np.gradient(art.angles, t, axis=0)
-    acc = np.gradient(vel, t, axis=0)
-    names = art.robot.joint_names()
+    """Interval velocity and acceleration of the exported commands against the robot's limits.
+
+    Derivatives are taken over the actual sample intervals (not centred), so a command alternating every row
+    is not smoothed away. An acceleration at a row spoils the two intervals that meet there.
+    """
+    ev, _ = _evaluation(data, profile)
+    budgets, weights = _budgets(profile), ev.intervals
+    vel, acc, names = ev.velocity, ev.acceleration, ev.commands.names
+    robot = ev.robot
     ok, worst_joint, advisories = {}, {}, []
     for side in SIDES:
-        cols = [names.index(j) for j in (*art.robot.arm_joints[side], *art.robot.hand_joints[side])]
-        over = (np.abs(vel[:, cols]) > art.robot.velocity_limit_rad_s) | (
-            np.abs(acc[:, cols]) > art.robot.acceleration_limit_rad_s2
-        )
-        ok[side] = ~np.any(over, axis=1)
-        if over.any():
-            joint = names[cols[int(np.argmax(np.abs(vel[:, cols]).max(axis=0)))]]
-            advisories.append(f"{side}: limit exceeded, fastest joint {joint}")
-            worst_joint[side] = joint
-    eligible = {s: np.ones(t.shape, dtype=bool) for s in SIDES}
+        cols = ev.columns(side)
+        bad = np.abs(vel[:, cols]) > robot.velocity_limit_rad_s
+        spike = np.abs(acc[:, cols]) > robot.acceleration_limit_rad_s2
+        bad[:-1] |= spike.any(axis=1)[:, None]
+        bad[1:] |= spike.any(axis=1)[:, None]
+        ok[side] = ~np.any(bad, axis=1)
+        if bad.any():
+            peak = np.abs(vel[:, cols]).max(axis=0)
+            worst_joint[side] = names[cols[int(np.argmax(peak))]]
+            advisories.append(f"{side}: limit exceeded, fastest joint {worst_joint[side]}")
+    eligible = {s: np.ones(weights.shape, dtype=bool) for s in SIDES}
     return _duration_result(
         _fractions(ok, eligible, weights),
         float(weights.sum()),
@@ -362,7 +286,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
 JOINT_FEASIBILITY = CriterionDescriptor(
     id="joint_feasibility",
     version="1.0",
-    purpose="Are the exported joint angles within the model's limits, with no invalid solver rows?",
+    purpose="Are the exported joint angles within the model's position limits?",
     requires=("joint commands", "robot model limits"),
     optional=(),
     metrics={
@@ -371,58 +295,95 @@ JOINT_FEASIBILITY = CriterionDescriptor(
             "integer", "Rows with a command outside its limits", "rows", "always present", 0
         ),
         "held_rows": MetricSpec(
-            "integer", "Rows where the previous solution was kept", "rows", "always present", 0
+            "integer",
+            "Rows where the previous solution was kept (reported, not scored)",
+            "rows",
+            "always present",
+            0,
         ),
     },
-    score_formula="time with every joint within limits and a solved row / assessed time; the lower side.",
-    score_interpretation="0.90 means the commands were feasible for 90% of the time.",
+    score_formula="time with every joint within its limits / assessed time; the lower side.",
+    score_interpretation="0.90 means the commands stayed inside the model's limits for 90% of the time.",
     levels=_LEVELS,
     parameters={k: DEFAULT_BUDGETS[k] for k in ("minimum_fraction", "full_fraction")},
 )
 
 
 def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, Any]:
-    """Angles against named model limits; held or invalid solver rows are infeasible."""
-    art, budgets = _art(data, profile), _budgets(profile)
-    weights = _durations(art.times)
-    limits = art.robot.limits()
-    names = art.robot.joint_names()
-    ok, out_rows, held_rows, advisories = {}, 0, 0, []
+    """Angles against named model limits. A held row is not a violation: it is classified, not scored.
+
+    A hold during a source dropout belongs to the owning source checks; a hold on a valid target is a solver
+    diagnostic (its cost already shows in wrist or hand fidelity).
+    """
+    ev, art = _evaluation(data, profile)
+    budgets, weights = _budgets(profile), _durations(ev.commands.times)
+    ok, out_rows, held_rows, advisories, holds = {}, 0, 0, [], {}
     for side in SIDES:
-        cols = [names.index(j) for j in (*art.robot.arm_joints[side], *art.robot.hand_joints[side])]
-        within = np.ones(art.angles.shape[0], dtype=bool)
-        for c in cols:
-            lo, hi = limits[names[c]]
-            if lo is not None:
-                within &= art.angles[:, c] >= lo - 1e-6
-            if hi is not None:
-                within &= art.angles[:, c] <= hi + 1e-6
-        solved = np.asarray(art.status[side] == "solved")
-        out_rows += int((~within).sum())
-        held_rows += int((~solved).sum())
-        ok[side] = within & solved
-        if (~within).any():
-            advisories.append(f"{side}: {int((~within).sum())} rows outside joint limits")
-    eligible = {s: np.ones(art.times.shape, dtype=bool) for s in SIDES}
+        outside = ev.out_of_range(side)
+        ok[side] = ~outside
+        out_rows += int(outside.sum())
+        held = np.asarray(art.status[side] != "solved")
+        held_rows += int(held.sum())
+        holds[side] = {
+            "source_dropout_rows": int((held & ~art.targets.valid[side]).sum()),
+            "solver_holds_on_valid_targets": [int(i) for i in np.flatnonzero(held & art.targets.valid[side])],
+        }
+        if outside.any():
+            advisories.append(f"{side}: {int(outside.sum())} rows outside joint limits")
+    eligible = {s: np.ones(weights.shape, dtype=bool) for s in SIDES}
     return _duration_result(
         _fractions(ok, eligible, weights),
         float(weights.sum()),
         budgets,
         {"out_of_range_rows": out_rows, "held_rows": held_rows},
-        {},
+        {"holds": holds},
         advisories,
     )
+
+
+# --- label_integrity --------------------------------------------------------------------------------------------
+
+LABEL_INTEGRITY = CriterionDescriptor(
+    id="label_integrity",
+    version="1.0",
+    purpose="Do the published LeRobot rows carry the intended named commands at the declared rate and alignment?",
+    requires=("published dataset rows",),
+    optional=(),
+    metrics={
+        "checks_run": MetricSpec("integer", "Integrity checks run", "checks", "always present", 0),
+        "checks_failed": MetricSpec("integer", "Integrity checks that failed", "checks", "always present", 0),
+    },
+    score_formula="share of integrity checks that pass; any failure puts the criterion at level 0.",
+    score_interpretation="1 means the delivered rows match the declared layout, units, rate and commands.",
+    levels={0: "a delivered-label defect", 2: "all label checks pass"},
+)
+
+
+def compute_label_integrity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
+    """Names and order, units, timestamps and cadence, state/action alignment, and agreement with intent."""
+    if commands_source(profile) != "published":
+        raise EvidenceUnavailable("published rows are not evaluated (joint_quality.commands is 'mapping')")
+    art = _art(data, profile)
+    checks = published_evaluation(art, profile.joint_quality or {})[1]
+    failed = [c for c in checks if not c["ok"]]
+    return {
+        "status": "completed",
+        "score": 1.0 - len(failed) / len(checks),
+        "level": 0 if failed else 2,
+        "advisories": [f"{c['check']}: {c['detail']}" for c in failed],
+        "metrics": {"checks_run": len(checks), "checks_failed": len(failed)},
+        "evidence": {"checks": checks, "failed": [c["check"] for c in failed]},
+    }
 
 
 #: Every member criterion: id -> (descriptor, compute).
 MEMBERS: dict[str, tuple[CriterionDescriptor, Callable[[EpisodeData, Profile], dict[str, Any]]]] = {
     d.id: (d, c)
     for d, c in (
-        (CONVERSION_DATA_QUALITY, compute_conversion_data_quality),
         (WRIST_POSE_FIDELITY, compute_wrist_pose_fidelity),
         (HAND_ARTICULATION_FIDELITY, compute_hand_articulation_fidelity),
-        (BIMANUAL_PLACEMENT_FIDELITY, compute_bimanual_placement_fidelity),
         (COMMAND_SMOOTHNESS, compute_command_smoothness),
         (JOINT_FEASIBILITY, compute_joint_feasibility),
+        (LABEL_INTEGRITY, compute_label_integrity),
     )
 }
