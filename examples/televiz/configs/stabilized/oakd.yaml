@@ -4,7 +4,7 @@
 # An OAK-D on USB 3 and a headset. The tracker runs on the mono stereo pair
 # and the picture is the colour camera's, so the view is mono.
 #
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/oakd.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/oakd.yaml
 #
 # Needs a model whose colour camera is frame-synced with the stereo pair:
 # the OAK-D models ending in 97. Calibration and IMU come from the device.
@@ -14,7 +14,7 @@ display:
 
 source:
   # The camera, as the camera package describes one: see its
-  # configs/oakd.yaml for the keys.
+  # configs/fixed/oakd.yaml for the keys.
   camera:
     name: oakd
     type: oakd

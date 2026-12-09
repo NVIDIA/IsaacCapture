@@ -178,6 +178,20 @@ check_system_deps() {
             py_dev_ver="$("$sys_py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
         fi
     fi
+    if [[ "$MODE" != sender ]]; then
+        # Only a system Python needs its -dev package. A Python that uv
+        # manages brings its own headers, and apt has no pythonX.Y-dev for
+        # a version the system does not ship.
+        # The environment's base installation says which it is: /usr for
+        # the system's, whether the environment links or copies it.
+        if [[ -x "$VENV_DIR/bin/python" ]]; then
+            local base
+            base="$("$VENV_DIR/bin/python" -c 'import sys; print(sys.base_prefix)' 2>/dev/null || true)"
+            [[ "$base" == /usr ]] || py_dev_ver=""
+        elif [[ ! -x "/usr/bin/python$PYTHON_VERSION" ]]; then
+            py_dev_ver=""
+        fi
+    fi
     if [[ -n "$py_dev_ver" ]] && { ! pkg-config --exists "python-$py_dev_ver" 2>/dev/null \
             || [[ ! -f "/usr/include/python$py_dev_ver/Python.h" ]]; }; then
         pkgs+=("python${py_dev_ver}-dev")
@@ -759,10 +773,10 @@ if [[ "$MODE" == full ]]; then
     # Absolute paths: setup may be invoked from anywhere (repo root, the sample
     # dir, or over ssh). Don't hand out a command that depends on the reader's cwd.
     note "source $VENV_DIR/bin/activate"
-    note "next, for the stabilized view: cuVSLAM (step 2 of 'Setup' in the Televiz guide),"
+    note "next, for the stabilized view: cuVSLAM ('Add the stabilized view' in the Televiz guide's Setup),"
     note "then the guide's 'First run', which needs no display"
     note "the fixed view, in a desktop window:"
-    note "  python -m isaaccapture_examples.televiz $TELEVIZ_CAMERAS_DIR/configs/synthetic.yaml --mode window"
+    note "  python -m isaaccapture_examples.televiz $(dirname "$TELEVIZ_CAMERAS_DIR")/configs/fixed/synthetic.yaml --mode window"
     # A build of isaaccapture from the checkout, which setup falls back to
     # while no release is on the package index, leaves the CloudXR runtime
     # out. The import check above cannot see that: the Python modules are

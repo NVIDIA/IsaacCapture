@@ -64,9 +64,9 @@ One command runs both views, and the config file decides which:
      - Fixed view
      - Stabilized view
    * - Config
-     - A camera list, in :code-dir:`examples/televiz/cameras/configs/
-       <examples/televiz/cameras/configs>`
-     - :code-dir:`examples/televiz/configs/ <examples/televiz/configs>`
+     - A camera list, in :code-dir:`examples/televiz/configs/fixed/
+       <examples/televiz/configs/fixed>`
+     - :code-dir:`examples/televiz/configs/stabilized/ <examples/televiz/configs/stabilized>`
    * - Holds
      - Any number of cameras under ``cameras``
      - One stereo camera under ``source.camera``
@@ -104,7 +104,9 @@ record demonstrations; see `Next steps`_ for those.
       :class: code-100col
 
       examples/televiz/
-      ├── configs/               — one YAML per camera, and an example calibration
+      ├── configs/
+      │   ├── fixed/             — the camera lists, one YAML per source kind
+      │   └── stabilized/        — one YAML per camera, and an example calibration
       ├── python/isaaccapture_examples/televiz/
       │   ├── app.py             — command line, CloudXR runtime, session, shutdown
       │   ├── fetch_cuvslam.py   — downloads, builds and installs cuVSLAM
@@ -114,7 +116,6 @@ record demonstrations; see `Next steps`_ for those.
       │   └── render/            — the plane, its placement and controls, recenter, the window
       ├── televiz.sh             — setup / loopback / deploy / service-*
       └── cameras/               — the camera package
-          ├── configs/           — one YAML per source kind
           └── python/isaaccapture_examples/televiz_cameras/
               ├── viewer.py          — the viewer of a camera list
               ├── camera_streamer.py — robot-side RTP sender

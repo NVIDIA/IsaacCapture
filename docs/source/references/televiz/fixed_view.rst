@@ -8,29 +8,29 @@ The fixed view places any number of cameras in front of you, one surface per cam
 single-view cameras, recordings, panoramas, and cameras streamed from a robot to a
 workstation. Nothing is tracked, so it needs no cuVSLAM: only the :doc:`setup <setup>`.
 
-Its config is a **camera list**, in :code-dir:`examples/televiz/cameras/configs/
-<examples/televiz/cameras/configs>`. A camera list is the form of the ``camera_viz`` example of
+Its config is a **camera list**, in :code-dir:`examples/televiz/configs/fixed/
+<examples/televiz/configs/fixed>`. A camera list is the form of the ``camera_viz`` example of
 earlier releases; its configs run here unchanged (in a headset on a Jetson Orin each camera
 needs ``compositor: builtin``):
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/multi_camera.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/multi_camera.yaml
 
 .. _recorded-camera-streaming:
 
 First run: a recording, no camera
 ---------------------------------
 
-:code-file:`cameras/configs/replay.yaml <examples/televiz/cameras/configs/replay.yaml>` replays
+:code-file:`configs/fixed/replay.yaml <examples/televiz/configs/fixed/replay.yaml>` replays
 a test clip through the same path a live camera uses. Fetch the clip with
 Git LFS if your checkout holds only its pointer, then run:
 
 .. code-block:: bash
 
    git lfs pull --include="examples/televiz/cameras/test_data/recording.mp4"
-   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml                 # XR headset (default)
-   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/replay.yaml --mode window   # desktop window instead
+   python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/replay.yaml                 # XR headset (default)
+   python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/replay.yaml --mode window   # desktop window instead
 
 In XR mode, open the printed client URL in the headset's browser, accept the host's
 certificate, and click **Connect** (:ref:`connect-xr-headset`). On a Jetson Orin see
@@ -68,7 +68,7 @@ resolution and frame rate in the camera's config, and run it:
 
 .. code-block:: bash
 
-   python -m isaaccapture_examples.televiz examples/televiz/cameras/configs/v4l2.yaml     # or oakd.yaml / zed.yaml / argus_shw5g.yaml
+   python -m isaaccapture_examples.televiz examples/televiz/configs/fixed/v4l2.yaml     # or oakd.yaml / zed.yaml / argus_shw5g.yaml
 
 **You should see** the startup lines with the camera's tag (``[v4l2]``, ``[oakd]``, ``[zed]``,
 ``[argus]``) and the live feed, one plane per entry of the list. A node without the configured
@@ -80,8 +80,8 @@ image on one plane. For per-eye stereo use ``zed.yaml`` (``type: zed``, ``stereo
 Your own recording
 ------------------
 
-In :code-file:`cameras/configs/replay.yaml
-<examples/televiz/cameras/configs/replay.yaml>` point ``path`` at a file OpenCV's FFmpeg
+In :code-file:`configs/fixed/replay.yaml
+<examples/televiz/configs/fixed/replay.yaml>` point ``path`` at a file OpenCV's FFmpeg
 backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:
 
 .. code-block:: yaml
@@ -89,7 +89,7 @@ backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:
    cameras:
      - name: replay
        type: video
-       path: ../test_data/recording.mp4   # relative to this YAML's directory
+       path: ../../cameras/test_data/recording.mp4   # relative to this YAML's directory
        loop: true                         # false = hold the last frame at end of file
        fps: 0                             # 0 = the file's native rate
        stereo: false                      # true = split a side-by-side recording into eyes
@@ -229,7 +229,7 @@ A change shows for about 2.5 seconds on a panel in the headset, and on the
           offset_rate_m_per_s: 0.5
           angle_rate_deg_per_s: 40.0
 
-   :code-file:`cameras/configs/zed.yaml <examples/televiz/cameras/configs/zed.yaml>` shows the
+   :code-file:`configs/fixed/zed.yaml <examples/televiz/configs/fixed/zed.yaml>` shows the
    limits of each control.
 
 Stereo plane distance
@@ -262,7 +262,7 @@ Configuration
 -------------
 
 In the list form each entry of ``cameras`` becomes its own surface (and, in split mode, its
-own RTP port). :code-dir:`cameras/configs/ <examples/televiz/cameras/configs>` has a commented
+own RTP port). :code-dir:`configs/fixed/ <examples/televiz/configs/fixed>` has a commented
 YAML per source kind. Abbreviated:
 
 .. note::

@@ -29,7 +29,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..fetch_cuvslam import CUVSLAM_VERSION
+from ..fetch_cuvslam import CUVSLAM_VERSION, FETCH_COMMAND
 from ..pipeline.actions import ACTIONS, Action, ActionStream
 from ..pipeline.config import CorrectionsConfig, PoseConfig
 from ..pipeline.mailbox import Mailbox
@@ -49,9 +49,6 @@ log = logging.getLogger("isaaccapture.televiz.stages.pose_cuvslam")
 # (x-left, y-down, z-back). The gravity alignment composes onto it.
 WORLD_ALIGN = np.diag([-1.0, 1.0, -1.0, 1.0])
 
-_FETCH_COMMAND = (
-    "python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license"
-)
 
 _cublas_preloaded = False
 
@@ -88,13 +85,13 @@ def _import_cuvslam():
     except ImportError as exc:
         raise RuntimeError(
             "pose.type cuvslam needs the cuvslam Python package; install it "
-            f"with `{_FETCH_COMMAND}`"
+            f"with `{FETCH_COMMAND}`"
         ) from exc
     if not hasattr(getattr(cuvslam, "Tracker", None), "OdometryConfig"):
         raise RuntimeError(
             f"the installed cuvslam {getattr(cuvslam, '__version__', '?')} "
             f"has a different Python API; this example uses {CUVSLAM_VERSION}, "
-            f"which `{_FETCH_COMMAND}` installs"
+            f"which `{FETCH_COMMAND}` installs"
         )
     return cuvslam
 

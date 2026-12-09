@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import cameras
+from ..fetch_cuvslam import FETCH_COMMAND
 from .config import (
     _SECTIONS,
     VIEWER_LAYOUT,
@@ -262,9 +263,9 @@ def _plan_camera_list(raw: dict, path: Path, display_mode, has_tracker) -> RunPl
     if not asked and not has_tracker():
         log.warning(
             "cuVSLAM is not installed, so camera %r is shown in the fixed view: "
-            "`python -m isaaccapture_examples.televiz.fetch_cuvslam "
-            "--accept-license` installs it (the guide, 'cuVSLAM')",
+            "`%s` installs it (the guide, 'Add the stabilized view')",
             name,
+            FETCH_COMMAND,
         )
         return plain("cuVSLAM is not installed")
     _check_as_the_viewer(raw, path)

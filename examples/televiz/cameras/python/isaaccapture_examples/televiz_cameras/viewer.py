@@ -12,7 +12,7 @@ The same YAML file drives ``camera_streamer.py``, so both ends of an
 RTP-mode deployment share one config.
 
 Started by the televiz example, which hands a camera list on to ``main``:
-    python -m isaaccapture_examples.televiz configs/v4l2.yaml
+    python -m isaaccapture_examples.televiz configs/fixed/v4l2.yaml
 """
 
 from __future__ import annotations

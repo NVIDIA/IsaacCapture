@@ -11,7 +11,7 @@
 #   ./televiz.sh run CONFIG [--mode M]      run televiz (honors source:)
 #
 # Remote (Jetson robot):
-#   ./televiz.sh deploy --host H --user U [--password P] CONFIG
+#   ./televiz.sh deploy --host H --user U [--password P] CONFIG   (a camera list in configs/fixed)
 #   ./televiz.sh service-status   --host H --user U [--password P]
 #   ./televiz.sh service-logs     --host H --user U [--password P]
 #   ./televiz.sh service-restart  --host H --user U [--password P]
@@ -22,9 +22,13 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The camera package: its environment, its configs and the setup script are
-# there, and it is the folder ``deploy`` copies to the robot.
+# The camera package: its environment and the setup script are there, and it
+# is the folder ``deploy`` copies to the robot, with the camera lists.
 CAMERAS_DIR="$HERE/cameras"
+# The camera lists (fixed-view configs). ``deploy`` copies them to the same
+# relative path on the robot.
+CAMERA_LISTS_REL="configs/fixed"
+CAMERA_LISTS_DIR="$HERE/$CAMERA_LISTS_REL"
 SCRIPTS_DIR="$CAMERAS_DIR/scripts"
 SERVICE_NAME="camera-streamer"
 SERVICE_TEMPLATE="$SCRIPTS_DIR/${SERVICE_NAME}.service.in"
@@ -110,8 +114,12 @@ rsync_to_remote() {
     if [[ -n "$REMOTE_PASSWORD" ]]; then
         rsync_ssh="sshpass -e $rsync_ssh"
     fi
+    # /configs/ and /cameras are not in the package: the second copy below
+    # and ``deploy`` make them, so --delete must leave them alone.
     rsync -az --delete \
         --exclude='.venv/' \
+        --exclude='/configs/' \
+        --exclude='/cameras' \
         --exclude='codec/build/' \
         --exclude='python/isaaccapture_examples/televiz_cameras/argus/build/' \
         --exclude='python/isaaccapture_examples/televiz_cameras/argus/*.so' \
@@ -120,6 +128,13 @@ rsync_to_remote() {
         --exclude='.pytest_cache/' \
         -e "$rsync_ssh" \
         "$CAMERAS_DIR/" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/"
+    # The camera lists, at the path they have in a checkout. ``cameras`` on
+    # the robot points at the package itself, so a list's path to the
+    # package's files (../../cameras/test_data/...) holds there too.
+    ssh_run "mkdir -p $REMOTE_DIR/$CAMERA_LISTS_REL && ln -sfn . $REMOTE_DIR/cameras"
+    rsync -az --delete \
+        -e "$rsync_ssh" \
+        "$CAMERA_LISTS_DIR/" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/$CAMERA_LISTS_REL/"
 }
 
 # ──────────────────────────────────────────────────────────────────────
@@ -297,17 +312,26 @@ cmd_deploy() {
         exit 1
     }
     local config="${REMOTE_REST[0]}"
-    # CONFIG is a file inside the camera package, which is what the robot
-    # gets: a path from where you are, or one inside that folder.
+    # CONFIG is one of the camera lists, which the robot gets with the
+    # camera package: a path from where you are, or one from this script's
+    # folder ($CAMERA_LISTS_REL/NAME.yaml), or a file name in the lists'
+    # folder. Paths are compared resolved, so a checkout behind a symlink
+    # and a path with ``..`` are judged by the file they name.
+    local lists abs=""
+    lists="$(realpath "$CAMERA_LISTS_DIR")"
     if [[ -f "$config" ]]; then
-        local abs
         abs="$(realpath "$config")"
-        [[ "$abs" == "$CAMERAS_DIR"/* ]] && config="${abs#"$CAMERAS_DIR"/}"
+    elif [[ -f "$HERE/$config" ]]; then
+        abs="$(realpath "$HERE/$config")"
+    elif [[ -f "$CAMERA_LISTS_DIR/$config" ]]; then
+        abs="$(realpath "$CAMERA_LISTS_DIR/$config")"
     fi
-    [[ -f "$CAMERAS_DIR/$config" ]] || {
-        log_error "config not found: $CAMERAS_DIR/$config"
+    [[ -n "$abs" ]] || { log_error "config not found: $config"; exit 1; }
+    [[ "$abs" == "$lists"/* ]] || {
+        log_error "$config is not a camera list in $CAMERA_LISTS_DIR: deploy copies only those to the robot"
         exit 1
     }
+    config="$CAMERA_LISTS_REL/${abs#"$lists"/}"
     [[ -f "$SERVICE_TEMPLATE" ]] || {
         log_error "service template missing: $SERVICE_TEMPLATE"
         exit 1
@@ -337,6 +361,7 @@ cmd_deploy() {
         log_info "Run manually with:"
         log_info "  ssh $REMOTE_USER@$REMOTE_HOST 'cd ~/televiz_cameras && .venv/bin/python -m isaaccapture_examples.televiz_cameras.camera_streamer $config$manual_host_flag'"
         log_info "Re-run without --no-service when you're ready to install the systemd unit."
+        log_info "A unit an earlier deploy installed is unchanged, and so are the lists it names."
         return 0
     fi
 
@@ -366,6 +391,10 @@ sed -e "s|{{WORKDIR}}|\$workdir|g" \
     "\$workdir/scripts/${SERVICE_NAME}.service.in" \
     > "\$unit_dir/${SERVICE_NAME}.service"
 echo "wrote \$unit_dir/${SERVICE_NAME}.service"
+# A robot deployed before the lists moved has them in configs/ itself. The
+# unit no longer names one, so remove them: a sender started by hand cannot
+# then read an old copy. find, not a glob: it does nothing without a match.
+find "\$workdir/configs" -maxdepth 1 -type f -name '*.yaml' -delete
 systemctl --user daemon-reload
 REMOTE
 )
@@ -507,15 +536,15 @@ ENVIRONMENT (remote commands)
 
 EXAMPLES
     ./televiz.sh setup
-    ./televiz.sh loopback configs/v4l2.yaml
-    ./televiz.sh deploy --host 10.29.90.127 --user nvidia configs/v4l2.yaml
-    ./televiz.sh run configs/v4l2.yaml
-    ./televiz.sh run configs/replay.yaml --mode window   # no headset needed
+    ./televiz.sh loopback configs/fixed/v4l2.yaml
+    ./televiz.sh deploy --host 10.29.90.127 --user nvidia configs/fixed/v4l2.yaml
+    ./televiz.sh run configs/fixed/v4l2.yaml
+    ./televiz.sh run configs/fixed/replay.yaml --mode window   # no headset needed
 
     # Env-var style (avoids passwords in shell history / argv):
     export REMOTE_HOST=10.29.90.127 REMOTE_USER=nvidia
     read -s REMOTE_PASSWORD && export REMOTE_PASSWORD
-    ./televiz.sh deploy configs/v4l2.yaml
+    ./televiz.sh deploy configs/fixed/v4l2.yaml
     ./televiz.sh service-logs
 
 SSH AUTH

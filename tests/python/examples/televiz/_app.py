@@ -74,10 +74,10 @@ ZED_SOURCE = (
 )
 
 #: A ZED on the desk.
-ZED = Setup("configs/zed.yaml", ("--mode", "xr"))
+ZED = Setup("configs/stabilized/zed.yaml", ("--mode", "xr"))
 #: An OAK-D on the desk: the mono colour view.
-OAKD = Setup("configs/oakd.yaml", ("--mode", "xr"))
+OAKD = Setup("configs/stabilized/oakd.yaml", ("--mode", "xr"))
 #: No camera: the room the camera package draws.
-SYNTHETIC = Setup("configs/synthetic.yaml", ("--mode", "xr"))
+SYNTHETIC = Setup("configs/stabilized/synthetic.yaml", ("--mode", "xr"))
 SETUPS = [ZED, OAKD, SYNTHETIC]
 SETUP_IDS = ["zed", "oakd", "synthetic"]

@@ -30,6 +30,8 @@ from .pipeline.config import AppConfig, ConfigError
 from .pipeline.lifecycle import ShutdownWatchdog, StopFlag
 from .pipeline.mailbox import Mailbox
 from .pipeline.pipeline import Pipeline
+from .fetch_cuvslam import FETCH_COMMAND
+from .pipeline import plan as planner
 from .pipeline.plan import RunPlan, plan_run
 from .sources import build_source
 
@@ -474,6 +476,17 @@ def main(argv: Optional[list] = None) -> int:
     config = plan.tracked
     if plan.listed is not None:
         log.info("%s: %s", args.config, plan.reason)
+
+    if config.pose.type == "cuvslam" and not planner.tracker_installed():
+        # Said here, for the check and the run alike: the tracker's stage
+        # would report it only once the headset is connected.
+        log.error(
+            "%s: this config runs the stabilized view, which needs cuVSLAM, "
+            "and cuVSLAM is not installed; install it with `%s`",
+            args.config,
+            FETCH_COMMAND,
+        )
+        return 2
 
     if args.check:
         if config.display.mode == "xr":

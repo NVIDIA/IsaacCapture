@@ -30,8 +30,8 @@ The guide sources ([televiz.rst](../../docs/source/references/televiz.rst), its 
 [televiz/](../../docs/source/references/televiz/),
 [camera_streaming.rst](../../docs/source/references/camera_streaming.rst)) are
 included in this checkout for offline reading and documentation updates.
-Sample configurations are in [configs/](configs/) and
-[cameras/configs/](cameras/configs/).
+Sample configurations are in [configs/fixed/](configs/fixed/), the camera lists of the
+fixed view, and [configs/stabilized/](configs/stabilized/).
 
 ## External materials
 

@@ -35,8 +35,10 @@ ImuSamples = cameras.frames().ImuSamples
 PictureCalibration = cameras.frames().PictureCalibration
 StereoCalibration = cameras.frames().StereoCalibration
 
-CONFIG = EXAMPLE_DIR / "configs" / "zed.yaml"
-CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "calibration_params.yaml"
+CONFIG = EXAMPLE_DIR / "configs" / "stabilized" / "zed.yaml"
+CALIBRATION = (
+    EXAMPLE_DIR / "configs" / "stabilized" / "calibrations" / "calibration_params.yaml"
+)
 ZED_ENTRY = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
 #: What a stand-in for the camera package says of any entry: a camera that stores
 #: its calibration, of rectified images, with no picture of its own.
@@ -61,7 +63,7 @@ def test_the_shipped_zed_config_names_a_camera_that_the_camera_package_takes():
 
 
 def test_the_shipped_no_camera_config_asks_the_camera_package_to_draw_a_room():
-    config = AppConfig.load(EXAMPLE_DIR / "configs" / "synthetic.yaml")
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / "stabilized" / "synthetic.yaml")
     assert config.source.camera["type"] == "synthetic"
     assert config.source.camera["scene"] == "room"
     assert config.source.calibration == ""  # the drawn camera knows its own
@@ -125,7 +127,7 @@ def test_what_the_camera_package_refuses_fails_when_the_config_is_loaded(
 
 
 def test_the_shipped_oakd_config_is_a_mono_view_of_the_colour_camera():
-    config = AppConfig.load(EXAMPLE_DIR / "configs" / "oakd.yaml")
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / "stabilized" / "oakd.yaml")
     camera = config.source.camera
     assert (camera["type"], camera["mode"]) == ("oakd", "stereo_rgb")
     # Three full-size streams do not fit on the USB link at this rate.
@@ -170,7 +172,7 @@ def test_a_rectification_the_camera_s_calibration_lacks_fails_at_load(tmp_path):
 
 def test_the_shipped_replay_config_names_a_side_by_side_recording(tmp_path):
     shutil.copytree(EXAMPLE_DIR / "configs", tmp_path / "configs")
-    path = tmp_path / "configs" / "replay.yaml"
+    path = tmp_path / "configs" / "stabilized" / "replay.yaml"
     # The recording is the user's own: the config is refused without it.
     with pytest.raises(ConfigError, match=r"no recording at .*stereo_sbs\.mp4"):
         AppConfig.load(path)
@@ -1331,7 +1333,7 @@ def test_a_looping_recording_played_by_the_camera_package_counts_its_restarts(
 
 @needs_gpu
 def test_the_drawn_room_goes_from_the_camera_package_to_a_frame_with_its_own_calibration():
-    config = AppConfig.load(EXAMPLE_DIR / "configs" / "synthetic.yaml")
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / "stabilized" / "synthetic.yaml")
     frames = Mailbox("frames")
     stage = sc.StereoCameraStage(config.source, frames)
     stage.setup()

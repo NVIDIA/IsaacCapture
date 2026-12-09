@@ -24,5 +24,5 @@ covers deployment to a robot and streaming from it.
 The guide sources ([televiz.rst](../../../docs/source/references/televiz.rst), its pages in
 [televiz/](../../../docs/source/references/televiz/),
 [camera_streaming.rst](../../../docs/source/references/camera_streaming.rst)) are included
-in this checkout for offline reading and documentation updates. Sample configurations
-are in [configs/](configs/).
+in this checkout for offline reading and documentation updates. Sample camera lists
+are in [../configs/fixed/](../configs/fixed/).

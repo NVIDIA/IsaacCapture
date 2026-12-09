@@ -94,7 +94,7 @@ def test_a_tracked_camera_list_is_told_its_own_key(monkeypatch, tmp_path, caplog
     monkeypatch.setattr(
         plan, "tracker_installed", lambda: True
     )  # so the list is tracked
-    shipped = EXAMPLE_DIR / "cameras" / "configs" / "synthetic_room.yaml"
+    shipped = EXAMPLE_DIR / "configs" / "fixed" / "synthetic_room.yaml"
     # The shipped file turns tracking off; without that line it is tracked.
     listed = tmp_path / "synthetic_room.yaml"
     listed.write_text(shipped.read_text().replace("\npose: {type: none}\n", "\n"))

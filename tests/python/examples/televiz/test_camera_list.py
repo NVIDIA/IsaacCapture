@@ -25,7 +25,7 @@ from isaaccapture_examples.televiz.pipeline.config import (
 )
 from isaaccapture_examples.televiz.pipeline.plan import plan_run
 
-CAMERA_PACKAGE_CONFIGS = EXAMPLE_DIR / "cameras" / "configs"
+CAMERA_PACKAGE_CONFIGS = EXAMPLE_DIR / "configs" / "fixed"
 
 ZED = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
 MONO = {"name": "cam", "type": "v4l2", "device": "/dev/video0"}
@@ -96,8 +96,10 @@ def test_no_config_of_the_camera_package_is_left_out():
 
 
 def test_this_example_s_own_form_is_planned_as_before():
-    made = plan_run(EXAMPLE_DIR / "configs" / "zed.yaml")
-    assert made.tracked == AppConfig.load(EXAMPLE_DIR / "configs" / "zed.yaml")
+    made = plan_run(EXAMPLE_DIR / "configs" / "stabilized" / "zed.yaml")
+    assert made.tracked == AppConfig.load(
+        EXAMPLE_DIR / "configs" / "stabilized" / "zed.yaml"
+    )
     assert made.listed is None
 
 
@@ -236,7 +238,9 @@ def test_the_built_in_compositor_s_earlier_name_is_taken_too(tmp_path):
 def test_a_tracked_camera_of_a_list_gets_the_camera_package_controller_layout(tmp_path):
     bound = plan(tmp_path, {"cameras": [ZED]}).tracked.bindings
     assert {k: getattr(bound, k) for k in VIEWER_LAYOUT} == VIEWER_LAYOUT
-    shipped = AppConfig.load(EXAMPLE_DIR / "configs" / "zed.yaml").bindings
+    shipped = AppConfig.load(
+        EXAMPLE_DIR / "configs" / "stabilized" / "zed.yaml"
+    ).bindings
     assert bound == shipped  # the layout the shipped configs write out
 
 
@@ -249,7 +253,9 @@ def test_a_list_binds_its_own_inputs_or_none(tmp_path):
 
 
 def test_a_camera_shown_as_one_picture_is_not_shown_in_stereo(tmp_path):
-    oakd = yaml.safe_load((EXAMPLE_DIR / "configs" / "oakd.yaml").read_text())
+    oakd = yaml.safe_load(
+        (EXAMPLE_DIR / "configs" / "stabilized" / "oakd.yaml").read_text()
+    )
     entry = {**oakd["source"]["camera"], "stereo": True}
     made = plan(tmp_path, {"cameras": [entry]}).tracked
     assert made.render.stereo is False
@@ -360,7 +366,7 @@ def test_without_cuvslam_a_list_is_shown_untracked_and_the_log_says_so(
         made = plan(tmp_path, {"cameras": [ZED]}, has_tracker=lambda: False)
     assert made.tracked is None and made.reason == "cuVSLAM is not installed"
     assert "fetch_cuvslam --accept-license" in caplog.text
-    # Asked for, it is planned: the tracker's stage reports what is missing.
+    # Asked for, it is planned: the app then says what is missing.
     asked = {"cameras": [ZED], "pose": {"mode": "slam"}}
     assert plan(tmp_path, asked, has_tracker=lambda: False).tracked is not None
 
@@ -491,6 +497,29 @@ def test_the_app_looks_up_whether_the_tracker_is_installed(
     monkeypatch.setattr(planner, "tracker_installed", lambda: False)
     assert televiz.main([path, "--check"]) == 0
     assert "fixed view: cuVSLAM is not installed" in capsys.readouterr().out
+
+
+def test_a_stabilized_config_without_cuvslam_fails_the_check_and_the_run(
+    tmp_path, monkeypatch, capsys, caplog
+):
+    """The run would stop when the tracker starts; the check says so, and
+    names the command that installs cuVSLAM."""
+    from isaaccapture_examples.televiz.pipeline import plan as planner
+
+    shipped = str(EXAMPLE_DIR / "configs" / "stabilized" / "synthetic.yaml")
+    monkeypatch.setattr(planner, "tracker_installed", lambda: False)
+    with caplog.at_level("ERROR"):
+        assert televiz.main([shipped, "--mode", "none", "--check"]) == 2
+    assert "cuVSLAM is not installed" in caplog.text
+    assert "fetch_cuvslam" in caplog.text
+    assert "check ok" not in capsys.readouterr().out
+    # A camera list that asks for tracking is refused the same way, and so
+    # is the run: it does not start a headset session first.
+    asked = write(tmp_path, {"cameras": [ZED], "pose": {"mode": "vo"}})
+    assert televiz.main([asked, "--mode", "none", "--check"]) == 2
+    assert televiz.main([shipped, "--mode", "none", "--max-runtime", "0"]) == 2
+    monkeypatch.setattr(planner, "tracker_installed", lambda: True)
+    assert televiz.main([shipped, "--mode", "none", "--check"]) == 0
 
 
 def test_a_test_cannot_start_the_camera_package_s_viewer(tmp_path):
