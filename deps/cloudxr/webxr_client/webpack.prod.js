@@ -22,12 +22,16 @@ const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const { chunkFilename, chunkOptimization } = require('./webpack.chunkNames.js');
 
-// The Inter font is inlined into bundle.js; OFL 1.1 requires its notice to travel with it.
-// Added at the report stage so minification cannot strip it.
-const interNotice = fs.readFileSync(
-  path.resolve(__dirname, 'gooeyxr/src/text/fontAssets/OFL.txt'),
-  'utf8'
-);
+// Third-party software inlined into bundle.js whose licenses require the notice to travel with it
+// (Inter: OFL 1.1; opentype.js: MIT). Added at the report stage so minification cannot strip it.
+const openTypeDir = path.dirname(require.resolve('opentype.js/package.json'));
+const bundledNotices = [
+  ['Bundled font: Inter', 'gooeyxr/src/text/fontAssets/OFL.txt'],
+  ['Bundled library: opentype.js', path.join(openTypeDir, 'LICENSE')],
+].map(([title, file]) => {
+  const text = fs.readFileSync(path.resolve(__dirname, file), 'utf8');
+  return `${title}\n\n${text.trim()}`;
+});
 
 module.exports = merge(common, {
   mode: 'production',
@@ -36,7 +40,7 @@ module.exports = merge(common, {
   optimization: chunkOptimization,
   plugins: [
     new webpack.BannerPlugin({
-      banner: `Bundled font: Inter\n\n${interNotice.trim()}`,
+      banner: bundledNotices.join('\n\n'),
       test: /^bundle\.js$/,
       raw: false,
       stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
