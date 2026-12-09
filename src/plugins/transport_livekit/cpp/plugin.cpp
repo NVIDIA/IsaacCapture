@@ -50,8 +50,29 @@ public:
     void request(livekit::RemoteParticipant* participant,
                  const std::shared_ptr<livekit::RemoteTrackPublication>& publication)
     {
-        if (participant && publication && participant->identity() == publisher && publication->name() == name)
+        if (!participant || !publication || participant->identity() != publisher || publication->name() != name)
+            return;
+        std::lock_guard guard(mutex);
+        if (!ended)
+        {
             publication->setSubscribed(true);
+            requested = publication;
+        }
+    }
+    void close() noexcept
+    {
+        std::lock_guard guard(mutex);
+        ended = true;
+        try
+        {
+            if (requested)
+                requested->setSubscribed(false);
+        }
+        catch (const std::exception& e)
+        {
+            isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("Unsubscribe: {}", e.what());
+        }
+        requested.reset();
     }
     void onTrackPublished(livekit::Room&, const livekit::TrackPublishedEvent& event) override
     {
@@ -75,7 +96,7 @@ public:
             event.track->name() != name)
             return;
         std::lock_guard guard(mutex);
-        if (!track)
+        if (!ended && !track)
             track = event.track;
     }
     void onTrackUnsubscribed(livekit::Room&, const livekit::TrackUnsubscribedEvent& event) override
@@ -98,6 +119,7 @@ public:
 private:
     std::mutex mutex;
     std::shared_ptr<livekit::Track> track;
+    std::shared_ptr<livekit::RemoteTrackPublication> requested;
     bool ended = false;
 };
 // One room per connection: reconnecting the same identity for another track evicts it.
@@ -128,19 +150,31 @@ public:
     }
     std::shared_ptr<Selection> select(const std::string& publisher, const std::string& name)
     {
+        std::lock_guard lock(mutex);
+        if (ended)
+            throw std::runtime_error("LiveKit video room has ended");
+        for (auto& entry : selections)
+            if (entry.selection->publisher == publisher && entry.selection->name == name)
+            {
+                ++entry.users;
+                return entry.selection;
+            }
         auto result = std::make_shared<Selection>();
         result->publisher = publisher;
         result->name = name;
+        try
         {
-            std::lock_guard lock(mutex);
-            if (ended)
-                throw std::runtime_error("LiveKit video room has ended");
-            selections.push_back(result);
+            for (const auto& weak : room.remoteParticipants())
+                if (auto participant = weak.lock())
+                    for (const auto& entry : participant->trackPublications())
+                        result->request(participant.get(), entry.second);
+            selections.push_back({ result, 1 });
         }
-        for (const auto& weak : room.remoteParticipants())
-            if (auto participant = weak.lock())
-                for (const auto& entry : participant->trackPublications())
-                    result->request(participant.get(), entry.second);
+        catch (...)
+        {
+            result->close();
+            throw;
+        }
         return result;
     }
     std::shared_ptr<mt::MessageInbox> messages(const mt::MessageConfig& config)
@@ -162,6 +196,21 @@ public:
                           auto inbox = weak.lock();
                           return !inbox || inbox == target;
                       });
+    }
+    void release(const std::shared_ptr<Selection>& selection)
+    {
+        std::lock_guard lock(mutex);
+        for (auto it = selections.begin(); it != selections.end(); ++it)
+            if (it->selection == selection)
+            {
+                if (--it->users == 0)
+                {
+                    // Serialize the last unsubscribe with new selections of this publication.
+                    selection->close();
+                    selections.erase(it);
+                }
+                return;
+            }
     }
     bool finished()
     {
@@ -197,14 +246,8 @@ private:
     {
         std::lock_guard lock(mutex);
         std::vector<std::shared_ptr<Selection>> result;
-        for (auto it = selections.begin(); it != selections.end();)
-            if (auto selected = it->lock())
-            {
-                result.push_back(std::move(selected));
-                ++it;
-            }
-            else
-                it = selections.erase(it);
+        for (const auto& entry : selections)
+            result.push_back(entry.selection);
         return result;
     }
     void onTrackPublished(livekit::Room& r, const livekit::TrackPublishedEvent& e) override
@@ -232,7 +275,12 @@ private:
             s->onDisconnected(r, e);
     }
     std::mutex mutex;
-    std::vector<std::weak_ptr<Selection>> selections;
+    struct SelectionEntry
+    {
+        std::shared_ptr<Selection> selection;
+        std::size_t users;
+    };
+    std::vector<SelectionEntry> selections;
     bool ended = false;
 };
 class Reader
@@ -430,6 +478,11 @@ public:
         if (publisher.empty() || track.empty())
             throw std::invalid_argument("Select a publisher and track");
         selection = this->connection->select(publisher, track);
+    }
+    ~Subscriber() override
+    {
+        reader.reset();
+        connection->release(selection);
     }
     std::optional<mt::DecodedFrame> take() override
     {
