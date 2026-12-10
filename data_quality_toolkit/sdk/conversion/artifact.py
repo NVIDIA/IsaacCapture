@@ -26,6 +26,34 @@ from .targets import Targets, compute_targets
 CONVERTER_VERSION = "4"
 
 
+@dataclass(frozen=True)
+class Recipe:
+    """A named, versioned conversion convention: which target row each command row is compared with.
+
+    ``target_offset_rows`` of 1 means command row ``i`` aims at target row ``i + 1``; ``terminal`` is what the
+    last rows compare against (see ``Targets.joined``).
+    """
+
+    id: str
+    revision: str
+    target_offset_rows: int = 0
+    terminal: str = "hold"
+
+
+RECIPES: dict[str, Recipe] = {
+    r.id: r for r in (Recipe("same_row", "1"), Recipe("next_row_hold", "1", target_offset_rows=1, terminal="hold"))
+}
+DEFAULT_RECIPE = "same_row"
+
+
+def recipe_named(name: str | None) -> Recipe:
+    """The registered recipe ``name`` (the default when unset); an unknown name is unavailable evidence."""
+    try:
+        return RECIPES[name or DEFAULT_RECIPE]
+    except KeyError as exc:
+        raise EvidenceUnavailable(f"unknown conversion recipe {name!r}; known: {sorted(RECIPES)}") from exc
+
+
 @dataclass
 class JointArtifacts:
     """Joint commands and their targets for one episode."""
@@ -69,6 +97,7 @@ def build_artifacts(
     robot_profile: str | Path,
     solver: str = "dls",
     fps: float | None = None,
+    recipe: str | None = None,
     **solver_options: Any,
 ) -> JointArtifacts:
     """Read, compute targets and solve one episode. Raises ``EvidenceUnavailable`` or ``ValidationError``.
@@ -76,10 +105,12 @@ def build_artifacts(
     ``fps`` is the output grid for raw episodes; for already aligned episodes the recorded rate is kept.
     """
     robot = load_robot_profile(robot_profile)
+    named = recipe_named(recipe)
     take = read_take(episode) if fps is None else read_take(episode, fps=fps)
     targets = compute_targets(take, robot)
     backend = make_solver(solver, **solver_options)
-    result = backend.solve(targets, robot)
+    # Command row i is solved for the target the recipe pairs it with, so evaluation compares like with like.
+    result = backend.solve(targets.joined(named.target_offset_rows, named.terminal), robot)
     provenance = {
         "converter_version": CONVERTER_VERSION,
         "backend": result.backend,
@@ -87,6 +118,10 @@ def build_artifacts(
         "robot_profile": robot.profile_id,
         "robot_digest": robot.digest,
         "calibration": take.calibration_ids,
+        "wrist_method": take.wrist_method,
+        "recipe": {"id": named.id, "revision": named.revision},
+        "target_offset_rows": named.target_offset_rows,
+        "target_terminal": named.terminal,
         "time_basis": "kept timestamps of the aligned episode",
         "fps": take.fps,
         "objective": result.objective,
@@ -168,7 +203,11 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
                 built = None
         if built is None:
             built = build_artifacts(
-                ref_path, settings["robot_profile"], settings.get("solver", "dls"), settings.get("fps")
+                ref_path,
+                settings["robot_profile"],
+                settings.get("solver", "dls"),
+                settings.get("fps"),
+                settings.get("recipe"),
             )
             if entry is not None:
                 cache.save(built, entry)

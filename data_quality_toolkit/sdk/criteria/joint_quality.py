@@ -258,7 +258,7 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
         s: (e[0] <= budgets["wrist_position_mm"]) & (e[1] <= budgets["wrist_rotation_deg"])
         for s, e in errors.items()
     }
-    eligible = {s: art.targets.valid[s] for s in SIDES}
+    eligible = {s: ev.targets.valid[s] for s in SIDES}
     fractions = _fractions(ok, eligible, weights)
     peak_p = max(float(errors[s][0][eligible[s]].max()) for s in SIDES if eligible[s].any())
     peak_r = max(float(errors[s][1][eligible[s]].max()) for s in SIDES if eligible[s].any())
@@ -313,9 +313,9 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
         resid, indices = ev.hand_residuals_mm(side)
         compared[side] = [art.targets.landmark_names[i] for i in indices]
         ok[side] = np.all(resid <= budgets["landmark_mm"], axis=1)
-        valid = art.targets.hand_valid[side]
+        valid = ev.targets.hand_valid[side]
         peaks.append(float(resid[valid].max()) if valid.any() else 0.0)
-    eligible = {s: art.targets.hand_valid[s] for s in SIDES}
+    eligible = {s: ev.targets.hand_valid[s] for s in SIDES}
     assessed = float(weights[np.any([eligible[s] for s in SIDES], axis=0)].sum())
     return _duration_result(
         _fractions(ok, eligible, weights),
@@ -432,8 +432,8 @@ def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, 
             held = np.asarray(art.status[side] != "solved")
             held_rows += int(held.sum())
             holds[side] = {
-                "source_dropout_rows": int((held & ~art.targets.valid[side]).sum()),
-                "solver_holds_on_valid_targets": [int(i) for i in np.flatnonzero(held & art.targets.valid[side])],
+                "source_dropout_rows": int((held & ~ev.targets.valid[side]).sum()),
+                "solver_holds_on_valid_targets": [int(i) for i in np.flatnonzero(held & ev.targets.valid[side])],
             }
         if outside.any():
             advisories.append(f"{side}: {int(outside.sum())} rows outside joint limits")

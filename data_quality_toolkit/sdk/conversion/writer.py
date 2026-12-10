@@ -20,7 +20,14 @@ import numpy as np
 
 from ..errors import EvidenceUnavailable, ValidationError
 from .artifact import JointArtifacts
-from .evaluation import DATA_PATH, Evaluation, artifact_identity, commands_from_rows, read_published
+from .evaluation import (
+    DATA_PATH,
+    Evaluation,
+    artifact_identity,
+    commands_from_rows,
+    joined_targets,
+    read_published,
+)
 from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
 from .targets import pose_9d
 
@@ -196,7 +203,7 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evalu
                     raise
         pub = read_published(root)
         evaluation = Evaluation(
-            art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.hand_model
+            art.robot, commands_from_rows(pub, art.robot), joined_targets(art), art.status, art.hand_model
         )
         art._published = evaluation
     return art._published

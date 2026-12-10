@@ -187,7 +187,12 @@ def read_delivered(root: str | Path, videos: bool = False) -> Delivered:
         names = {k: tuple(features[k]["names"]) for k in (STATE, ACTION)}
         fps = float(info["fps"])
         pq = _pyarrow_parquet()
-        path = root / str(info["data_path"]).format(episode_chunk=0, episode_index=0)
+        files = sorted(root.glob("data/chunk-*/episode_*.parquet"))
+        if len(files) != 1:
+            raise EvidenceUnavailable(
+                f"delivered dataset holds {len(files)} episodes; only a single-episode root is supported"
+            )
+        path = files[0]
         table = pq.read_table(path)
         times = table.column("timestamp").to_numpy().astype(np.float64)
         frame_index = table.column("frame_index").to_numpy().astype(np.int64)
@@ -214,7 +219,7 @@ def read_delivered(root: str | Path, videos: bool = False) -> Delivered:
         state,
         action,
         _task(root),
-        video_identities(root) if videos else {},
+        video_identities(root, path.stem) if videos else {},
     )
 
 
@@ -226,10 +231,10 @@ def _task(root: Path) -> str | None:
         return None
 
 
-def video_identities(root: Path) -> dict[str, dict[str, Any]]:
-    """Size and SHA-256 of each delivered video, by camera key."""
+def video_identities(root: Path, episode: str | None = None) -> dict[str, dict[str, Any]]:
+    """Size and SHA-256 of each delivered video, by camera key; ``episode`` is the data file stem to match."""
     out: dict[str, dict[str, Any]] = {}
-    for video in sorted((root / "videos").glob("chunk-*/*/*.mp4")):
+    for video in sorted((root / "videos").glob(f"chunk-*/*/{episode or 'episode_*'}.mp4")):
         digest = hashlib.sha256()
         with video.open("rb") as handle:
             for block in iter(lambda: handle.read(1 << 20), b""):

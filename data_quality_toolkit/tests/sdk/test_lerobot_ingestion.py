@@ -11,6 +11,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,10 +20,11 @@ import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk.conversion.diagnostics import ExportRecipe, diagnose_alignment, diagnose_encoding
 from data_quality_toolkit.sdk.conversion.lerobot import DUAL_ARM_HAND_NECK_V1 as EMB
-from data_quality_toolkit.sdk.conversion.lerobot import read_delivered
+from data_quality_toolkit.sdk.conversion.lerobot import read_delivered, video_identities
 from data_quality_toolkit.sdk.criteria import CRITERIA
 from data_quality_toolkit.sdk.criteria import joint_quality as jq
 from data_quality_toolkit.sdk.dataset import evaluate_criterion
+from data_quality_toolkit.sdk.errors import EvidenceUnavailable
 from data_quality_toolkit.sdk.readers.lerobot import LeRobotReader
 
 NAMES = [*EMB.joint_names(), *EMB.neck_joints]
@@ -441,6 +443,39 @@ def test_video_identities_and_task_are_carried(ds):
             "bytes": path.stat().st_size,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
+
+
+def add_second_episode(root: Path) -> None:
+    """Add episode_000001 beside episode_000000: the same data and videos with different bytes."""
+    data = root / "data" / "chunk-000"
+    shutil.copy(data / "episode_000000.parquet", data / "episode_000001.parquet")
+    for cam in CAMERAS:
+        folder = root / "videos" / "chunk-000" / cam
+        (folder / "episode_000001.mp4").write_bytes(b"other-episode-" + cam.encode())
+
+
+def test_multi_episode_root_is_unavailable_not_episode_zero(tmp_path):
+    """Two data files are not one episode: the error names the count and no score comes from episode 0."""
+    root = make_dataset(tmp_path / "two")
+    add_second_episode(root)
+    with pytest.raises(EvidenceUnavailable, match="2 episodes"):
+        read_delivered(root)
+    out = member(root, SMOOTH)
+    assert out["status"] == "unavailable" and "2 episodes" in out["diagnostic"]["reason"]
+    assert out.get("score") is None
+
+
+def test_video_identities_hash_only_the_named_episode(tmp_path):
+    """On a single-episode root, identities cover that episode's files; a second episode's are never mixed in."""
+    root = make_dataset(tmp_path / "one")
+    ids = video_identities(root, "episode_000000")
+    assert set(ids) == set(CAMERAS)
+    for cam in CAMERAS:
+        data = (root / "videos" / "chunk-000" / cam / "episode_000000.mp4").read_bytes()
+        assert ids[cam] == {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    add_second_episode(root)
+    assert video_identities(root, "episode_000000") == ids
+    assert video_identities(root, "episode_000001")[CAMERAS[0]]["sha256"] != ids[CAMERAS[0]]["sha256"]
 
 
 # ---- native path unchanged -------------------------------------------------------------------------
