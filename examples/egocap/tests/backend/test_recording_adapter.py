@@ -31,6 +31,7 @@ from egocap_web.recording_adapter import (
     PICO_CONTROLLER_SPEC,
     RecordingAdapterError,
     RecordingIngress,
+    TrackingSkipLog,
     _raw_item_bytes,
     build_manus_glove_fields,
     build_pico_controller_fields,
@@ -316,7 +317,9 @@ def test_requested_sensors_are_kept_when_a_hand_skeleton_is_untracked():
 
     assert fields["right_sensor_count"] == 5
     assert not fields["right_hand_pose"].any(), "an untracked hand is all zero, never fabricated"
+    assert not fields["right_hand_joint_valid"].any()
     assert fields["left_hand_pose"].any()
+    assert fields["left_hand_joint_valid"].all()
 
 
 def test_requested_sensors_row_is_omitted_when_neither_skeleton_nor_sensors_are_there():
@@ -324,6 +327,34 @@ def test_requested_sensors_row_is_omitted_when_neither_skeleton_nor_sensors_are_
     valid[1] = 0
     absent = {"hand_right.joint_valid": valid, "manus_left.sensor_present": 0, "manus_right.sensor_present": 0}
     assert build_manus_glove_fields(tracking_dict(**absent), sensors=True) is None
+
+
+@pytest.mark.parametrize("sensors,present", [(False, True), (True, True), (True, False)])
+def test_sensor_rows_preserve_joint_validity_and_only_omitted_rows_count_as_skips(sensors, present):
+    values = default_tracking_values()
+    values["hand_left.joint_valid"][6] = 0
+    values["hand_right.joint_valid"][1] = 0
+    values["manus_left.sensor_present"] = int(present)
+    values["manus_right.sensor_present"] = int(present)
+    frame = dataclasses.replace(
+        _tracking_frame(1_000_000_000, 1_000_100_000),
+        sequence=7,
+        payload=capture_protocol.encode_tracking_frame(values),
+    )
+    skips = TrackingSkipLog()
+    samples = convert_raw_item(frame, skips=skips, manus_sensors=sensors)
+    glove = [sample for sample in samples if sample.source == "manus_glove"]
+
+    assert bool(glove) is (sensors and present)
+    assert skips.summary()["ticks"] == int(not glove)
+    if glove:
+        fields = glove[0].fields
+        assert not fields["right_hand_joint_valid"].any()
+        assert not fields["left_hand_joint_valid"][5]
+        assert fields["left_hand_joint_valid"].sum() == 24
+        assert fields["right_sensor_count"] == 5
+    else:
+        assert skips.summary()["by_side_and_reason"]["right"] == {"wrist_invalid": 1}
 
 
 # --- descriptor validation ----------------------------------------------------

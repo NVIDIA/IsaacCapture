@@ -518,7 +518,7 @@ class CaptureStatusMonitor:
             replace(plugin, datasets=self._config.manus_datasets)
             if isinstance(plugin, ManusPluginConfig)
             else ManusPluginConfig(datasets=self._config.manus_datasets)
-            if plugin is p.PluginType.MANUS
+            if plugin is p.PluginType.MANUS and self._config.manus_sensors
             else plugin
             for plugin in plugins
         )
