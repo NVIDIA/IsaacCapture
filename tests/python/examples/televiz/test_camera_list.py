@@ -5,6 +5,7 @@ camera is tracked, and what shows the list when none is."""
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 import signal
@@ -23,7 +24,7 @@ from isaaccapture_examples.televiz.pipeline.config import (
     AppConfig,
     ConfigError,
 )
-from isaaccapture_examples.televiz.pipeline.plan import plan_run
+from isaaccapture_examples.televiz.pipeline.plan import plan_run, tracker_installed
 
 CAMERA_PACKAGE_CONFIGS = EXAMPLE_DIR / "configs" / "fixed"
 
@@ -520,6 +521,27 @@ def test_a_stabilized_config_without_cuvslam_fails_the_check_and_the_run(
     assert televiz.main([shipped, "--mode", "none", "--max-runtime", "0"]) == 2
     monkeypatch.setattr(planner, "tracker_installed", lambda: True)
     assert televiz.main([shipped, "--mode", "none", "--check"]) == 0
+
+
+def test_a_folder_named_cuvslam_is_not_an_installed_cuvslam(tmp_path, monkeypatch):
+    """Python finds a bare folder on its path as a package with no file.
+    The downloads of fetch_cuvslam are in such a folder, ~/cuvslam, and the
+    working directory is on the path of ``python -m``.
+
+    ``tracker_installed`` is the lookup itself, imported above: conftest.py
+    replaces the module's name, not this one."""
+
+    def installed() -> bool:
+        importlib.invalidate_caches()
+        return tracker_installed()
+
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    monkeypatch.delitem(sys.modules, "cuvslam", raising=False)
+    assert not installed()
+    (tmp_path / "cuvslam").mkdir()
+    assert not installed()
+    (tmp_path / "cuvslam" / "__init__.py").write_text("")
+    assert installed()
 
 
 def test_a_test_cannot_start_the_camera_package_s_viewer(tmp_path):

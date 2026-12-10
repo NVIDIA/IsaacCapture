@@ -106,7 +106,10 @@ class RunPlan:
 
 def tracker_installed() -> bool:
     """Whether cuVSLAM can be imported here. Imports nothing."""
-    return importlib.util.find_spec("cuvslam") is not None
+    spec = importlib.util.find_spec("cuvslam")
+    # A folder named cuvslam on the path is found too, as a namespace with
+    # no file of its own: ~/cuvslam holds the downloads of fetch_cuvslam.
+    return spec is not None and spec.origin is not None
 
 
 def plan_run(
