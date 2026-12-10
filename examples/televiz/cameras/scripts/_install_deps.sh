@@ -185,9 +185,16 @@ check_system_deps() {
         # The environment's base installation says which it is: /usr for
         # the system's, whether the environment links or copies it.
         if [[ -x "$VENV_DIR/bin/python" ]]; then
-            local base
-            base="$("$VENV_DIR/bin/python" -c 'import sys; print(sys.base_prefix)' 2>/dev/null || true)"
-            [[ "$base" == /usr ]] || py_dev_ver=""
+            # The headers are those of the environment's own Python, which
+            # --python does not change once the environment exists.
+            local base="" ver=""
+            read -r base ver < <("$VENV_DIR/bin/python" -c \
+                'import sys; print(sys.base_prefix, "%d.%d" % sys.version_info[:2])' 2>/dev/null) || true
+            if [[ "$base" == /usr ]]; then
+                py_dev_ver="${ver:-$py_dev_ver}"
+            else
+                py_dev_ver=""
+            fi
         elif [[ ! -x "/usr/bin/python$PYTHON_VERSION" ]]; then
             py_dev_ver=""
         fi
@@ -693,6 +700,8 @@ if $WITH_ZED; then
         die "get_python_api.py did not produce a wheel"
     fi
     uv pip install --python "$PY" --upgrade "$tmp/$pyzed_whl"
+    note "pyzed is installed. The ZED SDK's script above reports that pip failed: this"
+    note "environment has no pip, and setup installed the wheel it downloaded."
     popd >/dev/null
     rm -rf "$tmp"
 fi

@@ -265,6 +265,14 @@ def test_rtp_setup_asks_for_python_headers_of_a_system_python_only(setup, tmp_pa
     assert code == 1, output
     assert "python3.12-dev" in output
 
+    # An environment that exists keeps its Python: the headers asked for
+    # are that version's, not those of --python.
+    base_installation("/usr 3.11")
+    code, output, _ = setup("--with-rtp", "--wheel", str(setup.wheel))
+    assert code == 1, output
+    assert "python3.11-dev" in output
+    assert "python3.12-dev" not in output
+
 
 def test_full_setup_without_the_viewer_beside_it_stops_before_installing(setup):
     """A copy of the folder alone, as deploy puts on a robot, has no televiz

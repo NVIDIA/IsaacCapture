@@ -173,11 +173,28 @@ cmd_setup() {
 # Local-command helpers
 # ──────────────────────────────────────────────────────────────────────
 
+# Ends the run for a path that names no config, and says where a config of
+# that file name is: each view's configs have a folder of their own.
+# Folders after the path limit where to look.
+_config_not_found() {
+    local config="$1" name folder
+    shift
+    (( $# )) || set -- "$CAMERA_LISTS_REL" configs/stabilized
+    log_error "config not found: $config"
+    name="$(basename "$config")"
+    for folder in "$@"; do
+        if [[ -f "$HERE/$folder/$name" ]]; then
+            log_info "a config of that name: $HERE/$folder/$name"
+        fi
+    done
+    exit 1
+}
+
 # Validate CONFIG arg + local venv; on success sets LOCAL_VENV.
 _require_local_config() {
     local cmd_name="$1" config="$2"
     [[ -n "$config" ]] || { log_error "usage: televiz.sh $cmd_name CONFIG"; exit 1; }
-    [[ -f "$config" ]] || { log_error "config not found: $config"; exit 1; }
+    [[ -f "$config" ]] || _config_not_found "$config"
     LOCAL_VENV="$CAMERAS_DIR/.venv"
     [[ -x "$LOCAL_VENV/bin/python" ]] || {
         log_error "no venv at $LOCAL_VENV — run ./televiz.sh setup first"
@@ -326,7 +343,7 @@ cmd_deploy() {
     elif [[ -f "$CAMERA_LISTS_DIR/$config" ]]; then
         abs="$(realpath "$CAMERA_LISTS_DIR/$config")"
     fi
-    [[ -n "$abs" ]] || { log_error "config not found: $config"; exit 1; }
+    [[ -n "$abs" ]] || _config_not_found "$config" "$CAMERA_LISTS_REL"
     [[ "$abs" == "$lists"/* ]] || {
         log_error "$config is not a camera list in $CAMERA_LISTS_DIR: deploy copies only those to the robot"
         exit 1
