@@ -144,18 +144,24 @@ def _historical(delivered: Delivered, model: RobotProfile, take: Any, recipe: Ex
     except (OSError, ValueError):
         result["metadata_agreement"] = "no conversion record in the export"
         return result
-    provenance = recorded.get("provenance") or {}
-    declared = recorded.get("export_recipe") or {}
-    recorded_recipe = provenance.get("recipe") or {}
+
+    def section(owner: Any, key: str) -> dict[str, Any]:
+        """A JSON object member, or empty when the record is missing or malformed there."""
+        value = owner.get(key) if isinstance(owner, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    provenance, declared = section(recorded, "provenance"), section(recorded, "export_recipe")
+    recorded_id = section(provenance, "recipe").get("id")
     result["metadata_agreement"] = {
         "robot_model": provenance.get("robot_digest") == model.digest,
         "wrist_calibration": provenance.get("calibration") == take.calibration_ids,
         "export_recipe_offset_rows": declared.get("action_offset_rows") == recipe.action_offset_rows,
         "export_recipe_id": declared.get("id") == recipe.id,
-        "conversion_recipe_id": recorded_recipe.get("id") is not None,
         "converter_version": provenance.get("converter_version") == CONVERTER_VERSION,
         "source_episode_identity": "not recorded in the export",
     }
+    # No independent expectation exists for the conversion recipe, so its recorded value is provenance only.
+    result["recorded_provenance"] = {"conversion_recipe_id": recorded_id, "agreement": "unknown"}
     return result
 
 

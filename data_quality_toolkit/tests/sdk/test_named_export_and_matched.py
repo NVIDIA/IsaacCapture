@@ -613,3 +613,20 @@ def test_matched_evidence_includes_robot_camera_alignment(world, named, embodime
     assert align == art.provenance["camera"]["robot_camera_alignment"]
     assert align["verified"] is False and align["profile_digest"] == art.robot.digest
     json.dumps(tm, allow_nan=False)
+
+
+def test_recorded_conversion_recipe_is_provenance_not_agreement(world, named, embodiments):
+    root, _ = named
+    out, tm = fidelity_evidence(world, root)
+    hist = tm["historical_fidelity"]
+    assert "conversion_recipe_id" not in hist["metadata_agreement"]
+    assert hist["recorded_provenance"]["agreement"] == "unknown" and out["status"] == "completed"
+
+
+@pytest.mark.parametrize("record", ["[]", "null", '{"provenance": [], "export_recipe": null}'])
+def test_malformed_record_members_do_not_crash_the_reconstruction(world, named, embodiments, tmp_path, record):
+    root, _ = named
+    copied = edited_copy(root, tmp_path, "malformed", lambda m: None)
+    (copied / MANIFEST_PATH).write_text(record)
+    out, tm = fidelity_evidence(world, copied)
+    assert out["status"] == "completed" and tm["historical_fidelity"]["established"] is False
