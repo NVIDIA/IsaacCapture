@@ -55,6 +55,10 @@ warning. The camera library is then built with dmabuf memory, the board's hardwa
 ([A camera on a GPU](../../core/camera/README.md#a-camera-on-a-gpu)), which this plugin
 needs, and for which it also needs the CUDA Toolkit.
 
+The plugin has been built against JetPack 6.0 to 6.2.3 and 7.0 to 7.2.2, and has run on a
+Jetson AGX Orin with JetPack 6.2, and on no other board yet. It is built for the JetPack the
+board runs: the board's buffer structures differ between JetPack 6 and JetPack 7.
+
 Argus runs in the plugin's process, which then owns the board's cameras: `nvargus-daemon`, which
 a Jetson runs by default, has to be stopped, and no other camera program runs beside the
 plugin.
