@@ -11,7 +11,7 @@ plugins; the bridge supports host NV12/GRAY8 and, with format conversion,
 BGRA8/RGBA8 and CUDA pixels. Linux clients can use Jetson V4L2/NVENC or the
 optional FFmpeg/libx264 software encoder. No Python or GStreamer process is needed.
 
-The stock C++ receiver returns CPU RGBA. The [experimental RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
+The stock LiveKit C++ provider returns CPU RGBA. The [experimental RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
 adds GPU receive, CUDA IPC and clock-qualified partial-P2P measurement without SDK patches. Frame metadata
 alone does not synchronize the two machines. Audio/tactile streaming is future work;
 small application-defined records already work through opaque messages.
@@ -165,6 +165,44 @@ The default binary payload exercises opaque data exchange. TCP rejects
 mean application processing is acknowledged. A disconnected message session must
 be recreated. When the shorter host test ends, the listener reports that peer
 disconnection; stop it or restart both commands for another test. Video reconnects likewise require restarting the receiver.
+
+## Substituting a transport provider
+
+The same sender, receiver and messaging executables select built-in TCP when
+`--transport-plugin` is omitted, or load the explicitly selected library. Changing
+providers does not require rebuilding the application or changing camera capture,
+pixel conversion, encoder settings, stereo matching or display code. Build each
+optional provider and its dependencies first; both network endpoints must agree
+on the protocol. A URL alone never switches the selected provider.
+
+| Selection | Sender | Receiver | Opaque messages | Complete online video timing |
+| --- | --- | --- | --- | --- |
+| Built-in TCP | H.264 | CPU RGBA or CUDA NV12 | Reliable | Yes |
+| Stock LiveKit C++ plugin | H.264 | CPU RGBA | Reliable or lossy | No: receive markers are unavailable |
+| LiveKit C++ sender + RTP receive plugin | H.264 | CPU RGBA or CUDA NV12 | Use the C++ plugin separately | Yes |
+
+CUDA receive requires a GPU-enabled build and compatible hardware. Both CUDA
+providers work with direct GPU display or CUDA IPC. TCP and the LiveKit RTP
+adapter use the shared decoder; stock LiveKit C++ receive uses the SDK decoder.
+No LiveKit source patches are needed for these selections. The RTP adapter is
+receive-only: it cannot replace the publishing or messaging plugin.
+
+For an equivalent comparison, keep the camera scene, resolution, frame rate,
+encoder/preset/bitrate ceiling, timestamp source and display mode fixed. Only
+change the provider library, endpoint and required credentials/helper. Record
+actual payload bitrate as well as the configured ceiling: LiveKit congestion
+feedback can change the encoder target, whereas TCP does not adapt it. Start a
+fresh sender for each run and exclude the same startup interval from statistics.
+Keep clock qualification running and report missing/unqualified samples rather
+than treating them as zero latency. PP2P measures SDK availability to viewer
+submission, not exposure to display scanout.
+
+The [TCP commands](#built-in-tcp-baseline), [LiveKit setup](#livekit-setup-optional-transport-provider)
+and [RTP receive commands](#experimental-patch-free-rtp-receive-and-cuda-ipc)
+provide the complete site-specific alternatives. Stop the previous sender and
+receiver before switching; simultaneous LiveKit connections with the same token
+identity evict each other. A receive-only provider rejects publishing/messaging,
+and a CPU-only provider rejects GPU receive instead of silently falling back.
 
 ## LiveKit setup (optional transport provider)
 
