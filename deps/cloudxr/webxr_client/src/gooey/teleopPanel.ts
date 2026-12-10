@@ -156,6 +156,8 @@ interface Body {
   frames: DynamicText | null;
   cards: DynamicText[];
   bars: Container[];
+  /** Holds the notice in the compact and hidden bodies, so it comes and goes without rebuilding the buttons. */
+  noticeSlot: Container | null;
   noticeBanner: Container | null;
   noticeLevel: NoticeLevel | null;
   noticeTitle: TextBlock | null;
@@ -214,7 +216,22 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
   /** Recomputes layout; called after a structural edit, never per frame. */
   function layout(): void {
     root.render();
-    applyBars(true); // a layout repaints every fill from its params, which would undo the bar colors
+    repaint();
+  }
+
+  /** A layout repaints every fill from its params, which would undo the bar and notice colors. */
+  function repaint(): void {
+    applyBars(true);
+    applyNoticePalette();
+  }
+
+  /** Paints the notice banner and title with the current level's palette. */
+  function applyNoticePalette(): void {
+    if (!body?.noticeBanner) return;
+    const palette = COLORS.notice[state.notice.level];
+    body.noticeBanner.setFillColor(new Color(palette.fill));
+    body.noticeTitle?.setColor(palette.title);
+    body.noticeLevel = state.notice.level;
   }
 
   /**
@@ -223,12 +240,16 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
    * not show (the recorder, in compact or hidden) never rebuilds it, so a held Show button survives.
    */
   function sameNodes(a: TeleopState, b: TeleopState): boolean {
-    // The level only recolors the banner, which is done in place so a held button survives it.
-    const sameNotice = a.notice.visible === b.notice.visible;
-    if (a.view === 'hidden') return sameNotice;
+    // The level only recolors the banner and, in the compact and hidden bodies, the notice is added or
+    // removed inside its slot: both happen in place so a held button survives them.
+    if (a.view === 'hidden') return true;
     const sameIcon = (a.playLabel === 'Play') === (b.playLabel === 'Play');
-    if (a.view === 'compact') return sameNotice && sameIcon;
-    if (!sameNotice || !sameIcon || a.showRecordingControls !== b.showRecordingControls) {
+    if (a.view === 'compact') return sameIcon;
+    if (
+      a.notice.visible !== b.notice.visible ||
+      !sameIcon ||
+      a.showRecordingControls !== b.showRecordingControls
+    ) {
       return false;
     }
     // Recorder state only changes nodes when its controls are shown, so an invisible transition
@@ -301,7 +322,8 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
 
   /** The show-only body: just a round Show button, with the notice above it when there is one. */
   function buildHidden(b: Body): void {
-    if (state.notice.visible) addNotice(b.container, b, 560);
+    b.noticeSlot = b.container.addContainer({ direction: 'column' });
+    if (state.notice.visible) addNotice(b.noticeSlot, b, 560);
     button(
       b.container,
       'Show',
@@ -312,7 +334,8 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
 
   /** The compact body: Start, Reset and Hide, with the notice above them when there is one. */
   function buildCompact(b: Body): void {
-    if (state.notice.visible) addNotice(b.container, b, 560);
+    b.noticeSlot = b.container.addContainer({ direction: 'column' });
+    if (state.notice.visible) addNotice(b.noticeSlot, b, 560);
     const box = b.container.addContainer({ direction: 'column', gap: px(16) });
     b.startButtons.push(
       button(
@@ -566,12 +589,20 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
         relayout = true;
       }
     }
-    if (body.noticeBanner && body.noticeLevel !== state.notice.level) {
-      const palette = COLORS.notice[state.notice.level];
-      body.noticeBanner.setFillColor(new Color(palette.fill));
-      body.noticeTitle?.setColor(palette.title);
-      body.noticeLevel = state.notice.level;
+    if (body.noticeSlot) {
+      if (state.notice.visible && !body.noticeBanner) {
+        addNotice(body.noticeSlot, body, 560);
+        relayout = true;
+      } else if (!state.notice.visible && body.noticeBanner) {
+        body.noticeBanner.destroy();
+        body.noticeBanner = null;
+        body.noticeLevel = null;
+        body.noticeTitle = null;
+        body.noticeBody = null;
+        relayout = true;
+      }
     }
+    if (body.noticeBanner && body.noticeLevel !== state.notice.level) applyNoticePalette();
     if (body.noticeTitle && body.noticeTitle.text !== state.notice.title) {
       body.noticeTitle.setText(state.notice.title);
       relayout = true;
@@ -649,6 +680,7 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
       frames: null,
       cards: [],
       bars: [],
+      noticeSlot: null,
       noticeBanner: null,
       noticeLevel: null,
       noticeTitle: null,
@@ -679,7 +711,7 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
     },
     state.view
   );
-  applyBars(true); // the view set's layout repainted every fill from its params
+  repaint(); // the view set's layout repainted every fill from its params
 
   return {
     root,
@@ -688,10 +720,10 @@ export function createTeleopPanel(options: TeleopPanelOptions): TeleopPanel {
       state = { ...state, ...patch, notice: { ...state.notice, ...patch.notice } };
       if (state.view !== views.current) {
         views.set(state.view);
-        applyBars(true);
+        repaint();
       } else if (built && !sameNodes(state, built)) {
         views.rebuild();
-        applyBars(true);
+        repaint();
       } else {
         applyInPlace();
       }

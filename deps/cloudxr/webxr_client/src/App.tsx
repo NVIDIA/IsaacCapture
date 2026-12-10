@@ -597,7 +597,15 @@ function AppContent() {
     setSessionStatus(status);
     // A panel setup failure is not a stream error: the stream connecting does not fix it, and takes over the
     // banner from the stream error it was waiting behind.
-    if (connected && status === 'Connected') setErrorMessage(panelErrorRef.current ?? '');
+    if (connected && status === 'Connected') {
+      // Headless operation has no panel, so a panel failure from before the switch no longer applies.
+      const headless = cloudXR2DUI?.getConfiguration().headless ?? false;
+      if (headless) {
+        panelErrorRef.current = null;
+        savePanelSetupError(null);
+      }
+      setErrorMessage(panelErrorRef.current ?? '');
+    }
     const streaming = connected && status === 'Connected';
     const streamPhase = streamPhaseForStatus(connected, status);
     controlChannelRef.current?.sendStreamStatus(streaming, streamPhase, status);
