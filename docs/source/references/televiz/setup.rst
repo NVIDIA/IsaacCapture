@@ -14,9 +14,11 @@ Requirements
   :doc:`system requirements </references/requirements>`.
 - Or a Jetson; see :ref:`televiz-jetson`:
 
-  - **Orin:** `JetPack 6.2 <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__
-  - **Thor:** `JetPack 7.2.1
-    <https://docs.nvidia.com/jetson/agx-thor-devkit/user-guide/latest/setup_jetpack.html>`__
+  - **Orin:** `JetPack 6.2.x <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__ or
+    `7.2.1 <https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html>`__.
+    cuVSLAM's release has files for an Orin with JetPack 6 only; with JetPack 7 the stabilized
+    view needs a cuVSLAM you build (:ref:`how <televiz-cuvslam-from-source>`).
+  - **Thor:** `JetPack 7.x <https://developer.nvidia.com/embedded/jetpack>`__
   - A camera's own SDK can narrow this: check which JetPack releases the vendor's SDK
     supports for your camera.
 - **CUDA development components:** the runtime, NVRTC and the headers of your toolkit. On a
@@ -131,8 +133,8 @@ of Isaac Capture applies to neither.
 On a Jetson
 ^^^^^^^^^^^
 
-The steps are the same on an Orin and a Thor, with ``--jetson`` added
-(:ref:`camera-streaming-jetson-cuda`):
+The steps are the same on an Orin with JetPack 6 and a Thor with JetPack 7, with ``--jetson``
+added (:ref:`camera-streaming-jetson-cuda`):
 
 .. code-block:: bash
 
@@ -144,6 +146,9 @@ The steps are the same on an Orin and a Thor, with ``--jetson`` added
 - ``fetch_cuvslam`` installs cuVSLAM's wheel on a Thor and builds its Python package on an
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
+- **An Orin with JetPack 7** has no cuVSLAM files in the release. Build cuVSLAM yourself
+  (:ref:`how <televiz-cuvslam-from-source>`), or skip that
+  command and the stabilized view's first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
   builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list.
   :code-file:`configs/fixed/synthetic_orin.yaml
