@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# synthetic.yaml for a headset on a Jetson Orin: the drawn room, shown
+# with the built-in compositor, which the CloudXR runtime on an Orin needs
+# (`composition: builtin` under `render`). Select H.264 as Video Codec in
+# the CloudXR web client before you connect.
+#
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic_orin.yaml
+#
+# Runs on every machine; elsewhere synthetic.yaml needs no such setting.
+
+display:
+  mode: xr
+
+source:
+  camera:
+    name: synthetic
+    type: synthetic
+    stereo: true
+    scene: room
+    width: 1280
+    height: 720
+    fps: 60
+
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 0.0   # the drawn camera has no IMU
+
+# Where the picture sits, in the keys of the camera package's `display.placements`.
+placement:
+  lock_mode: gimbal      # it follows your position and turns with the camera
+  distance: 2.0          # metres from you
+  # size: [3.2, 1.8]     # metres; left out, it covers the camera's field of view
+
+render:
+  stereo: true
+  composition: builtin   # an Orin needs builtin; openxr is the default
+
+# What the controllers do: the layout of the camera package. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
+bindings:
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B
+  reset: left_secondary            # Y: back to this file's values
+  stabilization: left_primary      # X: the picture turns with the camera, or not
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads
+
+pipeline:
+  stats_interval_s: 5.0
