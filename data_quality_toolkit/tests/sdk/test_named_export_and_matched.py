@@ -473,3 +473,143 @@ def test_changing_extrinsics_changes_digest_and_cache_key(tmp_path):
     assert a["sha256"] != b["sha256"] and a["T_headset_camera"][0][3] == 0.05
     assert art_mod._calibration_digests(episode) != digests_before
     assert settings["robot_profile"]
+
+
+# ---- 5. target source and historical fidelity -------------------------------------------------------
+
+
+def fidelity_evidence(world, root, **overrides) -> tuple[dict, dict]:
+    """``(result, target_matching evidence)`` of wrist fidelity on ``root``."""
+    out = score(root, WRIST, fidelity_profile(world, root, **overrides))
+    return out, out["evidence"]["target_matching"]
+
+
+def edited_copy(root, tmp_path, name, edit) -> Path:
+    """A copy of ``root`` under ``tmp_path`` whose conversion manifest was passed through ``edit``."""
+    copied = tmp_path / name
+    shutil.copytree(root, copied)
+    manifest = json.loads((copied / MANIFEST_PATH).read_text())
+    edit(manifest)
+    (copied / MANIFEST_PATH).write_text(json.dumps(manifest))
+    return copied
+
+
+def test_end_to_end_native_world_to_fidelity_with_target_source(world, tmp_path, embodiments):
+    """Native episode to named export to fidelity: targets are reconstructed, the stored ones are not used."""
+    session, episode = world
+    art = build_artifacts(episode, session / "robot.yaml")
+    root = tmp_path / "e2e"
+    write_named_dataset(art, EMB, root, RECIPE)
+    manifest = json.loads((root / MANIFEST_PATH).read_text())
+    assert manifest["targets"]["source"] == "same_run_stored"
+    out, tm = fidelity_evidence(world, root)
+    assert out["status"] == "completed" and out["level"] == 2
+    assert tm["target_source"]["kind"] == "reconstructed_from_native"
+    assert tm["target_source"]["converter_version"] == art.provenance["converter_version"]
+    assert tm["target_source"]["model_digest"] == art.robot.digest
+    hist = tm["historical_fidelity"]
+    assert hist["established"] is False and "reconstruction" in hist["reason"], hist
+    agreement = hist["metadata_agreement"]
+    assert agreement["robot_model"] and agreement["wrist_calibration"] and agreement["export_recipe_offset_rows"]
+    assert agreement["source_episode_identity"] == "not recorded in the export"
+    assert "same_run_stored" not in json.dumps(out["evidence"])
+    json.dumps(out["evidence"], allow_nan=False)
+
+
+def agreement_of(world, root, **overrides):
+    """Fidelity is still scored; historical fidelity is never established from metadata alone."""
+    out, tm = fidelity_evidence(world, root, **overrides)
+    assert out["status"] == "completed" and out["metrics"]["peak_position_mm"] is not None, out
+    hist = tm["historical_fidelity"]
+    assert hist["established"] is False and "reconstruction" in hist["reason"], hist
+    assert tm["target_source"]["kind"] == "reconstructed_from_native"
+    return hist["metadata_agreement"]
+
+
+def test_no_conversion_record_is_reported(world, named, embodiments, tmp_path):
+    root, _ = named
+    copied = tmp_path / "bare"
+    shutil.copytree(root, copied)
+    (copied / MANIFEST_PATH).unlink()
+    assert agreement_of(world, copied) == "no conversion record in the export"
+
+
+def test_unreadable_record_is_no_record(world, named, embodiments, tmp_path):
+    root, _ = named
+    copied = edited_copy(root, tmp_path, "junk", lambda m: None)
+    (copied / MANIFEST_PATH).write_text("not json")
+    assert agreement_of(world, copied) == "no conversion record in the export"
+
+
+def test_other_robot_digest_disagrees(world, named, embodiments, tmp_path):
+    root, _ = named
+    copied = edited_copy(root, tmp_path, "digest", lambda m: m["provenance"].update(robot_digest="0" * 12))
+    assert agreement_of(world, copied)["robot_model"] is False
+
+
+def test_changed_wrist_calibration_disagrees(world, named, embodiments, tmp_path):
+    root, _ = named
+
+    def edit(m):
+        calibration = m["provenance"]["calibration"]
+        calibration[next(iter(calibration))] = "f" * 64
+
+    assert agreement_of(world, edited_copy(root, tmp_path, "calib", edit))["wrist_calibration"] is False
+
+
+def test_other_recipe_offset_disagrees(world, named, embodiments, tmp_path):
+    root, _ = named
+    other = {"id": "x", "action_offset_rows": 2, "terminal": "hold"}
+    agreement = agreement_of(world, root, export_recipe=other)
+    assert agreement["export_recipe_offset_rows"] is False and agreement["export_recipe_id"] is False
+
+
+def test_matching_metadata_with_other_recipe_id_and_converter_version_is_not_historical(
+    world, named, embodiments, tmp_path
+):
+    """Model, calibration and row offset agree, yet a different recipe id and converter version and no source
+    episode identity leave the result a reconstruction, with each limit stated."""
+    root, _ = named
+    copied = edited_copy(root, tmp_path, "limits", lambda m: m["provenance"].update(converter_version="0"))
+    other = {"id": "another_recipe", "action_offset_rows": RECIPE.action_offset_rows, "terminal": "hold"}
+    agreement = agreement_of(world, copied, export_recipe=other)
+    assert agreement["robot_model"] and agreement["wrist_calibration"] and agreement["export_recipe_offset_rows"]
+    assert agreement["export_recipe_id"] is False and agreement["converter_version"] is False
+    assert agreement["source_episode_identity"] == "not recorded in the export"
+
+
+# ---- 6. robot camera alignment -----------------------------------------------------------------------
+
+
+def test_artifact_camera_records_robot_alignment(world, clean_art):
+    """The robot profile's identity, digest and camera matrix are recorded, unverified."""
+    from data_quality_toolkit.sdk.conversion.robot import load_robot_profile
+
+    session, _ = world
+    robot = load_robot_profile(session / "robot.yaml")
+    align = clean_art.provenance["camera"]["robot_camera_alignment"]
+    assert robot.profile_id in align["source"]
+    assert align["profile_digest"] == clean_art.robot.digest == robot.digest
+    np.testing.assert_allclose(align["base_from_camera"], robot.base_from_camera)
+    assert align["verified"] is False
+    json.dumps(clean_art.provenance["camera"], allow_nan=False)
+
+
+def test_camera_provenance_without_robot_says_not_recorded(world):
+    """No robot profile means no alignment is claimed."""
+    _, episode = world
+    cam = camera_provenance(read_take(episode))
+    align = cam["robot_camera_alignment"]
+    assert align["source"].startswith("not recorded") and align["verified"] is False
+    assert "base_from_camera" not in align and "profile_digest" not in align
+    json.dumps(cam, allow_nan=False)
+
+
+def test_matched_evidence_includes_robot_camera_alignment(world, named, embodiments):
+    """Fidelity evidence carries the same alignment block as the artifacts, strict-JSON safe."""
+    root, art = named
+    out, tm = fidelity_evidence(world, root)
+    align = tm["camera"]["robot_camera_alignment"]
+    assert align == art.provenance["camera"]["robot_camera_alignment"]
+    assert align["verified"] is False and align["profile_digest"] == art.robot.digest
+    json.dumps(tm, allow_nan=False)

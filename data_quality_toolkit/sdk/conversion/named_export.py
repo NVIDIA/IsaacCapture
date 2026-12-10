@@ -158,6 +158,11 @@ def write_named_dataset(
                 "terminal": recipe.terminal,
             },
             "provenance": art.provenance,
+            "targets": {
+                "source": "same_run_stored",
+                "file": DIAGNOSTICS_PATH,
+                "detail": "pre-IK wrist and palm-local targets of this conversion run, stored beside the commands",
+            },
             "frames": n,
             "fps": fps,
             "units": {"position": "m", "angle": "rad", "time": "s"},

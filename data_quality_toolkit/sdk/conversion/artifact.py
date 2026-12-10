@@ -119,7 +119,7 @@ def build_artifacts(
         "robot_digest": robot.digest,
         "calibration": take.calibration_ids,
         "wrist_method": take.wrist_method,
-        "camera": camera_provenance(take),
+        "camera": camera_provenance(take, robot),
         "recipe": {"id": named.id, "revision": named.revision},
         "target_offset_rows": named.target_offset_rows,
         "target_terminal": named.terminal,

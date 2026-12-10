@@ -214,13 +214,23 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
     )  # fmt: skip
 
 
-def camera_provenance(take: Take) -> dict[str, Any]:
+def camera_provenance(take: Take, robot: Any = None) -> dict[str, Any]:
     """The camera calibration a take's targets were built with, and what is not verified about camera timing.
 
     Targets use the headset-to-camera extrinsics only; nothing here checks that video frames are time-aligned to
-    the pose streams, so that is stated rather than implied.
+    the pose streams, so that is stated rather than implied. The robot-side camera placement is the robot
+    profile's ``base_from_camera``: it is recorded with its profile, and is declared there, not measured here.
     """
+    alignment: dict[str, Any] = {"source": "not recorded: no robot profile supplied", "verified": False}
+    if robot is not None:
+        alignment = {
+            "source": f"robot profile {robot.profile_id}",
+            "profile_digest": robot.digest,
+            "base_from_camera": np.asarray(robot.base_from_camera).tolist(),
+            "verified": False,
+        }
     return {
+        "robot_camera_alignment": alignment,
         "extrinsics": {
             "file": EXTRINSICS_FILE,
             "sha256": take.calibration_ids.get(EXTRINSICS_FILE),

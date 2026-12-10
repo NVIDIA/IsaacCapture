@@ -12,18 +12,21 @@ by the caller; a missing one makes fidelity unavailable and names it. Nothing is
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
 from ..errors import EvidenceUnavailable
+from .artifact import CONVERTER_VERSION
 from .diagnostics import ExportRecipe
 from .episode import camera_provenance, read_take
 from .evaluation import Commands, Evaluation
 from .lerobot import Delivered, Embodiment
 from .robot import SIDES, RobotProfile
 from .targets import Targets, compute_targets
+from .writer import MANIFEST_PATH
 
 
 @dataclass(frozen=True)
@@ -111,10 +114,49 @@ def matched_evaluation(
     evaluation = Evaluation(
         model, Commands(commands.names, commands.times, commands.angles), matched, None, hand_model
     )
-    coverage["camera"] = camera_provenance(take)
+    coverage["camera"] = camera_provenance(take, model)
+    coverage["target_source"] = {
+        "kind": "reconstructed_from_native",
+        "detail": "targets were recomputed now from the native episode by the SDK, not read from a stored run",
+        "converter_version": CONVERTER_VERSION,
+        "model_digest": model.digest,
+    }
+    coverage["historical_fidelity"] = _historical(delivered, model, take, recipe)
     coverage["wrist_method"] = take.wrist_method
     coverage["calibration"] = take.calibration_ids
     return evaluation, coverage
+
+
+def _historical(delivered: Delivered, model: RobotProfile, take: Any, recipe: ExportRecipe) -> dict[str, Any]:
+    """What the export's conversion record agrees with, without claiming the targets are the historical ones.
+
+    Fidelity here is graded against targets recomputed now, so it is a reconstruction. ``established`` stays False
+    unless the targets and their provenance are independently verified as the same take and run, which a metadata
+    match cannot show: the record holds no identity of the source episode.
+    """
+    result: dict[str, Any] = {
+        "established": False,
+        "reason": "recomputed reconstruction; the targets are not verified as those of the export's own run",
+        "metadata_agreement": {},
+    }
+    try:
+        recorded = json.loads((delivered.root / MANIFEST_PATH).read_text())
+    except (OSError, ValueError):
+        result["metadata_agreement"] = "no conversion record in the export"
+        return result
+    provenance = recorded.get("provenance") or {}
+    declared = recorded.get("export_recipe") or {}
+    recorded_recipe = provenance.get("recipe") or {}
+    result["metadata_agreement"] = {
+        "robot_model": provenance.get("robot_digest") == model.digest,
+        "wrist_calibration": provenance.get("calibration") == take.calibration_ids,
+        "export_recipe_offset_rows": declared.get("action_offset_rows") == recipe.action_offset_rows,
+        "export_recipe_id": declared.get("id") == recipe.id,
+        "conversion_recipe_id": recorded_recipe.get("id") is not None,
+        "converter_version": provenance.get("converter_version") == CONVERTER_VERSION,
+        "source_episode_identity": "not recorded in the export",
+    }
+    return result
 
 
 def _with_model(embodiment: Embodiment, model: RobotProfile) -> Embodiment:
