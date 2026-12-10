@@ -139,15 +139,15 @@ void EgoCamera::Impl::publish_capture_status(CaptureAvailability availability, c
     }
 }
 
-DiagnosticOrigin EgoCamera::Impl::diagnostic_origin(int64_t observed_at_ns) const
+DiagnosticOrigin EgoCamera::Impl::diagnostic_origin() const
 {
-    return { selected_device_uid_, capture_epoch_, observed_at_ns };
+    return { selected_device_uid_, capture_epoch_ };
 }
 
 void EgoCamera::Impl::publish_recovery_event(core::OrbbecEgoRecoveryStage stage, const std::string& reason)
 {
     const auto now = core::os_monotonic_now_ns();
-    auto state = recovery_event(diagnostic_origin(now), stage, reason, auxiliary_stats_.reconnect_attempts);
+    auto state = recovery_event(diagnostic_origin(), stage, reason, auxiliary_stats_.reconnect_attempts);
     enqueue(DeviceStateEvent{ std::move(state), now });
     drain_events();
 }
@@ -187,7 +187,7 @@ void EgoCamera::Impl::capture_device_snapshot()
     }
     // Publish at observation time; recovery never relabels these startup-only reads.
     const auto now = core::os_monotonic_now_ns();
-    auto state = device_snapshot(diagnostic_origin(now), temperature_c, properties);
+    auto state = device_snapshot(diagnostic_origin(), temperature_c, properties);
     enqueue(DeviceStateEvent{ std::move(state), now });
 }
 
@@ -274,9 +274,9 @@ void EgoCamera::Impl::drain_events()
                     metadata.on_imu_batch(value.batch, value.local_ns, value.device_ns);
                 }
                 else if constexpr (std::is_same_v<Event, CalibrationEvent>)
-                    metadata.on_calibration(value.calibration, value.local_ns, 0);
+                    metadata.on_calibration(value.calibration, value.local_ns, std::nullopt);
                 else if constexpr (std::is_same_v<Event, DeviceStateEvent>)
-                    metadata.on_device_state(value.state, value.local_ns, 0);
+                    metadata.on_device_state(value.state, value.local_ns, std::nullopt);
             },
             event);
     }
@@ -536,7 +536,7 @@ void EgoCamera::Impl::start_device_state()
                                        try
                                        {
                                            const auto now = core::os_monotonic_now_ns();
-                                           auto state = sdk_report(diagnostic_origin(now), report.sequence,
+                                           auto state = sdk_report(diagnostic_origin(), report.sequence,
                                                                    report.work_state, report.state_flags,
                                                                    report.error_flags, report.storage_free_bytes);
                                            enqueue(DeviceStateEvent{ std::move(state), now });
@@ -607,10 +607,10 @@ void EgoCamera::Impl::publish_periodic_device_state(const std::string& final_err
     const auto now = core::os_monotonic_now_ns();
     summary.dropped_video_frame_sets = dropped_video_frame_sets;
     summary.is_final = direct;
-    auto state = capture_summary(diagnostic_origin(now), std::move(summary));
+    auto state = capture_summary(diagnostic_origin(), std::move(summary));
     // Producers are frozen at shutdown; bypass the stopped producer queue for the final summary.
     if (direct)
-        sink_->metadata_sink().on_device_state(state, now, 0);
+        sink_->metadata_sink().on_device_state(state, now, std::nullopt);
     else
         enqueue(DeviceStateEvent{ std::move(state), now });
     last_device_poll_ = std::chrono::steady_clock::now();

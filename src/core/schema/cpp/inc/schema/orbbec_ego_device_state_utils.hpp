@@ -12,8 +12,8 @@ namespace core
 {
 inline void validate_orbbec_ego_diagnostic(const OrbbecEgoDeviceState& value)
 {
-    if (value.observed_at_ns() <= 0 || !value.device_uid() || value.device_uid()->size() == 0 || !value.event())
-        throw std::invalid_argument("EGO diagnostics require a device UID, observation time, and an event");
+    if (!value.device_uid() || value.device_uid()->size() == 0 || !value.event())
+        throw std::invalid_argument("EGO diagnostics require a device UID and an event");
     switch (value.event_type())
     {
     case OrbbecEgoDiagnosticEvent_OrbbecEgoSdkReport:

@@ -14,7 +14,6 @@ template <typename Payload>
 core::OrbbecEgoDeviceStateT event(const DiagnosticOrigin& origin, Payload payload)
 {
     core::OrbbecEgoDeviceStateT value;
-    value.observed_at_ns = origin.observed_at_ns;
     value.device_uid = origin.uid;
     value.capture_epoch = origin.epoch;
     value.event.Set(std::move(payload));

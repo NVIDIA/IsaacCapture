@@ -280,7 +280,7 @@ private:
     std::string device_context() const;
     void drain_events();
     void publish_capture_status(CaptureAvailability availability, const std::string& error = {}) noexcept;
-    DiagnosticOrigin diagnostic_origin(int64_t observed_at_ns) const;
+    DiagnosticOrigin diagnostic_origin() const;
     void publish_recovery_event(core::OrbbecEgoRecoveryStage stage, const std::string& reason);
     void capture_device_snapshot();
     void publish_calibration();

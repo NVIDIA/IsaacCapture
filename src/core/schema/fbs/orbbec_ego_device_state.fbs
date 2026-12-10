@@ -50,7 +50,7 @@ union OrbbecEgoDiagnosticEvent { OrbbecEgoSdkReport, OrbbecEgoCaptureSummary, Or
 table OrbbecEgoDeviceState {
   device_uid: string (id: 0);
   capture_epoch: uint32 (id: 1);
-  observed_at_ns: int64 (id: 2);
+  observed_at_ns: int64 (deprecated, id: 2);
   event: OrbbecEgoDiagnosticEvent (id: 4);
 }
 

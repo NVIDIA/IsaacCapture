@@ -32,7 +32,6 @@ static_assert(core::OrbbecEgoCalibration::VT_GYRO_TO_LEFT == VT(5));
 static_assert(core::OrbbecEgoCalibration::VT_RAW_ALIGNMENT_YAML == VT(6));
 static_assert(core::OrbbecEgoCalibration::VT_RAW_IMU_YAML == VT(7));
 static_assert(core::OrbbecEgoCalibration::VT_CAPTURE_EPOCH == VT(8));
-static_assert(core::OrbbecEgoDeviceState::VT_OBSERVED_AT_NS == VT(2));
 static_assert(core::OrbbecEgoDeviceState::VT_EVENT_TYPE == VT(3));
 static_assert(core::OrbbecEgoDeviceState::VT_EVENT == VT(4));
 
@@ -127,7 +126,6 @@ TEST_CASE("EGO diagnostic events preserve typed payloads and optional zero", "[u
     core::OrbbecEgoDeviceStateT native;
     native.device_uid = "test-device";
     native.capture_epoch = 2;
-    native.observed_at_ns = 100;
     SECTION("SDK report keeps a real zero error clear")
     {
         core::OrbbecEgoSdkReportT report;
@@ -191,7 +189,6 @@ TEST_CASE("EGO diagnostics reject missing and unknown events", "[unit][ego][sche
 {
     core::OrbbecEgoDeviceStateT native;
     native.device_uid = "test-device";
-    native.observed_at_ns = 100;
     CHECK_THROWS_AS(
         core::validate_orbbec_ego_diagnostic(*core::pack<core::OrbbecEgoDeviceState>(native)), std::invalid_argument);
     native.event.Set(core::OrbbecEgoSdkReportT{});

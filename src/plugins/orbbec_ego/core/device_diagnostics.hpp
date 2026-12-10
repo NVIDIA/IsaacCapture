@@ -15,7 +15,6 @@ struct DiagnosticOrigin
 {
     std::string uid;
     uint32_t epoch;
-    int64_t observed_at_ns;
 };
 core::OrbbecEgoDeviceStateT sdk_report(const DiagnosticOrigin&,
                                        uint64_t sequence,

@@ -308,6 +308,10 @@ Canonical structured topics are `orbbec_ego_metadata_colorleft/FrameMetadata`,
 beside each one. The plugin creates the `Accel` and `Gyro` collections only
 with `--enable-imu`. A host can omit the diagnostics tracker from its recording.
 
+For diagnostics and calibration, `record.timestamp.sample_time_local_common_clock`
+is the observation time in nanoseconds. These host observations have no raw
+device time. In MCAP the OpenXR transport represents that absence with zero.
+
 ### Calibration Data
 
 `orbbec_ego_calibration/Calibration` stores the camera intrinsics, stereo extrinsics,

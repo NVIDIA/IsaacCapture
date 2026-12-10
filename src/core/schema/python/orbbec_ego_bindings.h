@@ -293,13 +293,11 @@ inline void bind_orbbec_ego(py::module& m)
     serialized_class<OrbbecEgoDeviceState>(
         m, "OrbbecEgoDeviceState", "One diagnostic event, separate from NV current availability.")
         .def(py::init(
-                 [](const std::string& device_uid, uint32_t capture_epoch, int64_t observed_at_ns,
-                    const DiagnosticPayload& event)
+                 [](const std::string& device_uid, uint32_t capture_epoch, const DiagnosticPayload& event)
                  {
                      OrbbecEgoDeviceStateT native;
                      native.device_uid = device_uid;
                      native.capture_epoch = capture_epoch;
-                     native.observed_at_ns = observed_at_ns;
                      std::visit(
                          [&](const auto& value)
                          {
@@ -313,10 +311,9 @@ inline void bind_orbbec_ego(py::module& m)
                      validate_orbbec_ego_diagnostic(*encoded);
                      return encoded;
                  }),
-             py::arg("device_uid"), py::arg("capture_epoch"), py::arg("observed_at_ns"), py::arg("event"))
+             py::arg("device_uid"), py::arg("capture_epoch"), py::arg("event"))
         .def_property_readonly("device_uid", string_field(&OrbbecEgoDeviceState::device_uid))
         .def_property_readonly("capture_epoch", field(&OrbbecEgoDeviceState::capture_epoch))
-        .def_property_readonly("observed_at_ns", field(&OrbbecEgoDeviceState::observed_at_ns))
         .def_property_readonly("event_type", field(&OrbbecEgoDeviceState::event_type))
         .def_property_readonly("event",
                                [](const Serialized<OrbbecEgoDeviceState>& self) -> py::object

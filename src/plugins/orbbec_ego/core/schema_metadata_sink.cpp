@@ -90,16 +90,18 @@ public:
     void on_imu_batch(const core::OrbbecEgoImuBatchT& batch, int64_t local_ns, int64_t device_ns) override
     {
         if (const auto found = imu_pushers_.find(batch.sensor); found != imu_pushers_.end())
-            enqueue(*found->second, batch, local_ns, device_ns);
+            enqueue<core::OrbbecEgoImuBatch>(*found->second, batch, local_ns, device_ns);
     }
 
-    void on_calibration(const core::OrbbecEgoCalibrationT& calibration, int64_t local_ns, int64_t device_ns) override
+    void on_calibration(const core::OrbbecEgoCalibrationT& calibration,
+                        int64_t local_ns,
+                        std::optional<int64_t> device_ns) override
     {
         if (calibration_pusher_)
-            enqueue(*calibration_pusher_, calibration, local_ns, device_ns);
+            enqueue<core::OrbbecEgoCalibration>(*calibration_pusher_, calibration, local_ns, device_ns);
     }
 
-    void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, int64_t device_ns) override
+    void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, std::optional<int64_t> device_ns) override
     {
         if (device_state_pusher_)
             enqueue(*device_state_pusher_, state, local_ns, device_ns);
@@ -149,28 +151,24 @@ private:
     void enqueue(core::SchemaPusher& pusher,
                  const typename TableT::NativeTableType& value,
                  int64_t local_ns,
-                 int64_t device_ns)
+                 std::optional<int64_t> device_ns)
     {
         const auto payload = core::pack<TableT>(value);
         enqueue_task(
             [&pusher, payload, local_ns, device_ns]()
             {
                 const auto bytes = payload.buffer();
-                pusher.push_buffer(bytes.data(), bytes.size(), local_ns, device_ns);
+                // XR_NVX1_push_tensor encodes an unavailable raw device timestamp as zero.
+                pusher.push_buffer(bytes.data(), bytes.size(), local_ns, device_ns.value_or(0));
             });
     }
 
-    void enqueue(core::SchemaPusher& pusher, const core::OrbbecEgoImuBatchT& value, int64_t local_ns, int64_t device_ns)
-    {
-        enqueue<core::OrbbecEgoImuBatch>(pusher, value, local_ns, device_ns);
-    }
-    void enqueue(core::SchemaPusher& pusher, const core::OrbbecEgoCalibrationT& value, int64_t local_ns, int64_t device_ns)
-    {
-        enqueue<core::OrbbecEgoCalibration>(pusher, value, local_ns, device_ns);
-    }
     // Diagnostics are best effort: an over-size push would fail every later push and stop
     // capture, so a long reason is shortened to fit, and an event that still does not fit is dropped.
-    void enqueue(core::SchemaPusher& pusher, const core::OrbbecEgoDeviceStateT& value, int64_t local_ns, int64_t device_ns)
+    void enqueue(core::SchemaPusher& pusher,
+                 const core::OrbbecEgoDeviceStateT& value,
+                 int64_t local_ns,
+                 std::optional<int64_t> device_ns)
     {
         constexpr size_t limit = core::OrbbecEgoDeviceStateTracker::DEFAULT_MAX_FLATBUFFER_SIZE;
         const size_t size = core::pack<core::OrbbecEgoDeviceState>(value).buffer().size();

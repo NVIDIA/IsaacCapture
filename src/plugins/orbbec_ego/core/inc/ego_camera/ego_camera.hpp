@@ -109,10 +109,10 @@ public:
     virtual void on_imu_batch(const core::OrbbecEgoImuBatchT&, int64_t, int64_t)
     {
     }
-    virtual void on_calibration(const core::OrbbecEgoCalibrationT&, int64_t, int64_t)
+    virtual void on_calibration(const core::OrbbecEgoCalibrationT&, int64_t, std::optional<int64_t>)
     {
     }
-    virtual void on_device_state(const core::OrbbecEgoDeviceStateT&, int64_t, int64_t)
+    virtual void on_device_state(const core::OrbbecEgoDeviceStateT&, int64_t, std::optional<int64_t>)
     {
     }
     virtual void on_capture_status(const CaptureStatus&)

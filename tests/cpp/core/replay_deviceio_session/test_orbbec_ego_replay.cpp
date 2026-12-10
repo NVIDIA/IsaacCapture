@@ -101,7 +101,6 @@ TEST_CASE("EGO replay reads every raw stream and retains snapshots", "[unit][rep
             core::OrbbecEgoDeviceStateT device;
             device.device_uid = "ego";
             device.capture_epoch = 3;
-            device.observed_at_ns = sequence * 90;
             core::OrbbecEgoSdkReportT report;
             report.sequence_number = sequence;
             device.event.Set(report);

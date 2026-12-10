@@ -38,12 +38,14 @@ public:
         for_each([&](auto& sink) { sink.on_imu_batch(batch, local_ns, device_ns); });
     }
 
-    void on_calibration(const core::OrbbecEgoCalibrationT& calibration, int64_t local_ns, int64_t device_ns) override
+    void on_calibration(const core::OrbbecEgoCalibrationT& calibration,
+                        int64_t local_ns,
+                        std::optional<int64_t> device_ns) override
     {
         for_each([&](auto& sink) { sink.on_calibration(calibration, local_ns, device_ns); });
     }
 
-    void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, int64_t device_ns) override
+    void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, std::optional<int64_t> device_ns) override
     {
         for_each([&](auto& sink) { sink.on_device_state(state, local_ns, device_ns); });
     }

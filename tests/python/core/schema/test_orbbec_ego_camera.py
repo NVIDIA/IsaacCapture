@@ -107,7 +107,6 @@ def test_auxiliary_payloads_and_nested_calibration():
     state = OrbbecEgoDeviceState(
         "ego",
         2,
-        100,
         OrbbecEgoCaptureSummary(
             OrbbecEgoCaptureHealth.Warning, "queue warning", 4096, 3482, 0, 0, False
         ),
@@ -141,7 +140,7 @@ def test_every_record_maps_absence_and_retains_immutable_payload(
     timestamp = DeviceDataTimestamp(100, 90, 80)
     assert record_type(None, timestamp).data is None
     payload = (
-        payload_type("ego", 3, 90, OrbbecEgoSdkReport(0, 0, 0, 0, 0))
+        payload_type("ego", 3, OrbbecEgoSdkReport(0, 0, 0, 0, 0))
         if payload_type is OrbbecEgoDeviceState
         else payload_type(capture_epoch=3)
     )
@@ -193,10 +192,9 @@ def test_every_record_maps_absence_and_retains_immutable_payload(
     ],
 )
 def test_typed_events_own_only_their_fields(payload, tag, field, value, absent):
-    state = OrbbecEgoDeviceState("ego", 3, 100, payload)
+    state = OrbbecEgoDeviceState("ego", 3, payload)
     assert not hasattr(state, "diagnostic_version")
     assert state.event_type == tag
-    assert state.observed_at_ns == 100
     assert getattr(state.event, field) == value
     assert not hasattr(state.event, absent)
     assert not hasattr(state, "valid_fields")
@@ -206,8 +204,9 @@ def test_typed_events_own_only_their_fields(payload, tag, field, value, absent):
 
 def test_snapshot_optional_temperature_and_retained_union_view():
     snapshot = OrbbecEgoDeviceSnapshot(None, [OrbbecEgoDevicePropertyValue(279, 0)])
-    state = OrbbecEgoDeviceState("ego", 2, 100, snapshot)
+    state = OrbbecEgoDeviceState("ego", 2, snapshot)
     record = OrbbecEgoDeviceStateRecord(state, DeviceDataTimestamp(110, 100, 0))
+    assert record.timestamp.sample_time_local_common_clock == 100
     event = record.data.event
     del record, state, snapshot
     gc.collect()
@@ -239,10 +238,8 @@ def test_event_constructor_requires_its_observations():
         with pytest.raises(TypeError):
             cls()
     with pytest.raises(TypeError):
-        OrbbecEgoDeviceState("ego", 0, 100, None)
+        OrbbecEgoDeviceState("ego", 0, None)
     with pytest.raises(TypeError):
-        OrbbecEgoDeviceState("ego", 0, 100, OrbbecEgoCalibration())
+        OrbbecEgoDeviceState("ego", 0, OrbbecEgoCalibration())
     with pytest.raises(ValueError):
-        OrbbecEgoDeviceState("ego", 0, 0, OrbbecEgoSdkReport(0, 0, 0, 0, 0))
-    with pytest.raises(ValueError):
-        OrbbecEgoDeviceState("", 0, 100, OrbbecEgoSdkReport(0, 0, 0, 0, 0))
+        OrbbecEgoDeviceState("", 0, OrbbecEgoSdkReport(0, 0, 0, 0, 0))
