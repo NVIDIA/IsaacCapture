@@ -223,6 +223,9 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
+    stored = stamps.astype(np.float32)
+    if frames and not (np.isfinite(stored).all() and (np.diff(stored) > 0).all()):
+        block("frame.timestamp.precision", "timestamps are not finite and strictly increasing as float32")
     if frames == 0:
         block("episode.empty", "the episode has no observations")
     for video_id, geometry in shard.config.views.items():
@@ -238,6 +241,12 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
             continue
         entry["info"] = info
+        if info.start is None or info.end is None:
+            block(
+                "video.interval",
+                f"{video_id}: the presentation interval could not be read from every packet (ffprobe is required)",
+                "video", video_id=video_id,
+            )  # fmt: skip
         if (info.width, info.height) != (geometry.width, geometry.height):
             block(
                 "video.resolution",
@@ -392,15 +401,7 @@ class ShardSink:
                     f"{known[0]}x{known[1]} {known[2]}",
                     phase="video", effect="publication_blocked", episode=episode, video_id=video_id,
                 )  # fmt: skip
-            if info.start is None or info.end is None:
-                shard.emit(
-                    "video.interval.unverified",
-                    f"{video_id}: presentation times could not be read; nominal 0 to frames/fps is recorded",
-                    phase="video", severity="warning", episode=episode, video_id=video_id,
-                )  # fmt: skip
-                record["videos"][video_id] = (0.0, offset / shard.config.fps, episode.index)
-            else:
-                record["videos"][video_id] = (info.start, info.end, episode.index)
+            record["videos"][video_id] = (info.start, info.end, episode.index)
         self.records.append(record)
         os.remove(shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet")
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
@@ -50,14 +51,15 @@ def probe(path: Path) -> MediaInfo:
             if not ok:
                 break
             frames += 1
-        start, end = _interval(path)
+        start, end = _interval(path, frames)
         return MediaInfo(frames, width, height, _FOURCC_CODEC.get(fourcc), fps, start, end)
     finally:
         capture.release()
 
 
-def _interval(path: Path) -> tuple[float | None, float | None]:
-    """Presentation start and exclusive end in seconds from the container's packets, or ``(None, None)``."""
+def _interval(path: Path, frames: int) -> tuple[float | None, float | None]:
+    """Presentation start and exclusive end in seconds, or ``(None, None)`` unless every one of ``frames``
+    packets has a readable time and duration."""
     if not shutil.which("ffprobe"):
         return None, None
     run = subprocess.run(
@@ -74,10 +76,12 @@ def _interval(path: Path) -> tuple[float | None, float | None]:
         try:
             pts, duration = float(parts[0]), float(parts[1])
         except (ValueError, IndexError):
-            continue
+            return None, None
+        if not (math.isfinite(pts) and math.isfinite(duration) and duration > 0):
+            return None, None
         starts.append(pts)
         ends.append(pts + duration)
-    if run.returncode != 0 or not starts:
+    if run.returncode != 0 or len(starts) != frames:
         return None, None
     return min(starts), max(ends)
 

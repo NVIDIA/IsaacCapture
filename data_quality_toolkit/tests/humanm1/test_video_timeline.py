@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import subprocess
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from data_quality_toolkit.humanm1.writer import media
+from data_quality_toolkit.humanm1.writer import WriterError, media
 from support import (
     FPS,
     HEIGHT,
@@ -74,29 +76,52 @@ def test_interval_follows_the_files_presentation_times(tmp_path):
         assert eps.column(f"videos/{view}/to_timestamp").to_pylist() == pytest.approx([N / FPS], abs=1e-4)
 
 
-def test_unreadable_interval_is_a_warning_with_nominal_bounds(tmp_path, monkeypatch):
-    monkeypatch.setattr(media, "_interval", lambda path: (None, None))
-    world, path = publish_one(tmp_path, {MAIN: {"pts_offset": 1.0}})
-    assert path is not None
-    unverified = world.of(code="video.interval.unverified")
-    assert {f.video_id for f in unverified} == set(VIEW_IDS)
+def assert_interval_blocked(world, path):
+    assert path is None and not world.destination.exists()
+    assert world.destination.with_name("shard.partial").is_dir()
+    blocked = world.of(code="video.interval")
+    assert {f.video_id for f in blocked} == set(VIEW_IDS)
     assert all(
-        (f.severity, f.effect, f.phase, f.episode_index) == ("warning", "continues", "video", 0)
-        for f in unverified
+        (f.severity, f.effect, f.phase, f.episode_index) == ("error", "publication_blocked", "video", 0)
+        for f in blocked
     )
-    eps = read_shard(path).episodes
-    for view in VIEW_IDS:  # nominal 0 .. frames/fps even though the file starts at 1 s
-        assert eps.column(f"videos/{view}/from_timestamp").to_pylist() == [0.0]
-        assert eps.column(f"videos/{view}/to_timestamp").to_pylist() == [N / FPS]
+    assert world.of(code="video.interval.unverified") == []  # there is no warning-and-fallback path any more
 
 
-def test_missing_ffprobe_is_the_same_warning(tmp_path, monkeypatch):
-    monkeypatch.setattr(media.shutil, "which", lambda name: None)
+def test_unreadable_interval_blocks_publication(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "_interval", lambda path, frames: (None, None))
+    world, path = publish_one(tmp_path, {MAIN: {"pts_offset": 1.0}})
+    assert_interval_blocked(world, path)
+
+
+def test_missing_ffprobe_blocks_publication(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "shutil", SimpleNamespace(which=lambda name: None))
     world, path = publish_one(tmp_path)
-    assert path is not None
-    assert {f.video_id for f in world.of(code="video.interval.unverified")} == set(VIEW_IDS)
-    assert {f.code for f in world.findings} >= {"video.interval.unverified", "video.gop.unverified"}
-    assert not world.blocked()
+    assert_interval_blocked(world, path)
+    assert {f.video_id for f in world.of(code="video.gop.unverified")} == set(VIEW_IDS)  # still a warning
+
+
+@pytest.mark.parametrize("damage", ["na_duration", "dropped_terminal_packet", "na_pts"])
+def test_incomplete_packet_times_block_publication(tmp_path, monkeypatch, damage):
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        done = real_run(cmd, *args, **kwargs)
+        if "packet=pts_time,duration_time" not in " ".join(map(str, cmd)):
+            return done
+        lines = done.stdout.splitlines()
+        if damage == "na_duration":
+            lines[-1] = lines[-1].split(",")[0] + ",N/A"
+        elif damage == "na_pts":
+            lines[0] = "N/A," + lines[0].split(",")[1]
+        else:
+            lines = lines[:-1]
+        done.stdout = "\n".join(lines) + "\n"
+        return done
+
+    monkeypatch.setattr(media, "subprocess", SimpleNamespace(run=run))
+    world, path = publish_one(tmp_path)
+    assert_interval_blocked(world, path)
 
 
 # -- per-view consistency across episodes ----------------------------------------------------------------------
@@ -228,3 +253,112 @@ def test_caller_can_reuse_calibration_after_begin_episode(tmp_path):
     assert reused.column("camera_intrinsics/main").to_pylist() == [[50.0, 51.0, 32.0, 24.0]]
     assert reused.column("camera_model/main").to_pylist() == ["pinhole"]
     assert reused.column("camera_extrinsics/T_main_wrist_right").to_pylist()[0][3::4][:3] == [1.0, 2.0, 3.0]
+
+
+# -- the shard configuration is copied at begin_shard ------------------------------------------------------------
+def declarations(mapping_form: bool):
+    """A fresh config with subtask and calibration declarations, in the mapping or the ShardConfig form."""
+    from data_quality_toolkit.humanm1.types import ShardConfig, ViewGeometry
+
+    extras = {
+        "subtask_columns": {"note": {"type": "string"}},
+        "calibration_features": {"camera_intrinsics/main": {"shape": [4], "dtype": "float64"}},
+    }
+    if mapping_form:
+        views = {v: {"width": WIDTH, "height": HEIGHT} for v in VIEW_IDS}
+        return {"layout": "collection", "fps": FPS, "views": views, **extras}, views
+    views = {v: ViewGeometry(WIDTH, HEIGHT) for v in VIEW_IDS}
+    return ShardConfig("collection", FPS, views, **extras), views
+
+
+@pytest.mark.parametrize("mapping_form", [True, False], ids=["mapping", "ShardConfig"])
+def test_caller_can_mutate_the_config_after_begin_shard(tmp_path, mapping_form):
+    from data_quality_toolkit.humanm1.types import ViewGeometry
+    from data_quality_toolkit.humanm1.writer import begin_shard
+
+    def run(name, mutate):
+        config, views = declarations(mapping_form)
+        shard = begin_shard(tmp_path / name, config)
+        if mutate:
+            if mapping_form:
+                views[MAIN]["width"] = 999
+                views["observation.images.extra"] = {"width": 8, "height": 8}
+                config["subtask_columns"]["note"]["type"] = "int64"
+                config["calibration_features"]["camera_intrinsics/main"]["shape"] = [9]
+                config["calibration_features"].clear()
+            else:
+                views[MAIN] = ViewGeometry(1, 1)
+                views.pop(WRIST_L)
+                config.subtask_columns["note"]["type"] = "int64"
+                config.calibration_features["camera_intrinsics/main"]["shape"] = [9]
+                config.calibration_features.clear()
+        episode = shard.begin_episode(metadata("ep-1"), calibration())
+        write_rows(episode)
+        add_videos(episode)
+        episode.write_subtask("only", start=0.0, end=1.0, source_id="s", attributes={"note": "x"})
+        episode.end_episode()
+        shard.end_shard()
+        assert (tmp_path / name / "meta" / "info.json").is_file()
+        return read_shard(tmp_path / name)
+
+    untouched, reused = run("untouched", False), run("reused", True)
+    assert reused.info == untouched.info
+    assert reused.info["features"][MAIN]["shape"] == [HEIGHT, WIDTH, 3]
+    assert reused.info["features"]["camera_intrinsics/main"]["shape"] == [4]
+    assert reused.data.equals(untouched.data) and reused.episodes.equals(untouched.episodes)
+    assert reused.subtasks.equals(untouched.subtasks)
+    assert reused.subtasks.column("note").to_pylist() == ["x"]
+
+
+# -- timestamps are judged at float32 precision ------------------------------------------------------------------
+def write_frame_at(episode, i, stamp):
+    with episode.begin_frame(i, stamp) as f:
+        for field, value in values(i).items():
+            f.write(field, value)
+
+
+@pytest.mark.parametrize(
+    "stamp", [1.00000001, 1.0, 1e39, float("inf")], ids=["float32_equal", "equal", "overflow", "inf"]
+)
+def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    write_frame_at(episode, 0, 1.0)
+    with pytest.raises(WriterError):
+        episode.begin_frame(1, stamp)
+    (finding,) = world.findings
+    assert (finding.code, finding.severity, finding.effect, finding.phase) == (
+        "frame.timestamp",
+        "error",
+        "input_rejected",
+        "observation",
+    )
+    assert (finding.episode_index, finding.frame_index) == (0, 1)
+    write_frame_at(episode, 1, 1.001)  # nothing was consumed: the same index continues
+    for video_id in VIEW_IDS:
+        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        encode_mp4(path, [pattern(video_id, i) for i in range(2)])
+        episode.submit_video_file(video_id, 2)
+    assert close(world, episode) is not None
+    data = read_shard(world.destination).data
+    assert data.column("timestamp").to_pylist() == [np.float32(1.0), np.float32(1.001)]
+    assert len(world.findings) == 1
+
+
+def test_overflowing_first_timestamp_is_refused(tmp_path):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    with pytest.raises(WriterError):
+        episode.begin_frame(0, 1e39)
+    assert [(f.code, f.effect, f.frame_index) for f in world.findings] == [
+        ("frame.timestamp", "input_rejected", 0)
+    ]
+    write_frame_at(episode, 0, 0.0)  # a valid timestamp is still accepted at the same index
+
+
+def test_valid_timestamp_pair_at_float32_resolution_works(tmp_path):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    write_frame_at(episode, 0, 1.0)
+    write_frame_at(episode, 1, 1.0000002)  # one float32 step above 1.0
+    assert world.findings == []

@@ -11,6 +11,7 @@ videos and publishes. Outcomes are reported through ``on_validation`` findings; 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import functools
 import logging
 import math
@@ -62,7 +63,7 @@ _VIEW_ID = re.compile(re.escape(schema.IMAGE_PREFIX) + r"[A-Za-z0-9_]+")
 
 
 class Human1mWriter:
-    """Entry point: ``begin_shard`` reserves a destination and returns the shard handle."""
+    """Object form of the module-level :func:`begin_shard`."""
 
     def begin_shard(
         self,
@@ -71,35 +72,7 @@ class Human1mWriter:
         *,
         on_validation: Callable[[ValidationFinding], None] | None = None,
     ) -> ShardWriter:
-        """Reserve a new shard at ``destination`` and return its handle.
-
-        Parameters
-        ----------
-        destination : str or path
-            Final shard directory. It must not exist and its parent must be a writable directory. Staging lives in
-            ``<destination>.partial`` until the shard is published by an atomic rename.
-        config : ShardConfig or mapping
-            Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` and optional
-            ``vendor_id``, ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys, with
-            each
-            view given as ``{"width": w, "height": h}``.
-        on_validation : callable, optional
-            Called with one immutable :class:`~data_quality_toolkit.humanm1.types.ValidationFinding` per finding,
-            from
-            any thread, until :meth:`ShardWriter.end_shard` or :meth:`ShardWriter.discard` returns. Keep it brief;
-            do not
-            call ``end_shard`` or ``discard`` from it. An exception it raises is logged and otherwise ignored.
-
-        Returns
-        -------
-        ShardWriter
-
-        Raises
-        ------
-        WriterError
-            The declaration or destination was refused; the matching finding was delivered first and nothing was
-            created.
-        """
+        """See :func:`begin_shard`."""
         return ShardWriter(Path(destination), config, on_validation)
 
 
@@ -109,14 +82,42 @@ def begin_shard(
     *,
     on_validation: Callable[[ValidationFinding], None] | None = None,
 ) -> ShardWriter:
-    """Equivalent to ``Human1mWriter().begin_shard(destination, config, on_validation=on_validation)``."""
-    return Human1mWriter().begin_shard(destination, config, on_validation=on_validation)
+    """Reserve a new shard at ``destination`` and return its handle.
+
+    Parameters
+    ----------
+    destination : str or path
+        Final shard directory. It must not exist and its parent must be a writable directory. Staging lives in
+        ``<destination>.partial`` until the shard is published by an atomic rename.
+    config : ShardConfig or mapping
+        Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` and optional
+        ``vendor_id``, ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys, with
+        each
+        view given as ``{"width": w, "height": h}``.
+    on_validation : callable, optional
+        Called with one immutable :class:`~data_quality_toolkit.humanm1.types.ValidationFinding` per finding,
+        from
+        any thread, until :meth:`ShardWriter.end_shard` or :meth:`ShardWriter.discard` returns. Keep it brief;
+        do not
+        call ``end_shard`` or ``discard`` from it. An exception it raises is logged and otherwise ignored.
+
+    Returns
+    -------
+    ShardWriter
+
+    Raises
+    ------
+    WriterError
+        The declaration or destination was refused; the matching finding was delivered first and nothing was
+        created.
+    """
+    return ShardWriter(Path(destination), config, on_validation)
 
 
 def _config(raw: ShardConfig | Mapping[str, Any]) -> ShardConfig:
     """The documented mapping form, or an existing ``ShardConfig``; raises ``ValueError`` naming what is wrong."""
     if isinstance(raw, ShardConfig):
-        return raw
+        return _snapshot(raw)
     if not isinstance(raw, Mapping):
         raise ValueError("config must be a mapping")
     views = raw.get("views")
@@ -130,14 +131,29 @@ def _config(raw: ShardConfig | Mapping[str, Any]) -> ShardConfig:
             geometry[key] = ViewGeometry(value["width"], value["height"])
         else:
             raise ValueError(f"view {key!r} needs width and height")
-    return ShardConfig(
-        layout=raw.get("layout"),  # type: ignore[arg-type]
-        fps=raw.get("fps"),  # type: ignore[arg-type]
-        views=geometry,
-        vendor_id=raw.get("vendor_id"),
-        subtask_columns=raw.get("subtask_columns", {}),
-        calibration_features=raw.get("calibration_features", {}),
+    return _snapshot(
+        ShardConfig(
+            layout=raw.get("layout"),  # type: ignore[arg-type]
+            fps=raw.get("fps"),  # type: ignore[arg-type]
+            views=geometry,
+            vendor_id=raw.get("vendor_id"),
+            subtask_columns=raw.get("subtask_columns", {}),
+            calibration_features=raw.get("calibration_features", {}),
+        )
     )
+
+
+def _snapshot(config: ShardConfig) -> ShardConfig:
+    """A copy that later changes to the caller's mappings cannot reach."""
+    try:
+        return dataclasses.replace(
+            config,
+            views=copy.deepcopy(config.views),
+            subtask_columns=copy.deepcopy(config.subtask_columns),
+            calibration_features=copy.deepcopy(config.calibration_features),
+        )
+    except Exception as error:  # noqa: BLE001 - an uncopyable declaration is a malformed one
+        raise ValueError(f"config cannot be copied: {error}") from error
 
 
 class ShardWriter:
@@ -759,6 +775,18 @@ class EpisodeWriter:
             raise self._refuse(
                 "frame.timestamp",
                 "timestamps must increase",
+                phase="observation",
+                observed=float(timestamp),
+                expected=self._last_timestamp,
+                unit="s",
+                **located,
+            )
+        with np.errstate(over="ignore"):
+            stored, previous = np.float32(timestamp), np.float32(max(self._last_timestamp, 0.0))
+        if not np.isfinite(stored) or (self._next_frame > 0 and stored <= previous):
+            raise self._refuse(
+                "frame.timestamp",
+                "timestamp is not finite and distinct from the previous one at float32 precision",
                 phase="observation",
                 observed=float(timestamp),
                 expected=self._last_timestamp,

@@ -11,7 +11,7 @@ This guide walks through a single-camera recording. You supply the measured obse
 
 ## Open a shard
 
-From the Isaac Capture source checkout, install the writer dependencies with `uv sync --project data_quality_toolkit --extra humanm1`. Run Python from the repository root using `uv run --project data_quality_toolkit --extra humanm1 python`. The destination’s parent directory must exist. Choose a new directory name for each shard.
+From the Isaac Capture source checkout, install the writer dependencies with `uv sync --project data_quality_toolkit --extra humanm1`. Run Python from the repository root using `uv run --project data_quality_toolkit --extra humanm1 python`. The `ffprobe` tool must be on `PATH`: the writer reads each video's presentation interval with it. The destination’s parent directory must exist. Choose a new directory name for each shard.
 
 ```python
 from pathlib import Path
@@ -36,17 +36,25 @@ Use a stable episode ID so that a finding or a later review can identify the tak
 
 ```python
 metadata = {
-    "episode_id": "take-017", "rig_id": "rig-2", "collector_id": "operator-4",
-    "scene_id": "kitchen-a", "task": "Wipe the table", "scene": "Apartment kitchen",
-    "environment": "Apartment kitchen - Household", "country": "US",
-    "capture_privacy": "private", "task_diversity_id": "wipe-table",
+    "episode_id": "take-017",
+    "rig_id": "rig-2",
+    "collector_id": "operator-4",
+    "scene_id": "kitchen-a",
+    "task": "Wipe the table",
+    "scene": "Apartment kitchen",
+    "environment": "Apartment kitchen - Household",
+    "country": "US",
+    "capture_privacy": "private",
+    "task_diversity_id": "wipe-table",
 }
 calibration = {
-    "views": {camera: {
-        "model": "pinhole",
-        "parameter_names": ["fx", "fy", "cx", "cy"],
-        "intrinsics": [800.0, 800.0, 640.0, 360.0],
-    }},
+    "views": {
+        camera: {
+            "model": "pinhole",
+            "parameter_names": ["fx", "fy", "cx", "cy"],
+            "intrinsics": [800.0, 800.0, 640.0, 360.0],
+        }
+    },
     "extrinsics": {},
 }
 episode = shard.begin_episode(metadata, calibration)

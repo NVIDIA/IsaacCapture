@@ -24,7 +24,8 @@ Call sequence
    :meth:`~data_quality_toolkit.humanm1.writer.ShardWriter.end_shard`. Use
    :meth:`~data_quality_toolkit.humanm1.writer.ShardWriter.discard` to abandon an unpublished shard.
 
-Every call returns immediately except ``end_shard``. A full observation buffer raises ``BlockingIOError`` from
+Every call returns immediately except ``end_shard`` and ``discard``, which wait for queued work and for
+pending validation callbacks. A full observation buffer raises ``BlockingIOError`` from
 ``begin_frame`` and consumes nothing. All other outcomes are reported as
 :class:`~data_quality_toolkit.humanm1.types.ValidationFinding` values: ``input_rejected`` findings also raise
 :class:`~data_quality_toolkit.humanm1.writer.WriterError`, ``publication_blocked`` findings stop the shard from
@@ -34,9 +35,6 @@ Reference
 ---------
 
 .. autofunction:: data_quality_toolkit.humanm1.writer.begin_shard
-
-.. autoclass:: data_quality_toolkit.humanm1.writer.Human1mWriter
-   :members:
 
 .. autoclass:: data_quality_toolkit.humanm1.writer.ShardWriter
    :members: begin_episode, end_shard, discard
