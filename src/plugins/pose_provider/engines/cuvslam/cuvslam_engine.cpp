@@ -490,7 +490,7 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
         return std::nullopt;
     case CuvslamTrustStep::FailJump:
         failure = "cuVSLAM's pose at image group " + std::to_string(group.group_id) +
-                  " moved faster than a camera can since the previous one";
+                  " jumped farther from the previous one than a camera can move in that time";
         return std::nullopt;
     case CuvslamTrustStep::FailGap:
         failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) + ": it came " +

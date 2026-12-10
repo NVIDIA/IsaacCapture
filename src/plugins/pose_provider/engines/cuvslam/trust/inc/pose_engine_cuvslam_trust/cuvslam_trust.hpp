@@ -55,7 +55,7 @@ enum class CuvslamTrustStep
     Fail, //!< Take the lost path, which fails the run.
     FailZeroCovariance, //!< Fail: the covariance diagonal is all zero, as cuVSLAM reports for an empty map.
     FailNonFinitePose, //!< Fail: a component of the pose is NaN or infinite.
-    FailJump, //!< Fail: the pose moved faster than a camera can since the previous Tracking pose.
+    FailJump, //!< Fail: the pose jumped farther from the previous Tracking pose than a camera can move in that time.
     FailGap, //!< Fail: the group came too long after the previous Tracking group for the odometry to bridge.
     FailNoLandmarks, //!< Fail: cuVSLAM returned a pose but tracked no landmarks in the group.
 };

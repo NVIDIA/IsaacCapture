@@ -289,6 +289,9 @@ A failed run logs ``Run failed (COMPONENT): REASON``; the reason says what to fi
   frames lost and dropped, but not captures the camera skipped without numbering them. If the
   reason says the engine found no landmarks, the view had nothing to track: uncover the lenses, or
   aim away from a blank surface or a bright light.
+- **"Run failed (Engine): ... jumped farther from the previous one than a camera can move in
+  that time"** — this often happens when a lens is covered while the engine tracks. Uncover the
+  lenses and start a new run.
 - **camera_oak_plugin fails to start with "symbol lookup error: ... undefined symbol: ..."** — a
   ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on ``LD_LIBRARY_PATH``,
   ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
