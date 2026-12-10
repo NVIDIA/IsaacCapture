@@ -227,3 +227,16 @@ def test_resume_run_checks_frozen_assets_even_when_every_job_is_cached(tmp_path,
     assert code == EXIT_USAGE and "models/tables/offset.json" in message
     assert len(processor.builds) == builds
     assert (events.read_bytes() if events.exists() else None) == before
+
+
+def test_batch_evidence_file_cannot_overwrite_a_processor_file(tmp_path, processor, source):
+    """The processor writes its own evidence.json; the batch evidence file sits beside its directory."""
+    work = tmp_path / "w"
+    assert batch(source, work, "--profile", str(write_bundle(tmp_path / "b"))) == EXIT_OK
+    jobs = summary(work)["episodes"]["e1"]["jobs"][PREPARE]
+    directory = Path(jobs["artifact"])
+    assert (directory / "product" / "evidence.json").read_text() == "processor-owned"
+    framework = json.loads((directory / "evidence.json").read_text())
+    assert framework.get("streams") == 1
+    paths = {p["path"] for p in json.loads((directory / "manifest.json").read_text())["payloads"]}
+    assert {"evidence.json", "product/evidence.json", "product/prepared.json"} <= paths
