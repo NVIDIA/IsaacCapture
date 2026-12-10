@@ -91,8 +91,6 @@ private:
     uint64_t imu_processed_ = 0;
     uint64_t pixel_checksum_ = 0;
 
-    const int wake_fd_; // An eventfd, readable while wake_signaled_.
-
     mutable std::mutex mutex_;
     std::condition_variable input_ready_;
     std::condition_variable pose_space_;
@@ -109,6 +107,9 @@ private:
     bool wake_signaled_ = false;
 
     std::thread worker_;
+
+    // An eventfd, readable while wake_signaled_. Declared last, so it opens after every member that can throw.
+    const int wake_fd_;
 };
 
 } // namespace pose_provider

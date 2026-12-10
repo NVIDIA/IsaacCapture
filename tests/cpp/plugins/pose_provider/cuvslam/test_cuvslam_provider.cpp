@@ -292,9 +292,9 @@ private:
     PlaneRun& run_;
 };
 
-// Drives the run as the plugin's main() does: update(), then poll() on both descriptors for wait_timeout(). Each frame
-// is queued once the previous one's estimate is published, so no frame waits behind another. The finish is requested
-// once the last frame is taken, so the run drains with its estimate pending.
+// Drives the run as the plugin's main() does: update(), then poll() on both descriptors for wait_timeout(), except
+// that a finish request goes straight to the next update(). Each frame is queued once the previous one's estimate is
+// published, so no frame waits behind another. The finish is requested once the last frame is taken.
 ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
 {
     run.camera->push(plane_description());
@@ -322,6 +322,7 @@ ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
         if (running && queued == frames.size() && run.camera->frames_delivered() == queued)
         {
             provider.request_finish();
+            continue;
         }
         else if (running && run.published.size() == queued && queued < frames.size())
         {
