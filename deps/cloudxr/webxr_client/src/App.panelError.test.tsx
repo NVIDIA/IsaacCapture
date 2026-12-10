@@ -93,6 +93,7 @@ jest.mock('@helpers/BrowserCapabilities', () => ({
 }));
 
 import App from './App';
+import { CloudXR2DUI } from './CloudXR2DUI';
 
 const sessionKey = 'cxr.isaac.lastSessionError';
 const panelKey = 'cxr.isaac.panelSetupError';
@@ -177,5 +178,59 @@ describe('App panel error handling', () => {
     expect(shown()).toBe(true);
     expect(sessionStorage.getItem(sessionKey)).toBe(streamFailure);
     expect(sessionStorage.getItem(panelKey)).toBeNull();
+  });
+
+  describe('after a panel setup failure and a switch to headless', () => {
+    // Headless hides the panel, so the panel can only have failed while the flag was still off:
+    // each test mounts with it off, lets the panel fail, then flips it before Connected.
+    let headless = false;
+    beforeEach(() => {
+      headless = false;
+      const real = CloudXR2DUI.prototype.getConfiguration;
+      jest.spyOn(CloudXR2DUI.prototype, 'getConfiguration').mockImplementation(function (
+        this: CloudXR2DUI
+      ) {
+        return { ...real.call(this), headless };
+      });
+    });
+
+    test('headless does not restore the panel error to the banner or storage on Connected', async () => {
+      await mount();
+      act(() => mockCaptured.onError!(panelFailure));
+      headless = true;
+      expect(sessionStorage.getItem(panelKey)).toBe(panelFailure);
+
+      act(() => mockCaptured.onStatusChange!(true, 'Connecting'));
+      act(() => mockCaptured.onStatusChange!(true, 'Connected'));
+
+      expect(shown()).toBe(false);
+      expect(sessionStorage.getItem(sessionKey)).toBeNull();
+      expect(sessionStorage.getItem(panelKey)).toBeNull();
+    });
+
+    test('headless leaves stream error reporting unaffected', async () => {
+      await mount();
+      act(() => mockCaptured.onError!(panelFailure));
+      headless = true;
+      act(() => mockCaptured.onStatusChange!(true, 'Connected'));
+
+      act(() => mockCaptured.onStreamError!(streamFailure));
+
+      expect(text()).toBe(streamFailure);
+      expect(shown()).toBe(true);
+      expect(sessionStorage.getItem(sessionKey)).toBe(streamFailure);
+      expect(sessionStorage.getItem(panelKey)).toBeNull();
+    });
+
+    test('not headless still shows the panel error once Connected', async () => {
+      await mount();
+      act(() => mockCaptured.onError!(panelFailure));
+      act(() => mockCaptured.onStatusChange!(true, 'Connected'));
+
+      expect(text()).toBe(panelFailure);
+      expect(shown()).toBe(true);
+      expect(sessionStorage.getItem(sessionKey)).toBe(panelFailure);
+      expect(sessionStorage.getItem(panelKey)).toBe(panelFailure);
+    });
   });
 });
