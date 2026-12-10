@@ -122,8 +122,8 @@ def test_the_shipped_room_config_names_the_room_as_a_stereo_camera():
         repo_root()
         / "examples"
         / "televiz"
-        / "cameras"
         / "configs"
+        / "fixed"
         / "synthetic_room.yaml"
     )
     config = yaml.safe_load(shipped.read_text())

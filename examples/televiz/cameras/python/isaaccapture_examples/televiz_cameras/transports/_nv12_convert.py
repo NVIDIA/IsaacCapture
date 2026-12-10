@@ -62,12 +62,17 @@ def launch_rgba_to_nv12(
 ) -> None:
     """Run the kernel inside ``stream``'s context. ``nv12_y`` and ``nv12_uv``
     are the two planes of the destination NV12 surface (Y is HxW, UV is
-    (H/2)xW, each contiguous within itself). ``rgba`` is HxWx4 uint8."""
+    (H/2)xW, each contiguous within itself). ``rgba`` is HxWx4 uint8: a
+    CuPy array, or any object with ``__cuda_array_interface__``, such as an
+    Argus frame. Its rows may be padded."""
     import cupy as cp
 
+    # A RawKernel takes CuPy arrays only. The view shares the frame's
+    # memory and carries its row pitch.
+    rgba = cp.asarray(rgba)
     block = (16, 16, 1)
     grid = ((width + 15) // 16, (height + 15) // 16, 1)
-    rgba_row_bytes = rgba.strides[0] if hasattr(rgba, "strides") else width * 4
+    rgba_row_bytes = rgba.strides[0]
     with stream:
         kernel(
             grid,

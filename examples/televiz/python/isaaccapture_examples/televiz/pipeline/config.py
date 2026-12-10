@@ -602,6 +602,6 @@ def validate_cross_section(cfg: AppConfig, path) -> None:
         raise ConfigError(
             f"{path}: display.mode {cfg.display.mode} needs a tracker "
             "(pose.type cuvslam): a frame is shown once it has its pose. To "
-            "show a camera without tracking it, write it as a `cameras` list "
-            "(the guide, 'Camera lists, and cameras that are not tracked')"
+            "show a camera in the fixed view, write it as a `cameras` list "
+            "(the guide, 'Fixed view')"
         )

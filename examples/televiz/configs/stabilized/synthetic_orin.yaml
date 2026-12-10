@@ -1,41 +1,34 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# A ZED stereo camera on the desk and a headset: the quickest way to see
-# the view without a robot.
+# synthetic.yaml for a headset on a Jetson Orin: the drawn room, shown
+# with the built-in compositor, which the CloudXR runtime on an Orin needs
+# (`composition: builtin` under `render`). Select H.264 as Video Codec in
+# the CloudXR web client before you connect.
 #
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic_orin.yaml
 #
-# An image plane appears 2 m in front of you, its orientation locked to
-# the camera. Turn your head and it stays put in the world; rotate the
-# camera and the plane rotates with it. Lean and it follows you, with no
-# parallax, by design.
+# Runs on every machine; elsewhere synthetic.yaml needs no such setting.
 
 display:
   mode: xr
 
 source:
-  # The camera, as the camera package describes one: its Camera
-  # Streaming guide documents the keys.
   camera:
-    name: zed
-    type: zed
+    name: synthetic
+    type: synthetic
     stereo: true
+    scene: room
     width: 1280
     height: 720
     fps: 60
-    # The camera keeps the settings of the last application that used it.
-    # These hand exposure, gain and white balance back to it at start.
-    exposure: auto
-    gain: auto
-    white_balance: auto
 
 pose:
   type: cuvslam
   mode: slam
 
 corrections:
-  gravity_align_s: 2.0   # skipped with a warning on a ZED without an IMU
+  gravity_align_s: 0.0   # the drawn camera has no IMU
 
 # Where the picture sits, in the keys of the camera package's `display.placements`.
 placement:
@@ -45,6 +38,7 @@ placement:
 
 render:
   stereo: true
+  composition: builtin   # an Orin needs builtin; openxr is the default
 
 # What the controllers do: the layout of the camera package. `none`
 # takes one binding away, and without this section nothing is bound. With

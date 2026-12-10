@@ -21,7 +21,7 @@ from isaaccapture_examples.televiz.sources._rectify import (
     picture_undistortion,
 )
 
-CALIB = "configs/calibrations/calibration_params.yaml"
+CALIB = "configs/stabilized/calibrations/calibration_params.yaml"
 CROP = (544, 606, 1390, 790)  # the adopted alpha=1 crop convention
 
 

@@ -124,7 +124,7 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
     if entry is None:
         raise ConfigError(
             "source.camera is missing: it describes the camera, in the "
-            "camera package's format (see configs/zed.yaml)"
+            "camera package's format (see configs/fixed/zed.yaml)"
         )
     sources = _camera_package()
     try:

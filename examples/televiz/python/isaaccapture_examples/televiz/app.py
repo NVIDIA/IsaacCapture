@@ -30,6 +30,8 @@ from .pipeline.config import AppConfig, ConfigError
 from .pipeline.lifecycle import ShutdownWatchdog, StopFlag
 from .pipeline.mailbox import Mailbox
 from .pipeline.pipeline import Pipeline
+from .fetch_cuvslam import FETCH_COMMAND
+from .pipeline import plan as planner
 from .pipeline.plan import RunPlan, plan_run
 from .sources import build_source
 
@@ -408,7 +410,10 @@ def _configure_logging(verbose: bool) -> None:
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m isaaccapture_examples.televiz",
-        description="Pose-stabilized stereo camera view for an XR headset.",
+        description=(
+            "Camera views for an XR headset or a desktop window: the stabilized "
+            "view of one stereo camera, or the fixed view of a camera list."
+        ),
     )
     parser.add_argument("config", type=Path, help="YAML config file")
     parser.add_argument(
@@ -475,6 +480,17 @@ def main(argv: Optional[list] = None) -> int:
     if plan.listed is not None:
         log.info("%s: %s", args.config, plan.reason)
 
+    if config.pose.type == "cuvslam" and not planner.tracker_installed():
+        # Said here, for the check and the run alike: the tracker's stage
+        # would report it only once the headset is connected.
+        log.error(
+            "%s: this config runs the stabilized view, which needs cuVSLAM, "
+            "and cuVSLAM is not installed; install it with `%s`",
+            args.config,
+            FETCH_COMMAND,
+        )
+        return 2
+
     if args.check:
         if config.display.mode == "xr":
             try:
@@ -482,6 +498,7 @@ def main(argv: Optional[list] = None) -> int:
             except ConfigError as exc:
                 log.error("%s: %s", args.config, exc)
                 return 2
+        print(plan.reason)  # names the view, as a fixed-view check does
         print(config.describe())
         pipeline = build_pipeline(config, session=None)
         print("pipeline stages:", " -> ".join(s.name for s in pipeline.stages))
@@ -577,7 +594,7 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
     mode = (args.mode or str(display.get("mode", "xr"))).lower()
     if mode == "none":
         log.error(
-            "%s: %s, so the cameras are shown without tracking, and that "
+            "%s: %s, so the cameras are shown in the fixed view, and that "
             "takes a display: --mode xr or window",
             args.config,
             plan.reason,
@@ -602,11 +619,11 @@ def _show_untracked(plan: RunPlan, args, argv: list) -> int:
         log.error("%s: %s", args.config, exc)
         return 2
     if args.check:
-        print(f"shown without tracking: {plan.reason}")
+        print(f"fixed view: {plan.reason}")
         print("shown by: the camera package's viewer")
         print("check ok (the viewer checks each camera's entry when it opens it)")
         return 0
-    log.info("%s: shown without tracking: %s", args.config, plan.reason)
+    log.info("%s: fixed view: %s", args.config, plan.reason)
     if args.stats is not None:
         log.info("--stats is not used: the viewer prints a status of its own")
     limit_s = plan.max_runtime_s if args.max_runtime is None else args.max_runtime

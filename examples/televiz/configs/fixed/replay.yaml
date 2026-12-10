@@ -9,7 +9,7 @@
 # Point ``path`` at any file OpenCV's FFmpeg backend reads (mp4 / mkv /
 # webm, H.264 / HEVC / AV1 / ...). Relative paths resolve against this
 # YAML's directory. The default is the 10 s test clip shipped at
-# ../test_data/recording.mp4 (Git LFS — run ``git lfs pull`` if it opens
+# ../../cameras/test_data/recording.mp4 (Git LFS — run ``git lfs pull`` if it opens
 # as a tiny text pointer).
 
 source: local                   # local | rtp — see real-camera configs for rtp
@@ -21,7 +21,7 @@ cameras:
   - name: replay
     enabled: true
     type: video
-    path: ../test_data/recording.mp4   # relative to this YAML's dir
+    path: ../../cameras/test_data/recording.mp4   # relative to this YAML's dir
     loop: true                  # rewind at end of file (false = hold last frame)
     fps: 30                     # 0 = the file's native rate, but source: rtp (loopback)
                                 # needs fps > 0, and width/height below.

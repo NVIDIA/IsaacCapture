@@ -4,7 +4,7 @@
 # No camera: the camera package draws one. A pair of eyes turns slowly
 # in a furnished room, and the tracker follows it.
 #
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml
 #
 # An image plane appears 2 m in front of you. After two seconds it starts
 # to swing left and right, nodding a little, as the drawn camera turns.

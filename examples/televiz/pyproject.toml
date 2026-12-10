@@ -18,7 +18,7 @@ requires-python = ">=3.11,<3.14"
 dependencies = [
     "isaaccapture[cloudxr]",
     # The cameras, the placements, the panel in the headset and the viewer
-    # of untracked cameras come from the camera package in cameras/ (see
+    # of the fixed view come from the camera package in cameras/ (see
     # python/isaaccapture_examples/televiz/cameras/__init__.py). It is on
     # no package index: install it first, as the guide's "Setup" does.
     "isaaccapture-examples-televiz-cameras",

@@ -12,7 +12,7 @@ import shutil
 
 import pytest
 import yaml
-from _app import EXAMPLE_DIR, GUIDE, ZED_SOURCE
+from _app import EXAMPLE_DIR, ZED_SOURCE, guide_text
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import config as config_module
@@ -148,7 +148,7 @@ def test_a_recording_that_is_not_there_fails_when_the_config_is_loaded(tmp_path)
         "  calibration: rig.yaml\n",
     )
     shutil.copy(
-        EXAMPLE_DIR / "configs/calibrations/calibration_params.yaml",
+        EXAMPLE_DIR / "configs/stabilized/calibrations/calibration_params.yaml",
         tmp_path / "rig.yaml",
     )
     complaint = rf"no recording at {re.escape(str(recording))}: none ships with"
@@ -203,7 +203,11 @@ def test_mode_none_runs_a_config_that_has_no_tracker(tmp_path, monkeypatch, caps
     monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
     path = _write(tmp_path, NO_TRACKER)
     assert televiz.main([str(path), "--mode", "none", "--check"]) == 0
-    assert "pipeline stages: camera:zed\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "no view: the camera in source.camera runs alone, with no tracker\n"
+    )
+    assert "pipeline stages: camera:zed\n" in out
     assert televiz.main([str(path), "--check"]) == 2  # xr, by default
 
 
@@ -216,7 +220,7 @@ def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
 
 
 def test_the_guide_lists_every_key_with_its_default():
-    text = GUIDE.read_text(encoding="utf-8")
+    text = guide_text()
     # The block under the guide's Configuration heading, wherever the page
     # puts it and however far it is indented there.
     start = text.index("display:\n", text.index(".. _televiz-configuration:"))
