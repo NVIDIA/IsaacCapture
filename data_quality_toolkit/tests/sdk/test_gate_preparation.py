@@ -156,7 +156,7 @@ def _files_is_a_dict(manifest):
 
 
 def _file_entry_lacks_a_digest(manifest):
-    manifest["files"] = [{"path": "product.json", "bytes": 1}]
+    manifest["files"] = [{"path": "product/prepared.json", "bytes": 1}]
 
 
 def _identity_differs(manifest):
@@ -190,7 +190,7 @@ def test_an_unparseable_manifest_is_rebuilt(tmp_path, processor, episode, conten
 def test_a_truncated_or_missing_payload_file_is_rebuilt(tmp_path, processor, episode):
     work = tmp_path / "w"
     run(open_at(episode, write_bundle(tmp_path / "b"), work), "criterion", TOTAL)
-    (product,) = [p for p in published(work)[0].iterdir() if p.name == "product.json"]
+    product = published(work)[0] / "product" / "prepared.json"
     product.write_text("{")
     assert run(open_at(episode, write_bundle(tmp_path / "c"), work), "criterion", TOTAL)["status"] == "completed"
     assert len(processor.builds) == 2
@@ -297,21 +297,31 @@ def test_pass_through_timing_is_unchanged_and_prepares_nothing(tmp_path, process
     assert processor.builds == [] and not (work / "preparations").exists()
 
 
-def test_a_processor_cannot_write_the_reserved_manifest_name(tmp_path, reserve):
-    from data_quality_toolkit.sdk.preparation import MANIFEST
-
-    processor = install(reserve)
-    real_build = processor.build
-
-    def build(request, output_dir):
-        evidence = real_build(request, output_dir)
-        (output_dir / MANIFEST).write_text("{}")
-        return evidence
-
-    processor.build = build
+def test_processor_output_cannot_collide_with_framework_files(tmp_path, reserve):
+    """The processor writes prepared.json and evidence.json itself; both survive beside the cache manifest."""
+    install(reserve)
     root = write_bundle(tmp_path / "b")
     episode = make_episode(tmp_path / "ep", {CAM: clean_times(32.0)})
-    dataset = sdk.open_dataset(episode, root)
+    work = tmp_path / "w"
+    dataset = sdk.open_dataset(episode, root, work)
     out = asyncio.run(dataset.get_gate(GATE).run(episode_id=dataset.episodes[0].episode_id))
-    assert out["status"] != "completed"
-    assert any("reserved" in (m["diagnostic"] or {}).get("reason", "") for m in out["members"].values())
+    assert out["status"] == "completed"
+    (directory,) = published(work)
+    assert json.loads((directory / "prepared.json").read_text())["files"]
+    assert (directory / "product" / "evidence.json").read_text() == "processor-owned"
+    assert json.loads((directory / "product" / "prepared.json").read_text())["total"] > 0
+
+
+def test_read_only_evaluation_creates_no_temporary_directory(tmp_path, monkeypatch):
+    """Pass-through and legacy evaluation never touch the temporary cache location."""
+    import tempfile
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a temporary directory was created")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", forbidden)
+    episode = make_episode(tmp_path / "ep", {CAM: clean_times(32.0)})
+    for config in (None, sdk.Profile()):
+        dataset = sdk.open_dataset(episode, config)
+        out = asyncio.run(dataset.get_gate("timing").run(episode_id=dataset.episodes[0].episode_id))
+        assert out["status"] in ("completed", "unavailable")

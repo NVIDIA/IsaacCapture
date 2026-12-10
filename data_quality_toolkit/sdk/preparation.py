@@ -28,6 +28,8 @@ from .refs import EpisodeRef
 from .storage import entry_intact, file_digest, file_entry, key_lock, write_json_durably
 
 MANIFEST = "prepared.json"
+#: Subdirectory of a product that belongs to the processor; bookkeeping files live beside it, never inside.
+PRODUCT = "product"
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,8 @@ class Processor:
         return {}
 
     def build(self, request: PrepareRequest, output_dir: Path) -> Mapping[str, Any]:
-        """Write the derived product into ``output_dir`` and return JSON-serializable evidence about it.
+        """Write the derived product into ``output_dir``, a directory the processor owns outright, and return
+        JSON-serializable evidence about it.
 
         Raise ``EvidenceUnavailable`` when the episode lacks a source the processor needs. Any other exception
         is an execution error.
@@ -79,7 +82,7 @@ class Processor:
         raise NotImplementedError
 
     def load(self, request: PrepareRequest, directory: Path, evidence: Mapping[str, Any]) -> Any:
-        """The object the gate's criteria receive, rebuilt from a published product and its evidence."""
+        """The object the gate's criteria receive, rebuilt from the product directory and its evidence."""
         raise NotImplementedError
 
 
@@ -149,12 +152,14 @@ class Preparation:
     def build(self, ref: EpisodeRef, output_dir: Path) -> Mapping[str, Any]:
         """Run the processor into ``output_dir`` after confirming the pinned assets are unchanged."""
         self.verify_assets()
-        return self.processor.build(self.request(ref), output_dir)
+        product = output_dir / PRODUCT
+        product.mkdir(parents=True, exist_ok=True)
+        return self.processor.build(self.request(ref), product)
 
     def load(self, ref: EpisodeRef, directory: Path, evidence: Mapping[str, Any]) -> Any:
         """The criteria-facing object for a published product, after confirming the pinned assets are unchanged."""
         self.verify_assets()
-        return self.processor.load(self.request(ref), directory, evidence)
+        return self.processor.load(self.request(ref), directory / PRODUCT, evidence)
 
 
 class PreparationCache:
@@ -167,12 +172,18 @@ class PreparationCache:
 
     def __init__(self, root: Path | None = None) -> None:
         """Keep products under ``root``, or in a private temporary directory removed with the cache."""
-        self._temporary = None
-        if root is None:
-            self._temporary = tempfile.TemporaryDirectory(prefix="dq-preparation-")
-            root = Path(self._temporary.name)
-        self.root = Path(root)
+        self._configured = None if root is None else Path(root)
+        self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self._verified: set[tuple[str, int, int, str]] = set()
+
+    @property
+    def root(self) -> Path:
+        """Where products are kept; a private temporary directory is created on first use, not before."""
+        if self._configured is None:
+            if self._temporary is None:
+                self._temporary = tempfile.TemporaryDirectory(prefix="dq-preparation-")
+            return Path(self._temporary.name)
+        return self._configured
 
     def get(self, preparation: Preparation, ref: EpisodeRef) -> Any:
         """The criteria-facing object for ``ref``, building and publishing the product if it is missing."""
@@ -192,8 +203,6 @@ class PreparationCache:
         staged.mkdir(parents=True)
         try:
             evidence = dict(preparation.build(ref, staged))
-            if (staged / MANIFEST).exists():
-                raise ValueError(f"processor {preparation.processor.id!r} wrote {MANIFEST}, which is reserved")
             files = [file_entry(staged, p) for p in sorted(staged.rglob("*")) if p.is_file()]
             manifest = {
                 "identity": identity,
