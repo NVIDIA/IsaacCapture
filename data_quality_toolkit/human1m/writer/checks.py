@@ -43,7 +43,7 @@ def is_real(value: Any) -> bool:
 
 
 class WriterError(ValueError):
-    """A value or call the writer refuses. A matching ``Finding`` has been reported before this is raised."""
+    """A value or call the writer refuses. A matching finding is reported first, except for ``UsageError``."""
 
 
 class UsageError(WriterError):

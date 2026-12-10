@@ -109,7 +109,10 @@ def features(
         for c in (*CONTEXT_COLUMNS, *SUPPLIED_COLUMNS, *extra)
     }
     for name, descriptor in declared.items():
-        out[name] = {**out[name], **{k: v for k, v in descriptor.items() if k != "shape"}}
+        out[name] = {
+            **out[name],
+            **{k: v for k, v in descriptor.items() if k not in ("shape", "dtype", "per_frame")},
+        }
     for key, (width, height, codec) in views.items():
         out[key] = {
             "dtype": "video",

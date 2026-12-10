@@ -20,8 +20,8 @@ WRITE_SHARD = """
 import json, sys
 from pathlib import Path
 sys.path.insert(0, {tests!r})
-from data_quality_toolkit.humanm1.writer import begin_shard
-from data_quality_toolkit.humanm1.types import ShardConfig
+from data_quality_toolkit.human1m.writer import begin_shard
+from data_quality_toolkit.human1m.types import ShardConfig
 from support import *
 
 banned = {banned!r}
@@ -43,7 +43,7 @@ print(json.dumps({{"leaked": leaked, "published": published, "findings": len(fin
 """
 
 HEAVY = "print(sorted(x for x in ('pyarrow', 'cv2') if x in sys.modules))"
-PROBE = "import sys, data_quality_toolkit.humanm1; " + HEAVY
+PROBE = "import sys, data_quality_toolkit.human1m; " + HEAVY
 
 
 def run_python(code: str, cwd: Path) -> str:
@@ -69,5 +69,5 @@ def test_package_import_alone_loads_no_arrow_or_opencv(tmp_path):
 
 
 def test_writer_package_import_alone_loads_no_arrow_or_opencv(tmp_path):
-    code = "import sys, data_quality_toolkit.humanm1.writer; " + HEAVY
+    code = "import sys, data_quality_toolkit.human1m.writer; " + HEAVY
     assert run_python(code, tmp_path) == "[]"

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from data_quality_toolkit.humanm1.writer import UsageError, WriterError, begin_shard, core
+from data_quality_toolkit.human1m.writer import UsageError, WriterError, begin_shard, core
 from support import (
     MAIN,
     WIDTH,
@@ -309,13 +309,26 @@ def test_discard_releases_buffer_slots_and_leaves_no_thread(tmp_path):
 def test_discard_during_end_shard_waits_and_then_does_nothing(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    entered, gate = threading.Event(), threading.Event()
+
+    def slow_callback():
+        entered.set()
+        assert gate.wait(TIMEOUT)
+
     for i in range(N):
-        write_frame(episode, i, on_complete=(lambda: time.sleep(0.4)) if i == 0 else None)
+        write_frame(episode, i, on_complete=slow_callback if i == 0 else None)
     encode_episode_videos(episode, N)
     episode.end_episode()
+    assert entered.wait(TIMEOUT)  # the worker is parked, so end_shard cannot finish before the discard starts
     closer, closed = in_thread(world.shard.end_shard)
-    time.sleep(0.1)  # end_shard now holds the close lock, waiting for the slow worker
+    deadline = time.monotonic() + TIMEOUT
+    while not world.shard._closed and time.monotonic() < deadline:
+        time.sleep(0.001)  # end_shard has taken the close lock and queued the shard close
+    assert world.shard._closed
     discarder, discarded = in_thread(world.shard.discard)
+    assert not discarded.done.wait(0.3)  # the discard is waiting behind end_shard
+    assert not closed.done.is_set()
+    gate.set()
     closer.join(TIMEOUT)
     discarder.join(TIMEOUT)
     assert closed.error is None

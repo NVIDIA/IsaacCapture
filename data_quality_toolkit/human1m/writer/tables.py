@@ -65,7 +65,33 @@ _STANDARD_SUBTASK = frozenset(
 )
 
 
-def check_calibration_features(declared: Any) -> str | None:
+def require_dependencies() -> None:
+    """Import the optional dependencies up front, so a missing one fails before anything is created."""
+    import cv2  # noqa: F401
+    import pyarrow  # noqa: F401
+    import pyarrow.parquet  # noqa: F401
+
+
+def check_subtask_values(attributes: Mapping[str, Any], declared: Mapping[str, Any]) -> str | None:
+    """A message for the first attribute whose value does not fit its declared column type, or None."""
+    for name, value in attributes.items():
+        kind = declared[name]["type"]
+        if kind == "string":
+            ok = isinstance(value, str)
+        elif kind == "int64":
+            ok = is_int(value) and -(2**63) <= value < 2**63
+        elif kind == "float64":
+            ok = is_real(value) and math.isfinite(value)
+        elif kind == "bool":
+            ok = isinstance(value, bool)
+        else:
+            ok = isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value)
+        if not ok:
+            return f"attribute {name} must be a {kind}"
+    return None
+
+
+def check_calibration_features(declared: Any, views: Mapping[str, Any]) -> str | None:
     """A message for the first malformed calibration feature declaration, or None."""
     if not isinstance(declared, Mapping):
         return "calibration_features must be a mapping"
@@ -80,6 +106,8 @@ def check_calibration_features(declared: Any) -> str | None:
             if descriptor.get("per_frame") is not True:
                 return f"{name} must declare per_frame: true"
             continue
+        if schema.IMAGE_PREFIX + name.split("/", 1)[1] not in views:
+            return f"{name} names a view that is not declared in config.views"
         shape = descriptor.get("shape")
         if (
             isinstance(shape, (str, bytes, Mapping))
@@ -144,6 +172,14 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
             errors.append(f"{video_id} parameter_names must be a nonempty sequence of names")
         elif not values or len(values) != len(listed):
             errors.append(f"{video_id} intrinsics must be finite numbers, as many as parameter_names")
+        else:
+            declared = config.calibration_features.get(
+                "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
+            )
+            if declared is not None and len(values) != declared["shape"][0]:
+                errors.append(
+                    f"{video_id} has {len(values)} intrinsics but its declared shape is {declared['shape'][0]}"
+                )
     for name, matrix in extrinsics.items():
         if matrix is None:
             findings.append(Issue("backfill.extrinsics", f"{name} unavailable", field=str(name)))
@@ -208,6 +244,13 @@ def append_rows(episode: EpisodeWriter, rows: list[dict[str, Any]]) -> Any:
 
 
 # -- episode close -------------------------------------------------------------------------------------------
+def close_rows(episode: EpisodeWriter) -> None:
+    """Finish the episode's staging file; runs on the row thread, after every row of the episode is written."""
+    if episode.rows_file is not None:
+        episode.rows_file.close()
+        episode.rows_handle.close()
+
+
 def finalize_episode(episode: EpisodeWriter) -> None:
     """Verify one episode's rows, videos and annotations; on success append its rows to the shard data file."""
     import pyarrow.parquet as pq
@@ -217,9 +260,6 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     def block(code: str, message: str, phase: str = "episode_close", **where: Any) -> None:
         shard.emit(code, message, phase=phase, episode=episode, effect="publication_blocked", **where)
 
-    if episode.rows_file is not None:
-        episode.rows_file.close()
-        episode.rows_handle.close()
     path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
@@ -229,6 +269,8 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     if frames == 0:
         block("episode.empty", "the episode has no observations")
     for video_id, geometry in shard.config.views.items():
+        if shard._cancelled:
+            return
         entry = episode.videos.get(video_id)
         if entry is not None and entry.get("failed"):
             continue
@@ -285,7 +327,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 f"{video_id}: decoded {info.frames}, reported {entry['frames']}, observations {frames}",
                 "video", video_id=video_id, observed=info.frames, expected=frames, unit="frames",
             )  # fmt: skip
-        for issue in media.encoder_findings(entry["path"], video_id):
+        for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
     tier, per_frame = _annotations(episode, stamps, block)
     if not episode.blocked:

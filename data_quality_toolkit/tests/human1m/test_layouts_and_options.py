@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import pytest
-from data_quality_toolkit.humanm1.types import ShardConfig
-from data_quality_toolkit.humanm1.writer import WriterError, begin_shard
+from data_quality_toolkit.human1m.types import ShardConfig
+from data_quality_toolkit.human1m.writer import WriterError, begin_shard
 from support import (
     EXTR_FRAME,
     FPS,

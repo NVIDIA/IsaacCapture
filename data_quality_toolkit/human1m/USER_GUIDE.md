@@ -11,13 +11,13 @@ This guide walks through a single-camera recording. You supply the measured obse
 
 ## Open a shard
 
-From the Isaac Capture source checkout, install the writer dependencies with `uv sync --project data_quality_toolkit --extra humanm1`. Run Python from the repository root using `uv run --project data_quality_toolkit --extra humanm1 python`. The `ffprobe` tool must be on `PATH`: the writer reads each video's presentation interval with it. The destination’s parent directory must exist. Choose a new directory name for each shard.
+From the Isaac Capture source checkout, install the writer dependencies with `uv sync --project data_quality_toolkit --extra human1m`. Run Python from the repository root using `uv run --project data_quality_toolkit --extra human1m python`. The `ffprobe` tool must be on `PATH`: the writer reads each video's presentation interval with it. The destination’s parent directory must exist. Choose a new directory name for each shard.
 
 ```python
 from pathlib import Path
 from queue import SimpleQueue
 
-from data_quality_toolkit.humanm1.writer import begin_shard
+from data_quality_toolkit.human1m.writer import begin_shard
 
 destination = Path("recordings/shard-001")
 destination.parent.mkdir(parents=True, exist_ok=True)

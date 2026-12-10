@@ -10,8 +10,8 @@ import threading
 import time
 
 import pytest
-from data_quality_toolkit.humanm1.types import ShardConfig
-from data_quality_toolkit.humanm1.writer import UsageError, WriterError, begin_shard
+from data_quality_toolkit.human1m.types import ShardConfig
+from data_quality_toolkit.human1m.writer import UsageError, WriterError, begin_shard
 from support import (
     MAIN,
     VIEWS,
@@ -108,7 +108,7 @@ def test_on_complete_order_thread_and_staging(tmp_path):
     encode_episode_videos(episode, n)
     assert close(world, episode) is not None
     assert seen == list(range(n))
-    assert all(t is not threading.main_thread() and t.name == "humanm1-writer" for t in threads)
+    assert all(t is not threading.main_thread() and t.name == "human1m-writer" for t in threads)
     assert all(staged)
 
 

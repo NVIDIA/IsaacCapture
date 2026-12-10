@@ -3,9 +3,9 @@
 
 """Shard, episode and frame handles of the Human-1M writer.
 
-Every call returns immediately except ``end_shard``. One worker thread per shard writes rows, verifies closed
-videos and publishes. Outcomes are reported through ``on_validation`` findings; a refused input also raises.
-``BlockingIOError`` from ``begin_frame`` is a capacity signal, not an error, and consumes nothing.
+Every call returns immediately except ``end_shard`` and ``discard``. One worker thread per shard writes rows,
+verifies closed videos and publishes. Outcomes are reported through ``on_validation`` findings; a refused input
+also raises. ``BlockingIOError`` from ``begin_frame`` is a capacity signal, not an error, and consumes nothing.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from ..types import ShardConfig, ValidationFinding, ViewGeometry
 from . import checks, tables
 from .checks import Issue, UsageError, WriterError
 
-logger = logging.getLogger("isaaccapture.humanm1.writer")
+logger = logging.getLogger("isaaccapture.human1m.writer")
 
 
 def _admitted(method):
@@ -62,20 +62,6 @@ MAX_OPEN_ROWS = 256
 _VIEW_ID = re.compile(re.escape(schema.IMAGE_PREFIX) + r"[A-Za-z0-9_]+")
 
 
-class Human1mWriter:
-    """Object form of the module-level :func:`begin_shard`."""
-
-    def begin_shard(
-        self,
-        destination: str | Path,
-        config: ShardConfig | Mapping[str, Any],
-        *,
-        on_validation: Callable[[ValidationFinding], None] | None = None,
-    ) -> ShardWriter:
-        """See :func:`begin_shard`."""
-        return ShardWriter(Path(destination), config, on_validation)
-
-
 def begin_shard(
     destination: str | Path,
     config: ShardConfig | Mapping[str, Any],
@@ -92,14 +78,12 @@ def begin_shard(
     config : ShardConfig or mapping
         Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` and optional
         ``vendor_id``, ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys, with
-        each
-        view given as ``{"width": w, "height": h}``.
+        each view given as ``{"width": w, "height": h}``.
     on_validation : callable, optional
-        Called with one immutable :class:`~data_quality_toolkit.humanm1.types.ValidationFinding` per finding,
-        from
-        any thread, until :meth:`ShardWriter.end_shard` or :meth:`ShardWriter.discard` returns. Keep it brief;
-        do not
-        call ``end_shard`` or ``discard`` from it. An exception it raises is logged and otherwise ignored.
+        Called with one immutable :class:`~data_quality_toolkit.human1m.types.ValidationFinding` per finding,
+        from any thread, until :meth:`ShardWriter.end_shard` or :meth:`ShardWriter.discard` returns. Keep it
+        brief; do not call ``end_shard`` or ``discard`` from it. An exception it raises is logged and otherwise
+        ignored.
 
     Returns
     -------
@@ -193,6 +177,7 @@ class ShardWriter:
             raise self._refuse(
                 "shard.destination", f"{destination.parent} is not a directory", phase="declaration"
             )
+        tables.require_dependencies()
         try:
             self.staging.mkdir()
         except OSError as error:
@@ -208,8 +193,11 @@ class ShardWriter:
         self._closed = False
         self._tasks: queue.Queue = queue.Queue()
         self.sink = tables.ShardSink(self)
-        self._thread = threading.Thread(target=self._run, name="humanm1-writer", daemon=True)
+        self._verify_tasks: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="human1m-writer", daemon=True)
+        self._verifier = threading.Thread(target=self._verify, name="human1m-verify", daemon=True)
         self._thread.start()
+        self._verifier.start()
 
     # -- findings ---------------------------------------------------------------------------------------------
     def emit(
@@ -317,7 +305,10 @@ class ShardWriter:
             ):
                 raise refuse("config.views", f"view {key} needs positive integer dimensions")
         for code, problem in (
-            ("config.calibration_features", tables.check_calibration_features(c.calibration_features)),
+            (
+                "config.calibration_features",
+                tables.check_calibration_features(c.calibration_features, c.views),
+            ),
             ("config.subtask_columns", tables.check_subtask_columns(c.subtask_columns)),
         ):
             if problem:
@@ -339,7 +330,8 @@ class ShardWriter:
             (``"<description> - <category>"``), ``country`` (uppercase ISO 3166-1 alpha-2), ``capture_privacy``
             (``public`` or ``private``) and, for the collection layout, ``task_diversity_id``. Pass an explicit
             ``None``
-            for a value that is unavailable: it is stored as null and reported as a ``backfill.<field>`` warning.
+            for a value that is unavailable: it is stored as null and reported as a ``backfill.<field>``
+            warning.
         calibration : mapping
             ``views``: for each declared view ``{"model", "parameter_names", "intrinsics"}`` (or ``None``), and
             ``extrinsics``: ``{"T_<i>_<j>": 4x4 rigid row-major matrix or None}``.
@@ -347,7 +339,8 @@ class ShardWriter:
         Raises
         ------
         WriterError
-            The values were refused (finding ``episode.metadata`` or ``episode.duplicate``); nothing was opened.
+            The values were refused (finding ``episode.metadata`` or ``episode.duplicate``); nothing was
+            opened.
         UsageError
             The shard is closed or discarded.
         """
@@ -388,16 +381,15 @@ class ShardWriter:
         """Verify, publish and wait for every pending finding to be delivered.
 
         All episodes must be ended first. Returns ``None``: the outcome is carried by findings (``effect`` is
-        ``publication_blocked`` when the shard could not be published) and by the destination, which exists only
-        when
-        the shard was published. A blocked shard leaves ``<destination>.partial`` for :meth:`discard`. Do not call
-        from
-        a validation handler.
+        ``publication_blocked`` when the shard could not be published) and by the destination, which exists
+        only when the shard was published. A blocked shard leaves ``<destination>.partial`` for
+        :meth:`discard`. Do not call from a validation handler.
         """
         with self._close_lock:
             done = self._close_admission()
             done.wait()
             self._thread.join()
+            self._verifier.join()
             self._await_deliveries()
 
     @_admitted
@@ -417,13 +409,11 @@ class ShardWriter:
     def discard(self) -> None:
         """Abandon this open, unpublished shard and delete its staging directory.
 
-        Stop producers and close encoders first. Admission closes, queued work is cancelled without being written,
-        running callbacks finish, and only this handle's ``<destination>.partial`` is removed, so the destination
-        can be
-        reopened immediately. Repeating a successful discard does nothing; discarding a published shard raises
-        ``UsageError`` and never touches it. A cleanup failure is delivered as a ``shard.discard`` finding and
-        raised
-        as ``WriterError``.
+        Stop producers and close encoders first. Admission closes, queued work is cancelled without being
+        written, running callbacks finish, and only this handle's ``<destination>.partial`` is removed, so the
+        destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
+        published shard raises ``UsageError`` and never touches it. A cleanup failure is delivered as a
+        ``shard.discard`` finding and raised as ``WriterError``.
         """
         with self._close_lock:
             if not self._cancel_admission():
@@ -433,6 +423,7 @@ class ShardWriter:
                 self._tasks.put(("discard", done))
                 done.wait()
                 self._thread.join()
+                self._verifier.join()
             else:
                 self._remove_staging()
             self._await_deliveries()
@@ -509,6 +500,9 @@ class ShardWriter:
                 continue
             try:
                 if kind == "discard":
+                    stopped = threading.Event()
+                    self._verify_tasks.put(("stop", stopped))
+                    stopped.wait()
                     try:
                         self._remove_staging()
                     finally:
@@ -528,22 +522,51 @@ class ShardWriter:
                             break
                     task[1].write_rows([t[2] for t in batch])
                 elif kind == "episode":
-                    tables.finalize_episode(task[1])
+                    tables.close_rows(task[1])
+                    self._verify_tasks.put(task)
                 elif kind == "shard":
+                    self._verify_tasks.put(task)
+                    return
+            except Exception as error:  # noqa: BLE001 - surfaced as a finding, never lost
+                logger.exception("human1m writer task %s failed", kind)
+                self.emit(
+                    "storage.write",
+                    f"{type(error).__name__}: {error}",
+                    phase="observation" if kind == "rows" else "episode_close",
+                    effect="publication_blocked",
+                    episode=task[1] if kind in ("rows", "episode") else None,
+                )
+
+    def _verify(self) -> None:
+        """Second worker: verifies closed episodes and publishes, so row writing never waits on decoding.
+
+        It alone touches the shard's data file and tables; the row thread alone touches the per-episode staging
+        files, and hands an episode over once its file is closed."""
+        while True:
+            task = self._verify_tasks.get()
+            kind = task[0]
+            if kind == "stop":
+                task[1].set()
+                return
+            if kind == "episode" and self._cancelled:
+                continue
+            try:
+                if kind == "episode":
+                    tables.finalize_episode(task[1])
+                else:
                     try:
                         self.sink.finish()
                     finally:
                         task[1].set()
                     return
             except Exception as error:  # noqa: BLE001 - surfaced as a finding, never lost
-                logger.exception("humanm1 writer task %s failed", kind)
-                episode = task[1] if kind in ("rows", "episode") else None
+                logger.exception("human1m verification task %s failed", kind)
                 self.emit(
                     "storage.write",
                     f"{type(error).__name__}: {error}",
                     phase="shard_close" if kind == "shard" else "episode_close",
                     effect="publication_blocked",
-                    episode=episode,
+                    episode=task[1] if kind == "episode" else None,
                 )
                 if kind == "shard":
                     task[1].set()
@@ -586,10 +609,9 @@ class EpisodeWriter:
         """Return the absolute path where the caller must write this episode's MP4 for ``video_id``.
 
         Open the encoder there once, feed it the camera images, flush and close it, then call
-        :meth:`submit_video_file`. ``video_id`` must be a declared view, ``resolution`` is ``(width, height)`` in
-        pixels
-        and must match the declaration, and ``codec`` is ``"h264"`` or ``"h265"``. A refusal (``video.unknown``,
-        ``video.reserved``, ``video.resolution``, ``video.codec``) raises ``WriterError``.
+        :meth:`submit_video_file`. ``video_id`` must be a declared view, ``resolution`` is ``(width, height)``
+        in pixels and must match the declaration, and ``codec`` is ``"h264"`` or ``"h265"``. A refusal
+        (``video.unknown``, ``video.reserved``, ``video.resolution``, ``video.codec``) raises ``WriterError``.
         """
         self._usable()
         geometry = self.shard.config.views.get(video_id) if isinstance(video_id, str) else None
@@ -636,11 +658,9 @@ class EpisodeWriter:
         """Report a closed MP4, or report that recording this view failed.
 
         Supply exactly one of ``frame_count`` (images written to the closed file; verified against the decoded
-        count
-        when the episode closes) or a nonblank ``failure_reason``. A failure releases the reservation, delivers
-        ``video.capture_failed`` with the reason as its message, and blocks publication. Anything else is refused
-        with
-        ``WriterError``.
+        count when the episode closes) or a nonblank ``failure_reason``. A failure releases the reservation,
+        delivers ``video.capture_failed`` with the reason as its message, and blocks publication. Anything else
+        is refused with ``WriterError``.
         """
         self._usable()
         entry = self.videos.get(video_id)
@@ -703,10 +723,9 @@ class EpisodeWriter:
         """Record one completed annotation occurrence on the episode clock.
 
         ``start`` and ``end`` are finite seconds with ``0 <= start < end``; the interval includes ``start`` and
-        excludes
-        ``end``. ``attributes`` may only name columns declared in ``config.subtask_columns``. With no subtasks the
-        episode is tier ``T1``; with any it is ``T1_T2`` and the occurrences must cover every observation without
-        gaps or overlaps, which is checked when the episode closes.
+        excludes ``end``. ``attributes`` may only name columns declared in ``config.subtask_columns``. With no
+        subtasks the episode is tier ``T1``; with any it is ``T1_T2`` and the occurrences must cover every
+        observation without gaps or overlaps, which is checked when the episode closes.
         """
         self._usable()
         problem = None
@@ -720,6 +739,8 @@ class EpisodeWriter:
             self.shard.config.subtask_columns
         ):
             problem = "attributes must name columns declared in config.subtask_columns"
+        else:
+            problem = tables.check_subtask_values(attributes or {}, self.shard.config.subtask_columns)
         if problem:
             raise self._refuse(
                 "subtask.invalid",
@@ -743,10 +764,9 @@ class EpisodeWriter:
         """Reserve the next observation row and return its handle.
 
         ``frame_index`` must be the next consecutive integer (starting at 0) and ``timestamp`` a finite,
-        nonnegative,
-        strictly increasing number of seconds on the episode's data clock. Raises ``BlockingIOError`` when the
-        bounded
-        buffer is full; nothing is consumed, so retry the same call. Only one frame is open at a time.
+        nonnegative, strictly increasing number of seconds on the episode's data clock. Raises
+        ``BlockingIOError`` when the bounded buffer is full; nothing is consumed, so retry the same call. Only
+        one frame is open at a time.
         """
         self._usable()
         located = {"frame_index": frame_index if checks.is_int(frame_index) else None}
@@ -809,9 +829,8 @@ class EpisodeWriter:
     def end_episode(self) -> None:
         """Close episode input and queue its verification; returns immediately.
 
-        An open frame is discarded and reported as ``frame.abandoned``, which blocks publication. Episode findings
-        may
-        arrive after this returns.
+        An open frame is discarded and reported as ``frame.abandoned``, which blocks publication. Episode
+        findings may arrive after this returns.
         """
         self._usable()
         if self._frame is not None:
@@ -871,12 +890,10 @@ class FrameWriter:
     def write(self, field: str, value: Any) -> None:
         """Copy one numeric field into the open row.
 
-        ``field`` is one of the ten schema names (camera position and rotation; per hand: joint positions, joint
-        rotations, visibility mask, confidence) or a declared per-frame ``camera_extrinsics/T_<i>_<j>`` feature.
-        The
-        value is copied, so the caller may reuse its buffer at once. A refused value raises ``WriterError`` and is
-        not
-        admitted, so the caller can write a corrected one.
+        ``field`` is one of the ten schema names (camera position and rotation; per hand: joint positions,
+        joint rotations, visibility mask, confidence) or a declared per-frame ``camera_extrinsics/T_<i>_<j>``
+        feature. The value is copied, so the caller may reuse its buffer at once. A refused value raises
+        ``WriterError`` and is not admitted, so the caller can write a corrected one.
         """
         if self._finished or self.episode.shard._cancelled:
             raise UsageError("the frame is finished or its shard was discarded")
@@ -891,11 +908,10 @@ class FrameWriter:
     def end(self, on_complete: Callable[[], None] | None = None) -> None:
         """Check the row is complete and enqueue it; returns immediately.
 
-        ``on_complete()`` runs once on the writer thread after the row group holding this frame is flushed to the
-        episode's staging file (handed to the operating system, not synced). It is not called when the write fails;
-        that is reported as a finding. A missing, duplicate or inconsistent field raises ``WriterError`` and leaves
-        the
-        frame open.
+        ``on_complete()`` runs once on the writer thread after the row group holding this frame is flushed to
+        the episode's staging file (handed to the operating system, not synced). It is not called when the
+        write fails; that is reported as a finding. A missing, duplicate or inconsistent field raises
+        ``WriterError`` and leaves the frame open.
         """
         if self._finished or self.episode.shard._cancelled:
             raise UsageError("the frame is finished or its shard was discarded")

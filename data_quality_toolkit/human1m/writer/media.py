@@ -16,6 +16,8 @@ from ..schema import MAX_CRF, MAX_GOP
 from .checks import Issue
 
 _FOURCC_CODEC = {"avc1": "h264", "h264": "h264", "x264": "h264", "hev1": "h265", "hvc1": "h265", "hevc": "h265"}
+#: Upper bound on one ffprobe call.
+FFPROBE_TIMEOUT_S = 120
 _CRF = re.compile(rb"crf=(\d+(?:\.\d+)?)")
 
 
@@ -30,6 +32,7 @@ class MediaInfo:
     fps: float
     start: float | None = None
     end: float | None = None
+    packets: str | None = None
 
 
 def probe(path: Path) -> MediaInfo:
@@ -51,27 +54,37 @@ def probe(path: Path) -> MediaInfo:
             if not ok:
                 break
             frames += 1
-        start, end = _interval(path, frames)
-        return MediaInfo(frames, width, height, _FOURCC_CODEC.get(fourcc), fps, start, end)
+        packets = _packets(path, "pts_time,duration_time,flags")
+        start, end = _interval(packets, frames)
+        return MediaInfo(frames, width, height, _FOURCC_CODEC.get(fourcc), fps, start, end, packets)
     finally:
         capture.release()
 
 
-def _interval(path: Path, frames: int) -> tuple[float | None, float | None]:
+def _packets(path: Path, entries: str) -> str | None:
+    """ffprobe's CSV of the first video stream's packets, or ``None`` when it is missing, fails or times out."""
+    if not shutil.which("ffprobe"):
+        return None
+    command = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", f"packet={entries}", "-of", "csv=p=0", str(path),
+    ]  # fmt: skip
+    try:
+        run = subprocess.run(command, capture_output=True, text=True, check=False, timeout=FFPROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None
+    return run.stdout if run.returncode == 0 else None
+
+
+def _interval(packets: str | None, frames: int) -> tuple[float | None, float | None]:
     """Presentation start and exclusive end in seconds, or ``(None, None)`` unless every one of ``frames``
     packets has a readable time and duration."""
-    if not shutil.which("ffprobe"):
+    if packets is None:
         return None, None
-    run = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(path),
-        ],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
+    output = packets
     starts: list[float] = []
     ends: list[float] = []
-    for line in run.stdout.splitlines():
+    for line in output.splitlines():
         parts = line.strip().split(",")
         try:
             pts, duration = float(parts[0]), float(parts[1])
@@ -81,13 +94,13 @@ def _interval(path: Path, frames: int) -> tuple[float | None, float | None]:
             return None, None
         starts.append(pts)
         ends.append(pts + duration)
-    if run.returncode != 0 or len(starts) != frames:
+    if len(starts) != frames:
         return None, None
     return min(starts), max(ends)
 
 
-def encoder_findings(path: Path, video_id: str) -> list[Issue]:
-    """GOP and CRF evidence. Evidence that cannot be read is an ``info`` finding, never a pass or a failure."""
+def encoder_findings(path: Path, video_id: str, packets: str | None) -> list[Issue]:
+    """GOP and CRF evidence. Evidence that cannot be read is an ``unverified`` warning, not a pass or failure."""
     out: list[Issue] = []
 
     def finding(severity, rule, message):
@@ -96,16 +109,12 @@ def encoder_findings(path: Path, video_id: str) -> list[Issue]:
             rule, message, severity, "publication_blocked" if blocked else "continues", "video", video_id=video_id
         )
 
-    if shutil.which("ffprobe"):
-        run = subprocess.run(
-            [
-                "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "packet=flags", "-of", "csv=p=0", str(path),
-            ],
-            capture_output=True, text=True, check=False,
-        )  # fmt: skip
-        flags = [line.split(",")[0] for line in run.stdout.splitlines() if line.strip()]
-        if run.returncode == 0 and flags:
+    output = packets
+    if output is None:
+        out.append(finding("warning", "video.gop.unverified", "keyframe spacing could not be read with ffprobe"))
+    else:
+        flags = [line.rsplit(",", 1)[-1] for line in output.splitlines() if line.strip()]
+        if flags:
             gap = longest = 0
             for flag in flags:
                 gap = 1 if "K" in flag else gap + 1
@@ -114,8 +123,6 @@ def encoder_findings(path: Path, video_id: str) -> list[Issue]:
                 out.append(finding("error", "video.gop", f"keyframe spacing {longest} exceeds {MAX_GOP}"))
         else:
             out.append(finding("warning", "video.gop.unverified", "keyframe spacing could not be read"))
-    else:
-        out.append(finding("warning", "video.gop.unverified", "ffprobe is not available"))
     with path.open("rb") as handle:
         match = _CRF.search(handle.read(65536))
     if match is None:

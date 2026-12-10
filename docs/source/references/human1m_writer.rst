@@ -4,53 +4,53 @@
 Human-1M shard writer
 =====================
 
-``data_quality_toolkit.humanm1`` writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
+``data_quality_toolkit.human1m`` writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
 camera's MP4 at a path the writer reserves and submits observations frame by frame. The writer builds the
 Parquet tables, verifies the closed videos against the observations and publishes the shard with an atomic
-rename. Install the optional dependencies with ``uv sync --extra humanm1`` in ``data_quality_toolkit``.
+rename. Install the optional dependencies with ``uv sync --extra human1m`` in ``data_quality_toolkit``.
 
 Call sequence
 -------------
 
-#. :func:`~data_quality_toolkit.humanm1.writer.begin_shard` reserves the destination.
-#. :meth:`~data_quality_toolkit.humanm1.writer.ShardWriter.begin_episode` opens one take.
-#. For each camera, :meth:`~data_quality_toolkit.humanm1.writer.EpisodeWriter.reserve_video_path`,
+#. :func:`~data_quality_toolkit.human1m.writer.begin_shard` reserves the destination.
+#. :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.begin_episode` opens one take.
+#. For each camera, :meth:`~data_quality_toolkit.human1m.writer.EpisodeWriter.reserve_video_path`,
    encode and close the MP4 at the returned path, then
-   :meth:`~data_quality_toolkit.humanm1.writer.EpisodeWriter.submit_video_file`.
-#. For each observation, :meth:`~data_quality_toolkit.humanm1.writer.EpisodeWriter.begin_frame`,
-   :meth:`~data_quality_toolkit.humanm1.writer.FrameWriter.write` for every field, then
-   :meth:`~data_quality_toolkit.humanm1.writer.FrameWriter.end`.
-#. :meth:`~data_quality_toolkit.humanm1.writer.EpisodeWriter.end_episode`, then
-   :meth:`~data_quality_toolkit.humanm1.writer.ShardWriter.end_shard`. Use
-   :meth:`~data_quality_toolkit.humanm1.writer.ShardWriter.discard` to abandon an unpublished shard.
+   :meth:`~data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file`.
+#. For each observation, :meth:`~data_quality_toolkit.human1m.writer.EpisodeWriter.begin_frame`,
+   :meth:`~data_quality_toolkit.human1m.writer.FrameWriter.write` for every field, then
+   :meth:`~data_quality_toolkit.human1m.writer.FrameWriter.end`.
+#. :meth:`~data_quality_toolkit.human1m.writer.EpisodeWriter.end_episode`, then
+   :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.end_shard`. Use
+   :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.discard` to abandon an unpublished shard.
 
 Every call returns immediately except ``end_shard`` and ``discard``, which wait for queued work and for
 pending validation callbacks. A full observation buffer raises ``BlockingIOError`` from
 ``begin_frame`` and consumes nothing. All other outcomes are reported as
-:class:`~data_quality_toolkit.humanm1.types.ValidationFinding` values: ``input_rejected`` findings also raise
-:class:`~data_quality_toolkit.humanm1.writer.WriterError`, ``publication_blocked`` findings stop the shard from
+:class:`~data_quality_toolkit.human1m.types.ValidationFinding` values: ``input_rejected`` findings also raise
+:class:`~data_quality_toolkit.human1m.writer.WriterError`, ``publication_blocked`` findings stop the shard from
 being published, and ``continues`` findings are advisories.
 
 Reference
 ---------
 
-.. autofunction:: data_quality_toolkit.humanm1.writer.begin_shard
+.. autofunction:: data_quality_toolkit.human1m.writer.begin_shard
 
-.. autoclass:: data_quality_toolkit.humanm1.writer.ShardWriter
+.. autoclass:: data_quality_toolkit.human1m.writer.ShardWriter
    :members: begin_episode, end_shard, discard
 
-.. autoclass:: data_quality_toolkit.humanm1.writer.EpisodeWriter
+.. autoclass:: data_quality_toolkit.human1m.writer.EpisodeWriter
    :members: reserve_video_path, submit_video_file, write_subtask, begin_frame, end_episode
 
-.. autoclass:: data_quality_toolkit.humanm1.writer.FrameWriter
+.. autoclass:: data_quality_toolkit.human1m.writer.FrameWriter
    :members: write, end, discard
 
-.. autoclass:: data_quality_toolkit.humanm1.types.ShardConfig
+.. autoclass:: data_quality_toolkit.human1m.types.ShardConfig
 
-.. autoclass:: data_quality_toolkit.humanm1.types.ViewGeometry
+.. autoclass:: data_quality_toolkit.human1m.types.ViewGeometry
 
-.. autoclass:: data_quality_toolkit.humanm1.types.ValidationFinding
+.. autoclass:: data_quality_toolkit.human1m.types.ValidationFinding
 
-.. autoexception:: data_quality_toolkit.humanm1.writer.WriterError
+.. autoexception:: data_quality_toolkit.human1m.writer.WriterError
 
-.. autoexception:: data_quality_toolkit.humanm1.writer.UsageError
+.. autoexception:: data_quality_toolkit.human1m.writer.UsageError

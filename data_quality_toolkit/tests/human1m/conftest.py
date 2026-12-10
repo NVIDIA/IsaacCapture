@@ -6,8 +6,35 @@
 
 from __future__ import annotations
 
+import importlib
+import shutil
+
 import pytest
 import support
+
+REQUIRED_MODULES = ("pyarrow", "cv2")
+REQUIRED_TOOLS = ("ffmpeg", "ffprobe")
+
+
+def _missing() -> list[str]:
+    missing = []
+    for name in REQUIRED_MODULES:
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            missing.append(name)
+    return [*missing, *(tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None)]
+
+
+MISSING = _missing()
+# The test modules import pyarrow and OpenCV at the top, so without them they must not even be collected.
+collect_ignore_glob = ["test_*.py"] if MISSING else []
+
+
+def pytest_report_header(config):
+    if MISSING:
+        return f"human1m writer tests skipped: missing {', '.join(MISSING)} (install the human1m extra and ffmpeg)"
+    return None
 
 
 @pytest.fixture(autouse=True)

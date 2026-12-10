@@ -5,12 +5,11 @@
 
 from ..types import ShardConfig, ValidationFinding, ViewGeometry
 from .checks import UsageError, WriterError
-from .core import EpisodeWriter, FrameWriter, Human1mWriter, ShardWriter, begin_shard
+from .core import EpisodeWriter, FrameWriter, ShardWriter, begin_shard
 
 __all__ = [
     "EpisodeWriter",
     "FrameWriter",
-    "Human1mWriter",
     "ShardConfig",
     "ShardWriter",
     "UsageError",

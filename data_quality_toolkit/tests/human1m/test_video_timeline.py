@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from data_quality_toolkit.humanm1.writer import WriterError, media
+from data_quality_toolkit.human1m.writer import WriterError, media
 from support import (
     FPS,
     HEIGHT,
@@ -89,7 +89,7 @@ def assert_interval_blocked(world, path):
 
 
 def test_unreadable_interval_blocks_publication(tmp_path, monkeypatch):
-    monkeypatch.setattr(media, "_interval", lambda path, frames: (None, None))
+    monkeypatch.setattr(media, "_interval", lambda packets, frames: (None, None))
     world, path = publish_one(tmp_path, {MAIN: {"pts_offset": 1.0}})
     assert_interval_blocked(world, path)
 
@@ -258,7 +258,7 @@ def test_caller_can_reuse_calibration_after_begin_episode(tmp_path):
 # -- the shard configuration is copied at begin_shard ------------------------------------------------------------
 def declarations(mapping_form: bool):
     """A fresh config with subtask and calibration declarations, in the mapping or the ShardConfig form."""
-    from data_quality_toolkit.humanm1.types import ShardConfig, ViewGeometry
+    from data_quality_toolkit.human1m.types import ShardConfig, ViewGeometry
 
     extras = {
         "subtask_columns": {"note": {"type": "string"}},
@@ -273,8 +273,8 @@ def declarations(mapping_form: bool):
 
 @pytest.mark.parametrize("mapping_form", [True, False], ids=["mapping", "ShardConfig"])
 def test_caller_can_mutate_the_config_after_begin_shard(tmp_path, mapping_form):
-    from data_quality_toolkit.humanm1.types import ViewGeometry
-    from data_quality_toolkit.humanm1.writer import begin_shard
+    from data_quality_toolkit.human1m.types import ViewGeometry
+    from data_quality_toolkit.human1m.writer import begin_shard
 
     def run(name, mutate):
         config, views = declarations(mapping_form)

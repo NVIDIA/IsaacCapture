@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 
 import pytest
-from data_quality_toolkit.humanm1.writer import WriterError, begin_shard, media, tables
+from data_quality_toolkit.human1m.writer import WriterError, begin_shard, media, tables
 from support import (
     FPS,
     HEIGHT,

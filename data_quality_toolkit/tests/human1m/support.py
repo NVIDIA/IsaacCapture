@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from data_quality_toolkit.humanm1.types import ShardConfig, ValidationFinding, ViewGeometry
-from data_quality_toolkit.humanm1.writer import begin_shard, core
+from data_quality_toolkit.human1m.types import ShardConfig, ValidationFinding, ViewGeometry
+from data_quality_toolkit.human1m.writer import begin_shard, core
 
 FPS = 30
 WIDTH, HEIGHT = 64, 48
