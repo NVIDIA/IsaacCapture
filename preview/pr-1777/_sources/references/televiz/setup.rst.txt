@@ -14,7 +14,7 @@ Requirements
   :doc:`system requirements </references/requirements>`.
 - Or a Jetson; see :ref:`televiz-jetson`:
 
-  - **Orin:** `JetPack 6.2.x <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__
+  - **Orin:** `JetPack 6.2 <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__
   - **Thor:** `JetPack 7.2.1
     <https://docs.nvidia.com/jetson/agx-thor-devkit/user-guide/latest/setup_jetpack.html>`__
   - A camera's own SDK can narrow this: check which JetPack releases the vendor's SDK
