@@ -168,6 +168,7 @@ function sampleValid(key: string): string {
     referenceSpace: 'auto',
     controlPanelPosition: 'center',
     controllerModelVisibility: 'show',
+    controllerVideoPriority: 'false',
     showTraceInXR: 'false',
     showRecordingControls: 'false',
     replayPacing: 'time',
