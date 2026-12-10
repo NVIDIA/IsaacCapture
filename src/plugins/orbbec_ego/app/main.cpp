@@ -265,8 +265,8 @@ try
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
     capture_config.stop_requested = [] { return stop_requested.test(std::memory_order_relaxed); };
-    auto sink =
-        plugins::ego::create_frame_sink(streams, collection_prefix, plugin_root_id, capture_config.stop_requested);
+    auto sink = plugins::ego::create_frame_sink(
+        streams, collection_prefix, plugin_root_id, capture_config.stop_requested, capture_config.enable_imu);
     plugins::ego::EgoCamera camera(capture_config, streams, std::move(sink));
     const auto stats_interval = std::chrono::seconds(5);
     auto last_stats = std::chrono::steady_clock::now();

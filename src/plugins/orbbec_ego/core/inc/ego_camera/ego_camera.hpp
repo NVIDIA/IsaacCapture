@@ -152,7 +152,8 @@ private:
 std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& streams,
                                              const std::string& collection_prefix,
                                              const std::string& plugin_root_id = {},
-                                             const std::function<bool()>& stop_requested = {});
+                                             const std::function<bool()>& stop_requested = {},
+                                             bool enable_imu = false);
 
 struct StreamStats
 {

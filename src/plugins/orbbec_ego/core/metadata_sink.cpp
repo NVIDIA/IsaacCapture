@@ -103,7 +103,8 @@ std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_pt
 std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& streams,
                                              const std::string& collection_prefix,
                                              const std::string& plugin_root_id,
-                                             const std::function<bool()>& stop_requested)
+                                             const std::function<bool()>& stop_requested,
+                                             bool enable_imu)
 {
     detail::validate_stereo_streams(streams);
     if (collection_prefix.empty())
@@ -115,7 +116,7 @@ std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& st
         std::make_shared<core::OpenXRSession>("OrbbecEgoCameraPlugin", core::SchemaPusher::get_required_extensions(),
                                               true, [&stop_requested] { check_capture_cancelled(stop_requested); });
     // Create all requested publishers before FrameSink opens the video files.
-    auto metadata_sink = make_schema_metadata_sink(session, streams, collection_prefix);
+    auto metadata_sink = make_schema_metadata_sink(session, streams, collection_prefix, enable_imu);
     if (!plugin_root_id.empty())
     {
         std::vector<std::unique_ptr<IMetadataSink>> sinks;

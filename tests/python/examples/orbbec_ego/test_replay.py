@@ -143,6 +143,20 @@ def test_host_recording_without_device_state_replays_without_diagnostics(
     assert set(counts.values()) == {2}
 
 
+def test_recording_without_imu_replays_stereo(tmp_path, monkeypatch):
+    path = tmp_path / "stereo.mcap"
+    write_recording(
+        path, True, {topic for topic in TOPICS if not topic.endswith("/Imu")}
+    )
+    mock_trackers(monkeypatch)
+    assert replay.replay(path, 0) == {
+        "ColorLeft": 2,
+        "ColorRight": 2,
+        "Calibration": 2,
+        "DeviceState": 2,
+    }
+
+
 @pytest.mark.parametrize("summary", ["full", "none", "statistics-only"])
 @pytest.mark.parametrize("chunked", [True, False])
 def test_empty_device_state_channel_still_requires_diagnostic_records(

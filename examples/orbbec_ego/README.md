@@ -42,9 +42,9 @@ and stream selection.
 
 ## Troubleshooting
 
-- **`Replay incomplete; no records for: Accel, Gyro`:** the recording has no
-  IMU. Replay expects both eyes, IMU, calibration and, unless diagnostics were
-  off, `DeviceState`.
+- **`Replay incomplete; no records for: Accel, Gyro`:** the host declared IMU channels
+  that contain no samples. Enable IMU in the plugin when recording these
+  trackers. Replay skips IMU channels that the host omitted.
 - **TeleopSession recording, streams missing:** use the tracker names in the
   plugin README's "TeleopSession: one MCAP with other trackers". Replay reads
   diagnostics when the `orbbec_ego_device/DeviceState` channel is present.

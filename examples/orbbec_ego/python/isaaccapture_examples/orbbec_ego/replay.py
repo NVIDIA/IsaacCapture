@@ -69,13 +69,24 @@ def _topic_counts(path: Path, topics: set[str]) -> Counter[str]:
 
 
 def replay(path: Path, max_updates: int) -> dict[str, int]:
+    topics = {
+        "orbbec_ego_metadata_colorleft/FrameMetadata",
+        "orbbec_ego_metadata_colorright/FrameMetadata",
+        "orbbec_ego_imu_accel/Imu",
+        "orbbec_ego_imu_gyro/Imu",
+        "orbbec_ego_calibration/Calibration",
+        DEVICE_STATE_TOPIC,
+    }
+    topic_counts = _topic_counts(path, topics)
     # One tracker per stream; each records under orbbec_ego_<kind>_<stream>.
     frame_trackers = {
         name: OrbbecEgoFrameMetadataTracker(f"ego/{name}")
         for name in ("ColorLeft", "ColorRight")
     }
     imu_trackers = {
-        name: OrbbecEgoImuTracker(f"ego/{name}") for name in ("Accel", "Gyro")
+        name: OrbbecEgoImuTracker(f"ego/{name}")
+        for name in ("Accel", "Gyro")
+        if f"orbbec_ego_imu_{name.lower()}/Imu" in topic_counts
     }
     calibration_tracker = OrbbecEgoCalibrationTracker("ego_calibration/Calibration")
     state_tracker = OrbbecEgoDeviceStateTracker("ego_device/DeviceState")
@@ -90,28 +101,11 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
         ),
         (calibration_tracker, "orbbec_ego_calibration"),
     ]
-    counts = {
-        "ColorLeft": 0,
-        "ColorRight": 0,
-        "Accel": 0,
-        "Gyro": 0,
-        "Calibration": 0,
-        "DeviceState": 0,
-    }
-    topics = {
-        "orbbec_ego_metadata_colorleft/FrameMetadata",
-        "orbbec_ego_metadata_colorright/FrameMetadata",
-        "orbbec_ego_imu_accel/Imu",
-        "orbbec_ego_imu_gyro/Imu",
-        "orbbec_ego_calibration/Calibration",
-        DEVICE_STATE_TOPIC,
-    }
-    topic_counts = _topic_counts(path, topics)
+    counts = dict.fromkeys((*frame_trackers, *imu_trackers, "Calibration"), 0)
     diagnostics = DEVICE_STATE_TOPIC in topic_counts
     if diagnostics:
         trackers.append((state_tracker, "orbbec_ego_device"))
-    else:
-        del counts["DeviceState"]
+        counts["DeviceState"] = 0
     # ReplaySession has no EOF accessor; payload-less records also return None.
     updates = max(topic_counts.values(), default=0)
     if max_updates:

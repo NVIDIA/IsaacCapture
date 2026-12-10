@@ -305,8 +305,8 @@ Canonical structured topics are `orbbec_ego_metadata_colorleft/FrameMetadata`,
 `orbbec_ego_metadata_colorright/FrameMetadata`, `orbbec_ego_imu_accel/Imu`,
 `orbbec_ego_imu_gyro/Imu`, `orbbec_ego_calibration/Calibration`, and
 `orbbec_ego_device/DeviceState`. Host recordings carry a `_tracked` channel
-beside each one. IMU topics depend on enabled and available sensors, and
-diagnostics can be omitted.
+beside each one. The plugin creates the `Accel` and `Gyro` collections only
+with `--enable-imu`. A host can omit the diagnostics tracker from its recording.
 
 ### Calibration Data
 

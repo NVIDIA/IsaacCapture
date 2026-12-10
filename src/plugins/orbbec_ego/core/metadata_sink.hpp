@@ -14,7 +14,8 @@ namespace plugins::ego
 {
 std::unique_ptr<IMetadataSink> make_schema_metadata_sink(std::shared_ptr<core::OpenXRSession> session,
                                                          const std::vector<StreamConfig>& streams,
-                                                         const std::string& prefix);
+                                                         const std::string& prefix,
+                                                         bool enable_imu);
 std::unique_ptr<IMetadataSink> make_device_status_sink(std::shared_ptr<core::OpenXRSession> session,
                                                        const std::string& plugin_root_id);
 std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_ptr<IMetadataSink>> sinks);

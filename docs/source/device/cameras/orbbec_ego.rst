@@ -76,7 +76,7 @@ With ``--collection-prefix=ego``, the collections and Python read APIs are:
      - ``get_data``
 
 The plugin publishes frame metadata for both eyes.
-IMU samples require ``--enable-imu``. All reads return the schema payload
+The plugin creates the ``Accel`` and ``Gyro`` collections only with ``--enable-imu``. All reads return the schema payload
 directly or ``None`` when unavailable.
 Create one tracker per collection, for example
 ``OrbbecEgoImuTracker("ego/Accel")``. To record a tracker, name it
@@ -137,8 +137,8 @@ Replay and visualization
 
 With the built Python package installed, inspect structured EGO records using
 the replay example. Pass the MCAP path from your host session, such as the
-``ego.mcap`` produced by the test command above. Record both eyes, IMU, and
-calibration. The example reads device diagnostics when their channel is present.
+``ego.mcap`` produced by the test command above. Record both eyes and calibration. The example reads IMU data and device
+diagnostics when their channels are present.
 
 .. code-block:: bash
 

@@ -34,7 +34,8 @@ class SchemaMetadataSink final : public IMetadataSink
 public:
     SchemaMetadataSink(std::shared_ptr<core::OpenXRSession> session,
                        const std::vector<StreamConfig>& streams,
-                       const std::string& collection_prefix)
+                       const std::string& collection_prefix,
+                       bool enable_imu)
         : session_(std::move(session))
     {
         // Sizes come from the generated trackers; a reader with a different size gets no data.
@@ -45,11 +46,14 @@ public:
                 stream.camera, make_pusher(collection_prefix + "/" + name, "frame_metadata", "Ego frame metadata",
                                            core::OrbbecEgoFrameMetadataTracker::DEFAULT_MAX_FLATBUFFER_SIZE));
         }
-        constexpr size_t imu_size = core::OrbbecEgoImuTracker::DEFAULT_MAX_FLATBUFFER_SIZE;
-        imu_pushers_.emplace(core::OrbbecEgoImuSensor_Accel,
-                             make_pusher(collection_prefix + "/Accel", "imu_batch", "Ego accelerometer", imu_size));
-        imu_pushers_.emplace(core::OrbbecEgoImuSensor_Gyro,
-                             make_pusher(collection_prefix + "/Gyro", "imu_batch", "Ego gyroscope", imu_size));
+        if (enable_imu)
+        {
+            constexpr size_t imu_size = core::OrbbecEgoImuTracker::DEFAULT_MAX_FLATBUFFER_SIZE;
+            imu_pushers_.emplace(core::OrbbecEgoImuSensor_Accel,
+                                 make_pusher(collection_prefix + "/Accel", "imu_batch", "Ego accelerometer", imu_size));
+            imu_pushers_.emplace(core::OrbbecEgoImuSensor_Gyro,
+                                 make_pusher(collection_prefix + "/Gyro", "imu_batch", "Ego gyroscope", imu_size));
+        }
         calibration_pusher_ = make_pusher(collection_prefix + "/Calibration", "calibration", "Ego calibration",
                                           core::OrbbecEgoCalibrationTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
         device_state_pusher_ = make_pusher(collection_prefix + "/DeviceState", "device_state", "Ego device state",
@@ -264,9 +268,10 @@ private:
 
 std::unique_ptr<IMetadataSink> make_schema_metadata_sink(std::shared_ptr<core::OpenXRSession> session,
                                                          const std::vector<StreamConfig>& streams,
-                                                         const std::string& prefix)
+                                                         const std::string& prefix,
+                                                         bool enable_imu)
 {
-    return std::make_unique<SchemaMetadataSink>(std::move(session), streams, prefix);
+    return std::make_unique<SchemaMetadataSink>(std::move(session), streams, prefix, enable_imu);
 }
 
 } // namespace plugins::ego
