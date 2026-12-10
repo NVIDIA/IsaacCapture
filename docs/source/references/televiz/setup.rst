@@ -147,7 +147,7 @@ added (:ref:`camera-streaming-jetson-cuda`):
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
 - **An Orin with JetPack 7** has no cuVSLAM files in the release. Build cuVSLAM yourself
-  (:ref:`how <televiz-cuvslam-from-source>`; not yet run on such a board), or skip that
+  (:ref:`how <televiz-cuvslam-from-source>`), or skip that
   command and the stabilized view's first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
   builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list, as
@@ -160,8 +160,7 @@ added (:ref:`camera-streaming-jetson-cuda`):
   image.
 
 Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
-``--check``, and the run without a display. A headset session and the window were not run on
-either board.
+``--check``, and both views without a display, in a desktop window and in a headset.
 
 .. _televiz-cameras-setup:
 
