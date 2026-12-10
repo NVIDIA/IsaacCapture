@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <poll.h>
 #include <random>
 #include <stdexcept>
@@ -166,6 +167,7 @@ struct PlaneRun
     Clock::duration running_updates{}; // Total and longest update() that stayed in Running.
     Clock::duration longest_running_update{};
     std::size_t running_update_count = 0;
+    std::optional<bool> readable_at_fatal; // Whether wait_fd() was readable when health() first reported a fatal error.
 };
 
 class RecordingChannel final : public core::ISchemaPushChannel
@@ -221,7 +223,7 @@ private:
     std::vector<PublishedPose>& published_;
 };
 
-// The adapter, timing initialize() and stop() and counting stop() calls.
+// The adapter, timing initialize() and stop(), counting stop() calls and checking wait_fd() at the first fatal error.
 class TimedEngine final : public IPoseEngine
 {
 public:
@@ -273,7 +275,13 @@ public:
     }
     EngineHealth health() const override
     {
-        return engine_->health();
+        EngineHealth health = engine_->health();
+        if (health.fatal_error && !run_.readable_at_fatal)
+        {
+            pollfd entry{ engine_->wait_fd(), POLLIN, 0 };
+            run_.readable_at_fatal = ::poll(&entry, 1, 0) == 1;
+        }
+        return health;
     }
     int wait_fd() const override
     {
@@ -430,6 +438,8 @@ TEST_CASE("Lost tracking under the cuVSLAM adapter fails the run with Engine and
     REQUIRE(status.failed);
     CHECK(status.failed_component == ProviderComponent::Engine);
     CHECK(status.failure_reason.find("cuVSLAM lost tracking") != std::string::npos);
+    REQUIRE(run.readable_at_fatal.has_value());
+    CHECK(*run.readable_at_fatal);
     CHECK(std::any_of(run.published.begin(), run.published.end(), [](const PublishedPose& pose) { return pose.valid; }));
     CHECK(run.stops == 1);
     CHECK(run.camera->input_destroyed());

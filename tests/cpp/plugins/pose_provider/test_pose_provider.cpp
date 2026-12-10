@@ -611,6 +611,58 @@ FakeFrame color_frame(uint64_t sequence, PixelFormat left, PixelFormat right)
     return frame;
 }
 
+// @p size bytes over the whole 0-255 range, from a fixed linear congruential sequence.
+std::vector<std::byte> noise_bytes(std::size_t size, uint32_t seed)
+{
+    std::vector<std::byte> bytes(size);
+    uint32_t state = seed;
+    for (std::byte& byte : bytes)
+    {
+        state = state * 1664525U + 1013904223U;
+        byte = static_cast<std::byte>(state >> 24);
+    }
+    return bytes;
+}
+
+// The Gray8 level of pixel (@p x, @p y) of @p bytes: as delivered, or (77 R + 150 G + 29 B + 128) >> 8.
+int scalar_gray(const ImageLayout& layout, const std::vector<std::byte>& bytes, uint32_t x, uint32_t y)
+{
+    const std::byte* row = bytes.data() + std::size_t{ y } * layout.stride_bytes;
+    if (layout.format == PixelFormat::Gray8)
+    {
+        return std::to_integer<int>(row[x]);
+    }
+    const std::byte* pixel = row + std::size_t{ x } * 4;
+    const bool bgra = layout.format == PixelFormat::BGRA8;
+    const int red = std::to_integer<int>(pixel[bgra ? 2 : 0]);
+    const int blue = std::to_integer<int>(pixel[bgra ? 0 : 2]);
+    return (77 * red + 150 * std::to_integer<int>(pixel[1]) + 29 * blue + 128) >> 8;
+}
+
+// The engine's pixels for @p bytes downscaled by @p factor, one pixel at a time: each factor x factor block of
+// scalar_gray() levels as (sum + factor^2 / 2) / factor^2, without the columns and rows past the last whole block.
+std::vector<int> scalar_prepared(const ImageLayout& layout, const std::vector<std::byte>& bytes, uint32_t factor)
+{
+    const int area = static_cast<int>(factor * factor);
+    std::vector<int> out;
+    for (uint32_t y = 0; y < layout.height / factor; ++y)
+    {
+        for (uint32_t x = 0; x < layout.width / factor; ++x)
+        {
+            int sum = area / 2;
+            for (uint32_t dy = 0; dy < factor; ++dy)
+            {
+                for (uint32_t dx = 0; dx < factor; ++dx)
+                {
+                    sum += scalar_gray(layout, bytes, x * factor + dx, y * factor + dy);
+                }
+            }
+            out.push_back(sum / area);
+        }
+    }
+    return out;
+}
+
 // Both eyes' Gray8 frame, downscaled by factor to 2x1, and what the engine receives.
 struct BoxAverageCase
 {
@@ -2016,6 +2068,58 @@ TEST_CASE(
         CHECK_THAT(left.fy, WithinAbs(c.lens[1], 1e-12));
         CHECK_THAT(left.cx, WithinAbs(c.lens[2], 1e-12));
         CHECK_THAT(left.cy, WithinAbs(c.lens[3], 1e-12));
+    }
+}
+
+TEST_CASE("Wide images reach the engine as the per-pixel luma and box-average formulas give", "[unit][pose_provider]")
+{
+    // Wide enough for whole vector iterations, with a remainder at every factor; the row padding holds noise too.
+    constexpr uint32_t kWidth = 263;
+    constexpr uint32_t kHeight = 13;
+    constexpr uint32_t kPaddingBytes = 12;
+    static_assert(kMaxDownscale == 4, "a new downscale factor needs a case here");
+    const uint32_t factor = GENERATE(as<uint32_t>{}, 1, 2, 3, 4);
+    const bool color = GENERATE(true, false);
+    CAPTURE(factor, color);
+    const std::array<PixelFormat, 2> formats = color ? std::array{ PixelFormat::RGBA8, PixelFormat::BGRA8 } :
+                                                       std::array{ PixelFormat::Gray8, PixelFormat::Gray8 };
+    const std::array<core::camera::PixelFormat, 2> described =
+        color ? std::array{ core::camera::PixelFormat::RGBA8, core::camera::PixelFormat::BGRA8 } :
+                std::array{ core::camera::PixelFormat::GRAY8, core::camera::PixelFormat::GRAY8 };
+    const uint32_t pixel_bytes = color ? 4 : 1;
+
+    SourceDescription description = fake_stereo_description();
+    FakeFrame frame = fake_frame(1);
+    const std::array<core::camera::StreamDescription*, 2> eyes{ &description.left, &description.right };
+    const std::array<StreamImage*, 2> images{ &frame.left, &frame.right };
+    const std::array<std::vector<std::byte>*, 2> planes{ &frame.left_bytes, &frame.right_bytes };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        eyes[i]->width = kWidth;
+        eyes[i]->height = kHeight;
+        eyes[i]->pixel_format = described[i];
+        images[i]->layout = ImageLayout{ kWidth, kHeight, formats[i], kWidth * pixel_bytes + kPaddingBytes };
+        *planes[i] =
+            noise_bytes(std::size_t{ images[i]->layout.stride_bytes } * (kHeight - 1) + kWidth * pixel_bytes, i + 1);
+    }
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.downscale = factor;
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(frame);
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ kWidth / factor, kHeight / factor, PixelFormat::Gray8, kWidth / factor });
+        CHECK(levels(image.data, image.size_bytes) == scalar_prepared(images[i]->layout, *planes[i], factor));
     }
 }
 
