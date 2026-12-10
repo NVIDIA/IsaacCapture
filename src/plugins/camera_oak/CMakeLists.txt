@@ -8,12 +8,12 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     return()
 endif()
 
-# An installed DepthAI, version 3: point depthai_DIR or CMAKE_PREFIX_PATH at it when it is not
-# in a default place. It is asked for by version, so that an older one, which has another
-# interface, is passed over.
+# An installed DepthAI, version 3: point CMAKE_PREFIX_PATH at its install prefix when it is not
+# in a default place; depthai_DIR alone does not find the packages DepthAI depends on. It is
+# asked for by version, so that an older one, which has another interface, is passed over.
 find_package(depthai 3 CONFIG QUIET)
 if(NOT depthai_FOUND)
-    message(WARNING "Skipping camera_oak plugin: DepthAI 3 was not found. Install it, or set depthai_DIR to the folder of its CMake package.")
+    message(WARNING "Skipping camera_oak plugin: DepthAI 3 was not found. Install it, and set CMAKE_PREFIX_PATH to its install prefix.")
     return()
 endif()
 
