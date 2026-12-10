@@ -147,21 +147,19 @@ added (:ref:`camera-streaming-jetson-cuda`):
   Orin, in about a minute. ``--target orin`` or ``--target thor`` names the board where
   ``/proc/device-tree/model`` does not.
 - **An Orin with JetPack 7** has no cuVSLAM files in the release. Build cuVSLAM yourself
-  (:ref:`how <televiz-cuvslam-from-source>`; not yet run on such a board), or skip that
+  (:ref:`how <televiz-cuvslam-from-source>`), or skip that
   command and the stabilized view's first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
-  builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list, as
+  builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list.
   :code-file:`configs/fixed/synthetic_orin.yaml
-  <examples/televiz/configs/fixed/synthetic_orin.yaml>` has it. No other shipped config sets
+  <examples/televiz/configs/fixed/synthetic_orin.yaml>` and
+  :code-file:`configs/stabilized/synthetic_orin.yaml
+  <examples/televiz/configs/stabilized/synthetic_orin.yaml>` have it. No other shipped config sets
   it, and without it the example refuses the headset run and ``--check``
   (to check a shipped config as it is, add ``--mode window`` for a fixed-view config and
   ``--mode none`` for a stabilized one). In the CloudXR web client select
   **H.264** as **Video Codec**, or **H.265** if the client then says Running and shows no
   image.
-
-Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
-``--check``, and the run without a display. A headset session and the window were not run on
-either board.
 
 .. _televiz-cameras-setup:
 

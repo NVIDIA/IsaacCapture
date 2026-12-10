@@ -41,8 +41,10 @@ left out here, and other ``INFO`` lines come between:
    camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
    pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
 
-Then run it in the headset, the default mode. On a Jetson Orin, first add ``composition:
-builtin`` under ``render`` in the config (:ref:`televiz-jetson`):
+Then run it in the headset, the default mode. On a Jetson Orin, run
+:code-file:`configs/stabilized/synthetic_orin.yaml
+<examples/televiz/configs/stabilized/synthetic_orin.yaml>` in its place: it sets ``composition:
+builtin`` under ``render`` (:ref:`televiz-jetson`):
 
 .. code-block:: bash
 

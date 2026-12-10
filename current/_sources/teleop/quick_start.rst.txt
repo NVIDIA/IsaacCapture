@@ -38,8 +38,7 @@ to clone the repository for a couple quick samples to run.
 .. note::
 
    Upgrading from 1.5 or earlier? The import package and the distribution were both
-   renamed from ``isaacteleop`` in 1.6. Installing ``isaaccapture`` automatically
-   replaces the legacy package and keeps old imports working temporarily.
+   renamed from ``isaacteleop`` in 1.6, and ``import isaacteleop`` stopped working in 1.9.
    See :doc:`/development/migration`.
 
 Install the package into a virtual environment. Without one, ``pip install`` fails on Ubuntu 24.04

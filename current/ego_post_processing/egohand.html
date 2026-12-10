@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -923,50 +923,61 @@ Only used with <code class="docutils literal notranslate"><span class="pre">--po
 <td><p>Local SOMA-X hand asset folder (see <a class="reference internal" href="#model-weights">Model weights</a> for the required
 files; the default checkpoint uses the MHR identity model).</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no_save_videos</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--mhr_presorted_sparse</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-mhr_presorted_sparse</span></code></p></td>
+<td><p>on</p></td>
+<td><p>Temporary workaround: coalesce the MHR pose-corrective sparse matrix
+once at model load instead of sorting it on every SOMA call, avoiding a
+CCCL 3.0.1 <code class="docutils literal notranslate"><span class="pre">cub::DeviceMergeSort</span></code> race (<code class="docutils literal notranslate"><span class="pre">NVIDIA/cccl#5297</span></code>) on
+<code class="docutils literal notranslate"><span class="pre">sm_90+</span></code> GPUs under PyTorch CUDA 13.0 builds. Intended to be removed
+once fixed upstream in a later <code class="docutils literal notranslate"><span class="pre">py-soma-x</span></code> release (coalesced MHR
+sparse weights) or a PyTorch build with CCCL <code class="docutils literal notranslate"><span class="pre">&gt;=</span> <span class="pre">3.0.3</span></code> / CUDA
+<code class="docutils literal notranslate"><span class="pre">13.1+</span></code>. Pass <code class="docutils literal notranslate"><span class="pre">--no-mhr_presorted_sparse</span></code> to retain the original
+TorchScript forward.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no_save_videos</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Skip the <code class="docutils literal notranslate"><span class="pre">.mp4</span></code> overlays.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no_mesh</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no_mesh</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Skip mesh rendering in overlays. Meshes are rendered only for
 <code class="docutils literal notranslate"><span class="pre">PINHOLE</span></code> input and are skipped automatically for other camera models.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--draw_skeleton</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-draw_skeleton</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--draw_skeleton</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-draw_skeleton</span></code></p></td>
 <td><p>on</p></td>
 <td><p>Draw the 2D joint skeleton overlay.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_crop_overlays</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_crop_overlays</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save <code class="docutils literal notranslate"><span class="pre">crop_overlay_&lt;hand&gt;.mp4</span></code>, a debugging aid for box and crop
 alignment. The crop follows the raw boxes, so it can look jittery even
 when the hand is smoothed. Only for <code class="docutils literal notranslate"><span class="pre">PINHOLE</span></code> input without
 <code class="docutils literal notranslate"><span class="pre">--perspective_cropping</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_images</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_images</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save per-frame <code class="docutils literal notranslate"><span class="pre">.jpg</span></code> outputs.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_npzs</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_npzs</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save per-frame full SOMA <code class="docutils literal notranslate"><span class="pre">.npz</span></code> outputs.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--per_frame_results</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--per_frame_results</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Write one result <code class="docutils literal notranslate"><span class="pre">.npz</span></code> per frame under <code class="docutils literal notranslate"><span class="pre">&lt;video&gt;/&lt;hand&gt;/results/</span></code>
 instead of one file per hand.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--perf_output</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--perf_output</span></code></p></td>
 <td><p>Per video</p></td>
 <td><p>Where to write performance metrics. Defaults to
 <code class="docutils literal notranslate"><span class="pre">&lt;output_dir&gt;/&lt;video_stem&gt;/perf.json</span></code>; pass one path to collect a
 whole run in one file.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max_seconds</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--max_seconds</span></code></p></td>
 <td><p>Full video</p></td>
 <td><p>Only process the first N seconds of each video.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code></p></td>
 <td><p>Whole clip</p></td>
 <td><p>Decode this many frames at a time to cap memory on long videos.
 Disables overlay rendering; predictions and smoothing still cover the
