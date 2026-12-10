@@ -473,8 +473,9 @@ show_help() {
 televiz.sh — local development + Jetson deployment for the televiz example's cameras
 
 LOCAL
-    setup [--venv PATH] [--sender-only] [--jetson]
-          [--no-v4l2] [--no-oakd] [--with-rtp] [--with-argus] [--with-zed]
+    setup [--python VERSION] [--venv PATH] [--sender-only] [--jetson]
+          [--no-v4l2] [--no-oakd] [--with-rtp] [--with-argus]
+          [--with-zed [--zed-sdk PATH]]
           [--wheel PATH | --build-from-source]
                           Create .venv, install Python deps via uv into
                           the venv, build native codec / Argus modules. Python deps stay

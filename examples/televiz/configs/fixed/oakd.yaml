@@ -1,11 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# OAK-D (mono RGB) — same YAML drives televiz_cameras + camera_streamer.
-#
-# Mono-only by design until per-eye QuadLayer binding lands (see memory
-# note "Stereo XR rendering needs per-view QuadLayer buffers"). Stereo
-# OAK-D would otherwise render the same plane to both eyes — misleading.
+# OAK-D, its colour camera alone (`mode: mono`): one picture, shown to both
+# eyes. The same YAML drives televiz_cameras + camera_streamer.
 #
 # RTP path: OAK-D's USB raw BGR frames go through depthai's
 # getCvFrame() (BGR888p → packed BGR) which the GPU kernel converts to
@@ -23,7 +20,7 @@ cameras:
   - name: oakd
     enabled: true
     type: oakd
-    mode: mono                  # mono | stereo | stereo_rgb (mono only for now)
+    mode: mono                  # mono | stereo | stereo_rgb
     # Opened as a stereo camera, by build_stereo_camera: `stereo` is the
     # mono pair alone; `stereo_rgb` adds the colour camera's image of the
     # same instant as the frame's picture, which takes a colour sensor on

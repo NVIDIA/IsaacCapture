@@ -9,7 +9,7 @@ Right hand -- where the feed sits and how it reads in depth:
                    panorama instead
     thumbstick     recenter: aim the surface at wherever you are looking
       click
-    A              cycle lock mode (world -> head -> lazy)
+    A              cycle lock mode (world -> head -> gimbal -> lazy)
     B              toggle mono / stereo
 
 Left hand -- what surface it is mapped onto:
