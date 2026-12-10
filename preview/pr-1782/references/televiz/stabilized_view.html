@@ -1,0 +1,926 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Stabilized view &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/televiz/stabilized_view';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Camera Streaming" href="../camera_streaming.html" />
+    <link rel="prev" title="Fixed view" href="fixed_view.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../../_static/searchtools.js"></script>
+    <script src="../../_static/language_data.js"></script>
+    <script src="../../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../televiz.html">Televiz</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="setup.html">Setup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fixed_view.html">Fixed view</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Stabilized view</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../televiz.html" class="nav-link">Televiz</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Stabilized view</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="stabilized-view">
+<h1>Stabilized view<a class="headerlink" href="#stabilized-view" title="Link to this heading">#</a></h1>
+<p>The stabilized view shows one stereo camera so that the picture stays where the camera is
+looking. Televiz tracks the camera’s orientation with <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM" rel="noopener noreferrer" target="_blank">cuVSLAM</a> and shows the picture on a flat
+plane that turns with the camera and moves with your head. When a robot turns its head, the
+picture moves to where the robot now looks; when you turn your own head, it stays put.</p>
+<p>The stabilization is 3DoF rotation only for now: the picture follows the camera’s turns, not its
+moves from place to place, which one flat image cannot show.</p>
+<p>It needs the <a class="reference internal" href="setup.html"><span class="doc">setup</span></a> with <a class="reference internal" href="setup.html#televiz-setup-stabilized"><span class="std std-ref">cuVSLAM added</span></a>.</p>
+<section id="first-run-a-drawn-room-no-camera">
+<span id="televiz-first-run"></span><h2>First run: a drawn room, no camera<a class="headerlink" href="#first-run-a-drawn-room-no-camera" title="Link to this heading">#</a></h2>
+<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/stabilized/synthetic.yaml" rel="noopener noreferrer" target="_blank">configs/stabilized/synthetic.yaml</a> names no hardware:
+the camera package draws a pair of eyes that turns slowly in a furnished room, and the tracker
+follows it. Start without a display, which needs no headset and opens no window:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/synthetic.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mode<span class="w"> </span>none<span class="w"> </span>--max-runtime<span class="w"> </span><span class="m">10</span><span class="w"> </span>--stats<span class="w"> </span><span class="m">5</span>
+</pre></div>
+</div>
+<p><strong>You should see</strong> both stages at about 60 Hz. Each line starts with a time and its logger,
+left out here, and other <code class="docutils literal notranslate"><span class="pre">INFO</span></code> lines come between:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>starting pipeline: camera:synthetic -&gt; pose:cuvslam
+camera:synthetic: 1280x720 rectified by the camera, 1280x720 out, fx=800.0 baseline=0.0630 m
+pose:cuvslam tracks a 2x downsampled pair: 1280x720 -&gt; 640x360
+--- pipeline stats @ monotonic 1205058.7s ---
+camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
+pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
+</pre></div>
+</div>
+<p>Then run it in the headset, the default mode. On a Jetson Orin, run
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/stabilized/synthetic_orin.yaml" rel="noopener noreferrer" target="_blank">configs/stabilized/synthetic_orin.yaml</a> in its place: it sets <code class="docutils literal notranslate"><span class="pre">composition:</span>
+<span class="pre">builtin</span></code> under <code class="docutils literal notranslate"><span class="pre">render</span></code> (<a class="reference internal" href="setup.html#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/synthetic.yaml
+</pre></div>
+</div>
+<p>The example attaches to the running CloudXR runtime, or starts one (accept the EULA on first
+launch, or pass <code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code>), and waits for the headset. Connect it as in
+<a class="reference internal" href="../../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>.</p>
+<p><strong>You should see</strong> an image plane 2 m in front of you that starts to swing left and right after
+two seconds, as the drawn camera turns.</p>
+<p>In the headset, check:</p>
+<ul class="simple">
+<li><p><strong>The plane follows the camera:</strong> it swings left and right as the drawn camera turns.</p></li>
+<li><p><strong>Head movement:</strong> turn your head; the plane stays where it is.</p></li>
+<li><p><strong>Leaning:</strong> lean or step sideways; the plane comes with you. The stabilization is rotation
+only.</p></li>
+<li><p><strong>Recenter:</strong> press space in the terminal, or click the right stick; the plane comes back in
+front of you.</p></li>
+</ul>
+<p>Stay connected for two minutes: the picture keeps updating with no freezing, flicker or wrong
+colors. If a check fails, see <a class="reference internal" href="setup.html#televiz-troubleshooting"><span class="std std-ref">Troubleshooting</span></a>.</p>
+</section>
+<section id="running-with-a-real-camera">
+<span id="televiz-stabilized-cameras"></span><h2>Running with a real camera<a class="headerlink" href="#running-with-a-real-camera" title="Link to this heading">#</a></h2>
+<p>Set the camera up first (<a class="reference internal" href="setup.html#televiz-cameras"><span class="std std-ref">Cameras</span></a>), then start from its config in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/stabilized" rel="noopener noreferrer" target="_blank">configs/stabilized/</a>:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 16.0%" />
+<col style="width: 54.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Camera</p></th>
+<th class="head"><p>Config</p></th>
+<th class="head"><p>Notes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>A ZED stereo camera on USB</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">zed.yaml</span></code></p></td>
+<td><p>The ZED SDK gives the calibration and the IMU.</p></td>
+</tr>
+<tr class="row-odd"><td><p>An OAK-D on USB 3</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code></p></td>
+<td><p>Tracks the gray pair and shows the colour camera’s picture (<code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo_rgb</span></code>), which
+needs a model whose name ends in 97. <code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">stereo</span></code> shows the gray pair and runs on
+any OAK-D.</p></td>
+</tr>
+<tr class="row-even"><td><p>A side-by-side stereo recording</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">replay.yaml</span></code></p></td>
+<td><p>No recording is shipped: name your own, with its calibration file.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Check it once without a display, then run it in the headset:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/zed.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mode<span class="w"> </span>none<span class="w"> </span>--max-runtime<span class="w"> </span><span class="m">30</span><span class="w"> </span>--stats<span class="w"> </span><span class="m">5</span>
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/zed.yaml
+</pre></div>
+</div>
+<p><strong>You should see</strong> an image plane 2 m in front of you, locked to the camera: turn your head and
+it stays put, rotate the camera and it turns with it. With an IMU, hold the camera still for
+the first two seconds while gravity is measured. A camera that delivers nothing ends the run
+after 15 seconds with an error. When tracking is lost the picture stays where it is, and the
+headset says <code class="docutils literal notranslate"><span class="pre">tracking</span> <span class="pre">lost</span></code> until it is back.</p>
+<section id="your-own-recording">
+<span id="televiz-own-recording"></span><h3>Your own recording<a class="headerlink" href="#your-own-recording" title="Link to this heading">#</a></h3>
+<p>A stereo recording is one video with the left and the right eye side by side,
+unrectified. In <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/stabilized/replay.yaml" rel="noopener noreferrer" target="_blank">configs/stabilized/replay.yaml</a> set
+<code class="docutils literal notranslate"><span class="pre">source.camera.path</span></code> to it and <code class="docutils literal notranslate"><span class="pre">source.calibration</span></code> to its calibration file, in the format
+of <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/stabilized/calibrations/calibration_params.yaml" rel="noopener noreferrer" target="_blank">configs/stabilized/calibrations/calibration_params.yaml</a> (<code class="docutils literal notranslate"><span class="pre">K1</span></code>, <code class="docutils literal notranslate"><span class="pre">D1</span></code>, <code class="docutils literal notranslate"><span class="pre">K2</span></code>,
+<code class="docutils literal notranslate"><span class="pre">D2</span></code>, <code class="docutils literal notranslate"><span class="pre">R</span></code> and <code class="docutils literal notranslate"><span class="pre">T</span></code> in OpenCV’s conventions, and one eye’s <code class="docutils literal notranslate"><span class="pre">image_width</span></code> and
+<code class="docutils literal notranslate"><span class="pre">image_height</span></code>). Two recordings, one per eye, become one with:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-i<span class="w"> </span>left.mp4<span class="w"> </span>-i<span class="w"> </span>right.mp4<span class="w"> </span>-filter_complex<span class="w"> </span>hstack<span class="w"> </span>sbs.mp4
+</pre></div>
+</div>
+</section>
+<section id="stabilizing-a-fixed-view-config">
+<span id="televiz-stabilize-a-list"></span><h3>Stabilizing a fixed-view config<a class="headerlink" href="#stabilizing-a-fixed-view-config" title="Link to this heading">#</a></h3>
+<p>A <a class="reference internal" href="fixed_view.html"><span class="doc">fixed view</span></a> config can run stabilized as it is, without rewriting it in
+this view’s form. The file must list exactly one camera, a stereo one (a ZED, an OAK-D in a
+stereo mode, or the drawn room), shown on a flat plane. The camera must be opened on this
+machine (<code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>, not <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">rtp</span></code>), because the tracker reads the stereo
+calibration from the camera itself. Then:</p>
+<ol class="arabic simple">
+<li><p>Install cuVSLAM (<a class="reference internal" href="setup.html#televiz-cuvslam"><span class="std std-ref">Add the stabilized view</span></a>).</p></li>
+<li><p>Delete the line <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code> from the file, if it has one. The shipped
+<code class="docutils literal notranslate"><span class="pre">configs/fixed/zed.yaml</span></code> and <code class="docutils literal notranslate"><span class="pre">synthetic_room.yaml</span></code> have it.</p></li>
+</ol>
+<p><code class="docutils literal notranslate"><span class="pre">--check</span></code> prints which view a file runs, and why.</p>
+</section>
+</section>
+<section id="placement-and-controls">
+<span id="televiz-recenter"></span><span id="televiz-controls"></span><span id="televiz-placement"></span><h2>Placement and controls<a class="headerlink" href="#placement-and-controls" title="Link to this heading">#</a></h2>
+<p>Lock modes and the controller layout work as in the fixed view; see its
+<a class="reference internal" href="fixed_view.html#televiz-fixed-placement"><span class="std std-ref">placement and lock modes</span></a> and
+<a class="reference internal" href="fixed_view.html#camera-streaming-controls"><span class="std std-ref">controller bindings</span></a>. The stabilized view differs in these
+points:</p>
+<figure class="align-default" id="id1">
+<a class="reference internal image-reference" href="../../_images/televiz-controller-guide-stabilized.png"><img alt="Stabilized view controller bindings. Left controller: the stick sets the picture's size and height, Y resets the view, X switches the stabilization. Right controller: the stick sets the stereo plane gap and its click recenters, B switches mono and stereo, A cycles the lock mode." src="../../_images/televiz-controller-guide-stabilized.png" style="width: 100%;" />
+</a>
+<figcaption>
+<p><span class="caption-text">The stabilized view’s bindings at a glance.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
+</figcaption>
+</figure>
+<ul class="simple">
+<li><p><strong>Where the keys are:</strong> in <code class="docutils literal notranslate"><span class="pre">placement</span></code>, for the one picture, and not per camera.</p></li>
+<li><p><strong>Default lock mode:</strong> <code class="docutils literal notranslate"><span class="pre">gimbal</span></code>. In every mode but <code class="docutils literal notranslate"><span class="pre">head</span></code> the picture also turns with the
+camera; in <code class="docutils literal notranslate"><span class="pre">head</span></code> nothing is stabilized.</p></li>
+<li><p><strong>Size:</strong> with <code class="docutils literal notranslate"><span class="pre">size</span></code> left out the picture covers the camera’s field of view, so what it
+shows keeps its true angular size.</p></li>
+<li><p><strong>X:</strong> switches the stabilization off and on. Off, the picture no longer turns with the
+camera. The picture is always a flat plane, so there is no shape to cycle.</p></li>
+<li><p><strong>Left stick:</strong> the picture’s size (←/→) and height (↑/↓).</p></li>
+<li><p><strong>Recenter:</strong> the right stick’s click, or <strong>space</strong> in the run terminal or in the window.
+It also starts the tracker over, which clears drift and a tilted world: keep the camera
+still for a moment. After a recenter on the headset itself, recenter the example too.</p></li>
+<li><p><strong>Readout:</strong> a change shows on the panel in the headset and in the log.</p></li>
+</ul>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">Changing the bindings</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">The layout is the <code class="docutils literal notranslate"><span class="pre">bindings</span></code> section. Each line gives one function its
+input, and <code class="docutils literal notranslate"><span class="pre">none</span></code> takes it away:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">bindings</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">recenter</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_thumbstick</span><span class="w">       </span><span class="c1"># click</span>
+<span class="w">  </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_primary</span><span class="w">         </span><span class="c1"># A</span>
+<span class="w">  </span><span class="nt">mono_stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_secondary</span><span class="w">     </span><span class="c1"># B</span>
+<span class="w">  </span><span class="nt">reset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_secondary</span><span class="w">            </span><span class="c1"># Y</span>
+<span class="w">  </span><span class="nt">stabilization</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_primary</span><span class="w">      </span><span class="c1"># X</span>
+<span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_thumbstick_x</span>
+<span class="w">  </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_thumbstick_y</span>
+<span class="w">  </span><span class="nt">stereo_gap</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_thumbstick_x</span>
+</pre></div>
+</div>
+<p class="sd-card-text">A button is <code class="docutils literal notranslate"><span class="pre">left_</span></code> or <code class="docutils literal notranslate"><span class="pre">right_</span></code> followed by <code class="docutils literal notranslate"><span class="pre">squeeze</span></code>, <code class="docutils literal notranslate"><span class="pre">trigger</span></code>, <code class="docutils literal notranslate"><span class="pre">primary</span></code>,
+<code class="docutils literal notranslate"><span class="pre">secondary</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick</span></code>; a stick axis ends in <code class="docutils literal notranslate"><span class="pre">thumbstick_x</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick_y</span></code>.</p>
+</div>
+</details><div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Controllers worn for teleoperation already give their buttons a meaning. In a config for
+such a rig, leave <code class="docutils literal notranslate"><span class="pre">bindings</span></code> out, which binds nothing, or set <code class="docutils literal notranslate"><span class="pre">hold:</span> <span class="pre">left_squeeze</span></code> so
+that every binding acts only while the left grip is held.</p>
+</div>
+</section>
+<section id="configuration">
+<span id="televiz-configuration"></span><h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<p>A single YAML drives the example. Every key is shown below with its
+default. An unknown key is an error, and a relative path is resolved against the config file’s
+directory. <code class="docutils literal notranslate"><span class="pre">--check</span></code> prints the resolved values, and
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/stabilized" rel="noopener noreferrer" target="_blank">configs/stabilized/</a> has a commented YAML per camera.</p>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">The whole configuration, with its defaults</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">xr</span><span class="w">                   </span><span class="c1"># xr | window | none</span>
+<span class="w">  </span><span class="nt">window_width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span><span class="w">         </span><span class="c1"># window mode</span>
+<span class="w">  </span><span class="nt">window_height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">720</span>
+<span class="w">  </span><span class="nt">window_fov_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">70.0</span><span class="w">       </span><span class="c1"># the window camera's vertical field of view</span>
+<span class="w">  </span><span class="nt">cloudxr</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span><span class="w">             </span><span class="c1"># xr: variables for the CloudXR runtime, by name</span>
+
+<span class="nt">source</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">camera</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span><span class="w">              </span><span class="c1"># one entry of a cameras: list</span>
+<span class="w">  </span><span class="nt">calibration</span><span class="p">:</span><span class="w"> </span><span class="s">""</span><span class="w">            </span><span class="c1"># stereo calibration YAML, for a camera that</span>
+<span class="w">                             </span><span class="c1"># stores none</span>
+<span class="w">  </span><span class="nt">rectify_alpha</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">         </span><span class="c1"># for images the example rectifies. 0: zoom in</span>
+<span class="w">                             </span><span class="c1"># until valid pixels fill the frame; 1: keep</span>
+<span class="w">                             </span><span class="c1"># every source pixel; -1: use the rectification</span>
+<span class="w">                             </span><span class="c1"># stored in the calibration file</span>
+
+<span class="nt">pose</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cuvslam</span><span class="w">              </span><span class="c1"># cuvslam | none (none: display.mode none, or</span>
+<span class="w">                             </span><span class="c1"># a cameras list shown in the fixed view)</span>
+<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">slam</span><span class="w">                 </span><span class="c1"># vo: odometry only, smooth but it drifts</span>
+<span class="w">                             </span><span class="c1"># slam: odometry with loop closure</span>
+<span class="w">  </span><span class="nt">downsample</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">              </span><span class="c1"># of the pair the tracker reads; the picture</span>
+<span class="w">                             </span><span class="c1"># keeps its resolution. 0: automatic, near</span>
+<span class="w">                             </span><span class="c1"># VGA; 1: off; 2; 4</span>
+<span class="w">  </span><span class="nt">sync</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">                </span><span class="c1"># slam: loop closure on the tracking thread</span>
+<span class="w">  </span><span class="nt">camera</span><span class="p">:</span><span class="w"> </span><span class="s">""</span><span class="w">                 </span><span class="c1"># in a cameras list: the camera to track</span>
+
+<span class="nt">corrections</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">gravity_align_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span><span class="w">       </span><span class="c1"># hold the first pose this long and level the</span>
+<span class="w">                             </span><span class="c1"># world from the camera's IMU; 0 skips it, as</span>
+<span class="w">                             </span><span class="c1"># does a camera without an IMU</span>
+
+<span class="nt">placement</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gimbal</span><span class="w">          </span><span class="c1"># gimbal | world | lazy | head</span>
+<span class="w">  </span><span class="nt">distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span><span class="w">              </span><span class="c1"># metres from the viewer</span>
+<span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">                 </span><span class="c1"># [width, height] in metres; null: the</span>
+<span class="w">                             </span><span class="c1"># camera's field of view at that distance</span>
+<span class="w">  </span><span class="nt">offset_x</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># metres to the right of straight ahead</span>
+<span class="w">  </span><span class="nt">offset_y</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># metres up; both as the camera sees it, and</span>
+<span class="w">                             </span><span class="c1"># in head mode as you do</span>
+<span class="w">  </span><span class="nt">look_away_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">45.0</span><span class="w">  </span><span class="c1"># lazy: the picture this far from where you look,</span>
+<span class="w">  </span><span class="nt">reposition_distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">   </span><span class="c1"># or this many metres from where it would be</span>
+<span class="w">                             </span><span class="c1"># seated now (0: the angle alone decides),</span>
+<span class="w">  </span><span class="nt">reposition_delay_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">    </span><span class="c1"># for this long, brings it back</span>
+<span class="w">  </span><span class="nt">transition_duration_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.3</span><span class="w"> </span><span class="c1"># over this long</span>
+<span class="w">  </span><span class="nt">stereo_plane_distance_cm</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># the gap between the two eyes' planes,</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># within -10..10 and held at nine tenths of</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># the distance between your eyes</span>
+
+<span class="nt">render</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">               </span><span class="c1"># false: both eyes show the same image</span>
+<span class="w">  </span><span class="nt">composition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openxr</span><span class="w">        </span><span class="c1"># openxr: the runtime composites the plane</span>
+<span class="w">                             </span><span class="c1"># builtin: the visualization module draws it,</span>
+<span class="w">                             </span><span class="c1"># for a runtime that shows a native quad black</span>
+<span class="w">                             </span><span class="c1"># (the CloudXR runtime on a Jetson Orin)</span>
+
+<span class="nt">viewpoint</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">recenter_on_first_pose</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">auto_relatch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">        </span><span class="c1"># true: recenter when the headset's origin jumps</span>
+<span class="w">  </span><span class="nt">auto_recenter_threshold_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># recenter when the head stays farther than</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># this from the anchor; 0</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">off</span>
+<span class="w">  </span><span class="nt">latch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gravity</span><span class="w">             </span><span class="c1"># gravity: a recenter changes heading and</span>
+<span class="w">                             </span><span class="c1"># position only, so it cannot tilt the world</span>
+<span class="w">                             </span><span class="c1"># 6dof: match the full attitudes</span>
+<span class="w">  </span><span class="nt">anchor_eye</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left</span><span class="w">           </span><span class="c1"># the eye placed at the camera's optical</span>
+<span class="w">                             </span><span class="c1"># centre: left | right | midpoint</span>
+
+<span class="nt">bindings</span><span class="p">:</span><span class="w">                    </span><span class="c1"># none: no controller input</span>
+<span class="w">  </span><span class="nt">hold</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span><span class="w">                 </span><span class="c1"># an input that must be held for the others</span>
+<span class="w">  </span><span class="nt">recenter</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">mono_stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">reset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">stabilization</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">stereo_gap</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+
+<span class="nt">controls</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">hud</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                  </span><span class="c1"># show a change on a panel in the headset</span>
+<span class="w">  </span><span class="nt">deadzone</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span><span class="w">              </span><span class="c1"># a stick this near its centre is at rest</span>
+<span class="w">  </span><span class="nt">size_rate_m_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">     </span><span class="c1"># what a stick held all the way changes</span>
+<span class="w">  </span><span class="nt">offset_rate_m_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">   </span><span class="c1"># in a second</span>
+<span class="w">  </span><span class="nt">plane_distance_rate_cm_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span>
+
+<span class="nt">pipeline</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">stats_interval_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">     </span><span class="c1"># seconds between statistics; --stats replaces it</span>
+<span class="w">  </span><span class="nt">max_runtime_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">        </span><span class="c1"># --max-runtime replaces it</span>
+<span class="w">  </span><span class="nt">stop_timeout_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span><span class="w">        </span><span class="c1"># time the stages get to stop</span>
+</pre></div>
+</div>
+<p class="sd-card-text">A camera that is shown as the picture of its one colour sensor, such as the OAK-D of
+<code class="docutils literal notranslate"><span class="pre">oakd.yaml</span></code>, needs <code class="docutils literal notranslate"><span class="pre">render.stereo:</span> <span class="pre">false</span></code>, and <code class="docutils literal notranslate"><span class="pre">anchor_eye:</span> <span class="pre">midpoint</span></code> puts that picture
+between the eyes.</p>
+</div>
+</details><section id="tracker-modes">
+<span id="televiz-tracker-modes"></span><h3>Tracker modes<a class="headerlink" href="#tracker-modes" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">pose.mode</span></code> chooses how cuVSLAM tracks the camera:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code>, the default: visual odometry with loop closure, which keeps the orientation from
+drifting (within a degree over 15 minutes with the drawn room).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code>: visual odometry alone. The orientation drifts one to two degrees a minute; a
+manual recenter puts the picture back in front of you.</p></li>
+</ul>
+</section>
+</section>
+<section id="statistics">
+<span id="televiz-statistics"></span><h2>Statistics<a class="headerlink" href="#statistics" title="Link to this heading">#</a></h2>
+<p>With <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code>, or <code class="docutils literal notranslate"><span class="pre">pipeline.</span><wbr><span class="pre">stats_</span><wbr><span class="pre">interval_</span><wbr><span class="pre">s</span></code> in the config, the view prints one
+line per stage every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>--- pipeline stats @ monotonic 1205058.7s ---
+camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
+pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">Hz</span></code> is the steps a stage completed per second, <code class="docutils literal notranslate"><span class="pre">work</span></code> the processing time of a step (mean
+and 95th percentile), <code class="docutils literal notranslate"><span class="pre">wait</span></code> the rest of the step, <code class="docutils literal notranslate"><span class="pre">age</span></code> how old the frame is when the
+stage is done with it, and <code class="docutils literal notranslate"><span class="pre">n</span></code> the number of steps counted. With a display a third line,
+<code class="docutils literal notranslate"><span class="pre">render:quad</span></code>, gives the view; its <code class="docutils literal notranslate"><span class="pre">age</span></code> is the end-to-end latency.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="fixed_view.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Fixed view</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="../camera_streaming.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Camera Streaming</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#first-run-a-drawn-room-no-camera">First run: a drawn room, no camera</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#running-with-a-real-camera">Running with a real camera</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#your-own-recording">Your own recording</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stabilizing-a-fixed-view-config">Stabilizing a fixed-view config</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#placement-and-controls">Placement and controls</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tracker-modes">Tracker modes</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#statistics">Statistics</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
