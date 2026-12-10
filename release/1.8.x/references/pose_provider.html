@@ -545,7 +545,7 @@ exists for those platforms only.</p></li>
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>. The plugin is not part of the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>
 wheel.</p></li>
 <li><p>An <strong>OAK-D</strong> stereo camera on USB 3, attached to the machine that runs Pose Provider, and
-DepthAI 3 installed.</p></li>
+DepthAI 3 installed as <a class="reference internal" href="../device/cameras/oak.html#oak-camera-oak"><span class="std std-ref">the OAK camera page</span></a> describes.</p></li>
 <li><p>An <strong>OpenXR runtime</strong> for the poses to go through. This guide uses the
 <a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR service</span></a>. No headset is needed.</p></li>
 </ul>
@@ -575,13 +575,11 @@ it. Read “External materials” in the
 pose printer:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_POSE_PROVIDER<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-DPOSE_ENGINE_CUVSLAM<span class="o">=</span>ON<span class="w"> </span>-DCUVSLAM_ROOT<span class="o">=</span><span class="nv">$HOME</span>/cuvslam<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON
+<span class="w">    </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON<span class="w"> </span>-DCMAKE_PREFIX_PATH<span class="o">=</span><span class="nv">$HOME</span>/depthai
 cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--target<span class="w"> </span>pose_provider_plugin<span class="w"> </span>camera_oak_plugin<span class="w"> </span>se3_printer
 </pre></div>
 </div>
-<p>CMake finds DepthAI through <code class="docutils literal notranslate"><span class="pre">depthai_DIR</span></code> or <code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code>; without it, the camera
-plugin is skipped with a warning at configuration.</p>
 </li>
 <li><p><strong>The OAK-D udev rule.</strong> Without it, DepthAI cannot open the device. Install it once, then
 unplug and reconnect the camera:</p>
