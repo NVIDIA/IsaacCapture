@@ -50,6 +50,7 @@ import {
   type TeleopPanel,
   type TeleopState,
 } from './gooey/teleopPanel';
+import { createXRTouchBridge, type XRTouchBridge } from './gooey/xrTouchBridge';
 import { isEditableKeyboardTarget, useRecorder, useTeleopShortcutHandler } from './RecorderContext';
 
 const WORLD_FORWARD = new Vector3(0, 0, -1);
@@ -59,6 +60,8 @@ const MINIMIZE_ON_PLAY_KEY = 'cxr.isaac.minimizeOnPlay';
 
 /** XR pointers forwarded to the panel: the two controllers (or hands) three exposes. */
 const CONTROLLER_COUNT = 2;
+/** Fingertip touch pointers the panel tracks at once, after the controllers' pointer indices. */
+const TOUCH_POINTER_COUNT = 4;
 
 // Minimum panel movement (metres) before continuous head-tracking emits another pose log line -
 // large enough to skip per-frame jitter, small enough that a real reposition is still caught.
@@ -196,6 +199,7 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
 
   const panelRef = useRef<TeleopPanel | null>(null);
   const inputRef = useRef<GooeyInput | null>(null);
+  const touchBridgeRef = useRef<XRTouchBridge | null>(null);
   /**
    * The head-relative offset applied every frame while trackHeadset is on: X/Z rotate with the
    * head's yaw, Y is an absolute world height. Starts at the config-derived default and is
@@ -296,12 +300,16 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
     let cancelled = false;
     let input: GooeyInput | null = null;
     let panel: TeleopPanel | null = null;
+    let touchBridge: XRTouchBridge | null = null;
     const owner = scene; // captured now: refs may be cleared before cleanup runs
 
     const rayOrigin = new Vector3();
     const rayDirection = new Vector3();
     /** Aims `raycaster` along controller `index`'s current -Z; false until three has posed it. */
     const aimController = (index: number, raycaster: Raycaster): boolean => {
+      if (index >= CONTROLLER_COUNT) {
+        return touchBridge?.aim(index, raycaster) ?? false; // a fingertip, aimed through its contact
+      }
       const controller = gl.xr.getController(index);
       if (!controller.visible) {
         return false; // three hides a controller that is not tracked
@@ -326,7 +334,10 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
       return { controller, onStart, onEnd, onSourceChange };
     });
     // Presses from before a session boundary must not carry across it (a select-end may never arrive).
-    const onSessionBoundary = () => input?.cancelAll();
+    const onSessionBoundary = () => {
+      touchBridge?.reset();
+      input?.cancelAll();
+    };
     gl.xr.addEventListener('sessionstart', onSessionBoundary);
     gl.xr.addEventListener('sessionend', onSessionBoundary);
 
@@ -370,11 +381,18 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
       panel.root.setPosition(x, y, z);
       panelRef.current = panel;
       sentMetrics.current = null;
+      touchBridge = createXRTouchBridge({
+        root: panel.root.object3D,
+        getInput: () => input,
+        firstIndex: CONTROLLER_COUNT,
+        slotCount: TOUCH_POINTER_COUNT,
+      });
+      touchBridgeRef.current = touchBridge;
       input = createGooeyInput(panel.root, {
         camera,
         canvas: gl.domElement,
         releaseTarget: window,
-        controllerCount: CONTROLLER_COUNT,
+        controllerCount: CONTROLLER_COUNT + TOUCH_POINTER_COUNT,
         isPresenting: () => gl.xr.isPresenting,
         aimController,
       });
@@ -399,6 +417,8 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
         controller.removeEventListener('connected', onSourceChange);
         controller.removeEventListener('disconnected', onSourceChange);
       }
+      touchBridge?.dispose(); // before the input, so its cancels still reach a live input
+      touchBridgeRef.current = null;
       input?.dispose(); // input first, so no press can reach a destroyed panel
       panel?.destroy(); // then the panel, then the batches of the captured owner
       releaseUnusedBatches(owner);
@@ -513,6 +533,7 @@ export default function CloudXR3DUI(props: CloudXRUIProps): null {
         lastLoggedWorld.current = target.clone();
       }
     }
+    touchBridgeRef.current?.sync(); // new hit-test proxies become XR pointer targets
     inputRef.current?.update(dt);
 
     // Compact and hidden bodies show no readouts, so skip reading them; a full body refreshes from
