@@ -3,8 +3,8 @@
 #
 # Replay of a side-by-side stereo recording: no camera needed.
 #
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/replay.yaml
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/replay.yaml --mode none
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/replay.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/replay.yaml --mode none
 #
 # The second form runs the camera and the tracker without a headset and
 # prints their rates.
@@ -23,7 +23,7 @@ source:
     # refused. It holds both eyes of each capture next to each other, as
     # captured (unrectified). Two files, one per eye, become one with
     #   ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4
-    path: ../test_data/stereo_sbs.mp4
+    path: ../../test_data/stereo_sbs.mp4
     loop: true
     fps: 30
   # The recording's stereo calibration. Replace it with your rig's.

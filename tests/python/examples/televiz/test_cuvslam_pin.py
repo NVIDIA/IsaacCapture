@@ -10,19 +10,21 @@ import sys
 import types
 
 import pytest
-from _app import EXAMPLE_DIR, GUIDE
+from _app import EXAMPLE_DIR, guide_text
 
 from isaaccapture_examples.televiz import fetch_cuvslam
 from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoFrame
 from isaaccapture_examples.televiz.stages import pose_cuvslam
 
 
-@pytest.mark.parametrize(
-    "page", [GUIDE, EXAMPLE_DIR / "README.md"], ids=lambda p: p.name
-)
-def test_the_docs_name_the_release_the_script_fetches(page):
-    text = page.read_text(encoding="utf-8")
-    assert set(re.findall(r"cuVSLAM/\w+/(?:tag/)?v([\d.]+)", text)) == {
+def _readme() -> str:
+    return (EXAMPLE_DIR / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("text", [guide_text, _readme], ids=["guide", "README.md"])
+def test_the_docs_name_the_release_the_script_fetches(text):
+    """Every page of the guide: a release named on any of them is the pin."""
+    assert set(re.findall(r"cuVSLAM/\w+/(?:tag/)?v([\d.]+)", text())) == {
         fetch_cuvslam.CUVSLAM_VERSION
     }
 

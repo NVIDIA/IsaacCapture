@@ -49,8 +49,12 @@ def _ensure_gst_initialized() -> None:
             from gi.repository import Gst
         except ImportError as e:
             raise RuntimeError(
-                "GstNvH264Encoder requires PyGObject + GStreamer. Install "
-                "via your distro: e.g. `apt install python3-gi gstreamer1.0-tools "
+                "GstNvH264Encoder requires PyGObject + GStreamer, which "
+                "setup installs with --with-rtp: rerun "
+                "`examples/televiz/televiz.sh setup` with your flags and "
+                "--with-rtp (`deploy` does this on the robot). In an "
+                "environment of your own, install PyGObject and GStreamer: "
+                "e.g. `apt install python3-gi gstreamer1.0-tools "
                 "gstreamer1.0-plugins-{good,bad}` on Ubuntu, plus the Jetson "
                 "NVIDIA plugins on L4T."
             ) from e

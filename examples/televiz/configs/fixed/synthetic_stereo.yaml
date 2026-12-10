@@ -6,11 +6,11 @@
 # with a horizontal pixel disparity between the eyes so the parallax is
 # visible in XR. Window mode renders the LEFT eye (per the documented
 # single-view fallback).
+#
+# Shown on the machine that draws it: the sender does not stream a drawn
+# stereo pair, so this list has no streaming keys.
 
 source: local
-streaming:
-  host: 127.0.0.1
-encoder: auto
 
 cameras:
   - name: synth
@@ -27,10 +27,6 @@ cameras:
     #                             # Or the path of an MJCF scene file, relative to
     #                             # this YAML, with a site named `camera`. Drawn by
     #                             # the MuJoCo renderer in isaaccapture: Linux, EGL.
-    rtp:
-      port: 5000                  # left eye
-      port_right: 5001            # right eye (required when stereo + source: rtp)
-      bitrate_mbps: 15
 
 display:
   mode: xr                        # window | xr — stereo really only shines in xr

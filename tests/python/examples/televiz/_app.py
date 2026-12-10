@@ -16,8 +16,18 @@ import isaaccapture_examples.televiz as televiz
 PACKAGE_DIR = Path(televiz.__file__).resolve().parent
 #: The example's root: configs/ and test_data/ live here.
 EXAMPLE_DIR = Path(__file__).resolve().parents[4] / "examples" / "televiz"
-#: The example's guide, which its README points to.
+#: The example's guide, which its README points to: the landing page and
+#: its sub-pages (setup, and one per view).
 GUIDE = EXAMPLE_DIR.parents[1] / "docs/source/references/televiz.rst"
+GUIDE_PAGES = (GUIDE, *sorted((GUIDE.parent / "televiz").glob("*.rst")))
+#: The page with the install steps.
+GUIDE_SETUP = GUIDE.parent / "televiz" / "setup.rst"
+
+
+def guide_text() -> str:
+    """The text of every page of the guide."""
+    return "\n".join(page.read_text(encoding="utf-8") for page in GUIDE_PAGES)
+
 
 #: The packages that run inside the app.
 RUNTIME_PACKAGES = ("pipeline", "stages", "render", "sources")
@@ -64,10 +74,10 @@ ZED_SOURCE = (
 )
 
 #: A ZED on the desk.
-ZED = Setup("configs/zed.yaml", ("--mode", "xr"))
+ZED = Setup("configs/stabilized/zed.yaml", ("--mode", "xr"))
 #: An OAK-D on the desk: the mono colour view.
-OAKD = Setup("configs/oakd.yaml", ("--mode", "xr"))
+OAKD = Setup("configs/stabilized/oakd.yaml", ("--mode", "xr"))
 #: No camera: the room the camera package draws.
-SYNTHETIC = Setup("configs/synthetic.yaml", ("--mode", "xr"))
+SYNTHETIC = Setup("configs/stabilized/synthetic.yaml", ("--mode", "xr"))
 SETUPS = [ZED, OAKD, SYNTHETIC]
 SETUP_IDS = ["zed", "oakd", "synthetic"]

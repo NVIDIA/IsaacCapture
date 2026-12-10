@@ -174,7 +174,10 @@ def test_the_shipped_configs_bind_the_camera_package_s_layout(config, tmp_path):
     # replay.yaml loads only with the recording it names, the user's own.
     (tmp_path / "test_data").mkdir()
     (tmp_path / "test_data" / "stereo_sbs.mp4").touch()
-    assert AppConfig.load(tmp_path / "configs" / config).bindings == VIEWER_LAYOUT
+    assert (
+        AppConfig.load(tmp_path / "configs" / "stabilized" / config).bindings
+        == VIEWER_LAYOUT
+    )
 
 
 def test_a_config_can_bind_rebind_and_unbind(tmp_path):
