@@ -86,9 +86,10 @@ def build_plan(
         for name in order:
             definition = registry.get(name)
             input_keys = {dep: keys[dep] for dep in definition.requires}
-            keys[name] = job_key(
-                name, definition.revision, definition.schema, options[name], episode.revision, input_keys
-            )
+            source = episode.revision
+            if definition.episode_identity is not None:
+                source = f"{source}+{definition.episode_identity(episode)}"
+            keys[name] = job_key(name, definition.revision, definition.schema, options[name], source, input_keys)
             reason = definition.criterion_inputs(episode) if definition.criterion_inputs is not None else None
             built.append(
                 Job(
