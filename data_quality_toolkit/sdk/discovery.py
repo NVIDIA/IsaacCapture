@@ -96,17 +96,29 @@ def _is_skipped(name: str) -> bool:
 INFO_PATH = "meta/info.json"
 
 
+def lerobot_data_files(root: Path, info: dict) -> list[Path]:
+    """The episode parquet files ``info['data_path']`` names under ``root``, sorted.
+
+    The template's fields match any value. A template that is absolute, climbs out of ``root`` or is not a string
+    names no files: the layout is unsupported, which the reader reports.
+    """
+    template = info.get("data_path")
+    if not isinstance(template, str) or Path(template).is_absolute() or ".." in Path(template).parts:
+        return []
+    return sorted(p for p in root.glob(re.sub(r"\{[^}]*\}", "*", template)) if p.is_file())
+
+
 def is_lerobot_episode(path: Path) -> bool:
-    """Whether ``path`` is a LeRobot v2.x dataset root with a data file."""
+    """Whether ``path`` is a LeRobot v2.x dataset root.
+
+    Data files are not required here: a root whose layout cannot be read is registered and reported unavailable by
+    the reader, rather than silently skipped.
+    """
     info = path / INFO_PATH
     try:
-        if not info.is_file() or not str(json.loads(info.read_text()).get("codebase_version", "")).startswith(
-            "v2"
-        ):
-            return False
+        return info.is_file() and str(json.loads(info.read_text()).get("codebase_version", "")).startswith("v2")
     except (OSError, ValueError, AttributeError):
         return False
-    return any(path.glob("data/chunk-*/episode_*.parquet"))
 
 
 def is_episode(path: Path) -> bool:

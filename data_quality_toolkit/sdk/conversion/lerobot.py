@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from ..discovery import INFO_PATH
+from ..discovery import INFO_PATH, lerobot_data_files
 from ..errors import EvidenceUnavailable, ValidationError
 from .evaluation import Commands, _pyarrow_parquet
 from .robot import ARM_DOF, HAND_DOF, SIDES
@@ -187,7 +187,9 @@ def read_delivered(root: str | Path, videos: bool = False) -> Delivered:
         names = {k: tuple(features[k]["names"]) for k in (STATE, ACTION)}
         fps = float(info["fps"])
         pq = _pyarrow_parquet()
-        files = sorted(root.glob("data/chunk-*/episode_*.parquet"))
+        files = lerobot_data_files(root, info)
+        if not files:
+            raise EvidenceUnavailable(f"no episode data found at data_path {info.get('data_path')!r}")
         if len(files) != 1:
             raise EvidenceUnavailable(
                 f"delivered dataset holds {len(files)} episodes; only a single-episode root is supported"

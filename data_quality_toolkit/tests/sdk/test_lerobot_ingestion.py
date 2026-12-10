@@ -20,7 +20,7 @@ import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk.conversion.diagnostics import ExportRecipe, diagnose_alignment, diagnose_encoding
 from data_quality_toolkit.sdk.conversion.lerobot import DUAL_ARM_HAND_NECK_V1 as EMB
-from data_quality_toolkit.sdk.conversion.lerobot import read_delivered, video_identities
+from data_quality_toolkit.sdk.conversion.lerobot import Delivered, read_delivered, video_identities
 from data_quality_toolkit.sdk.criteria import CRITERIA
 from data_quality_toolkit.sdk.criteria import joint_quality as jq
 from data_quality_toolkit.sdk.dataset import evaluate_criterion
@@ -428,6 +428,234 @@ def test_encoding_lists_unresolved_names(tmp_path):
     contract = {n: i for i, n in enumerate(NAMES) if n != "Joint4_R"}
     out = diagnose_encoding(read_delivered(make_dataset(tmp_path / "v")), EMB, expected, contract)
     assert out["unresolved"] == ["Joint4_R"] and not out["matches"]
+
+
+def named_delivered(state_names, action_names, state, action) -> Delivered:
+    """An in-memory delivered episode (no files) with the given per-feature names and matrices."""
+    n = state.shape[0]
+    names = {"observation.state": tuple(state_names), "action": tuple(action_names)}
+    return Delivered(Path("."), 30.0, None, names, np.arange(n) / 30.0, np.arange(n), state, action)
+
+
+def reordered(seed_a: int, seed_s: int, action_shift: int = 1):
+    """Canonical-order state and next-state action, then each feature independently permuted by name."""
+    base = smooth_state()
+    pa, ps = (np.random.default_rng(s).permutation(len(NAMES)) for s in (seed_a, seed_s))
+    action = next_state(base, action_shift)
+    return (
+        [NAMES[i] for i in ps],
+        [NAMES[i] for i in pa],
+        base[:, ps],
+        action[:, pa],
+    )
+
+
+def test_alignment_pairs_channels_by_name_across_reordered_features():
+    """Independently reordered feature names still give offset 1 with a held terminal row."""
+    state_names, action_names, state, action = reordered(1, 2)
+    assert state_names != action_names
+    delivered = named_delivered(state_names, action_names, state, action)
+    out = diagnose_alignment(delivered, ExportRecipe("r", 1, "hold"))
+    assert out["observed_offset_rows"] == 1 and out["terminal_action_equals_last_state"] is True
+    assert out["channels_compared"] == len(NAMES) and out["partial"] is False
+    assert out["grading"]["matches"] is True
+
+
+def test_alignment_pairing_by_position_would_have_failed():
+    """Guard: the same matrices paired by column position do not show the offset."""
+    _, _, state, action = reordered(1, 2)
+    same_names = named_delivered(NAMES, NAMES, state, action)
+    assert diagnose_alignment(same_names)["observed_offset_rows"] != 1
+
+
+def test_alignment_name_missing_from_one_feature_is_partial_and_not_a_match():
+    """A name present in only one feature is listed in left_out, and a recipe cannot fully match."""
+    state_names, action_names, state, action = reordered(3, 4)
+    gone = state_names[0]
+    state_names[0] = "stray_state_channel"
+    out = diagnose_alignment(
+        named_delivered(state_names, action_names, state, action), ExportRecipe("r", 1, "hold")
+    )
+    assert out["partial"] is True and out["channels_compared"] == len(NAMES) - 1
+    assert {gone, "stray_state_channel"} <= set(out["left_out"]["only_in_one_feature"])
+    assert out["observed_offset_rows"] == 1 and out["grading"]["matches"] is False
+
+
+def test_alignment_duplicate_name_is_left_out_as_ambiguous():
+    """A name appearing twice in one feature is ambiguous: excluded from the pairing and partial."""
+    state_names, action_names, state, action = reordered(5, 6)
+    dup, lost = state_names[0], state_names[1]
+    state_names[1] = dup
+    out = diagnose_alignment(
+        named_delivered(state_names, action_names, state, action), ExportRecipe("r", 1, "hold")
+    )
+    assert dup in out["left_out"]["ambiguous"] and out["partial"] is True
+    assert lost in out["left_out"]["only_in_one_feature"]
+    assert out["grading"]["matches"] is False
+
+
+def test_alignment_with_no_common_channel_observes_nothing_without_crashing():
+    """Disjoint feature names give no observed offset, no comparisons and an ungradable recipe."""
+    base = smooth_state()
+    delivered = named_delivered([f"s{i}" for i in range(61)], [f"a{i}" for i in range(61)], base, next_state(base))
+    out = diagnose_alignment(delivered)
+    assert out["observed_offset_rows"] is None and out["offsets"] == {} and out["channels_compared"] == 0
+    assert out["partial"] is True and out["terminal_action_equals_last_state"] is False
+    graded = diagnose_alignment(delivered, ExportRecipe("r", 1, "hold"))["grading"]
+    assert graded["matches"] is False and graded["offset_matches"] is False
+
+
+def encoding_delivered(n: int = 20) -> Delivered:
+    """An in-memory delivered episode whose action columns are distinct ramps, named in canonical order."""
+    action = (np.arange(n)[:, None] * 0.01 + np.arange(61)[None, :]).astype(np.float32)
+    return named_delivered(NAMES, NAMES, np.zeros_like(action), action)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param(lambda r: np.where(np.arange(r) == 3, np.nan, 1.0), id="nan"),
+        pytest.param(lambda r: np.where(np.arange(r) == 3, np.inf, 1.0), id="inf"),
+        pytest.param(lambda r: np.array([1.0]), id="one-row-broadcast"),
+        pytest.param(lambda r: np.float64(1.0), id="scalar"),
+        pytest.param(lambda r: np.ones(r + 1), id="too-long"),
+        pytest.param(lambda r: np.ones(r - 1), id="too-short"),
+    ],
+)
+def test_encoding_unusable_reference_is_unavailable(bad):
+    """A non-finite, scalar, broadcast or wrong-length reference is rejected, not silently compared."""
+    delivered = encoding_delivered()
+    expected = expected_of(delivered)
+    expected["Joint3_R"] = bad(delivered.action.shape[0])
+    with pytest.raises(EvidenceUnavailable, match="Joint3_R"):
+        diagnose_encoding(delivered, EMB, expected)
+
+
+def test_encoding_reference_missing_joints_is_partial_not_a_match():
+    """Clean agreement on only some joints is partial and never matches."""
+    delivered = encoding_delivered()
+    expected = expected_of(delivered)
+    del expected["Joint1_L"]
+    out = diagnose_encoding(delivered, EMB, expected)
+    assert out["matches"] is False and out["partial"] is True and out["mismatched"] == {}
+    assert out["not_in_reference"] == ["Joint1_L"] and out["compared"] == len(EMB.joint_names()) - 1
+
+
+def test_encoding_full_clean_match_is_not_partial():
+    delivered = encoding_delivered()
+    out = diagnose_encoding(delivered, EMB, expected_of(delivered))
+    assert out["matches"] is True and out["partial"] is False and out["not_in_reference"] == []
+
+
+def test_encoding_nan_in_delivered_column_is_an_infinite_mismatch():
+    """A NaN in the published column against a finite reference is a mismatch of inf, never a pass."""
+    delivered = encoding_delivered()
+    expected = expected_of(delivered)
+    delivered.action[4, NAMES.index("Joint2_R")] = np.nan
+    out = diagnose_encoding(delivered, EMB, expected)
+    assert out["mismatched"] == {"Joint2_R": float("inf")} and out["matches"] is False
+    assert out["partial"] is False
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        pytest.param(lambda c: c.update(Joint1_L=61), "outside", id="out-of-range"),
+        pytest.param(lambda c: c.update(Joint1_L=-1), "outside", id="negative"),
+        pytest.param(lambda c: c.update(Joint1_L=c["Joint2_L"]), "more than one", id="duplicate"),
+        pytest.param(lambda c: c.update(Joint1_L=True), "integers", id="boolean"),
+        pytest.param(lambda c: c.update(Joint1_L=1.5), "integers", id="float"),
+        pytest.param(lambda c: c.update(Joint1_L="0"), "integers", id="string"),
+    ],
+)
+def test_encoding_malformed_loader_contract_is_unavailable(edit, match):
+    delivered = encoding_delivered()
+    contract = {n: i for i, n in enumerate(NAMES)}
+    edit(contract)
+    with pytest.raises(EvidenceUnavailable, match=match):
+        diagnose_encoding(delivered, EMB, expected_of(delivered), loader_contract=contract)
+
+
+def test_encoding_contract_swap_and_kind_with_partial_reference():
+    """Under a contract a swapped pair is reported, and the kind stays independent_contract."""
+    delivered = encoding_delivered()
+    expected = expected_of(delivered)
+    contract = {n: i for i, n in enumerate(NAMES)}
+    contract["Joint1_L"], contract["Joint2_L"] = contract["Joint2_L"], contract["Joint1_L"]
+    out = diagnose_encoding(delivered, EMB, expected, loader_contract=contract)
+    assert out["kind"] == "independent_contract" and not out["matches"]
+    assert {(s["published_as"], s["carries"]) for s in out["swaps"]} == {
+        ("Joint1_L", "Joint2_L"),
+        ("Joint2_L", "Joint1_L"),
+    }
+    del expected["Joint5_R"]
+    clean = {n: i for i, n in enumerate(NAMES)}
+    out = diagnose_encoding(delivered, EMB, expected, loader_contract=clean)
+    assert out["kind"] == "independent_contract" and out["partial"] and not out["matches"]
+
+
+# ---- 9b. data_path ---------------------------------------------------------------------------------
+
+
+def relocate(root: Path, template: str, relative: str | None = None) -> Path:
+    """Move the episode file to ``relative`` and point info.data_path at ``template``."""
+    if relative is not None:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(root / "data" / "chunk-000" / "episode_000000.parquet", target)
+    info_path = root / "meta" / "info.json"
+    info = json.loads(info_path.read_text())
+    info["data_path"] = template
+    info_path.write_text(json.dumps(info))
+    return root
+
+
+@pytest.mark.parametrize(
+    ("template", "relative"),
+    [
+        ("parquet/ep{episode_index:06d}.parquet", "parquet/ep000000.parquet"),
+        (
+            "shards/part-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+            "shards/part-000/episode_000000.parquet",
+        ),
+    ],
+)
+def test_non_default_data_path_is_discovered_and_read(tmp_path, template, relative):
+    root = relocate(make_dataset(tmp_path / "np"), template, relative)
+    out = member(root, SMOOTH)
+    assert sdk.open_dataset(root, gate_profile()).episodes[0].reader == "lerobot"
+    assert out["status"] == "completed"
+    assert read_delivered(root).state.shape == (N, 61)
+
+
+@pytest.mark.parametrize(
+    ("template", "relative"),
+    [
+        pytest.param("ABSOLUTE", None, id="absolute"),
+        pytest.param("../outside/ep{episode_index}.parquet", "../outside_ep0.parquet", id="parent-escape"),
+        pytest.param("nowhere/ep{episode_index:06d}.parquet", None, id="matches-nothing"),
+        pytest.param(None, None, id="template-missing"),
+    ],
+)
+def test_unreadable_data_path_is_registered_and_reported_unavailable(tmp_path, template, relative):
+    root = make_dataset(tmp_path / "bad")
+    if template == "ABSOLUTE":
+        template = str(root / "data" / "chunk-000" / "episode_000000.parquet")
+    if template is None:
+        info_path = root / "meta" / "info.json"
+        info = json.loads(info_path.read_text())
+        del info["data_path"]
+        info_path.write_text(json.dumps(info))
+        (root / "data" / "chunk-000" / "episode_000000.parquet").unlink()
+    else:
+        relocate(root, template)
+        if relative is not None:
+            shutil.copy(root / "data" / "chunk-000" / "episode_000000.parquet", root / relative)
+    assert sdk.open_dataset(root, gate_profile()).episodes[0].reader == "lerobot"
+    with pytest.raises(EvidenceUnavailable, match="data_path"):
+        read_delivered(root)
+    out = member(root, SMOOTH)
+    assert out["status"] == "unavailable" and "data_path" in out["diagnostic"]["reason"]
 
 
 # ---- 10. provenance --------------------------------------------------------------------------------

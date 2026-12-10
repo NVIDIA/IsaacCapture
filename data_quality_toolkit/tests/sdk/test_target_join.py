@@ -410,11 +410,56 @@ def test_recipe_setting_changes_the_key_and_reaches_the_builder(keyed):
     episode, settings, builds = keyed
     default = key(episode, settings)
     named = key(episode, {**settings, "recipe": "next_row_hold"})
-    assert named != default and [b.recipe for b in builds] == [None, "next_row_hold"]
+    assert named != default and [b.recipe.id for b in builds] == ["same_row", "next_row_hold"]
     assert key(episode, {**settings, "recipe": "same_row"}) not in (
         default,
         named,
     )  # spelled out is a distinct key
+
+
+def edit_recipe(monkeypatch, **changes) -> None:
+    """Replace the registered ``next_row_hold`` recipe with a changed copy, keeping its name."""
+    monkeypatch.setitem(
+        artifact_mod.RECIPES, "next_row_hold", dataclasses.replace(RECIPES["next_row_hold"], **changes)
+    )
+
+
+@pytest.mark.parametrize("changes", [{"revision": "2"}, {"target_offset_rows": 2}, {"terminal": "invalid"}])
+def test_changed_recipe_definition_rebuilds_with_the_new_recipe(keyed, monkeypatch, changes):
+    episode, settings, builds = keyed
+    settings = {**settings, "recipe": "next_row_hold"}
+    before = key(episode, settings)
+    edit_recipe(monkeypatch, **changes)
+    after = key(episode, settings)
+    assert after != before and len(builds) == 2
+    assert builds[0].recipe is not builds[1].recipe
+    for field, value in changes.items():
+        assert getattr(builds[1].recipe, field) == value
+
+
+def test_unchanged_recipe_definition_is_a_cache_hit(keyed, monkeypatch):
+    episode, settings, builds = keyed
+    settings = {**settings, "recipe": "next_row_hold"}
+    first = key(episode, settings)
+    edit_recipe(monkeypatch)  # an equal copy
+    assert key(episode, settings) == first and len(builds) == 1
+
+
+def test_changed_offset_changes_the_join_used_by_evaluation(monkeypatch, world, tmp_path):
+    session, _ = world
+    own = tmp_path / "session"
+    shutil.copytree(session, own)
+    monkeypatch.setattr(artifact_mod, "_CACHE", OrderedDict())
+    settings = joint_settings(own, recipe="next_row_hold")
+    first = artifacts_for(own / "ep", "rev", settings)
+    left = first.targets.wrist["left"]
+    np.testing.assert_array_equal(evaluation_of(first).targets.wrist["left"][:-1], left[1:])
+    edit_recipe(monkeypatch, target_offset_rows=2)
+    second = artifacts_for(own / "ep", "rev", settings)
+    assert second.identity != first.identity and second.provenance["target_offset_rows"] == 2
+    ev = evaluation_of(second)
+    np.testing.assert_array_equal(ev.targets.wrist["left"][:-2], second.targets.wrist["left"][2:])
+    assert not np.array_equal(ev.targets.wrist["left"][:-1], second.targets.wrist["left"][1:])
 
 
 def test_calibration_edit_changes_the_key(keyed):

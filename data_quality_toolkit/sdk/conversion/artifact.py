@@ -9,7 +9,7 @@ import os
 import threading
 import weakref
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -97,7 +97,7 @@ def build_artifacts(
     robot_profile: str | Path,
     solver: str = "dls",
     fps: float | None = None,
-    recipe: str | None = None,
+    recipe: str | Recipe | None = None,
     **solver_options: Any,
 ) -> JointArtifacts:
     """Read, compute targets and solve one episode. Raises ``EvidenceUnavailable`` or ``ValidationError``.
@@ -105,7 +105,7 @@ def build_artifacts(
     ``fps`` is the output grid for raw episodes; for already aligned episodes the recorded rate is kept.
     """
     robot = load_robot_profile(robot_profile)
-    named = recipe_named(recipe)
+    named = recipe if isinstance(recipe, Recipe) else recipe_named(recipe)
     take = read_take(episode) if fps is None else read_take(episode, fps=fps)
     targets = compute_targets(take, robot)
     backend = make_solver(solver, **solver_options)
@@ -174,10 +174,12 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
     if not settings or "robot_profile" not in settings:
         raise EvidenceUnavailable("the profile has no joint_quality.robot_profile")
     robot = load_robot_profile(settings["robot_profile"])
+    recipe = recipe_named(settings.get("recipe"))
     digest = cache.cache_key(
         str(ref_path),
         revision,
         sorted(settings.items()),
+        asdict(recipe),
         robot.digest,
         _calibration_digests(ref_path),
         CONVERTER_VERSION,
@@ -207,7 +209,7 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
                 settings["robot_profile"],
                 settings.get("solver", "dls"),
                 settings.get("fps"),
-                settings.get("recipe"),
+                recipe,
             )
             if entry is not None:
                 cache.save(built, entry)
