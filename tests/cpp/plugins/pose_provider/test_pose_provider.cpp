@@ -5,6 +5,7 @@
 // order, setup resolution, failures, the output and the run log, with a recording plugin session in place of OpenXR.
 
 #include <camera/types.hpp>
+#include <camera/unique_fd.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -20,6 +21,7 @@
 #include <pusherio/schema_push_channel.hpp>
 #include <schema/plugin_device_status_generated.h>
 #include <schema/se3_tracker_generated.h>
+#include <sys/eventfd.h>
 
 #include <algorithm>
 #include <array>
@@ -74,6 +76,7 @@ struct Script
     std::optional<uint64_t> estimate_when_drained; // Queued as input_drained() first returns true.
     int estimates_taken = 0;
     EnqueueResult admission = EnqueueResult::Accepted; // What on_image_group() returns.
+    int wait_fd = -1; // What wait_fd() returns.
     std::vector<EngineImageGroup> offered; // An accepted group keeps its holds until stop() or release().
     std::vector<std::string> calls; // Lifecycle calls, in order.
     std::optional<ResolvedPoseSetup> initialized; // The setup initialize() received.
@@ -185,6 +188,12 @@ public:
         health.fatal_error = !script_->fatal_reason.empty();
         health.fatal_reason = script_->fatal_reason;
         return health;
+    }
+
+    int wait_fd() const override
+    {
+        throw_if_scripted("wait_fd");
+        return script_->wait_fd;
     }
 
     void stop() override
@@ -602,6 +611,58 @@ FakeFrame color_frame(uint64_t sequence, PixelFormat left, PixelFormat right)
     return frame;
 }
 
+// @p size bytes over the whole 0-255 range, from a fixed linear congruential sequence.
+std::vector<std::byte> noise_bytes(std::size_t size, uint32_t seed)
+{
+    std::vector<std::byte> bytes(size);
+    uint32_t state = seed;
+    for (std::byte& byte : bytes)
+    {
+        state = state * 1664525U + 1013904223U;
+        byte = static_cast<std::byte>(state >> 24);
+    }
+    return bytes;
+}
+
+// The Gray8 level of pixel (@p x, @p y) of @p bytes: as delivered, or (77 R + 150 G + 29 B + 128) >> 8.
+int scalar_gray(const ImageLayout& layout, const std::vector<std::byte>& bytes, uint32_t x, uint32_t y)
+{
+    const std::byte* row = bytes.data() + std::size_t{ y } * layout.stride_bytes;
+    if (layout.format == PixelFormat::Gray8)
+    {
+        return std::to_integer<int>(row[x]);
+    }
+    const std::byte* pixel = row + std::size_t{ x } * 4;
+    const bool bgra = layout.format == PixelFormat::BGRA8;
+    const int red = std::to_integer<int>(pixel[bgra ? 2 : 0]);
+    const int blue = std::to_integer<int>(pixel[bgra ? 0 : 2]);
+    return (77 * red + 150 * std::to_integer<int>(pixel[1]) + 29 * blue + 128) >> 8;
+}
+
+// The engine's pixels for @p bytes downscaled by @p factor, one pixel at a time: each factor x factor block of
+// scalar_gray() levels as (sum + factor^2 / 2) / factor^2, without the columns and rows past the last whole block.
+std::vector<int> scalar_prepared(const ImageLayout& layout, const std::vector<std::byte>& bytes, uint32_t factor)
+{
+    const int area = static_cast<int>(factor * factor);
+    std::vector<int> out;
+    for (uint32_t y = 0; y < layout.height / factor; ++y)
+    {
+        for (uint32_t x = 0; x < layout.width / factor; ++x)
+        {
+            int sum = area / 2;
+            for (uint32_t dy = 0; dy < factor; ++dy)
+            {
+                for (uint32_t dx = 0; dx < factor; ++dx)
+                {
+                    sum += scalar_gray(layout, bytes, x * factor + dx, y * factor + dy);
+                }
+            }
+            out.push_back(sum / area);
+        }
+    }
+    return out;
+}
+
 // Both eyes' Gray8 frame, downscaled by factor to 2x1, and what the engine receives.
 struct BoxAverageCase
 {
@@ -989,6 +1050,18 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         component = ProviderComponent::Engine;
         reason = "initialize:";
+        calls = Calls{ "validate_configuration", "initialize", "stop" };
+    }
+    SECTION("wait_fd() throws")
+    {
+        script->throwing = { "wait_fd" };
+        script->fatal_reason = "tracker diverged";
+        provider.emplace(ProviderConfig{}, fake_engine(script), ready_input(camera));
+        provider->update();
+        // initialize() succeeded, so the engine's health is read.
+        CHECK(provider->status().engine_health.fatal_error);
+        component = ProviderComponent::Engine;
+        reason = "wait_fd:";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
     SECTION("start() throws")
@@ -1465,6 +1538,49 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(provider.wait_timeout() < 1s);
 }
 
+TEST_CASE("An engine's wait descriptor is waited on in place of the engine poll", "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    script->drains = false;
+    const core::camera::UniqueFd engine_fd(::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
+    REQUIRE(engine_fd.get() >= 0);
+    script->wait_fd = engine_fd.get();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.startup_timeout = kMaxProviderTimeout;
+    config.drain_timeout = 500ms;
+    PoseProvider provider(config, fake_engine(script), std::make_unique<FakeCameraInput>(camera));
+    provider.update();
+    CHECK(provider.status().state == ProviderState::Preparing);
+    CHECK(provider.engine_wait_fd() == -1);
+
+    camera->push(fake_stereo_description());
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Ready);
+    CHECK(provider.engine_wait_fd() == -1);
+
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    CHECK(provider.engine_wait_fd() == engine_fd.get());
+    // Only the status heartbeat is timed.
+    CHECK(provider.wait_timeout() > 100ms);
+    CHECK(provider.wait_timeout() <= 1s);
+
+    provider.request_finish();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Draining);
+    CHECK(provider.engine_wait_fd() == engine_fd.get());
+    CHECK(provider.wait_timeout() > 100ms);
+    CHECK(provider.wait_timeout() <= 500ms);
+
+    script->drains = true;
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Finished);
+    CHECK_FALSE(provider.status().failed);
+    CHECK(provider.engine_wait_fd() == -1);
+}
+
 TEST_CASE("Draining under a camera input with a long backlog ends at the drain timeout", "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
@@ -1897,6 +2013,17 @@ TEST_CASE(
           },
           { 1, 9 },
           { 100.0 / 3, 100.0 / 3, 5.0 / 6, 1.0 / 6 } },
+        { 4,
+          { 9, 5, PixelFormat::Gray8, 10 },
+          {
+              { 8, 0, 0, 0, 9, 9, 9, 9, 255, 255 },
+              { 0, 0, 0, 0, 9, 9, 9, 9, 255, 255 },
+              { 0, 0, 0, 0, 9, 9, 9, 9, 255, 255 },
+              { 0, 0, 0, 0, 9, 9, 9, 16, 255, 255 },
+              { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 },
+          },
+          { 1, 9 },
+          { 25.0, 25.0, 0.5, 0.0 } },
     };
     for (const BoxAverageCase& c : cases)
     {
@@ -1941,6 +2068,58 @@ TEST_CASE(
         CHECK_THAT(left.fy, WithinAbs(c.lens[1], 1e-12));
         CHECK_THAT(left.cx, WithinAbs(c.lens[2], 1e-12));
         CHECK_THAT(left.cy, WithinAbs(c.lens[3], 1e-12));
+    }
+}
+
+TEST_CASE("Wide images reach the engine as the per-pixel luma and box-average formulas give", "[unit][pose_provider]")
+{
+    // Wide enough for whole vector iterations, with a remainder at every factor; the row padding holds noise too.
+    constexpr uint32_t kWidth = 263;
+    constexpr uint32_t kHeight = 13;
+    constexpr uint32_t kPaddingBytes = 12;
+    static_assert(kMaxDownscale == 4, "a new downscale factor needs a case here");
+    const uint32_t factor = GENERATE(as<uint32_t>{}, 1, 2, 3, 4);
+    const bool color = GENERATE(true, false);
+    CAPTURE(factor, color);
+    const std::array<PixelFormat, 2> formats = color ? std::array{ PixelFormat::RGBA8, PixelFormat::BGRA8 } :
+                                                       std::array{ PixelFormat::Gray8, PixelFormat::Gray8 };
+    const std::array<core::camera::PixelFormat, 2> described =
+        color ? std::array{ core::camera::PixelFormat::RGBA8, core::camera::PixelFormat::BGRA8 } :
+                std::array{ core::camera::PixelFormat::GRAY8, core::camera::PixelFormat::GRAY8 };
+    const uint32_t pixel_bytes = color ? 4 : 1;
+
+    SourceDescription description = fake_stereo_description();
+    FakeFrame frame = fake_frame(1);
+    const std::array<core::camera::StreamDescription*, 2> eyes{ &description.left, &description.right };
+    const std::array<StreamImage*, 2> images{ &frame.left, &frame.right };
+    const std::array<std::vector<std::byte>*, 2> planes{ &frame.left_bytes, &frame.right_bytes };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        eyes[i]->width = kWidth;
+        eyes[i]->height = kHeight;
+        eyes[i]->pixel_format = described[i];
+        images[i]->layout = ImageLayout{ kWidth, kHeight, formats[i], kWidth * pixel_bytes + kPaddingBytes };
+        *planes[i] =
+            noise_bytes(std::size_t{ images[i]->layout.stride_bytes } * (kHeight - 1) + kWidth * pixel_bytes, i + 1);
+    }
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.downscale = factor;
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(frame);
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ kWidth / factor, kHeight / factor, PixelFormat::Gray8, kWidth / factor });
+        CHECK(levels(image.data, image.size_bytes) == scalar_prepared(images[i]->layout, *planes[i], factor));
     }
 }
 

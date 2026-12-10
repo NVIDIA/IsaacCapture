@@ -5,13 +5,18 @@
 
 #include "cuvslam_calibration.hpp"
 
+#include <sys/eventfd.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 
 namespace pose_provider
@@ -132,9 +137,18 @@ std::unique_ptr<IPoseEngine> make_pose_engine()
     return std::make_unique<CuvslamPoseEngine>();
 }
 
+CuvslamPoseEngine::CuvslamPoseEngine() : wake_fd_(::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK))
+{
+    if (wake_fd_ < 0)
+    {
+        throw std::system_error(errno, std::generic_category(), "eventfd");
+    }
+}
+
 CuvslamPoseEngine::~CuvslamPoseEngine()
 {
     stop();
+    ::close(wake_fd_);
 }
 
 EngineCapabilities CuvslamPoseEngine::capabilities() const
@@ -307,14 +321,34 @@ void CuvslamPoseEngine::finish_input()
     if (state_ == State::Running)
     {
         state_ = State::Draining;
+        update_wake();
     }
 }
 
 bool CuvslamPoseEngine::input_drained() const
 {
     std::lock_guard lock(mutex_);
+    return drained();
+}
+
+bool CuvslamPoseEngine::drained() const
+{
     const bool finished = state_ == State::Draining || state_ == State::Stopped;
     return finished && inputs_.empty() && !worker_busy_ && !input_discarded_;
+}
+
+void CuvslamPoseEngine::update_wake()
+{
+    const bool pending = !poses_.empty() || health_.fatal_error || drained();
+    if (pending == wake_signaled_)
+    {
+        return;
+    }
+    // The count only moves between 0 and 1, so neither call fails.
+    uint64_t count = 1;
+    [[maybe_unused]] const ssize_t done =
+        pending ? ::write(wake_fd_, &count, sizeof(count)) : ::read(wake_fd_, &count, sizeof(count));
+    wake_signaled_ = pending;
 }
 
 bool CuvslamPoseEngine::try_get_next_pose(EnginePose& out)
@@ -326,6 +360,7 @@ bool CuvslamPoseEngine::try_get_next_pose(EnginePose& out)
     }
     out = poses_.front();
     poses_.pop_front();
+    update_wake();
     pose_space_.notify_one();
     return true;
 }
@@ -334,6 +369,11 @@ EngineHealth CuvslamPoseEngine::health() const
 {
     std::lock_guard lock(mutex_);
     return health_;
+}
+
+int CuvslamPoseEngine::wait_fd() const
+{
+    return wake_fd_;
 }
 
 void CuvslamPoseEngine::stop()
@@ -361,6 +401,7 @@ void CuvslamPoseEngine::stop()
         abandoned.swap(inputs_);
         images_pending_ = 0;
         state_ = State::Stopped;
+        update_wake();
     }
 }
 
@@ -503,6 +544,7 @@ void CuvslamPoseEngine::run_worker()
         }
         --images_pending_;
         worker_busy_ = false;
+        update_wake();
     }
 }
 

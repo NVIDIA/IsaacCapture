@@ -39,7 +39,7 @@ std::string parse_stub_settings(const std::string& text, StubSettings& out);
 class StubPoseEngine final : public IPoseEngine
 {
 public:
-    StubPoseEngine() = default;
+    StubPoseEngine();
     ~StubPoseEngine() override;
 
     StubPoseEngine(const StubPoseEngine&) = delete;
@@ -56,6 +56,7 @@ public:
     bool input_drained() const override;
     bool try_get_next_pose(EnginePose& out) override;
     EngineHealth health() const override;
+    int wait_fd() const override;
     void stop() override;
 
 private:
@@ -76,6 +77,9 @@ private:
 
     bool admitting() const;
     bool matches_setup(const EngineImageGroup& group) const;
+    // Both under mutex_. update_wake() keeps wait_fd() readable exactly while the consumer has something to take.
+    bool drained() const;
+    void update_wake();
     void run_worker();
 
     // Written before start() and read-only afterwards.
@@ -100,8 +104,12 @@ private:
     bool input_discarded_ = false; // Accepted input left unprocessed by a fatal error or stop().
     std::deque<EnginePose> poses_;
     EngineHealth health_;
+    bool wake_signaled_ = false;
 
     std::thread worker_;
+
+    // An eventfd, readable while wake_signaled_. Declared last, so it opens after every member that can throw.
+    const int wake_fd_;
 };
 
 } // namespace pose_provider

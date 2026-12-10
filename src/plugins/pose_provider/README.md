@@ -85,7 +85,7 @@ as soon as the engine is ready; an application cannot start it separately.
 | `--camera-source=<source>` | Required. The camera group to read and its left and right streams. See [Camera input](#camera-input) |
 | `--output-collection=<id>` | Required. The `se3_tracker` collection that receives the poses, 1 to 255 bytes; use a new one for each run. See [Output](#output) |
 | `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
-| `--downscale=<factor>` | 1 (default), 2, 3 or 4: each stream reaches the engine with every factor x factor pixel block averaged into one, and its lens scaled to match. See [Camera input](#camera-input) |
+| `--downscale=<factor>` | 1 (default), 2, 3 or 4: each stream reaches the engine with every factor x factor pixel block averaged into one, and its lens scaled to match. See [Camera input](#camera-input), which also gives its cost |
 | `--engine-settings=<text>` | Passed to the engine adapter unchanged; empty by default. See the adapter's settings, such as the [cuVSLAM adapter's](#cuvslam-adapter) |
 | `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
 | `--drain-timeout=<seconds>` | Time allowed from a finish request until the camera input has ended and the engine has processed its accepted input |
@@ -176,6 +176,11 @@ global-shutter one would. Each stream is prepared in this order:
 3. A stream with no distortion is copied, and so is a stream whose distortion model the
    engine lists, with its lens; any other stream is undistorted to a distortion-free pinhole
    of the same size.
+
+On one core of an x86 desktop (g++ 11, 2026-12), these steps take about as long for a copied
+stereo pair without `--downscale` as with `--downscale=2`: 0.39 and 0.36 ms for `GRAY8`
+2560x1984, 0.34 and 0.36 ms for `BGRA8` 1280x720, and 2.5 and 2.2 ms for `BGRA8` 2208x1242.
+Undistortion runs at the prepared size, so downscaling shortens it.
 
 ### Camera events
 
@@ -315,7 +320,9 @@ no records if the run was killed before its first chunk of records was written.
    from its opaque `engine_settings`. Prepared image storage is a fixed set
    (`ProviderStatus::prepared_image_groups`): release each hold after the image's last
    read, and copy any image kept longer. While the engine holds every group, the provider
-   drops new frames and counts them in `frames_dropped`.
+   drops new frames and counts them in `frames_dropped`. Give `wait_fd()` a descriptor, as
+   the stub does: the provider polls an engine without one, which delays each estimate by up
+   to the poll period.
 4. Start the adapter's tests from the stub's test,
    [`test_stub_contract.cpp`](../../../tests/cpp/plugins/pose_provider/test_stub_contract.cpp).
    Keep the cases that apply to the engine, and add cases for its own settings and modes.

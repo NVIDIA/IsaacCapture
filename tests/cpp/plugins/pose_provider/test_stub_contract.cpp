@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <poll.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -144,6 +145,13 @@ bool wait_until(const std::function<bool()>& condition, std::chrono::millisecond
         std::this_thread::sleep_for(1ms);
     }
     return true;
+}
+
+// Whether @p fd is readable, or becomes readable within @p timeout.
+bool readable_within(int fd, std::chrono::milliseconds timeout)
+{
+    pollfd entry{ fd, POLLIN, 0 };
+    return ::poll(&entry, 1, static_cast<int>(timeout.count())) == 1 && (entry.revents & POLLIN) != 0;
 }
 
 template <typename Call>
@@ -419,6 +427,29 @@ TEST_CASE("try_get_next_pose() and health() never block", "[unit][pose_provider]
     CHECK(elapsed([&] { engine->health(); }) < kNonBlocking);
 }
 
+TEST_CASE("wait_fd() is readable while an estimate waits, and once input is drained", "[unit][pose_provider]")
+{
+    auto ledger = std::make_shared<StorageLedger>();
+    auto engine = started_engine(InputMode::Stereo);
+    const int fd = engine->wait_fd();
+    REQUIRE(fd >= 0);
+    CHECK_FALSE(readable_within(fd, 0ms));
+
+    REQUIRE(engine->on_image_group(make_group(0, ledger)) == EnqueueResult::Accepted);
+    REQUIRE(readable_within(fd, kTimeout));
+    EnginePose pose;
+    CHECK(engine->try_get_next_pose(pose));
+    CHECK(pose.group_id == 0);
+    CHECK_FALSE(engine->try_get_next_pose(pose));
+    CHECK_FALSE(readable_within(fd, 0ms));
+
+    engine->finish_input();
+    REQUIRE(readable_within(fd, kTimeout));
+    CHECK(engine->input_drained());
+    CHECK_FALSE(engine->try_get_next_pose(pose));
+    CHECK(readable_within(fd, 0ms));
+}
+
 TEST_CASE("A stalled consumer stalls output without dropping an estimate", "[unit][pose_provider]")
 {
     auto ledger = std::make_shared<StorageLedger>();
@@ -504,6 +535,7 @@ TEST_CASE("Consecutive IMU drops form one gap, which the stub reports as a fatal
 
     const EngineHealth failed = engine->health();
     CHECK_FALSE(failed.fatal_reason.empty());
+    CHECK(readable_within(engine->wait_fd(), 0ms));
     require_not_decreased(dropped, failed);
     engine->stop();
     const EngineHealth stopped = engine->health();

@@ -95,6 +95,17 @@ public:
     virtual EngineHealth health() const = 0;
 
     /**
+     * @brief Lets the consumer wait instead of polling: readable whenever try_get_next_pose() has an estimate, health()
+     * reports a fatal error or input_drained() is true. It may also wake without one, but otherwise a
+     * try_get_next_pose() that returns false leaves it unreadable. -1, the default, for an engine without one, which
+     * the consumer polls. Available in every state and fixed for the engine's life; wait on it, never read or close it.
+     */
+    virtual int wait_fd() const
+    {
+        return -1;
+    }
+
+    /**
      * @brief Ends the run from any state without needing a consumer, and wakes blocked work.
      *
      * Finishes or cancels pending reads before releasing storage. Repeated calls have no further effect.

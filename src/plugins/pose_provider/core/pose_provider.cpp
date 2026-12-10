@@ -50,8 +50,15 @@ namespace camera = core::camera;
 
 constexpr const char* kLoggerName = "isaaccapture.plugins.pose_provider.PoseProvider";
 
-// The engine has no wake handle, so an initialized engine is polled at this period.
+// An initialized engine without a wait descriptor is polled at this period.
 constexpr std::chrono::milliseconds kEnginePollPeriod{ 5 };
+
+// Rounded up, so a wake before the deadline cannot spin.
+std::chrono::milliseconds time_until(std::chrono::steady_clock::time_point deadline)
+{
+    return std::max(std::chrono::milliseconds::zero(),
+                    std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+}
 
 // Far above the frame and loss that one frame period brings, yet few enough that each update reaches its checks.
 constexpr int kMaxCameraEventsPerUpdate = 16;
@@ -426,13 +433,17 @@ void copy_gray8(const ImageLayout& layout, const std::byte* source, uint32_t sou
 // RGBA8 or BGRA8 rows, layout.stride_bytes apart, as packed Gray8: (77 R + 150 G + 29 B + 128) >> 8; alpha is not read.
 void luma_gray8(const ImageLayout& layout, const std::byte* source, std::byte* output)
 {
+    // Locals, because g++ does not vectorize a loop whose bounds a std::byte store may alias.
+    const uint32_t width = layout.width;
+    const uint32_t height = layout.height;
+    const std::size_t stride_bytes = layout.stride_bytes;
     const std::size_t red = layout.format == PixelFormat::BGRA8 ? 2 : 0;
     const std::size_t blue = 2 - red;
-    for (uint32_t row = 0; row < layout.height; ++row)
+    for (uint32_t row = 0; row < height; ++row)
     {
-        const std::byte* pixel = source + std::size_t{ row } * layout.stride_bytes;
-        std::byte* gray = output + std::size_t{ row } * layout.width;
-        for (uint32_t column = 0; column < layout.width; ++column, pixel += 4)
+        const std::byte* pixel = source + std::size_t{ row } * stride_bytes;
+        std::byte* gray = output + std::size_t{ row } * width;
+        for (uint32_t column = 0; column < width; ++column, pixel += 4)
         {
             const uint32_t luma = 77 * std::to_integer<uint32_t>(pixel[red]) + 150 * std::to_integer<uint32_t>(pixel[1]) +
                                   29 * std::to_integer<uint32_t>(pixel[blue]) + 128;
@@ -441,28 +452,46 @@ void luma_gray8(const ImageLayout& layout, const std::byte* source, std::byte* o
     }
 }
 
-// Each pixel of @p layout as the mean of the factor x factor block of @p source it covers, (sum + factor^2 / 2) /
-// factor^2; source columns and rows past the last whole block are not read.
+// Each pixel of a @p width x @p height image as the mean of the Factor x Factor block of @p source it covers,
+// (sum + Factor^2 / 2) / Factor^2; source columns and rows past the last whole block are not read.
+template <uint32_t Factor>
+void box_average_rows(
+    uint32_t width, uint32_t height, const std::byte* source, std::size_t source_stride_bytes, std::byte* output)
+{
+    constexpr uint32_t area = Factor * Factor;
+    for (uint32_t row = 0; row < height; ++row)
+    {
+        const std::byte* top = source + std::size_t{ row } * Factor * source_stride_bytes;
+        std::byte* averaged = output + std::size_t{ row } * width;
+        for (uint32_t column = 0; column < width; ++column)
+        {
+            uint32_t sum = area / 2;
+            for (uint32_t y = 0; y < Factor; ++y)
+            {
+                for (uint32_t x = 0; x < Factor; ++x)
+                {
+                    sum += std::to_integer<uint32_t>(top[y * source_stride_bytes + std::size_t{ column } * Factor + x]);
+                }
+            }
+            averaged[column] = static_cast<std::byte>(sum / area);
+        }
+    }
+}
+
+// @p layout's pixels averaged by box_average_rows(). g++ vectorizes its columns only with the factor a constant and the
+// sizes by value, which a std::byte store may otherwise alias.
 void box_average_gray8(
     const ImageLayout& layout, uint32_t factor, const std::byte* source, uint32_t source_stride_bytes, std::byte* output)
 {
-    const uint32_t area = factor * factor;
-    for (uint32_t row = 0; row < layout.height; ++row)
+    static_assert(kMaxDownscale == 4, "box_average_gray8() needs a case for each downscale factor");
+    switch (factor)
     {
-        for (uint32_t column = 0; column < layout.width; ++column)
-        {
-            const std::byte* block =
-                source + std::size_t{ row } * factor * source_stride_bytes + std::size_t{ column } * factor;
-            uint32_t sum = area / 2;
-            for (uint32_t y = 0; y < factor; ++y)
-            {
-                for (uint32_t x = 0; x < factor; ++x)
-                {
-                    sum += std::to_integer<uint32_t>(block[std::size_t{ y } * source_stride_bytes + x]);
-                }
-            }
-            output[std::size_t{ row } * layout.width + column] = static_cast<std::byte>(sum / area);
-        }
+    case 2:
+        return box_average_rows<2>(layout.width, layout.height, source, source_stride_bytes, output);
+    case 3:
+        return box_average_rows<3>(layout.width, layout.height, source, source_stride_bytes, output);
+    case 4:
+        return box_average_rows<4>(layout.width, layout.height, source, source_stride_bytes, output);
     }
 }
 
@@ -1775,23 +1804,31 @@ int PoseProvider::wait_fd() const
     return camera_ && !camera_ended_ ? camera_->wait_fd() : -1;
 }
 
+int PoseProvider::engine_wait_fd() const
+{
+    // Not in Ready: a wake the engine allows without an estimate is cleared only by taking estimates.
+    const bool takes_estimates = status_.state == ProviderState::Running || status_.state == ProviderState::Draining;
+    return takes_estimates ? engine_wait_fd_ : -1;
+}
+
 std::chrono::milliseconds PoseProvider::wait_timeout() const
 {
     switch (status_.state)
     {
     case ProviderState::Preparing:
     {
-        // Nothing to poll before the engine is initialized. Rounded up, so a wake before the deadline cannot spin.
-        const auto until_deadline =
-            std::max(std::chrono::milliseconds::zero(),
-                     std::chrono::ceil<std::chrono::milliseconds>(startup_deadline_ - Clock::now()));
+        // Nothing to poll before the engine is initialized.
+        const auto until_deadline = time_until(startup_deadline_);
         const bool reports_status = session_ && !config_.plugin_root_id.empty();
         return reports_status ? std::min(until_deadline, kStatusHeartbeat) : until_deadline;
     }
     case ProviderState::Ready:
-    case ProviderState::Running:
-    case ProviderState::Draining:
         return kEnginePollPeriod;
+    case ProviderState::Running:
+        // An engine that signals its estimates leaves only the status heartbeat to time.
+        return engine_wait_fd_ < 0 ? kEnginePollPeriod : kStatusHeartbeat;
+    case ProviderState::Draining:
+        return engine_wait_fd_ < 0 ? kEnginePollPeriod : std::min(time_until(drain_deadline_), kStatusHeartbeat);
     case ProviderState::Finished:
         break;
     }
@@ -1971,7 +2008,11 @@ void PoseProvider::prepare()
     {
         return;
     }
-    setup_ = std::move(setup);
+    setup_ = std::move(setup); // Marks the engine initialized, so that finish_run() reads its health.
+    if (!call_engine("wait_fd", [&] { engine_wait_fd_ = engine_->wait_fd(); }))
+    {
+        return;
+    }
     input_ = std::make_unique<PoseInputAdapter>(*source_, *setup_, config_.downscale);
     if (session_)
     {

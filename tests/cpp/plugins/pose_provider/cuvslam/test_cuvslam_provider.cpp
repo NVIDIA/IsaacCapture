@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <poll.h>
 #include <random>
 #include <stdexcept>
@@ -162,10 +163,11 @@ struct PlaneRun
     Clock::duration initialize{}; // The adapter's initialize() and stop().
     Clock::duration stop{};
     int stops = 0;
-    Clock::time_point first_frame;
+    std::vector<Clock::time_point> queued_at; // When each frame was queued.
     Clock::duration running_updates{}; // Total and longest update() that stayed in Running.
     Clock::duration longest_running_update{};
     std::size_t running_update_count = 0;
+    std::optional<bool> readable_at_fatal; // Whether wait_fd() was readable when health() first reported a fatal error.
 };
 
 class RecordingChannel final : public core::ISchemaPushChannel
@@ -221,7 +223,7 @@ private:
     std::vector<PublishedPose>& published_;
 };
 
-// The adapter, timing initialize() and stop() and counting stop() calls.
+// The adapter, timing initialize() and stop(), counting stop() calls and checking wait_fd() at the first fatal error.
 class TimedEngine final : public IPoseEngine
 {
 public:
@@ -273,7 +275,17 @@ public:
     }
     EngineHealth health() const override
     {
-        return engine_->health();
+        EngineHealth health = engine_->health();
+        if (health.fatal_error && !run_.readable_at_fatal)
+        {
+            pollfd entry{ engine_->wait_fd(), POLLIN, 0 };
+            run_.readable_at_fatal = ::poll(&entry, 1, 0) == 1;
+        }
+        return health;
+    }
+    int wait_fd() const override
+    {
+        return engine_->wait_fd();
     }
     void stop() override
     {
@@ -288,9 +300,9 @@ private:
     PlaneRun& run_;
 };
 
-// Drives the run as the plugin's main() does: update(), then poll() on wait_fd() for wait_timeout(). Each frame is
-// queued once the previous one's estimate is published, so no frame waits behind another. The finish is requested once
-// the last frame is taken, so the run drains with its estimate pending.
+// Drives the run as the plugin's main() does: update(), then poll() on both descriptors for wait_timeout(), except
+// that a finish request goes straight to the next update(). Each frame is queued once the previous one's estimate is
+// published, so no frame waits behind another. The finish is requested once the last frame is taken.
 ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
 {
     run.camera->push(plane_description());
@@ -318,16 +330,17 @@ ProviderStatus drive(PlaneRun& run, std::vector<FakeFrame> frames)
         if (running && queued == frames.size() && run.camera->frames_delivered() == queued)
         {
             provider.request_finish();
+            continue;
         }
         else if (running && run.published.size() == queued && queued < frames.size())
         {
-            run.first_frame = queued == 0 ? Clock::now() : run.first_frame;
+            run.queued_at.push_back(Clock::now());
             run.camera->push(std::move(frames[queued++]));
         }
         if (!provider.finished())
         {
-            pollfd entry{ provider.wait_fd(), POLLIN, 0 };
-            ::poll(&entry, 1, static_cast<int>(provider.wait_timeout().count()));
+            pollfd entries[] = { { provider.wait_fd(), POLLIN, 0 }, { provider.engine_wait_fd(), POLLIN, 0 } };
+            ::poll(entries, std::size(entries), static_cast<int>(provider.wait_timeout().count()));
         }
     }
     INFO("queued " << queued << ", published " << run.published.size());
@@ -341,15 +354,27 @@ void log_timings(const PlaneRun& run, const char* name)
 {
     const auto tracking =
         std::find_if(run.published.begin(), run.published.end(), [](const PublishedPose& pose) { return pose.valid; });
-    const double first_tracking = tracking == run.published.end() ? -1.0 : ms(tracking->published - run.first_frame);
+    const double first_tracking =
+        tracking == run.published.end() ? -1.0 : ms(tracking->published - run.queued_at.front());
     const double mean_update =
         run.running_update_count == 0 ? 0.0 : ms(run.running_updates) / static_cast<double>(run.running_update_count);
+    // Each estimate is its frame's: a frame is queued only once the previous estimate is published.
+    Clock::duration frame_to_estimate{};
+    Clock::duration longest_frame_to_estimate{};
+    const std::size_t estimated = std::min(run.queued_at.size(), run.published.size());
+    for (std::size_t i = 0; i < estimated; ++i)
+    {
+        frame_to_estimate += run.published[i].published - run.queued_at[i];
+        longest_frame_to_estimate = std::max(longest_frame_to_estimate, run.published[i].published - run.queued_at[i]);
+    }
+    const double mean_frame_to_estimate = estimated == 0 ? 0.0 : ms(frame_to_estimate) / static_cast<double>(estimated);
     isaaccapture::Logger::get(kLoggerName)
         ->info(
             "{}: initialize() {:.1f} ms, stop() {:.1f} ms, first frame to first Tracking pose {:.1f} ms, update() "
-            "in Running {:.3f} ms mean, {:.3f} ms max over {} calls",
+            "in Running {:.3f} ms mean, {:.3f} ms max over {} calls; frame queued to estimate published {:.2f} ms "
+            "mean, {:.2f} ms max over {} frames",
             name, ms(run.initialize), ms(run.stop), first_tracking, mean_update, ms(run.longest_running_update),
-            run.running_update_count);
+            run.running_update_count, mean_frame_to_estimate, ms(longest_frame_to_estimate), estimated);
 }
 
 } // namespace
@@ -413,6 +438,8 @@ TEST_CASE("Lost tracking under the cuVSLAM adapter fails the run with Engine and
     REQUIRE(status.failed);
     CHECK(status.failed_component == ProviderComponent::Engine);
     CHECK(status.failure_reason.find("cuVSLAM lost tracking") != std::string::npos);
+    REQUIRE(run.readable_at_fatal.has_value());
+    CHECK(*run.readable_at_fatal);
     CHECK(std::any_of(run.published.begin(), run.published.end(), [](const PublishedPose& pose) { return pose.valid; }));
     CHECK(run.stops == 1);
     CHECK(run.camera->input_destroyed());

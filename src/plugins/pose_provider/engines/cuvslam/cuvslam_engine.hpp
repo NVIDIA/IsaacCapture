@@ -38,7 +38,7 @@ std::string parse_cuvslam_settings(const std::string& text, CuvslamSettings& out
 class CuvslamPoseEngine final : public IPoseEngine
 {
 public:
-    CuvslamPoseEngine() = default;
+    CuvslamPoseEngine();
     ~CuvslamPoseEngine() override;
 
     CuvslamPoseEngine(const CuvslamPoseEngine&) = delete;
@@ -55,6 +55,7 @@ public:
     bool input_drained() const override;
     bool try_get_next_pose(EnginePose& out) override;
     EngineHealth health() const override;
+    int wait_fd() const override;
     void stop() override;
 
 private:
@@ -69,6 +70,9 @@ private:
 
     bool admitting() const;
     bool matches_setup(const EngineImageGroup& group) const;
+    // Both under mutex_. update_wake() keeps wait_fd() readable exactly while the consumer has something to take.
+    bool drained() const;
+    void update_wake();
     void run_worker();
     // Tracks one group; on failure leaves the result empty and sets @p failure.
     std::optional<EnginePose> track(const EngineImageGroup& group, std::string& failure);
@@ -93,8 +97,12 @@ private:
     bool input_discarded_ = false; // Accepted input left unprocessed by a fatal error or stop().
     std::deque<EnginePose> poses_;
     EngineHealth health_;
+    bool wake_signaled_ = false;
 
     std::thread worker_;
+
+    // An eventfd, readable while wake_signaled_. Declared last, so it opens after every member that can throw.
+    const int wake_fd_;
 };
 
 } // namespace pose_provider
