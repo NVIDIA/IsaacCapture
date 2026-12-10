@@ -10,7 +10,7 @@ def test_clock_qualification_and_timing_wire(tmp_path):
     source = tmp_path / "timing.cpp"
     source.write_text(
         f'#include "{root}/examples/media_bridge/receiver/latency.hpp"\n'
-        f'#include "{root}/src/plugins/transport_livekit/timing/inc/livekit_timing/timing.hpp"\n'
+        "#include <media_profiling/video_timing.hpp>\n"
         + r"""
 #include <cassert>
 int main() {
@@ -50,6 +50,8 @@ int main() {
             "-Werror",
             "-I",
             str(root / "src/core/media_transport/cpp/inc"),
+            "-I",
+            str(root / "src/core/media_profiling/inc"),
             str(source),
             "-o",
             str(binary),

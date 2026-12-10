@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-#include <livekit_decode/encoded_decoder.hpp>
-#include <livekit_timing/timing.hpp>
 #include <log_bridge/logger.hpp>
+#include <media_codec/decoder.hpp>
+#include <media_profiling/video_timing.hpp>
 #include <media_transport/transport.hpp>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -212,4 +212,16 @@ extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
     static const mt::PluginApi api{ 4, []() -> mt::Transport* { return new Transport; },
                                     [](mt::Transport* p) { delete p; } };
     return &api;
+}
+
+extern "C" const mt::ProviderCapabilities* isaac_media_transport_capabilities_v1()
+{
+    static const mt::ProviderCapabilities capabilities{
+        1, sizeof(mt::ProviderCapabilities),
+        mt::Capability::HostRgbaReceive | mt::Capability::VideoTimingReceive | mt::Capability::ImmediatePlayout
+#ifdef MEDIA_BRIDGE_GPU
+            | mt::Capability::CudaNv12Receive
+#endif
+    };
+    return &capabilities;
 }

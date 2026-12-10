@@ -29,6 +29,8 @@ add_subdirectory(plugin_manager)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(camera)
     add_subdirectory(media_transport)
+    add_subdirectory(media_profiling)
+    add_subdirectory(media_codec)
 endif()
 
 # Build OXR library (depends on oxr_utils for types)

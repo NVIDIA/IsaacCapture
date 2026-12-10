@@ -24,15 +24,27 @@ struct EncodedEvent
     std::uint64_t native_available_ns = 0;
     std::optional<EncodedMetadata> metadata;
 };
-// A decoder per track. Decode every access unit before applying newest-frame delivery.
-class EncodedDecoder
+// One decoder per track. Decode every access unit before newest-frame delivery.
+// false means no complete image yet; errors throw. Returned pixels own their lifetime.
+// Metadata and arrival/decode-begin are correlated back into event/begin; the
+// subscriber attaches them to its delivery frame and stamps decode completion.
+class Decoder
+{
+public:
+    virtual ~Decoder() = default;
+    virtual bool decode(EncodedEvent&, std::uint64_t& decode_begin, isaaccapture::media_transport::DecodedFrame&) = 0;
+};
+// FFmpeg implementation, selecting CPU RGBA or CUDA NV12 output at construction.
+class EncodedDecoder final : public Decoder
 {
 public:
     explicit EncodedDecoder(bool gpu);
-    ~EncodedDecoder();
+    ~EncodedDecoder() override;
     EncodedDecoder(const EncodedDecoder&) = delete;
     EncodedDecoder& operator=(const EncodedDecoder&) = delete;
-    bool decode(EncodedEvent& event, std::uint64_t& decode_begin, isaaccapture::media_transport::DecodedFrame& output);
+    bool decode(EncodedEvent& event,
+                std::uint64_t& decode_begin,
+                isaaccapture::media_transport::DecodedFrame& output) override;
 
 private:
     struct State;

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "clock_responder.hpp"
 #include "config.hpp"
-#include "encoder.hpp"
+
+#include <media_codec/encoder.hpp>
 #ifdef MEDIA_BRIDGE_V4L2
 #    include "frame_processor.hpp"
 
