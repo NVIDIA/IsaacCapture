@@ -23,8 +23,8 @@ from capture_server.client import CameraImage, CaptureFrame
 from egocap.recording.capture_qc_policy import CaptureQcPolicy
 from egocap_web import app as app_module
 from egocap_web.recording_session import RecordingSessionCoordinator
+from tests.backend.test_recording_adapter import default_tracking_values
 from tests.backend.test_recording_session import (
-    IDENTITY_QUAT,
     _controller_values,
     _hand_values,
     _tracking_descriptor,
@@ -89,13 +89,8 @@ def tracking_frame(at_s: float, *, head_x: float, hand_x: float, finger_spread: 
     ``finger_spread`` scales every hand joint's position: the recorded hand pose is relative to the wrist, so only
     a change of the joints against each other moves it.
     """
-    values: dict[str, object] = {
-        "head.present": 1,
-        "head.position": (head_x, 0.0, 0.0),
-        "head.orientation": IDENTITY_QUAT,
-        "head.is_valid": 1,
-        "head.is_tracked": 1,
-    }
+    values = default_tracking_values()
+    values["head.position"] = (head_x, 0.0, 0.0)
     for side, offset in (("left", -0.2), ("right", 0.2)):
         controller = _controller_values(f"controller_{side}")
         controller[f"controller_{side}.aim_position"] = (offset + hand_x, 1.0, 0.0)

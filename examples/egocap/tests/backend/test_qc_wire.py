@@ -56,7 +56,7 @@ CAMERA_STALE = "camera 'head_human_camera' is stale or has no sample yet"
 INTERRUPTED = f"A capture source stopped while the take was recording: {CAMERA_STALE}."
 
 
-def _no_hand_tracked(tracking):
+def _no_hand_tracked(tracking, sensors=False):
     """The adapter's glove row when neither wrist is tracked: no row, and the reason for each side."""
     return None, (recording_adapter.SKIP_WRIST_INVALID, recording_adapter.SKIP_WRIST_INVALID)
 

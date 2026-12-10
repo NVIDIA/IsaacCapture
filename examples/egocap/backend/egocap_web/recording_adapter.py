@@ -366,12 +366,20 @@ def build_manus_glove_row(
     # Raw sensors remain useful without a hand skeleton; otherwise the existing whole-row gate still holds.
     if any(hand[0] is None for hand in hands.values()) and not any(counts.values()):
         return None, (hands["left"][2], hands["right"][2])
-    row: dict[str, np.ndarray] = {}
-    for side, (pose, valid, _) in hands.items():
-        # Without a wrist frame no relative joint pose is valid, even when a native finger is tracked.
-        row[f"{side}_hand_pose"] = pose if pose is not None else np.zeros((25, 4, 4), dtype=np.float64)
-        row[f"{side}_hand_joint_valid"] = valid if pose is not None else np.zeros(25, dtype=bool)
-        if sensors:
+    # Keep the existing field order as well as the default recording layout.
+    row = {
+        f"{side}_hand_pose": pose if pose is not None else np.zeros((25, 4, 4), dtype=np.float64)
+        for side, (pose, _, _) in hands.items()
+    }
+    # Without a wrist frame no relative joint pose is valid, even when a native finger is tracked.
+    row.update(
+        {
+            f"{side}_hand_joint_valid": valid if pose is not None else np.zeros(25, dtype=bool)
+            for side, (pose, valid, _) in hands.items()
+        }
+    )
+    if sensors:
+        for side in hands:
             row[f"{side}_sensor_pose"] = convert_sensor_pose(tracking, side)
             row[f"{side}_sensor_count"] = np.int64(counts[side])
     return row, (SKIP_NONE, SKIP_NONE)
