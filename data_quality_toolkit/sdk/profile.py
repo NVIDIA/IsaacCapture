@@ -51,6 +51,10 @@ class Profile:
     #: Settings of the ``joint_quality`` gate: ``robot_profile`` (path), ``solver``, ``fps`` and the per-criterion
     #: ``budgets``. ``None`` when the profile does not grade joint quality; the gate is then unavailable.
     joint_quality: Mapping[str, Any] | None = None
+    #: Set on a per-gate view of a benchmark configuration: that gate's effective settings and configuration
+    #: digest. A legacy profile leaves both unset and is identified by its own fields.
+    config: Mapping[str, Any] = field(default_factory=dict)
+    gate_digest: str | None = None
 
     def stream(self, name: str) -> StreamProfile:
         """The profile of one stream, defaulting to required with no configured rate."""
@@ -63,11 +67,16 @@ class Profile:
         data["minimum_levels"] = dict(sorted(self.minimum_levels.items()))
         data["camera_streams"] = None if self.camera_streams is None else list(self.camera_streams)
         data["joint_quality"] = None if self.joint_quality is None else json.loads(json.dumps(self.joint_quality))
+        data.pop("gate_digest")
+        if not data["config"] or self.gate_digest is not None:
+            data.pop("config")
         return data
 
     @property
     def digest(self) -> str:
-        """A short fingerprint of every limit, for cache keys."""
+        """A short fingerprint of every limit, for cache keys; a gate view carries its gate's digest."""
+        if self.gate_digest is not None:
+            return self.gate_digest[:12]
         return hashlib.sha256(json.dumps(self.to_json(), sort_keys=True).encode()).hexdigest()[:12]
 
     @classmethod
