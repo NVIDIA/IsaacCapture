@@ -45,7 +45,7 @@ Requirements
   :doc:`/development/build_from_source/index`. The plugin is not part of the ``isaaccapture``
   wheel.
 - An **OAK-D** stereo camera on USB 3, attached to the machine that runs Pose Provider, and
-  DepthAI 3 installed.
+  DepthAI 3 installed as :ref:`the OAK camera page <oak-camera-oak>` describes.
 - An **OpenXR runtime** for the poses to go through. This guide uses the
   :doc:`CloudXR service </references/cloudxr>`. No headset is needed.
 
@@ -81,12 +81,9 @@ Run every command from the repository root.
 
       cmake -B build -DBUILD_PLUGIN_POSE_PROVIDER=ON \
           -DPOSE_ENGINE_CUVSLAM=ON -DCUVSLAM_ROOT=$HOME/cuvslam \
-          -DBUILD_PLUGIN_CAMERA_OAK=ON
+          -DBUILD_PLUGIN_CAMERA_OAK=ON -DCMAKE_PREFIX_PATH=$HOME/depthai
       cmake --build build \
           --target pose_provider_plugin camera_oak_plugin se3_printer
-
-   CMake finds DepthAI through ``depthai_DIR`` or ``CMAKE_PREFIX_PATH``; without it, the camera
-   plugin is skipped with a warning at configuration.
 
 4. **The OAK-D udev rule.** Without it, DepthAI cannot open the device. Install it once, then
    unplug and reconnect the camera:

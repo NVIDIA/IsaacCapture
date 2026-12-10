@@ -527,9 +527,23 @@ two cameras.</p>
 </tbody>
 </table>
 </div>
-<p><strong>Build.</strong> DepthAI is found as a CMake package. Point <code class="docutils literal notranslate"><span class="pre">depthai_DIR</span></code> or
-<code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code> at it when it is not in a default place.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON
+<p><strong>Install DepthAI.</strong> The plugin needs <code class="docutils literal notranslate"><span class="pre">depthai-core</span></code>, DepthAI’s C++ library, installed as a
+CMake package; the <code class="docutils literal notranslate"><span class="pre">depthai</span></code> Python package does not provide it. Build and install it once,
+as its README’s “Installation and Integration” section describes. The steps leave out
+DepthAI’s OpenCV support and dynamic calibration, which the plugin does not use, and the
+firmware of RVC4 (OAK 4) devices, whose build needs a Qualcomm SDK; the build serves RVC2
+devices such as the OAK-D. Version 3.13.0 is the one tested with the plugin:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>--recursive<span class="w"> </span>--branch<span class="w"> </span>v3.13.0<span class="w"> </span>https://github.com/luxonis/depthai-core.git
+cmake<span class="w"> </span>-S<span class="w"> </span>depthai-core<span class="w"> </span>-B<span class="w"> </span>depthai-core/build<span class="w"> </span>-DBUILD_SHARED_LIBS<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-DDEPTHAI_OPENCV_SUPPORT<span class="o">=</span>OFF<span class="w"> </span>-DDEPTHAI_DYNAMIC_CALIBRATION_SUPPORT<span class="o">=</span>OFF<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-DDEPTHAI_ENABLE_DEVICE_RVC4_FW<span class="o">=</span>OFF<span class="w"> </span>-DCMAKE_INSTALL_PREFIX<span class="o">=</span><span class="nv">$HOME</span>/depthai
+cmake<span class="w"> </span>--build<span class="w"> </span>depthai-core/build<span class="w"> </span>--target<span class="w"> </span>install<span class="w"> </span>--parallel
+</pre></div>
+</div>
+<p><strong>Build.</strong> Point <code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code> at the install prefix, which also holds the packages
+DepthAI depends on. Without it, the plugin is skipped with the warning “DepthAI 3 was not
+found”.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON<span class="w"> </span>-DCMAKE_PREFIX_PATH<span class="o">=</span><span class="nv">$HOME</span>/depthai
 cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>camera_oak_plugin<span class="w"> </span>--parallel
 </pre></div>
 </div>

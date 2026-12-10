@@ -391,6 +391,7 @@
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Retargeting Interface</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="sharpa.html">Retargeter: Manus to Sharpa</a></li>
 <li class="toctree-l2"><a class="reference internal" href="so101.html">Retargeters: SO-101 (5-DOF arm)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="dvrk.html">dVRK PSM retargeters</a></li>
 <li class="toctree-l2"><a class="reference internal" href="joint_space.html">Retargeter: Joint-Space Device</a></li>
 <li class="toctree-l2"><a class="reference internal" href="p7.html">RealHand P7 Dual-Arm Targets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="wuji.html">Retargeter: Wuji Glove to Wuji Hand</a></li>
@@ -524,6 +525,15 @@ with no fixed calibration offset. It engages on <code class="docutils literal no
 and can latch its home position from the arm’s measured EE pose.
 <code class="docutils literal notranslate"><span class="pre">SO101GripperRetargeter</span></code> maps the trigger to a proportional jaw closedness in <code class="docutils literal notranslate"><span class="pre">[0,</span> <span class="pre">1]</span></code>.
 See <a class="reference internal" href="so101.html"><span class="doc">Retargeters: SO-101 (5-DOF arm)</span></a> for the full setup.</p>
+</div>
+</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">DVRKPSMClutchRetargeter / DVRKPSMGripperRetargeter</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">Simulated dVRK Patient Side Manipulator teleoperation primitives. The clutch
+maps controller grip pose to a squeeze-deadman, re-clutched 7-D tool target;
+the trigger maps to two mirrored PSM jaw targets. The simulator integration
+owns the per-arm IK solve. See <a class="reference internal" href="dvrk.html"><span class="doc">dVRK PSM retargeters</span></a> for the controller, frame, and
+safety contracts.</p>
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
@@ -890,6 +900,7 @@ retargeter tuning UI.</p></li>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="sharpa.html">Retargeter: Manus to Sharpa</a></li>
 <li class="toctree-l1"><a class="reference internal" href="so101.html">Retargeters: SO-101 (5-DOF arm)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="dvrk.html">dVRK PSM retargeters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="joint_space.html">Retargeter: Joint-Space Device</a></li>
 <li class="toctree-l1"><a class="reference internal" href="p7.html">RealHand P7 Dual-Arm Targets</a></li>
 <li class="toctree-l1"><a class="reference internal" href="wuji.html">Retargeter: Wuji Glove to Wuji Hand</a></li>
