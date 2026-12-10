@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -483,8 +483,7 @@ to clone the repository for a couple quick samples to run.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Upgrading from 1.5 or earlier? The import package and the distribution were both
-renamed from <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> in 1.6. Installing <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> automatically
-replaces the legacy package and keeps old imports working temporarily.
+renamed from <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> in 1.6, and <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> stopped working in 1.9.
 See <a class="reference internal" href="../development/migration.html"><span class="doc">Migrating to isaaccapture</span></a>.</p>
 </div>
 <p>Install the package into a virtual environment. Without one, <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code> fails on Ubuntu 24.04
@@ -512,8 +511,8 @@ and an opt-in to pre-release versions:</p>
 </pre></div>
 </div>
 <p>The two commands above track the newest 1.x release. To follow this version of the documentation
-(1.8.x) exactly, pin to the series it describes instead:</p>
-<pre class="literal-block">uv pip install 'isaaccapture[cloudxr,retargeters]~=1.8.0' \
+(1.9.x) exactly, pin to the series it describes instead:</p>
+<pre class="literal-block">uv pip install 'isaaccapture[cloudxr,retargeters]~=1.9.0' \
       --extra-index-url <a class="reference external" href="https://pypi.nvidia.com" rel="noopener noreferrer" target="_blank">https://pypi.nvidia.com</a> --prerelease=allow</pre>
 <p>Instead of installing the package from PyPI, you can build from source and install the local wheel.
 See <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> for more details.</p>
@@ -651,7 +650,7 @@ emulates a Meta Quest 3 headset.</p>
 useful during development. To hide it, open <strong>Advanced settings → In-XR comfort</strong> before
 connecting and set <strong>Control panel when entering XR (saved per teleop application)</strong> to
 <strong>Hide control panel</strong>. Use the small <strong>Show</strong> control to reopen it in XR. See
-<a class="reference internal" href="../references/televiz.html#camera-streaming-web-client"><span class="std std-ref">Web client for camera visualization</span></a>.</p>
+<a class="reference internal" href="../references/televiz/setup.html#camera-streaming-web-client"><span class="std std-ref">Connecting the headset</span></a>.</p>
 </div>
 <div class="admonition important">
 <p class="admonition-title">Important</p>
