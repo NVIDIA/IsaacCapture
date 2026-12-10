@@ -64,6 +64,26 @@ def test_the_built_in_compositor_goes_on_to_the_runtime(app):
     assert len(app.started) == 1
 
 
+def test_the_shipped_orin_config_passes_the_check_on_an_orin(app, capsys):
+    from _app import EXAMPLE_DIR
+
+    configs = EXAMPLE_DIR / "configs" / "stabilized"
+    assert televiz.main([str(configs / "synthetic_orin.yaml"), "--check"]) == 0
+    assert "check ok" in capsys.readouterr().out
+    assert televiz.main([str(configs / "synthetic.yaml"), "--check"]) == 2
+
+
+def test_the_shipped_orin_config_is_synthetic_yaml_with_the_built_in_compositor():
+    import yaml
+    from _app import EXAMPLE_DIR
+
+    configs = EXAMPLE_DIR / "configs" / "stabilized"
+    orin = yaml.safe_load((configs / "synthetic_orin.yaml").read_text())
+    composition = orin["render"].pop("composition")
+    assert composition == "builtin"
+    assert orin == yaml.safe_load((configs / "synthetic.yaml").read_text())
+
+
 @pytest.mark.parametrize("mode", ["none", "window"])
 def test_without_a_headset_nothing_is_asked_for(app, tmp_path, mode):
     config = tmp_path / "app.yaml"

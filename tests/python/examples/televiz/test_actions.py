@@ -167,7 +167,8 @@ VIEWER_LAYOUT = BindingsConfig(
 
 
 @pytest.mark.parametrize(
-    "config", ["zed.yaml", "oakd.yaml", "replay.yaml", "synthetic.yaml"]
+    "config",
+    ["zed.yaml", "oakd.yaml", "replay.yaml", "synthetic.yaml", "synthetic_orin.yaml"],
 )
 def test_the_shipped_configs_bind_the_camera_package_s_layout(config, tmp_path):
     shutil.copytree(EXAMPLE_DIR / "configs", tmp_path / "configs")

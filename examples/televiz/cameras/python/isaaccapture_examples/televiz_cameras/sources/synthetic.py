@@ -4,7 +4,7 @@
 
 Generates an animated test pattern entirely on the GPU via CuPy — no
 H2D / D2H copies, so it doubles as a sanity check for the zero-copy
-hot path before real cameras (M7b) land.
+hot path before a real camera is connected.
 
 Uses double-buffering so the producer thread can update the next frame
 while the renderer's ``cudaMemcpy2D`` is still consuming the current

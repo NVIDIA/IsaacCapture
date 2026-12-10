@@ -410,7 +410,10 @@ def _configure_logging(verbose: bool) -> None:
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m isaaccapture_examples.televiz",
-        description="Pose-stabilized stereo camera view for an XR headset.",
+        description=(
+            "Camera views for an XR headset or a desktop window: the stabilized "
+            "view of one stereo camera, or the fixed view of a camera list."
+        ),
     )
     parser.add_argument("config", type=Path, help="YAML config file")
     parser.add_argument(
