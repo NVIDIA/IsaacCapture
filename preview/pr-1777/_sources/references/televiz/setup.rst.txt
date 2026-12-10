@@ -150,9 +150,11 @@ added (:ref:`camera-streaming-jetson-cuda`):
   (:ref:`how <televiz-cuvslam-from-source>`), or skip that
   command and the stabilized view's first run and start with :ref:`recorded-camera-streaming`.
 - **In a headset on an Orin**, set the built-in compositor first: ``render.composition:
-  builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list, as
+  builtin`` in a stabilized-view config, ``compositor: builtin`` on every camera of a camera list.
   :code-file:`configs/fixed/synthetic_orin.yaml
-  <examples/televiz/configs/fixed/synthetic_orin.yaml>` has it. No other shipped config sets
+  <examples/televiz/configs/fixed/synthetic_orin.yaml>` and
+  :code-file:`configs/stabilized/synthetic_orin.yaml
+  <examples/televiz/configs/stabilized/synthetic_orin.yaml>` have it. No other shipped config sets
   it, and without it the example refuses the headset run and ``--check``
   (to check a shipped config as it is, add ``--mode window`` for a fixed-view config and
   ``--mode none`` for a stabilized one). In the CloudXR web client select
@@ -160,7 +162,9 @@ added (:ref:`camera-streaming-jetson-cuda`):
   image.
 
 Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
-``--check``, and both views without a display, in a desktop window and in a headset.
+``--check``, and both views without a display, in a desktop window and in a headset. The window
+and headset runs used the drawn cameras and a real one: an OAK-D on the Thor in both views, a
+USB camera on the Orin in the fixed view.
 
 .. _televiz-cameras-setup:
 
