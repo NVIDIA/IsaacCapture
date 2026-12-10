@@ -22,6 +22,7 @@ from .lerobot import ACTION, STATE, Delivered, Embodiment
 
 #: Largest observation-to-action row offset searched for.
 MAX_OFFSET = 4
+TERMINAL_RULES = frozenset({"hold"})
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,10 @@ class ExportRecipe:
     id: str
     action_offset_rows: int
     terminal: str = "hold"
+
+    def __post_init__(self) -> None:
+        if self.terminal not in TERMINAL_RULES:
+            raise ValueError(f"unsupported terminal rule {self.terminal!r}; supported: {sorted(TERMINAL_RULES)}")
 
 
 def _equal(a: np.ndarray, b: np.ndarray, tolerance: float) -> np.ndarray:
@@ -98,12 +103,12 @@ def diagnose_alignment(
     if recipe is not None:
         expected = offsets.get(str(recipe.action_offset_rows), {"pairs": 0, "matched": 0})
         shift_ok = expected["pairs"] > 0 and expected["matched"] == expected["pairs"]
-        terminal_ok = last if recipe.terminal == "hold" else None
+        terminal_ok = last
         out["grading"] = {
             "recipe": recipe.id,
             "offset_matches": shift_ok,
             "terminal_matches": terminal_ok,
-            "matches": bool(shift_ok and terminal_ok is not False and not partial),
+            "matches": bool(shift_ok and terminal_ok and not partial),
         }
     return out
 
@@ -156,7 +161,8 @@ def diagnose_encoding(
         problems = {"missing": [n for n in names if n not in index]}
         kind = "independent_contract"
     reference = {n: _reference(expected[n], rows, n) for n in names if n in expected}
-    mismatched: dict[str, float] = {}
+    mismatched: dict[str, float | None] = {}
+    non_finite: list[str] = []
     swaps: list[dict[str, str]] = []
     for name in names:
         if name not in index or name not in reference:
@@ -164,7 +170,11 @@ def diagnose_encoding(
         column = delivered.action[:, index[name]].astype(np.float64)
         diff = float(np.max(np.abs(column - reference[name])))
         if not diff <= tolerance:
-            mismatched[name] = diff if np.isfinite(diff) else float("inf")
+            # A non-finite published value has no finite error to report; it is named instead.
+            finite = bool(np.isfinite(diff))
+            mismatched[name] = diff if finite else None
+            if not finite:
+                non_finite.append(name)
             for other, ref in reference.items():
                 if (
                     other != name
@@ -183,6 +193,7 @@ def diagnose_encoding(
         "unresolved": unresolved,
         "not_in_reference": not_in_reference,
         "mismatched": mismatched,
+        "non_finite_published": non_finite,
         "swaps": swaps,
         "partial": bool(compared) and not complete and not mismatched,
         "matches": bool(complete and not mismatched and not unresolved),

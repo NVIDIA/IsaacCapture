@@ -547,13 +547,15 @@ def test_encoding_full_clean_match_is_not_partial():
     assert out["matches"] is True and out["partial"] is False and out["not_in_reference"] == []
 
 
-def test_encoding_nan_in_delivered_column_is_an_infinite_mismatch():
-    """A NaN in the published column against a finite reference is a mismatch of inf, never a pass."""
+def test_encoding_nan_in_delivered_column_is_a_non_finite_mismatch():
+    """A NaN in the published column is reported as null and named, never a pass; strict JSON."""
     delivered = encoding_delivered()
     expected = expected_of(delivered)
     delivered.action[4, NAMES.index("Joint2_R")] = np.nan
     out = diagnose_encoding(delivered, EMB, expected)
-    assert out["mismatched"] == {"Joint2_R": float("inf")} and out["matches"] is False
+    assert out["mismatched"] == {"Joint2_R": None} and out["non_finite_published"] == ["Joint2_R"]
+    assert out["matches"] is False
+    json.dumps(out, allow_nan=False)
     assert out["partial"] is False
 
 
@@ -736,3 +738,8 @@ def test_real_archive_smoke():
         assert delivery["timing"]["rows"] == int(os.environ["DQT_DELIVERED_ROWS"])
     state = delivery["channels"]["observation.state"]
     assert (state["channels"], state["scored"], len(state["neck"])) == (61, 58, 3)
+
+
+def test_unsupported_terminal_rule_is_rejected_not_graded():
+    with pytest.raises(ValueError, match="terminal rule"):
+        ExportRecipe("odd", 1, terminal="zero")
