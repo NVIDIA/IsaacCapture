@@ -34,8 +34,7 @@ Pick your plugin
       - **For:** MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver
       - **Framework:** Argus (libargus), from the Jetson Multimedia API
       - **Cameras:** opened one by one; a camera that is missing leaves the others running
-      - **JetPack:** 6 and 7
-      - **Tested on:** Jetson AGX Orin, JetPack 6.2
+      - **JetPack:** 6.x and 7.x
       +++
       Set up camera_argus
 
@@ -47,39 +46,9 @@ Pick your plugin
         NITO tuning files
       - **Framework:** SIPL, from the Jetson SIPL API package
       - **Cameras:** brought up together; all of the plugin's cameras wait for a missing one
-      - **JetPack:** 7.2 or later
-      - **Tested on:** Jetson AGX Thor, JetPack 7.2
+      - **JetPack:** 7.2 and later
       +++
       Set up camera_sipl
-
-JetPack releases
-----------------
-
-Build a plugin on the board, so that it is built against the JetPack the board runs. The
-board's buffer structures differ between JetPack 6 and JetPack 7, and a build made for one
-does not work on the other.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 18 50 32
-
-   * - Plugin
-     - Built against
-     - Tested with cameras on
-   * - ``camera_argus``
-     - JetPack 6.0 to 6.2.3 and 7.0 to 7.2.2 (Jetson Linux 36.3 to 36.5.2 and 38.2 to
-       39.2.2)
-     - Jetson AGX Orin, JetPack 6.2
-   * - ``camera_sipl``
-     - JetPack 7.2 to 7.2.2 (Jetson Linux 39.2 to 39.2.2)
-     - Jetson AGX Thor, JetPack 7.2
-
-Built against a release means that the plugin and its tests compile and link against that
-release's headers and libraries. Only the setups in the last column have captured from
-cameras.
-
-``camera_sipl`` needs JetPack 7.2 or later. It uses the Jetson SIPL API of JetPack 7.2, a
-major release of that API, and does not build against the API of JetPack 7.0 or 7.1.
 
 What a reader gets
 ------------------
@@ -142,7 +111,8 @@ camera_argus
    * - Executable, socket
      - ``camera_argus_plugin``, ``camera-argus.sock``
    * - Needs
-     - Jetson Multimedia API (``nvidia-l4t-jetson-multimedia-api``), CUDA Toolkit
+     - JetPack 6.x or 7.x, Jetson Multimedia API (``nvidia-l4t-jetson-multimedia-api``),
+       CUDA Toolkit
    * - Source
      - :code-dir:`src/plugins/camera_argus`
 

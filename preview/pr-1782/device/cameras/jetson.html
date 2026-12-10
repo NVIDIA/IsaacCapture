@@ -487,8 +487,7 @@ camera_argus</div>
 <li><p class="sd-card-text"><strong>For:</strong> MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver</p></li>
 <li><p class="sd-card-text"><strong>Framework:</strong> Argus (libargus), from the Jetson Multimedia API</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> opened one by one; a camera that is missing leaves the others running</p></li>
-<li><p class="sd-card-text"><strong>JetPack:</strong> 6 and 7</p></li>
-<li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Orin, JetPack 6.2</p></li>
+<li><p class="sd-card-text"><strong>JetPack:</strong> 6.x and 7.x</p></li>
 </ul>
 </div>
 <div class="sd-card-footer docutils">
@@ -506,8 +505,7 @@ camera_sipl</div>
 NITO tuning files</p></li>
 <li><p class="sd-card-text"><strong>Framework:</strong> SIPL, from the Jetson SIPL API package</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> brought up together; all of the plugin’s cameras wait for a missing one</p></li>
-<li><p class="sd-card-text"><strong>JetPack:</strong> 7.2 or later</p></li>
-<li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Thor, JetPack 7.2</p></li>
+<li><p class="sd-card-text"><strong>JetPack:</strong> 7.2 and later</p></li>
 </ul>
 </div>
 <div class="sd-card-footer docutils">
@@ -517,42 +515,6 @@ NITO tuning files</p></li>
 </div>
 </div>
 </div>
-</section>
-<section id="jetpack-releases">
-<h2>JetPack releases<a class="headerlink" href="#jetpack-releases" title="Link to this heading">#</a></h2>
-<p>Build a plugin on the board, so that it is built against the JetPack the board runs. The
-board’s buffer structures differ between JetPack 6 and JetPack 7, and a build made for one
-does not work on the other.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 18.0%" />
-<col style="width: 50.0%" />
-<col style="width: 32.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Plugin</p></th>
-<th class="head"><p>Built against</p></th>
-<th class="head"><p>Tested with cameras on</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">camera_argus</span></code></p></td>
-<td><p>JetPack 6.0 to 6.2.3 and 7.0 to 7.2.2 (Jetson Linux 36.3 to 36.5.2 and 38.2 to
-39.2.2)</p></td>
-<td><p>Jetson AGX Orin, JetPack 6.2</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code></p></td>
-<td><p>JetPack 7.2 to 7.2.2 (Jetson Linux 39.2 to 39.2.2)</p></td>
-<td><p>Jetson AGX Thor, JetPack 7.2</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Built against a release means that the plugin and its tests compile and link against that
-release’s headers and libraries. Only the setups in the last column have captured from
-cameras.</p>
-<p><code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code> needs JetPack 7.2 or later. It uses the Jetson SIPL API of JetPack 7.2, a
-major release of that API, and does not build against the API of JetPack 7.0 or 7.1.</p>
 </section>
 <section id="what-a-reader-gets">
 <h2>What a reader gets<a class="headerlink" href="#what-a-reader-gets" title="Link to this heading">#</a></h2>
@@ -625,7 +587,8 @@ it converts nothing.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_argus_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-argus.sock</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>Needs</p></td>
-<td><p>Jetson Multimedia API (<code class="docutils literal notranslate"><span class="pre">nvidia-l4t-jetson-multimedia-api</span></code>), CUDA Toolkit</p></td>
+<td><p>JetPack 6.x or 7.x, Jetson Multimedia API (<code class="docutils literal notranslate"><span class="pre">nvidia-l4t-jetson-multimedia-api</span></code>),
+CUDA Toolkit</p></td>
 </tr>
 <tr class="row-even"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_argus" rel="noopener noreferrer" target="_blank">src/plugins/camera_argus</a></p></td>
@@ -945,7 +908,6 @@ beside it.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#pick-your-plugin">Pick your plugin</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#jetpack-releases">JetPack releases</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-a-reader-gets">What a reader gets</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-argus">camera_argus</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-sipl">camera_sipl</a></li>
