@@ -146,7 +146,7 @@ def test_the_app_takes_the_cuda_toolkit_the_setup_script_recorded(
     monkeypatch.setattr("sys.prefix", str(tmp_path))
     monkeypatch.setenv("CUDA_PATH", "")
     monkeypatch.setenv("CUDA_HOME", "")
-    config = EXAMPLE_DIR / "configs" / "synthetic.yaml"
+    config = EXAMPLE_DIR / "configs" / "stabilized" / "synthetic.yaml"
     assert app.main([str(config), "--mode", "none", "--check"]) == 0
     assert os.environ["CUDA_PATH"] == "/opt/a-cuda-toolkit"
 
@@ -157,6 +157,6 @@ def test_a_cuda_path_of_your_own_is_kept(tmp_path, monkeypatch):
     (tmp_path / cameras.setup_records().RECORD).write_text("/opt/a-cuda-toolkit\n")
     monkeypatch.setattr("sys.prefix", str(tmp_path))
     monkeypatch.setenv("CUDA_PATH", "/usr/local/cuda")
-    config = EXAMPLE_DIR / "configs" / "synthetic.yaml"
+    config = EXAMPLE_DIR / "configs" / "stabilized" / "synthetic.yaml"
     assert app.main([str(config), "--mode", "none", "--check"]) == 0
     assert os.environ["CUDA_PATH"] == "/usr/local/cuda"

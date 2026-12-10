@@ -40,7 +40,8 @@ class NvH264Decoder:
         except ImportError as e:
             raise RuntimeError(
                 "NvH264Decoder requires the native codec. Run "
-                "`examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/codec/build.sh`."
+                "`examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/codec/build.sh`. "
+                "A Jetson cannot build it: receive the stream on a workstation."
             ) from e
 
         cfg = codec.DecoderConfig()

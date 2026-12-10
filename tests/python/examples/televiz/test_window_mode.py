@@ -50,7 +50,7 @@ except Exception:  # noqa: BLE001 - no CuPy, or no driver
     cp = None
     _HAS_GPU = False
 
-ZED = EXAMPLE_DIR / "configs" / "zed.yaml"
+ZED = EXAMPLE_DIR / "configs" / "stabilized" / "zed.yaml"
 MODEL = CameraModel(1280, 720, 700.0, 700.0, 639.5, 359.5)
 
 
@@ -821,7 +821,9 @@ def test_a_drawn_camera_gets_no_window_from_another_api_than_egl(monkeypatch):
     ids=["drawn", "real"],
 )
 def test_only_a_drawn_camera_holds_the_window_to_egl(config, egl_only):
-    config = AppConfig.load(EXAMPLE_DIR / "configs" / config, display_mode="window")
+    config = AppConfig.load(
+        EXAMPLE_DIR / "configs" / "stabilized" / config, display_mode="window"
+    )
     assert televiz._make_window(config)._egl_only is egl_only
 
 
