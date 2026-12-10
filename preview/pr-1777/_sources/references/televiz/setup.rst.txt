@@ -156,11 +156,6 @@ The steps are the same on an Orin and a Thor, with ``--jetson`` added
   **H.264** as **Video Codec**, or **H.265** if the client then says Running and shows no
   image.
 
-Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
-``--check``, the stabilized view without a display, and both views in a desktop window and in a
-headset. The window and headset runs used the drawn cameras and a real one: an OAK-D on the Thor
-in both views, a USB camera on the Orin in the fixed view.
-
 .. _televiz-cameras-setup:
 
 .. dropdown:: All setup flags
