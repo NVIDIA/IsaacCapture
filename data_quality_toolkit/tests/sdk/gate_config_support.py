@@ -77,11 +77,13 @@ class OffsetProcessor(Processor):
             bias = json.loads(self._calibration(request).read_text())["bias"]
         samples = sum(len(t) for t in data.timestamps.values())
         total = samples * request.settings["gain"] + table["offset"] + bias
-        (output_dir / "product.json").write_text(json.dumps({"total": total}))
+        # Names the framework also uses for its own bookkeeping: the processor owns its directory outright.
+        (output_dir / "evidence.json").write_text("processor-owned")
+        (output_dir / "prepared.json").write_text(json.dumps({"total": total}))
         return {"streams": len(data.timestamps)}
 
     def load(self, request: PrepareRequest, directory: Path, evidence: Mapping[str, Any]) -> Any:
-        return {**json.loads((directory / "product.json").read_text()), "streams": evidence["streams"]}
+        return {**json.loads((directory / "prepared.json").read_text()), "streams": evidence["streams"]}
 
 
 def _criterion(criterion_id: str) -> sdk.CriterionDescriptor:
