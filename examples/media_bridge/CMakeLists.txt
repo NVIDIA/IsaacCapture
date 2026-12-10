@@ -24,3 +24,4 @@ if(BUILD_MEDIA_BRIDGE_RECEIVER)
 endif()
 
 add_subdirectory(messages)
+add_subdirectory(streams)

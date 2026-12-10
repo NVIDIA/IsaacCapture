@@ -35,4 +35,18 @@ std::shared_ptr<MessageSession> Provider::messages(const Connection& c, const Me
         return plugin->messages(c, m);
     return builtin->messages(c, m);
 }
+std::shared_ptr<StreamPublisher> Provider::stream_publisher(const Connection& c, const StreamConfig& config) const
+{
+    if (plugin)
+        return plugin->stream_publisher(c, config);
+    return dynamic_cast<ContinuousTransport&>(*builtin).stream_publisher(c, config);
+}
+std::shared_ptr<StreamSubscriber> Provider::stream_subscriber(const Connection& c,
+                                                              const std::string& peer,
+                                                              const StreamConfig& config) const
+{
+    if (plugin)
+        return plugin->stream_subscriber(c, peer, config);
+    return dynamic_cast<ContinuousTransport&>(*builtin).stream_subscriber(c, peer, config);
+}
 }

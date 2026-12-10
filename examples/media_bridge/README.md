@@ -13,15 +13,16 @@ optional FFmpeg/libx264 software encoder. No Python or GStreamer process is need
 
 The stock LiveKit C++ provider returns CPU RGBA. The [experimental RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
 adds GPU receive, CUDA IPC and clock-qualified partial-P2P measurement without SDK patches. Frame metadata
-alone does not synchronize the two machines. Audio/tactile streaming is future work;
-small application-defined records already work through opaque messages.
+alone does not synchronize the two machines. TCP also supports continuous sample
+blocks, demonstrated below with synthetic audio and tactile streams; device capture,
+playback and actuation integrations remain application work.
 
 ## Built-in TCP baseline
 
 TCP is the default when `--transport-plugin` is omitted. No LiveKit SDK, SFU,
 Go helper, certificates or token bundle is needed. The camera client listens;
 the host connects to it. This baseline currently supports H.264 video and reliable
-opaque messages, not continuous audio/tactile streams. It has no encryption or
+opaque messages and continuous sample blocks. It has no encryption or
 authentication: use it on a trusted LAN or protected VPN. TCP retransmissions can
 increase latency under loss; this is a simple research baseline, not a promise of
 LiveKit's congestion control or Internet connectivity features.
@@ -165,6 +166,75 @@ The default binary payload exercises opaque data exchange. TCP rejects
 mean application processing is acknowledged. A disconnected message session must
 be recreated. When the shorter host test ends, the listener reports that peer
 disconnection; stop it or restart both commands for another test. Video reconnects likewise require restarting the receiver.
+
+## Continuous streams without extra hardware
+
+`media_bridge_streams` tests the continuous-stream API with synthetic stereo
+48 kHz signed 16-bit little-endian PCM (960 samples/channel per 20 ms block) and
+an eight-channel unsigned 16-bit little-endian tactile signal (one sample/channel
+per 1 ms block). Every received byte and the sample metadata are verified. This
+is a transport test, not microphone recording, audio playback or actuator control.
+It needs neither a camera nor a LiveKit server. The current LiveKit providers do
+not implement this optional extension and reject stream requests explicitly.
+
+Build on **both sites** using the TCP preparation above:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+cd $IC_DIR
+cmake -S . -B build-media-bridge
+cmake --build build-media-bridge --target media_bridge_streams --parallel 4
+```
+
+**Client:** start a five-minute sender. Port 17602 is separate from the camera
+sender's TCP port 17600, so they can run concurrently. Substitute site addresses:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export CLIENT_IP=10.29.90.226
+export HOST_IP=10.29.90.137
+sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17602 proto tcp
+"$IC_DIR/build-media-bridge/examples/media_bridge/streams/media_bridge_streams" \
+  --role send --url "tcp-listen://$CLIENT_IP:17602/source" \
+  --modality both --seconds 300
+```
+
+**Host:** start the receiver while the sender is running. It drains until the
+sender's end-of-stream; its longer limit allows time to start it manually:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export CLIENT_IP=10.29.90.226
+"$IC_DIR/build-media-bridge/examples/media_bridge/streams/media_bridge_streams" \
+  --role receive --url "tcp://$CLIENT_IP:17602/sink" --peer source \
+  --modality both --seconds 360
+```
+
+Use `--modality audio` or `--modality tactile` on both ends for an isolated test.
+The example reports local drops, sequence gaps, verified blocks, receiver queue
+residence and arrival gaps. It also counts late source scheduling cycles, so
+source pacing is not confused with network loss. Publishing before a subscriber
+connects is rejected and counted; those startup drops are expected. After startup,
+check for increasing verified counts with no payload mismatch or queue growth.
+Abrupt disconnects fail; Ctrl-C deliberately aborts. With no clock file, remote
+latency is reported as `unavailable`.
+
+For qualified source-availability-to-consumer latency, keep the existing
+`clock_probe.py` process running on the host (as in the TCP video section), and
+append `--clock-file "$HOME/media-bridge-results/tcp/clock.txt"` to the receiver.
+The synthetic source uses its own monotonic boot identity. The report checks
+fresh bracketing samples, boot identity and uncertainty before using remote times;
+unqualified observations are counted. This metric excludes real device buffering,
+playback/actuation and any sample accumulation before the block became available.
+It is not video PP2P and should not be compared numerically to that boundary.
+
+The API's default overflow policy rejects new blocks when either the block-count
+or byte budget is full. Applications may select `DropOldest` for fresh independent
+samples. Neither policy guarantees lossless recording. See
+[continuous stream contracts](../../src/core/media_transport/README.md#continuous-sample-streams)
+for implementing a device source or another transport provider. Synthetic tests
+validate transport mechanics; real audio/tactile quality and device synchronization
+require the corresponding hardware integration.
 
 ## Substituting a transport provider
 

@@ -75,6 +75,36 @@ void exercise(char** argv)
         }
         unsetenv(stage);
     }
+    check(setenv("MOCK_BAD_STREAM_ABI", "1", 1) == 0);
+    rejects([&] { Loader invalid(argv[1]); });
+    unsetenv("MOCK_BAD_STREAM_ABI");
+    check(setenv("MOCK_THROW_STREAM", "1", 1) == 0);
+    rejects([&] { Loader invalid(argv[1]); });
+    unsetenv("MOCK_THROW_STREAM");
+    check(std::filesystem::exists(argv[2]));
+    std::filesystem::remove(argv[2]);
+    std::shared_ptr<mt::StreamPublisher> continuous_publisher;
+    std::shared_ptr<mt::StreamSubscriber> continuous_subscriber;
+    const mt::StreamConfig stream_config{ "audio", { "audio", "pcm_s16le", 48000, 2 } };
+    {
+        Loader provider(argv[1]);
+        continuous_publisher = provider.stream_publisher({}, stream_config);
+        continuous_subscriber = provider.stream_subscriber({}, "peer", stream_config);
+    }
+    check(!std::filesystem::exists(argv[2]));
+    continuous_publisher->close();
+    check(continuous_publisher->finished());
+    auto sample = continuous_subscriber->take();
+    continuous_publisher.reset();
+    check(!std::filesystem::exists(argv[2]));
+    continuous_subscriber.reset();
+    check(std::filesystem::exists(argv[2]));
+    check(sample->data == std::vector<std::uint8_t>({ 0, 255, 42 }));
+    std::filesystem::remove(argv[2]);
+    {
+        Loader legacy(argv[3]);
+        rejects([&] { legacy.stream_publisher({}, stream_config); });
+    }
     std::shared_ptr<mt::MessageSession> messages;
     {
         Loader plugin(argv[1]);

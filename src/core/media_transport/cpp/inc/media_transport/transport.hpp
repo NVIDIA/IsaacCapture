@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "messages.hpp"
+#include "streams.hpp"
 
 #include <array>
 #include <cstddef>
@@ -137,7 +138,9 @@ enum class Capability : std::uint64_t
     LossyMessages = 1ULL << 4,
     VideoTimingPublish = 1ULL << 5,
     VideoTimingReceive = 1ULL << 6,
-    ImmediatePlayout = 1ULL << 7
+    ImmediatePlayout = 1ULL << 7,
+    ContinuousPublish = 1ULL << 8,
+    ContinuousReceive = 1ULL << 9
 };
 constexpr std::uint64_t operator|(Capability a, Capability b)
 {
@@ -172,11 +175,14 @@ public:
         return provider_capabilities;
     }
     std::shared_ptr<MessageSession> messages(const Connection&, const MessageConfig&) const;
+    std::shared_ptr<StreamPublisher> stream_publisher(const Connection&, const StreamConfig&) const;
+    std::shared_ptr<StreamSubscriber> stream_subscriber(const Connection&, const std::string&, const StreamConfig&) const;
     std::shared_ptr<Publisher> publisher(const Connection&, const VideoConfig&) const;
     std::shared_ptr<Subscriber> subscriber(const Connection&, const std::string& publisher, const std::string& track) const;
 
 private:
     std::optional<ProviderCapabilities> provider_capabilities;
     std::shared_ptr<Transport> transport;
+    ContinuousTransport* streams = nullptr;
 };
 }

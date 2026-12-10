@@ -15,6 +15,8 @@ public:
     std::shared_ptr<Publisher> publisher(const Connection&, const VideoConfig&) const;
     std::shared_ptr<Subscriber> subscriber(const Connection&, const std::string& publisher, const std::string& track) const;
     std::shared_ptr<MessageSession> messages(const Connection&, const MessageConfig&) const;
+    std::shared_ptr<StreamPublisher> stream_publisher(const Connection&, const StreamConfig&) const;
+    std::shared_ptr<StreamSubscriber> stream_subscriber(const Connection&, const std::string&, const StreamConfig&) const;
 
 private:
     std::unique_ptr<Plugin> plugin;
