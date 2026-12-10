@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -390,11 +390,14 @@
 <li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -508,16 +511,12 @@
 <code class="docutils literal notranslate"><span class="pre">pip</span></code>, pinning the local build’s version <code class="docutils literal notranslate"><span class="pre">X.Y+local</span></code> (<code class="docutils literal notranslate"><span class="pre">X.Y</span></code> from the repository’s <code class="docutils literal notranslate"><span class="pre">VERSION</span></code>
 file):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># The pin keeps a newer release on the index from winning over the local build.</span>
-<span class="c1"># --find-links exposes the sibling isaacteleop transition wheel built alongside isaaccapture.</span>
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--reinstall-package<span class="w"> </span>isaaccapture
 
 <span class="c1"># or</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--force-reinstall
 </pre></div>
 </div>
-<p>The wheel carries the <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> compatibility alias, which will be removed
-in 1.9, so
-<code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code> resolves without a second install; see <a class="reference internal" href="../development/migration.html"><span class="doc">Migrating to isaaccapture</span></a>.</p>
 </section>
 <section id="installing-from-source-with-pip-scikit-build-core">
 <h2>Installing from source with pip (scikit-build-core)<a class="headerlink" href="#installing-from-source-with-pip-scikit-build-core" title="Link to this heading">#</a></h2>
@@ -776,7 +775,7 @@ in <a class="reference internal" href="../development/build_from_source/index.ht
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 04, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
       <br/>
     
   </p>
