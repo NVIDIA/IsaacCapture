@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..sdk.config import Configuration
+from ..sdk.errors import ValidationError
 from .artifacts import ArtifactStore
 from .episodes import Episode, ScanResult, scan, source_revision
 from .planner import Plan, build_plan, plan_counts
@@ -75,11 +77,13 @@ def start_run(
     settings: RunSettings | None = None,
     progress: Progress | None = None,
     profile: Mapping[str, Any] | None = None,
+    configuration: Configuration | None = None,
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``.
 
-    ``profile`` is the quality profile (its JSON form) the registry was built with; it is stored in the run
-    manifest so a resume rebuilds the same registry without the original file.
+    ``profile`` is the legacy quality profile (its JSON form) the registry was built with. ``configuration`` is a
+    per-gate configuration already frozen by ``freeze_configuration``. Either is stored in the run manifest so a
+    resume rebuilds the same registry without the original files.
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -115,6 +119,8 @@ def start_run(
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
     if profile is not None:
         manifest["profile"] = dict(profile)
+    if configuration is not None:
+        manifest["configuration"] = _snapshot(configuration, work_dir)
     try:
         with run_lock(directory):
             # Checked under the lock so two starts of one id cannot both pass it before either writes the manifest.
@@ -153,6 +159,12 @@ def resume_run(
             manifest[key]  # a run.json that parses but lacks a part of the plan is unusable, not a crash
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
+    try:
+        # A run's frozen assets are checked here, so a caller that supplies its own registry cannot skip them
+        # even when every job is already cached.
+        saved_configuration(run_id, work_dir)
+    except ValidationError as exc:
+        return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
     ]
@@ -183,6 +195,50 @@ def saved_profile(run_id: str, work_dir: Path) -> dict[str, Any] | None:
         return None
     profile = manifest.get("profile")
     return profile if isinstance(profile, dict) else None
+
+
+def _staged_dir(work_dir: Path, configuration: Configuration) -> Path:
+    """Where a configuration's assets are kept, named by its digest."""
+    return work_dir / "configs" / configuration.digest
+
+
+def freeze_configuration(configuration: Configuration, work_dir: Path) -> Configuration:
+    """The configuration with its assets copied into ``work_dir``, which is what a run must then use.
+
+    Nothing is read from the original files afterwards, so editing them cannot change a run's scoring.
+    Raises ``ValidationError`` if an asset changed while it was being copied.
+    """
+    work_dir = Path(os.path.abspath(work_dir))
+    if configuration.legacy is not None:
+        return configuration
+    return configuration.stage(_staged_dir(work_dir, configuration))
+
+
+def _snapshot(configuration: Configuration, work_dir: Path) -> dict[str, Any]:
+    """The manifest record of a frozen configuration: its content and where its assets are staged."""
+    return {
+        **configuration.to_snapshot(),
+        "root": _staged_dir(work_dir, configuration).relative_to(work_dir).as_posix(),
+    }
+
+
+def saved_configuration(run_id: str, work_dir: Path) -> Configuration | None:
+    """The per-gate configuration a saved run was started with, or None if it was not started with one.
+
+    Raises ``ValidationError`` if the frozen configuration is malformed or any staged asset is missing or changed.
+    """
+    work_dir = Path(os.path.abspath(work_dir))
+    try:
+        manifest = json.loads((run_dir(work_dir, run_id) / RUN_MANIFEST).read_text())
+    except (OSError, ValueError):
+        return None
+    snapshot = manifest.get("configuration") if isinstance(manifest, dict) else None
+    if not isinstance(snapshot, dict):
+        return None
+    root = snapshot.get("root")
+    if not isinstance(root, str):
+        raise ValidationError(f"run {run_id}: the frozen configuration has no asset directory")
+    return Configuration.from_snapshot(snapshot, work_dir / root)
 
 
 def _revision_of(registry: Registry, name: str) -> str | None:

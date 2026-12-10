@@ -89,6 +89,9 @@ class ProcessDefinition:
     outputs: tuple[str, ...] = ()
     needs_gpu: bool = False
     criterion_inputs: Callable[[Episode], str | None] | None = None
+    #: Digest of per-episode inputs the episode revision does not cover (files beside the session, say); it is
+    #: part of the job's cache key, so a change there makes the product and everything built on it stale.
+    episode_identity: Callable[[Episode], str] | None = None
 
 
 class Registry:

@@ -7,16 +7,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 
+from .config import Configuration, criterion_owner, resolve_configuration
 from .criteria import CRITERIA
 from .descriptors import CriterionDescriptor, GateDescriptor, validate_result
 from .discovery import ScanResult, scan
 from .errors import EvidenceUnavailable, ValidationError
 from .gates import GATES
+from .preparation import PreparationCache
 from .profile import Profile
 from .readers import READERS
 from .refs import EpisodeRef
@@ -36,13 +40,43 @@ def _reader(ref: EpisodeRef):
         ) from None
 
 
+class _Once:
+    """A zero-argument call evaluated at most once, its outcome (value or exception) shared by every caller."""
+
+    def __init__(self, call: Callable[[], Any]) -> None:
+        self._call = call
+        self._lock = threading.Lock()
+        self._done = False
+        self._value: Any = None
+        self._error: BaseException | None = None
+
+    def __call__(self) -> Any:
+        with self._lock:
+            if not self._done:
+                try:
+                    self._value = self._call()
+                except BaseException as exc:  # noqa: BLE001 -- re-raised to every caller below
+                    self._error = exc
+                self._done = True
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
 def evaluate_criterion(
-    descriptor: CriterionDescriptor, compute: Any, ref: EpisodeRef, profile: Profile
+    descriptor: CriterionDescriptor,
+    compute: Any,
+    ref: EpisodeRef,
+    profile: Profile,
+    prepare: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """One criterion on one episode, synchronously: the single code path every entry point uses.
 
-    Never raises. Missing evidence gives an ``unavailable`` result and any other failure an ``error`` result, each
-    with a diagnostic. Every returned result, whatever its status, is validated against the descriptor's schema.
+    ``prepare`` returns what the criterion reads; without it that is the episode opened by its reader. A failure
+    to prepare is reported like a failure to compute. Never raises. Missing evidence gives an ``unavailable``
+    result and any other failure an ``error`` result, each with a diagnostic. Every returned result, whatever
+    its status, is validated against the descriptor's
+    schema.
     """
     reader = _reader(ref)
 
@@ -51,7 +85,7 @@ def evaluate_criterion(
         return criterion_result(descriptor, ref, profile, (reader.id, reader.revision), **fields)
 
     try:
-        out = result(**compute(reader.open(ref), profile))
+        out = result(**compute(prepare() if prepare is not None else reader.open(ref), profile))
     except EvidenceUnavailable as exc:
         out = result(status="unavailable", diagnostic={"reason": str(exc)})
     except Exception as exc:  # noqa: BLE001 -- a failure while reading or computing is reported on the result
@@ -127,12 +161,21 @@ def validate_minimum_levels(profile: Profile) -> None:
 
 
 class Dataset:
-    """A resolved dataset revision: a frozen episode list plus the profile its results are judged against."""
+    """A resolved dataset revision: a frozen episode list plus the configuration its results are judged against."""
 
-    def __init__(self, scan_result: ScanResult, profile: Profile) -> None:
-        """Freeze the scan's episodes (in discovery order) and derive the dataset revision from them."""
-        validate_minimum_levels(profile)
-        self.profile = profile
+    def __init__(
+        self, scan_result: ScanResult, profile: Profile | Configuration, work_dir: Path | None = None
+    ) -> None:
+        """Freeze the scan's episodes (in discovery order) and derive the dataset revision from them.
+
+        ``work_dir`` is where gate preparations are kept between calls; without it they live in a temporary
+        directory that is removed with the dataset.
+        """
+        self.configuration = resolve_configuration(profile)
+        #: The profile for criteria outside any gate; for a legacy profile, the profile itself.
+        self.profile = self.configuration.base_profile
+        validate_minimum_levels(self.profile)
+        self.preparations = PreparationCache(None if work_dir is None else Path(work_dir) / "preparations")
         self.episodes: list[EpisodeRef] = list(scan_result.episodes)
         self.shards: dict[str, list[str]] = {k: list(v) for k, v in scan_result.shards.items()}
         self.unreadable = list(scan_result.unreadable)
@@ -158,6 +201,33 @@ class Dataset:
         except KeyError:
             raise ValidationError(f"unknown gate {gate_id!r}; known: {', '.join(sorted(GATES))}") from None
         return Gate(self, descriptor, gate_rule)
+
+    def _preparer(self, gate_id: str | None, ref: EpisodeRef) -> Callable[[], Any] | None:
+        """A shared call that prepares ``ref`` for a gate, or None when the gate reads the native episode."""
+        preparation = self.configuration.preparation_for(gate_id)
+        if preparation is None:
+            return None
+        return _Once(lambda: self.preparations.get(preparation, ref))
+
+    def _evaluate(
+        self,
+        descriptor: CriterionDescriptor,
+        compute: Any,
+        ref: EpisodeRef,
+        gate_id: str | None,
+        prepare: Callable[[], Any] | None = None,
+    ) -> dict[str, Any]:
+        """One criterion under ``gate_id``'s configuration; unavailable if the benchmark does not enable it."""
+        configuration = self.configuration
+        if not configuration.configures(gate_id):
+            reason = f"gate {gate_id!r} is not configured by profile {configuration.profile_id!r}"
+
+            def unconfigured(*_: Any) -> dict[str, Any]:
+                raise EvidenceUnavailable(reason)
+
+            return evaluate_criterion(descriptor, unconfigured, ref, configuration.base_profile)
+        prepare = prepare or self._preparer(gate_id, ref)
+        return evaluate_criterion(descriptor, compute, ref, configuration.profile_for(gate_id), prepare)
 
     def select(self, episode_id: str | None = None, shard_id: str | None = None) -> EpisodeRef | list[EpisodeRef]:
         """Resolve the identifiers of a run: one episode, or every episode of a shard in manifest order.
@@ -233,8 +303,9 @@ class Criterion(_Runner):
         self.descriptor, self._compute = descriptor, compute
 
     def _one(self, ref: EpisodeRef) -> dict[str, Any]:
-        """The criterion's result on one episode."""
-        return evaluate_criterion(self.descriptor, self._compute, ref, self.dataset.profile)
+        """The criterion's result on one episode, under the configuration of the gate that owns it."""
+        owner = criterion_owner(self.descriptor.id)
+        return self.dataset._evaluate(self.descriptor, self._compute, ref, owner)
 
 
 class Gate(_Runner):
@@ -246,30 +317,32 @@ class Gate(_Runner):
         self.descriptor, self._gate_rule = descriptor, gate_rule
 
     def _one(self, ref: EpisodeRef) -> dict[str, Any]:
-        """The gate report on one episode: each member once, then the gate rule."""
+        """The gate report on one episode: prepare once, each member once, then the gate rule."""
+        gate_id = self.descriptor.id
+        prepare = self.dataset._preparer(gate_id, ref)
         members = {
-            criterion_id: self.dataset.get_criterion(criterion_id)._one(ref)
+            criterion_id: self.dataset._evaluate(*CRITERIA[criterion_id], ref, gate_id, prepare)
             for criterion_id in self.descriptor.members
         }
-        return apply_gate_rule(self.descriptor, self._gate_rule, members, self.dataset.profile)
+        return apply_gate_rule(
+            self.descriptor, self._gate_rule, members, self.dataset.configuration.profile_for(gate_id)
+        )
 
 
-def open_dataset(source: str | Path, profile: Profile | dict[str, Any] | str | Path | None = None) -> Dataset:
+def open_dataset(
+    source: str | Path,
+    profile: Profile | Configuration | dict[str, Any] | str | Path | None = None,
+    work_dir: Path | None = None,
+) -> Dataset:
     """Discover the episodes at ``source`` (tree, episode, collection or dataset manifest) and freeze them.
 
-    ``profile`` may be a ``Profile``, its JSON form, a path to a JSON file, or None for the default profile.
+    ``profile`` may be a ``Profile``, its JSON form, a ``Configuration``, a path to a legacy profile file, a path
+    to a per-gate benchmark directory or its ``profile.json``, or None for the default profile. ``work_dir``
+    keeps gate preparations between runs.
     """
-    if profile is None:
-        resolved = Profile()
-    elif isinstance(profile, Profile):
-        profile.validate()
-        resolved = profile
-    elif isinstance(profile, dict):
-        resolved = Profile.from_json(profile)
-    else:
-        resolved = Profile.load(Path(profile))
+    resolved = resolve_configuration(profile)
     path = Path(source)
     found = scan(path)
     if not found.episodes and not found.shards:
         raise ValidationError(f"no episodes found at {path}")
-    return Dataset(found, resolved)
+    return Dataset(found, resolved, work_dir)

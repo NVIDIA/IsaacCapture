@@ -48,6 +48,10 @@ class Profile:
     minimum_rate_threshold: float = 0.86
     #: Must-have criteria: criterion id -> the lowest level that counts as met. A gate reports any that are unmet.
     minimum_levels: Mapping[str, int] = field(default_factory=dict)
+    #: Set on a per-gate view of a benchmark configuration: that gate's effective settings and configuration
+    #: digest. A legacy profile leaves both unset and is identified by its own fields.
+    config: Mapping[str, Any] = field(default_factory=dict)
+    gate_digest: str | None = None
 
     def stream(self, name: str) -> StreamProfile:
         """The profile of one stream, defaulting to required with no configured rate."""
@@ -59,11 +63,16 @@ class Profile:
         data["streams"] = {name: asdict(sp) for name, sp in sorted(self.streams.items())}
         data["minimum_levels"] = dict(sorted(self.minimum_levels.items()))
         data["camera_streams"] = None if self.camera_streams is None else list(self.camera_streams)
+        data.pop("gate_digest")
+        if not data["config"] or self.gate_digest is not None:
+            data.pop("config")
         return data
 
     @property
     def digest(self) -> str:
-        """A short fingerprint of every limit, for cache keys."""
+        """A short fingerprint of every limit, for cache keys; a gate view carries its gate's digest."""
+        if self.gate_digest is not None:
+            return self.gate_digest[:12]
         return hashlib.sha256(json.dumps(self.to_json(), sort_keys=True).encode()).hexdigest()[:12]
 
     @classmethod
