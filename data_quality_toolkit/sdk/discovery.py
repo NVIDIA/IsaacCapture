@@ -92,6 +92,23 @@ def _is_skipped(name: str) -> bool:
     return name.startswith(".") or name.endswith(_SKIPPED_SUFFIXES)
 
 
+#: Where a LeRobot dataset keeps its metadata.
+INFO_PATH = "meta/info.json"
+
+
+def is_lerobot_episode(path: Path) -> bool:
+    """Whether ``path`` is a LeRobot v2.x dataset root with a data file."""
+    info = path / INFO_PATH
+    try:
+        if not info.is_file() or not str(json.loads(info.read_text()).get("codebase_version", "")).startswith(
+            "v2"
+        ):
+            return False
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(path.glob("data/chunk-*/episode_*.parquet"))
+
+
 def is_episode(path: Path) -> bool:
     """Whether path is an episode: a Zarr group with at least one source group that stores capture times."""
     if _zarr_metadata(path) is None:
@@ -168,7 +185,13 @@ def scan(
     seen: dict[Path, str] = {}  # resolved path -> id already registered, for duplicate references
     skip = work_dir.resolve() if work_dir is not None else None
 
-    def register(root: Path, path: Path, episode_id: str | None = None, shard_id: str | None = None) -> None:
+    def register(
+        root: Path,
+        path: Path,
+        episode_id: str | None = None,
+        shard_id: str | None = None,
+        reader: str = "native",
+    ) -> None:
         """Add one episode, once per real path, and note a second path that claims an identity already seen."""
         real = path.resolve()
         if real in seen:
@@ -176,7 +199,11 @@ def scan(
             return
         try:
             episode = Episode(
-                episode_id or _episode_id(root, path), path, source_revision(path), shard_id=shard_id
+                episode_id or _episode_id(root, path),
+                path,
+                source_revision(path),
+                reader=reader,
+                shard_id=shard_id,
             )
         except OSError as exc:
             result.unreadable.append({"path": str(path), "reason": str(exc)})
@@ -216,6 +243,9 @@ def _walk(
     result.folders_visited += 1
     if on_progress is not None:
         on_progress(result.folders_visited, len(result.episodes))
+    if is_lerobot_episode(directory):
+        register(root, directory, reader="lerobot")
+        return
     if is_episode(directory):
         # An episode owns its subdirectories; descending would visit every chunk directory.
         register(root, directory)

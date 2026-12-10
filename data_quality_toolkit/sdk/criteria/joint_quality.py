@@ -15,17 +15,22 @@ from the in-memory commands (``joint_quality.commands = "mapping"``) or from the
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ..conversion.artifact import JointArtifacts, artifacts_for
+from ..conversion.diagnostics import ExportRecipe, diagnose_alignment
 from ..conversion.evaluation import Evaluation, evaluation_of, source_findings
-from ..conversion.robot import SIDES
+from ..conversion.lerobot import EMBODIMENTS, Delivered, Embodiment, read_delivered, video_identities
+from ..conversion.robot import SIDES, load_robot_profile
 from ..conversion.writer import published_evaluation
 from ..descriptors import CriterionDescriptor, MetricSpec
-from ..errors import EvidenceUnavailable
+from ..errors import EvidenceUnavailable, ValidationError
 from ..profile import Profile
 from ..readers.base import EpisodeData
 
@@ -104,8 +109,44 @@ def commands_source(profile: Profile) -> str:
     return str((profile.joint_quality or {}).get("commands", "published"))
 
 
-def _evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, JointArtifacts]:
-    """The shared evaluation of this episode's commands, and the artifacts it belongs to."""
+@lru_cache(maxsize=8)
+def _read_delivered(path: str, revision: str) -> Delivered:
+    """A delivered dataset, read once per revision."""
+    return read_delivered(path)
+
+
+@lru_cache(maxsize=8)
+def _videos(path: str, revision: str) -> dict[str, dict[str, Any]]:
+    """The delivered videos' identities, hashed once per revision."""
+    return video_identities(Path(path))
+
+
+def _embodiment(settings: dict[str, Any]) -> Embodiment:
+    """The embodiment named by the profile, with its declared motion budget and matching model, if any."""
+    ident = settings.get("embodiment", "dual_arm_hand_neck/v1")
+    if ident not in EMBODIMENTS:
+        raise ValidationError(f"unknown embodiment {ident!r}; known: {', '.join(sorted(EMBODIMENTS))}")
+    budget = settings.get("motion_budget") or {}
+    model = load_robot_profile(settings["robot_profile"]) if settings.get("robot_profile") else None
+    return dataclasses.replace(
+        EMBODIMENTS[ident],
+        velocity_limit_rad_s=budget.get("velocity_rad_s"),
+        acceleration_limit_rad_s2=budget.get("acceleration_rad_s2"),
+        model=model,
+    )
+
+
+def _delivered_evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, Delivered]:
+    """Commands of a delivered export by feature name, with no targets: the export carries none."""
+    delivered = _read_delivered(str(data.ref.path), data.ref.revision)
+    embodiment = _embodiment(profile.joint_quality or {})
+    return Evaluation(embodiment, delivered.commands(embodiment), None, None, None), delivered
+
+
+def _evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, JointArtifacts | None]:
+    """The shared evaluation of this episode's commands, and the artifacts it belongs to (none if delivered)."""
+    if getattr(data.ref, "reader", "native") == "lerobot":
+        return _delivered_evaluation(data, profile)[0], None
     art = _art(data, profile)
     if commands_source(profile) == "mapping":
         return evaluation_of(art), art
@@ -116,6 +157,67 @@ def _findings(art: JointArtifacts, kind: str) -> list[dict[str, Any]]:
     """Source intervals conversion saw invalid for the given stream kind, as diagnostics (never graded here)."""
     stream = "pico_controller" if kind == "wrist" else "manus_glove"
     return [f for f in source_findings(art) if f["stream"] == stream]
+
+
+def _require_targets(art: JointArtifacts | None, kind: str) -> None:
+    """Fidelity needs targets that exist independently of the commands; a delivered export has none."""
+    if art is None:
+        raise EvidenceUnavailable(
+            f"no {kind} targets accompany the delivered commands; they are not reconstructed from the commands"
+        )
+
+
+def _excursions(ev: Evaluation, limit: int = 10) -> list[dict[str, Any]]:
+    """The intervals furthest beyond the declared velocity or acceleration limits, by joint and side."""
+    robot, names = ev.robot, ev.commands.names
+    if robot.velocity_limit_rad_s is None or robot.acceleration_limit_rad_s2 is None:
+        return []
+    found = []
+    for side in SIDES:
+        for c in ev.columns(side):
+            for kind, series, limit_value in (
+                ("velocity", np.abs(ev.velocity[:, c]), robot.velocity_limit_rad_s),
+                ("acceleration", np.abs(ev.acceleration[:, c]), robot.acceleration_limit_rad_s2),
+            ):
+                for i in np.flatnonzero(series > limit_value):
+                    found.append(
+                        {
+                            "side": side,
+                            "joint": names[c],
+                            "kind": kind,
+                            "interval": [int(i), int(i) + (1 if kind == "velocity" else 2)],
+                            "time_s": float(ev.commands.times[i]),
+                            "value": float(series[i]),
+                            "limit": float(limit_value),
+                        }
+                    )
+    found.sort(key=lambda e: -e["value"] / e["limit"])
+    return found[:limit]
+
+
+def _delivery(data: EpisodeData, profile: Profile, art: JointArtifacts | None, ev: Evaluation) -> dict[str, Any]:
+    """Provenance, coverage and conversion diagnostics of a delivered export; nothing for a converted episode.
+
+    The alignment finding is reported beside the scores and never changes them.
+    """
+    if art is not None:
+        return {}
+    settings = profile.joint_quality or {}
+    delivered = _read_delivered(str(data.ref.path), data.ref.revision)
+    recipe = settings.get("export_recipe")
+    dt = np.diff(delivered.times)
+    return {
+        "delivery": {
+            "channels": delivered.channel_report(_embodiment(settings)),
+            "timing": {
+                "rows": int(delivered.times.size),
+                "interval_s": {"min": float(dt.min()), "median": float(np.median(dt)), "max": float(dt.max())},
+            },
+            "alignment": diagnose_alignment(delivered, ExportRecipe(**recipe) if recipe else None),
+            "videos": _videos(str(data.ref.path), data.ref.revision),
+            "task": delivered.task,
+        }
+    }
 
 
 # --- wrist_pose_fidelity ----------------------------------------------------------------------------------------
@@ -149,6 +251,7 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
     The right-minus-left residual, from the same per-wrist residuals, is reported as a diagnostic.
     """
     ev, art = _evaluation(data, profile)
+    _require_targets(art, "wrist")
     budgets, weights = _budgets(profile), _durations(ev.commands.times)
     errors = {s: ev.wrist_error(s) for s in SIDES}
     ok = {
@@ -202,6 +305,7 @@ HAND_ARTICULATION_FIDELITY = CriterionDescriptor(
 def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
     """Residuals of the forward kinematics of the emitted finger angles against the target landmarks."""
     ev, art = _evaluation(data, profile)
+    _require_targets(art, "landmark")
     budgets = _budgets(profile)
     weights = _durations(art.times)
     ok, peaks, compared = {}, [], {}
@@ -227,7 +331,7 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
 
 COMMAND_SMOOTHNESS = CriterionDescriptor(
     id="command_smoothness",
-    version="1.0",
+    version="1.1",
     purpose="Are the exported joint velocities and accelerations within the robot's motion limits?",
     requires=("joint commands", "timestamps"),
     optional=(),
@@ -251,10 +355,15 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
     Derivatives are taken over the actual sample intervals (not centred), so a command alternating every row
     is not smoothed away. An acceleration at a row spoils the two intervals that meet there.
     """
-    ev, _ = _evaluation(data, profile)
+    ev, art = _evaluation(data, profile)
     budgets, weights = _budgets(profile), ev.intervals
     vel, acc, names = ev.velocity, ev.acceleration, ev.commands.names
     robot = ev.robot
+    if robot.velocity_limit_rad_s is None or robot.acceleration_limit_rad_s2 is None:
+        raise EvidenceUnavailable(
+            "no motion budget is declared for these commands (joint_quality.motion_budget velocity_rad_s and "
+            "acceleration_rad_s2), so smoothness cannot be graded"
+        )
     ok, worst_joint, advisories = {}, {}, []
     for side in SIDES:
         cols = ev.columns(side)
@@ -273,7 +382,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
         float(weights.sum()),
         budgets,
         {"peak_velocity_rad_s": float(np.abs(vel).max()), "peak_acceleration_rad_s2": float(np.abs(acc).max())},
-        {"fastest_joint": worst_joint},
+        {"fastest_joint": worst_joint, "excursions": _excursions(ev), **_delivery(data, profile, art, ev)},
         advisories,
     )
 
@@ -282,7 +391,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
 
 JOINT_FEASIBILITY = CriterionDescriptor(
     id="joint_feasibility",
-    version="1.0",
+    version="1.1",
     purpose="Are the exported joint angles within the model's position limits?",
     requires=("joint commands", "robot model limits"),
     optional=(),
@@ -319,12 +428,13 @@ def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, 
         outside = ev.out_of_range(side)
         ok[side] = ~outside
         out_rows += int(outside.sum())
-        held = np.asarray(art.status[side] != "solved")
-        held_rows += int(held.sum())
-        holds[side] = {
-            "source_dropout_rows": int((held & ~art.targets.valid[side]).sum()),
-            "solver_holds_on_valid_targets": [int(i) for i in np.flatnonzero(held & art.targets.valid[side])],
-        }
+        if art is not None:
+            held = np.asarray(art.status[side] != "solved")
+            held_rows += int(held.sum())
+            holds[side] = {
+                "source_dropout_rows": int((held & ~art.targets.valid[side]).sum()),
+                "solver_holds_on_valid_targets": [int(i) for i in np.flatnonzero(held & art.targets.valid[side])],
+            }
         if outside.any():
             advisories.append(f"{side}: {int(outside.sum())} rows outside joint limits")
     eligible = {s: np.ones(weights.shape, dtype=bool) for s in SIDES}
@@ -333,7 +443,7 @@ def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, 
         float(weights.sum()),
         budgets,
         {"out_of_range_rows": out_rows, "held_rows": held_rows},
-        {"holds": holds},
+        {"holds": holds or "not reported: a delivered export carries no solver status"},
         advisories,
     )
 
