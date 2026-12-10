@@ -253,8 +253,8 @@ camera's lens baseline, and has no effect on an equirect sphere.
 Recenter
 ^^^^^^^^
 
-Recentering puts the surfaces back in front of you: press **space** in the terminal or in the
-window, or click the right stick.
+Recentering puts the surfaces back in front of you: click the right stick. The fixed view
+reads no keys; the space key recenters the :ref:`stabilized view <televiz-recenter>`.
 
 .. _televiz-list-configuration:
 

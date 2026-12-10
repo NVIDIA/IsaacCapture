@@ -194,7 +194,8 @@ either board.
         - Build the Jetson Argus source (``type: argus``).
       * - ``--with-rtp``
         - Install what split mode and ``loopback`` need: GStreamer, PyGObject and the native
-          codec. On a Jetson the codec build is skipped and the sender uses GStreamer's encoder.
+          codec. On a Jetson the codec cannot be built: setup says so and goes on, and the
+          sender uses GStreamer's encoder.
       * - ``--sender-only``
         - The robot-side install: the sender alone, without ``isaaccapture`` and ``televiz``.
       * - ``--no-v4l2``, ``--no-oakd``
@@ -285,7 +286,7 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
      - ``argus``
      - `Jetson Argus / GMSL cameras`_
      - Yes
-     - No shipped config
+     - Not supported yet
    * - Video file
      - ``video``
      - None
@@ -302,6 +303,10 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
      - :doc:`/references/camera_streaming`
      - Yes
      - Not supported yet
+
+Where a camera needs a setup flag, rerun setup with the flags of your first run and that
+flag. Keep ``--python`` and ``--wheel``: without ``--wheel`` setup looks for a release of
+Isaac Capture, and offers to build it from this checkout when there is none.
 
 ZED
 ^^^
@@ -345,7 +350,7 @@ YAML:
 
 .. code-block:: bash
 
-   examples/televiz/televiz.sh setup --with-argus --jetson
+   examples/televiz/televiz.sh setup --jetson --python 3.12 --wheel install/wheels/isaaccapture-*-cp312-*.whl --with-argus
    /usr/sbin/nvargus_nvraw --lps
 
 :code-file:`configs/fixed/argus_shw5g.yaml <examples/televiz/configs/fixed/argus_shw5g.yaml>` is

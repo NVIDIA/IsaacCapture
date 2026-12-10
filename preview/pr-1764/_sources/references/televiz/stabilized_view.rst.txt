@@ -149,7 +149,7 @@ calibration from the camera itself. Then:
 Placement and controls
 ----------------------
 
-Lock modes, the controller layout and recentering work as in the fixed view; see its
+Lock modes and the controller layout work as in the fixed view; see its
 :ref:`placement and lock modes <televiz-fixed-placement>` and
 :ref:`controller bindings <camera-streaming-controls>`. The stabilized view differs in these
 points:
@@ -171,9 +171,9 @@ points:
 - **X:** switches the stabilization off and on. Off, the picture no longer turns with the
   camera. The picture is always a flat plane, so there is no shape to cycle.
 - **Left stick:** the picture's size (←/→) and height (↑/↓).
-- **Recenter:** it also starts the tracker over, which clears drift and a tilted world: keep
-  the camera still for a moment. After a recenter on the headset itself, recenter the example
-  too.
+- **Recenter:** the right stick's click, or **space** in the run terminal or in the window.
+  It also starts the tracker over, which clears drift and a tilted world: keep the camera
+  still for a moment. After a recenter on the headset itself, recenter the example too.
 - **Readout:** a change shows on the panel in the headset and in the log.
 
 .. dropdown:: Changing the bindings

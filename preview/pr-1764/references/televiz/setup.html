@@ -638,7 +638,8 @@ build has no CloudXR runtime, so the headset view cannot start with it.</p></td>
 </tr>
 <tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-rtp</span></code></p></td>
 <td><p class="sd-card-text">Install what split mode and <code class="docutils literal notranslate"><span class="pre">loopback</span></code> need: GStreamer, PyGObject and the native
-codec. On a Jetson the codec build is skipped and the sender uses GStreamer’s encoder.</p></td>
+codec. On a Jetson the codec cannot be built: setup says so and goes on, and the
+sender uses GStreamer’s encoder.</p></td>
 </tr>
 <tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--sender-only</span></code></p></td>
 <td><p class="sd-card-text">The robot-side install: the sender alone, without <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> and <code class="docutils literal notranslate"><span class="pre">televiz</span></code>.</p></td>
@@ -732,7 +733,7 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
 <td><p><code class="docutils literal notranslate"><span class="pre">argus</span></code></p></td>
 <td><p><a class="reference internal" href="#jetson-argus-gmsl-cameras">Jetson Argus / GMSL cameras</a></p></td>
 <td><p>Yes</p></td>
-<td><p>No shipped config</p></td>
+<td><p>Not supported yet</p></td>
 </tr>
 <tr class="row-even"><td><p>Video file</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">video</span></code></p></td>
@@ -756,6 +757,9 @@ one capture and a stereo calibration, so it takes fewer cameras than the fixed v
 </tbody>
 </table>
 </div>
+<p>Where a camera needs a setup flag, rerun setup with the flags of your first run and that
+flag. Keep <code class="docutils literal notranslate"><span class="pre">--python</span></code> and <code class="docutils literal notranslate"><span class="pre">--wheel</span></code>: without <code class="docutils literal notranslate"><span class="pre">--wheel</span></code> setup looks for a release of
+Isaac Capture, and offers to build it from this checkout when there is none.</p>
 <section id="zed">
 <h3>ZED<a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
 <p>Install the ZED SDK, then rerun setup with <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> (and <code class="docutils literal notranslate"><span class="pre">--zed-sdk</span> <span class="pre">PATH</span></code> for an SDK
@@ -786,7 +790,7 @@ v4l2-ctl<span class="w"> </span>--device<span class="o">=</span>/dev/videoN<span
 <p>Argus support captures on the Jetson itself, from Argus EGLStreams, for the lowest
 camera-to-display latency. Install it, then confirm the sensor indices before editing the
 YAML:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--with-argus<span class="w"> </span>--jetson
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl<span class="w"> </span>--with-argus
 /usr/sbin/nvargus_nvraw<span class="w"> </span>--lps
 </pre></div>
 </div>
@@ -1138,7 +1142,7 @@ udev rule for an OAK-D, and <code class="docutils literal notranslate"><span cla
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
       <br/>
     
   </p>
