@@ -6,7 +6,7 @@ Camera Streaming
 
 The :doc:`Televiz example </references/televiz>` can show cameras that are captured on another
 machine: a sender on the robot streams each camera as RTP H.264, and Televiz on the workstation
-shows the streams as an untracked camera list. This page is about that split mode.
+shows the streams in the fixed view. This page is about that split mode.
 
 Setup, the cameras, the view, configuration and troubleshooting are in the
 :doc:`Televiz guide </references/televiz>`, which also holds what this page described when the
@@ -39,10 +39,15 @@ the viewer on the workstation (``source: rtp``).
 In split mode every camera entry must pin ``width``, ``height``, and ``fps`` in the YAML — the
 receiver sizes its decoder from the config, not from the wire.
 
+Each stream is UDP to the camera's ``rtp.port`` on the workstation, and to ``rtp.port_right``
+for the right eye of a stereo camera. Open those ports in the workstation's firewall (with
+``ufw``: ``sudo ufw allow 5000:5001/udp``). A stream to a closed port shows no picture, and
+the sender reports no error.
+
 The workstation needs the RTP dependencies, which ``setup`` does not install by default — re-run
-it with ``--with-rtp`` if you provisioned for direct mode first, and with
-``--build-from-source`` again if the first setup had it. The robot side is handled by
-``deploy``, which implies the flag.
+it with ``--with-rtp`` if you provisioned for direct mode first, together with the flags of
+that first setup (``--python`` and ``--wheel``, or ``--build-from-source``). The robot side is
+handled by ``deploy``, which implies the flag.
 
 Set ``source: rtp`` in the config, export the robot/streaming credentials once per shell, then
 deploy the sender and run the viewer:
@@ -114,6 +119,8 @@ Loopback is a testing / debugging aid, not a deployment mode: ``examples/televiz
 examples/televiz/configs/fixed/v4l2.yaml`` runs the sender and viewer together on ``127.0.0.1`` — the quickest way to
 smoke-test the RTP path on one machine. It also works camera-free with a mono ``type: video``
 entry: ``examples/televiz/televiz.sh loopback examples/televiz/configs/fixed/replay.yaml`` runs as shipped.
+Run it on a workstation: a Jetson can send but not decode the stream, so the viewer there
+shows no picture.
 
 Two things to know when running it:
 

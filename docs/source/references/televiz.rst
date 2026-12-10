@@ -222,7 +222,9 @@ Next steps
        "your-own-recording": "televiz/stabilized_view.html#televiz-own-recording", "zed":
        "televiz/setup.html#zed", "sharing-the-xr-session-with-teleopsession":
        "../development/visualization.html#sharing-the-xr-session"};
-     var to = moved[window.location.hash.slice(1)];
-     if (to) { window.location.replace(to); }
+     var section = window.location.hash.slice(1);
+     if (Object.prototype.hasOwnProperty.call(moved, section)) {
+       window.location.replace(moved[section]);
+     }
    })();
    </script>
