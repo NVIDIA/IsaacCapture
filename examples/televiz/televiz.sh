@@ -361,7 +361,7 @@ cmd_deploy() {
         log_info "Run manually with:"
         log_info "  ssh $REMOTE_USER@$REMOTE_HOST 'cd ~/televiz_cameras && .venv/bin/python -m isaaccapture_examples.televiz_cameras.camera_streamer $config$manual_host_flag'"
         log_info "Re-run without --no-service when you're ready to install the systemd unit."
-        log_info "A unit an earlier deploy installed is unchanged, and so are the lists it names."
+        log_info "A unit an earlier deploy installed is unchanged. The list it names is too, unless it is no longer in $CAMERA_LISTS_REL here: then it is gone from the robot."
         return 0
     fi
 

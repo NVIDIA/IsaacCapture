@@ -11,7 +11,8 @@ a robot to a workstation, and the setup script. View live cameras, recorded
 video, or synthetic feeds in an XR headset or desktop window.
 
 It is a package of its own because the sender runs on a robot without
-`isaaccapture`: `../televiz.sh deploy` copies this folder alone. On a workstation,
+`isaaccapture`: `../televiz.sh deploy` copies this folder and the camera lists of
+`../configs/fixed`. On a workstation,
 `televiz.sh setup` installs it together with televiz, which shows the cameras:
 `python -m isaaccapture_examples.televiz <config>`.
 
