@@ -468,8 +468,11 @@ the <a class="reference internal" href="fixed_view.html"><span class="doc">fixed
 <a class="reference internal" href="../requirements.html"><span class="doc">system requirements</span></a>.</p></li>
 <li><p>Or a Jetson; see <a class="reference internal" href="#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>:</p>
 <ul>
-<li><p><strong>Orin:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack-sdk-62" rel="noopener noreferrer" target="_blank">JetPack 6.2</a></p></li>
-<li><p><strong>Thor:</strong> <a class="reference external" href="https://docs.nvidia.com/jetson/agx-thor-devkit/user-guide/latest/setup_jetpack.html" rel="noopener noreferrer" target="_blank">JetPack 7.2.1</a></p></li>
+<li><p><strong>Orin:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack-sdk-62" rel="noopener noreferrer" target="_blank">JetPack 6.2.x</a> or
+<a class="reference external" href="https://docs.nvidia.com/jetson/agx-orin-devkit/user-guide/latest/setup_jetpack.html" rel="noopener noreferrer" target="_blank">7.2.1</a>.
+cuVSLAM’s release has files for an Orin with JetPack 6 only; with JetPack 7 the stabilized
+view needs a cuVSLAM you build (<a class="reference internal" href="#televiz-cuvslam-from-source"><span class="std std-ref">how</span></a>).</p></li>
+<li><p><strong>Thor:</strong> <a class="reference external" href="https://developer.nvidia.com/embedded/jetpack" rel="noopener noreferrer" target="_blank">JetPack 7.x</a></p></li>
 <li><p>A camera’s own SDK can narrow this: check which JetPack releases the vendor’s SDK
 supports for your camera.</p></li>
 </ul>
@@ -567,8 +570,8 @@ its Python package into the Televiz environment in place of <code class="docutil
 </details></section>
 <section id="on-a-jetson">
 <span id="televiz-jetson"></span><h3>On a Jetson<a class="headerlink" href="#on-a-jetson" title="Link to this heading">#</a></h3>
-<p>The steps are the same on an Orin and a Thor, with <code class="docutils literal notranslate"><span class="pre">--jetson</span></code> added
-(<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
+<p>The steps are the same on an Orin with JetPack 6 and a Thor with JetPack 7, with <code class="docutils literal notranslate"><span class="pre">--jetson</span></code>
+added (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
 <span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
 <span class="c1"># For the stabilized view only</span>
@@ -579,6 +582,9 @@ python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.te
 <li><p><code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code> installs cuVSLAM’s wheel on a Thor and builds its Python package on an
 Orin, in about a minute. <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">orin</span></code> or <code class="docutils literal notranslate"><span class="pre">--target</span> <span class="pre">thor</span></code> names the board where
 <code class="docutils literal notranslate"><span class="pre">/proc/device-tree/model</span></code> does not.</p></li>
+<li><p><strong>An Orin with JetPack 7</strong> has no cuVSLAM files in the release. Build cuVSLAM yourself
+(<a class="reference internal" href="#televiz-cuvslam-from-source"><span class="std std-ref">how</span></a>), or skip that
+command and the stabilized view’s first run and start with <a class="reference internal" href="fixed_view.html#recorded-camera-streaming"><span class="std std-ref">First run: a recording, no camera</span></a>.</p></li>
 <li><p><strong>In a headset on an Orin</strong>, set the built-in compositor first: <code class="docutils literal notranslate"><span class="pre">render.composition:</span>
 <span class="pre">builtin</span></code> in a stabilized-view config, <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> on every camera of a camera list.
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/synthetic_orin.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/synthetic_orin.yaml</a> and

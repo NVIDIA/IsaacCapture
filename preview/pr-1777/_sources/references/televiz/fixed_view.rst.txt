@@ -201,7 +201,8 @@ changes how the picture reads, the left its size and shape.
    * - ``B``
      - Mono or stereo: both eyes see the left image, or each its own.
    * - ``X``
-     - Cycles the shape: ``quad`` → ``cylinder`` → ``equirect``.
+     - Cycles the shape: ``quad`` → ``cylinder`` → ``equirect``. Not on a Jetson Orin, which
+       shows a ``quad`` only.
    * - ``Y``
      - Reset: back to the YAML's values.
    * - Left stick
