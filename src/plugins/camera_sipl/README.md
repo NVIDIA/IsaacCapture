@@ -53,6 +53,9 @@ skipped with a warning. The camera library is then built with dmabuf memory, the
 hardware buffers ([A camera on a GPU](../../core/camera/README.md#a-camera-on-a-gpu)), which
 this plugin needs, and for which it also needs the CUDA Toolkit.
 
+The plugin supports JetPack 7.2 and later: it uses the Jetson SIPL API of JetPack 7.2, a
+major release of that API, and does not build against the API of JetPack 7.0 or 7.1.
+
 The plugin has run on a Jetson AGX Thor with JetPack 7.2, with sensors at 30 frames a
 second, and on no other board yet.
 

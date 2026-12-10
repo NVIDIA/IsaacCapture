@@ -34,7 +34,7 @@ Pick your plugin
       - **For:** MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver
       - **Framework:** Argus (libargus), from the Jetson Multimedia API
       - **Cameras:** opened one by one; a camera that is missing leaves the others running
-      - **Tested on:** Jetson AGX Orin, JetPack 6.2
+      - **JetPack:** 6.x and 7.x
       +++
       Set up camera_argus
 
@@ -46,7 +46,7 @@ Pick your plugin
         NITO tuning files
       - **Framework:** SIPL, from the Jetson SIPL API package
       - **Cameras:** brought up together; all of the plugin's cameras wait for a missing one
-      - **Tested on:** Jetson AGX Thor, JetPack 7.2
+      - **JetPack:** 7.2 and later
       +++
       Set up camera_sipl
 
@@ -111,7 +111,8 @@ camera_argus
    * - Executable, socket
      - ``camera_argus_plugin``, ``camera-argus.sock``
    * - Needs
-     - Jetson Multimedia API (``nvidia-l4t-jetson-multimedia-api``), CUDA Toolkit
+     - JetPack 6.x or 7.x, Jetson Multimedia API (``nvidia-l4t-jetson-multimedia-api``),
+       CUDA Toolkit
    * - Source
      - :code-dir:`src/plugins/camera_argus`
 
@@ -205,9 +206,10 @@ camera_sipl
    * - Executable, socket
      - ``camera_sipl_plugin``, ``camera-sipl.sock``
    * - Needs
-     - Jetson SIPL API package (``/usr/src/jetson_sipl_api``, or where ``CAMERA_SIPL_ROOT``
-       says), CUDA Toolkit, and from the camera's vendor: its SIPL (UDDF) drivers, a SIPL
-       query JSON file, and a NITO tuning file for each camera module
+     - JetPack 7.2 or later, the Jetson SIPL API package of the board's release
+       (``/usr/src/jetson_sipl_api``, or where ``CAMERA_SIPL_ROOT`` says), CUDA Toolkit, and
+       from the camera's vendor: its SIPL (UDDF) drivers, a SIPL query JSON file, and a NITO
+       tuning file for each camera module
    * - Source
      - :code-dir:`src/plugins/camera_sipl`
 
