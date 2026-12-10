@@ -316,8 +316,6 @@ void EgoCamera::Impl::finish_reconnect()
     publish_calibration();
     capture_epoch_started_ns_ = core::os_monotonic_now_ns();
     capture_active_.store(true, std::memory_order_release);
-    // Startup readiness sees SDK frames before capture is enabled.
-    wait_for_video_delivery();
     wait_for_active_auxiliary_readiness();
     publish_periodic_device_state();
     ++auxiliary_stats_.successful_reconnects;

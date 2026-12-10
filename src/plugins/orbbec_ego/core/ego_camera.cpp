@@ -66,7 +66,7 @@ void log_sdk_release(std::string_view operation, const auto& release, bool devic
     }
 }
 
-const char* prepare_sdk_logging()
+void prepare_sdk_logging()
 {
     static std::once_flag once;
     std::call_once(once,
@@ -99,7 +99,6 @@ const char* prepare_sdk_logging()
                                }
                            });
                    });
-    return "";
 }
 
 } // namespace
@@ -119,11 +118,10 @@ std::shared_ptr<EgoSdkDevice> adopt_ego_device(std::shared_ptr<ob::Device> devic
 } // namespace detail
 
 EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfig>& streams, std::unique_ptr<FrameSink> sink)
-    : config_(config),
-      context_(std::make_unique<ob::Context>(prepare_sdk_logging())),
-      streams_(streams),
-      sink_(std::move(sink))
+    : config_(config), streams_(streams), sink_(std::move(sink))
 {
+    prepare_sdk_logging();
+    context_ = std::make_unique<ob::Context>("");
 }
 
 void EgoCamera::Impl::start()
@@ -598,7 +596,8 @@ bool EgoCamera::preview_closed() const
 
 void EgoCamera::list_capabilities(const CaptureConfig& config)
 {
-    ob::Context context(prepare_sdk_logging());
+    prepare_sdk_logging();
+    ob::Context context("");
 #if defined(__linux__) || defined(__ANDROID__)
     context.setUvcBackendType(OB_UVC_BACKEND_TYPE_LIBUVC);
 #endif

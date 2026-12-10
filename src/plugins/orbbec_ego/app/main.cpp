@@ -20,12 +20,12 @@
 namespace
 {
 
-std::atomic<bool> stop_requested{ false };
+std::atomic_flag stop_requested{};
 
 void signal_handler(int signal)
 {
     if (signal == SIGINT || signal == SIGTERM)
-        stop_requested.store(true, std::memory_order_relaxed);
+        stop_requested.test_and_set(std::memory_order_relaxed);
 }
 
 core::OrbbecEgoCameraStream parse_camera_name(const std::string& name)
@@ -264,13 +264,13 @@ try
 
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
-    capture_config.stop_requested = [] { return stop_requested.load(std::memory_order_relaxed); };
+    capture_config.stop_requested = [] { return stop_requested.test(std::memory_order_relaxed); };
     auto sink =
         plugins::ego::create_frame_sink(streams, collection_prefix, plugin_root_id, capture_config.stop_requested);
     plugins::ego::EgoCamera camera(capture_config, streams, std::move(sink));
     const auto stats_interval = std::chrono::seconds(5);
     auto last_stats = std::chrono::steady_clock::now();
-    while (!stop_requested.load(std::memory_order_relaxed))
+    while (!stop_requested.test(std::memory_order_relaxed))
     {
         camera.update();
         if (camera.preview_closed())

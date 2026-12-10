@@ -215,7 +215,6 @@ private:
 
     // Video capture.
     void start_video(const std::shared_ptr<ob::Config>& pipeline_config);
-    void wait_for_video_delivery();
     void validate_video_liveness() const;
     void receive_video_frame_set(std::shared_ptr<ob::FrameSet> frame_set);
     void drain_video_frames(bool wait_for_frame = true);

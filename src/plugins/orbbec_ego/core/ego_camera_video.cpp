@@ -258,6 +258,7 @@ void VideoStartupReadiness::wait(const std::function<bool()>& cancelled)
 
 void EgoCamera::Impl::start_video(const std::shared_ptr<ob::Config>& pipeline_config)
 {
+    // Validate the profiles before enabling capture. Per-eye liveness monitors delivery once capture is active.
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
     producers_->video.start(pipeline_config,
                             [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
@@ -270,35 +271,6 @@ void EgoCamera::Impl::start_video(const std::shared_ptr<ob::Config>& pipeline_co
                                     readiness->observe(*frame_set);
                             });
     readiness->wait(config_.stop_requested);
-}
-
-void EgoCamera::Impl::wait_for_video_delivery()
-{
-    const auto ready = [this]
-    {
-        return std::all_of(streams_.begin(), streams_.end(),
-                           [this](const StreamConfig& stream) { return stats_.at(stream.camera).epoch_frame_count > 0; });
-    };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!ready() && std::chrono::steady_clock::now() < deadline)
-    {
-        check_cancelled();
-        drain_video_frames();
-        drain_events();
-        if (const auto failure = sink_->metadata_error(); !failure.empty())
-            throw std::runtime_error("Ego metadata publication failed: " + failure);
-        rethrow_async_error();
-    }
-    rethrow_async_error();
-    if (ready())
-        return;
-    std::string missing;
-    for (const auto& stream : streams_)
-    {
-        if (stats_.at(stream.camera).epoch_frame_count == 0)
-            missing += " " + std::string(core::EnumNameOrbbecEgoCameraStream(stream.camera));
-    }
-    throw std::runtime_error("Timed out waiting for video streams after reconnect:" + missing);
 }
 
 void EgoCamera::Impl::validate_video_liveness() const
