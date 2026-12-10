@@ -717,8 +717,8 @@ camera runs at 8 frames per second or slower. The <code class="docutils literal 
 frames lost and dropped, but not captures the camera skipped without numbering them. If the
 reason says the engine found no landmarks, the view had nothing to track: uncover the lenses, or
 aim away from a blank surface or a bright light.</p></li>
-<li><p><strong>“Run failed (Engine): … moved faster than a camera can since the previous one”</strong> — the
-engine’s pose jumped, which often happens when a lens is covered while it tracks. Uncover the
+<li><p><strong>“Run failed (Engine): … jumped farther from the previous one than a camera can move in
+that time”</strong> — this often happens when a lens is covered while the engine tracks. Uncover the
 lenses and start a new run.</p></li>
 <li><p><strong>camera_oak_plugin fails to start with “symbol lookup error: … undefined symbol: …”</strong> — a
 ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on <code class="docutils literal notranslate"><span class="pre">LD_LIBRARY_PATH</span></code>,
