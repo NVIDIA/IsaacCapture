@@ -11,6 +11,10 @@
 
 source: local
 
+# One stereo camera alone in a list would be stabilized with cuVSLAM when it
+# is installed. This line keeps the view fixed; remove it to stabilize.
+pose: {type: none}
+
 cameras:
   - name: room
     enabled: true

@@ -94,6 +94,34 @@ def test_loopback_starts_the_sender_and_then_televiz(cameras_sh):
     assert viewer.startswith("-m isaaccapture_examples.televiz /")
 
 
+def test_a_path_that_names_no_config_gets_the_folders_of_that_file_name(
+    cameras_sh, tmp_path
+):
+    """Each view's configs have a folder. A path without it, or with the
+    other view's, is answered with where a config of that name is."""
+    for folder, name in (
+        ("fixed", "zed.yaml"),
+        ("stabilized", "zed.yaml"),
+        ("fixed", "v4l2.yaml"),
+    ):
+        config = tmp_path / "televiz/configs" / folder / name
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("cameras: []\n")
+
+    code, output, started = cameras_sh("run", "configs/zed.yaml")
+    assert code == 1 and not started
+    assert "config not found: configs/zed.yaml" in output
+    assert "configs/fixed/zed.yaml" in output
+    assert "configs/stabilized/zed.yaml" in output
+
+    code, output, started = cameras_sh(
+        "deploy", "--host", "robot", "--user", "u", "configs/v4l2.yaml"
+    )
+    assert code == 1 and not started
+    assert "configs/fixed/v4l2.yaml" in output
+    assert "stabilized" not in output
+
+
 def test_a_config_received_by_rtp_needs_the_rtp_setup_first(cameras_sh, monkeypatch):
     monkeypatch.setenv("NO_RTP", "1")
     config = cameras_sh.config

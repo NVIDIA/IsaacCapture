@@ -45,6 +45,8 @@ from typing import NamedTuple
 # the same release and SDK archives. With both on main, keep one copy of the
 # pins, or add a test that the two agree.
 CUVSLAM_VERSION = "17.0.1"
+#: The command that installs it, as the messages of this example name it.
+FETCH_COMMAND = "python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license"
 #: The commit of tag v17.0.1. A clone of anything else is refused.
 CUVSLAM_COMMIT = "51631ba358ea51262342f9ae649820d639363eb9"
 REPO_URL = "https://github.com/nvidia-isaac/cuVSLAM.git"

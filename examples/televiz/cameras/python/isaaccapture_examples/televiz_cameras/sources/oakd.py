@@ -61,7 +61,7 @@ NO_MATCH_TIMEOUT_S = 3.0
 RECONNECT_DELAY_S = 5.0
 
 # How long stop() waits for the producer.
-# Below the 5 s a stage of the tracked view is given to stop, which
+# Below the 5 s a stage of the stabilized view is given to stop, which
 # includes this wait.
 _STOP_S = 3.0
 

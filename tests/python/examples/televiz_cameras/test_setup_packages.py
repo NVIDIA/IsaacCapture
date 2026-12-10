@@ -242,6 +242,38 @@ def test_sender_only_keeps_rtp_provisioning_without_source_build_packages(setup)
     assert not set(ORIN_MISSING).intersection(apt)
 
 
+def test_rtp_setup_asks_for_python_headers_of_a_system_python_only(setup, tmp_path):
+    """PyGObject is built against the environment's Python. One that uv
+    manages has its own headers, and apt may have no -dev package for its
+    version; a system Python needs its -dev package."""
+    venv_python = tmp_path / "venv" / "bin" / "python"
+    venv_python.parent.mkdir()
+
+    def base_installation(prefix):
+        # Stands in for the environment's Python, asked for sys.base_prefix.
+        venv_python.write_text(f"#!/bin/sh\necho {prefix}\n")
+        venv_python.chmod(0o755)
+
+    base_installation("/home/user/.local/share/uv/python/cpython-3.12")
+    code, output, _ = setup("--with-rtp", "--wheel", str(setup.wheel))
+    assert code == 1, output
+    assert "Missing system packages for the RTP path" in output
+    assert "python3.12-dev" not in output
+
+    base_installation("/usr")
+    code, output, _ = setup("--with-rtp", "--wheel", str(setup.wheel))
+    assert code == 1, output
+    assert "python3.12-dev" in output
+
+    # An environment that exists keeps its Python: the headers asked for
+    # are that version's, not those of --python.
+    base_installation("/usr 3.11")
+    code, output, _ = setup("--with-rtp", "--wheel", str(setup.wheel))
+    assert code == 1, output
+    assert "python3.11-dev" in output
+    assert "python3.12-dev" not in output
+
+
 def test_full_setup_without_the_viewer_beside_it_stops_before_installing(setup):
     """A copy of the folder alone, as deploy puts on a robot, has no televiz
     to install: say so before the package index or a source build is tried."""

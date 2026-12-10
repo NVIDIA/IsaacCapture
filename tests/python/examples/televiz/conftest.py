@@ -48,6 +48,17 @@ def no_viewer_is_started(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def cuvslam_counts_as_installed(monkeypatch):
+    """Which view a camera list runs, and whether ``--check`` passes a
+    stabilized config, depend on cuVSLAM being installed. The tests give
+    the same result with and without it: one that is about a machine
+    without cuVSLAM says so."""
+    from isaaccapture_examples.televiz.pipeline import plan
+
+    monkeypatch.setattr(plan, "tracker_installed", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def not_on_a_jetson_orin(monkeypatch):
     """The app refuses some headset runs on a Jetson Orin. The tests give the
     same result on every machine, an Orin among them: one that is about that

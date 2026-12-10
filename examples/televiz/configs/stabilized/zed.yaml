@@ -4,7 +4,7 @@
 # A ZED stereo camera on the desk and a headset: the quickest way to see
 # the view without a robot.
 #
-#   python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/zed.yaml
 #
 # An image plane appears 2 m in front of you, its orientation locked to
 # the camera. Turn your head and it stays put in the world; rotate the
