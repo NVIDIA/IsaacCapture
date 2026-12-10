@@ -1,0 +1,1035 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>OAK cameras &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'device/cameras/oak';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Add a New Camera" href="add_camera.html" />
+    <link rel="prev" title="ZED cameras" href="zed.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.8.x" />
+  
+    
+    <script src="../../_static/searchtools.js"></script>
+    <script src="../../_static/language_data.js"></script>
+    <script src="../../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="../joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../references/requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="index.html" class="nav-link">Cameras</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">OAK cameras</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="oak-cameras">
+<h1>OAK cameras<a class="headerlink" href="#oak-cameras" title="Link to this heading">#</a></h1>
+<p>Two plugins use a Luxonis OAK device, each for a different purpose. <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code> publishes
+pixels through the <a class="reference internal" href="index.html"><span class="doc">camera interface</span></a>: the stereo pair of a device or its
+colour sensor, read by any number of readers with <code class="docutils literal notranslate"><span class="pre">CameraReader</span></code>. The <code class="docutils literal notranslate"><span class="pre">oak</span></code> plugin
+records the H.264 video the device encodes on board, with per-frame metadata for MCAP. The
+two are built by different options and do not share a device at the same time.</p>
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Read frames</div>
+<ul class="simple">
+<li><p class="sd-card-text"><strong>Plugin:</strong> <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code></p></li>
+<li><p class="sd-card-text"><strong>Gives:</strong> the stereo pair in <code class="docutils literal notranslate"><span class="pre">gray8</span></code> or the colour sensor in <code class="docutils literal notranslate"><span class="pre">nv12</span></code>, as pixels</p></li>
+<li><p class="sd-card-text"><strong>For:</strong> viewers, encoders, recorders and models that read frames</p></li>
+</ul>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text">camera_oak</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="#oak-camera-oak"><span class="std std-ref">Read frames: camera_oak</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Record H.264</div>
+<ul class="simple">
+<li><p class="sd-card-text"><strong>Plugin:</strong> <code class="docutils literal notranslate"><span class="pre">oak</span></code></p></li>
+<li><p class="sd-card-text"><strong>Gives:</strong> raw H.264 files, encoded on the device, and frame metadata</p></li>
+<li><p class="sd-card-text"><strong>For:</strong> recording a session to disk</p></li>
+</ul>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text">The OAK recorder</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="#oak-recorder"><span class="std std-ref">Record H.264: the OAK recorder</span></a></div>
+</div>
+</div>
+</div>
+<section id="read-frames-camera-oak">
+<span id="oak-camera-oak"></span><h2>Read frames: camera_oak<a class="headerlink" href="#read-frames-camera-oak" title="Link to this heading">#</a></h2>
+<p>A camera is the stereo pair of a device, whose two images are captured together and
+published as one frame set, or the device’s colour sensor. One device can serve both, as
+two cameras.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 28.0%" />
+<col style="width: 72.0%" />
+</colgroup>
+<tbody>
+<tr class="row-odd"><td><p>Backend name</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">oak</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Executable, socket</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">camera_oak_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-oak.sock</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>Needs</p></td>
+<td><p><a class="reference external" href="https://github.com/luxonis/depthai-core" rel="noopener noreferrer" target="_blank">DepthAI</a> 3</p></td>
+</tr>
+<tr class="row-even"><td><p>Source</p></td>
+<td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_oak" rel="noopener noreferrer" target="_blank">src/plugins/camera_oak</a></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Build.</strong> DepthAI is found as a CMake package. Point <code class="docutils literal notranslate"><span class="pre">depthai_DIR</span></code> or
+<code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code> at it when it is not in a default place.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>camera_oak_plugin<span class="w"> </span>--parallel
+</pre></div>
+</div>
+<p><strong>Configure.</strong></p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
+<span class="nt">cameras</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">head</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oak</span><span class="w">          </span><span class="c1"># the stereo pair: head/left and head/right</span>
+<span class="w">  </span><span class="nt">face</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oak</span>
+<span class="w">    </span><span class="nt">sensor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">color</span><span class="w">         </span><span class="c1"># the same device's colour sensor: face/color</span>
+</pre></div>
+</div>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 16.0%" />
+<col style="width: 26.0%" />
+<col style="width: 58.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Option</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Takes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">device</span></code></p></td>
+<td><p>the first device found, kept while the plugin runs</p></td>
+<td><p>The device’s id, as DepthAI prints it</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sensor</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">stereo</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">stereo</span></code> for the left and right sensor as a pair, <code class="docutils literal notranslate"><span class="pre">color</span></code> for the colour sensor</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code></p></td>
+<td><p>640, 400</p></td>
+<td><p>64 to 1280, 64 to 800. The defaults are the size at which the device is fastest.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">fps</span></code></p></td>
+<td><p>60</p></td>
+<td><p>1 to 60</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">memory</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">host</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">host</span></code>, or <code class="docutils literal notranslate"><span class="pre">gpu</span></code> for frames on a GPU, on the device <code class="docutils literal notranslate"><span class="pre">gpu</span></code> names</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">imu</span></code></p></td>
+<td><p>0</p></td>
+<td><p>0 for no inertial samples, or how many a second, up to 500</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Run.</strong> With <code class="docutils literal notranslate"><span class="pre">--auto</span></code>, or with no configuration file and no <code class="docutils literal notranslate"><span class="pre">--camera</span></code>, the plugin
+serves the stereo pair of every device that is plugged in and free, each as
+<code class="docutils literal notranslate"><span class="pre">oak-&lt;device</span> <span class="pre">id&gt;</span></code>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_oak/app/camera_oak_plugin
+</pre></div>
+</div>
+<section id="what-a-camera-publishes">
+<h3>What a camera publishes<a class="headerlink" href="#what-a-camera-publishes" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p><strong>The pair</strong> (<code class="docutils literal notranslate"><span class="pre">sensor:</span> <span class="pre">stereo</span></code>): <code class="docutils literal notranslate"><span class="pre">head/left</span></code> and <code class="docutils literal notranslate"><span class="pre">head/right</span></code>, <code class="docutils literal notranslate"><span class="pre">gray8</span></code>. Two
+images are a frame set only when the device gave them the same sequence number. An image
+whose partner does not come is dropped and counted.</p></li>
+<li><p><strong>The colour sensor</strong> (<code class="docutils literal notranslate"><span class="pre">sensor:</span> <span class="pre">color</span></code>): <code class="docutils literal notranslate"><span class="pre">face/color</span></code>, <code class="docutils literal notranslate"><span class="pre">nv12</span></code>, the device’s own
+output.</p></li>
+<li><p><strong>Memory.</strong> The device sends its images over USB, so they arrive in host memory and are
+copied once: into shared host memory, or with <code class="docutils literal notranslate"><span class="pre">memory:</span> <span class="pre">gpu</span></code> to the GPU, once for all
+readers.</p></li>
+<li><p><strong>Parameters.</strong> The images are not rectified. Each stream has the pinhole of the image as
+published and the lens’s distortion, in OpenCV’s model or its fisheye model. The
+reference frame is the left sensor’s. <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is global for the OV9282, OV9782,
+OV7251 and AR0234, rolling for the IMX378, IMX214, IMX462, IMX477, IMX577, IMX582 and
+IMX586, and unknown for other sensors.</p></li>
+<li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is DepthAI’s time for the image, the end of its exposure, on the
+host’s monotonic clock. <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is the device’s sequence number.</p></li>
+</ul>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">When a device is not there</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<ul class="simple">
+<li><p class="sd-card-text">A device that is not plugged in, or is used by another process, is logged once. The
+plugin serves its other cameras and looks again every two seconds.</p></li>
+<li><p class="sd-card-text">A device that goes away is let go of with every camera on it, and connected to again
+when it is back. Readers stay connected and see <code class="docutils literal notranslate"><span class="pre">generation</span></code> go up.</p></li>
+<li><p class="sd-card-text">The plugin sets <code class="docutils literal notranslate"><span class="pre">DEPTHAI_CRASHDUMP_TIMEOUT=0</span></code> in its own process unless the variable
+is set already, so that DepthAI does not hold a lost device.</p></li>
+<li><p class="sd-card-text">A camera that names no <code class="docutils literal notranslate"><span class="pre">device</span></code> stays on the device it was first opened on.</p></li>
+</ul>
+</div>
+</details><p>Every detail is in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_oak/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_oak/README.md</a>, and the plugin’s rules in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_oak/AGENTS.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_oak/AGENTS.md</a>.</p>
+</section>
+</section>
+<section id="record-h-264-the-oak-recorder">
+<span id="oak-recorder"></span><h2>Record H.264: the OAK recorder<a class="headerlink" href="#record-h-264-the-oak-recorder" title="Link to this heading">#</a></h2>
+<p>The <code class="docutils literal notranslate"><span class="pre">oak</span></code> plugin captures H.264 video from an OAK device and saves it to raw H.264 files.
+Source and plugin README: <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/oak/README.md" rel="noopener noreferrer" target="_blank">src/plugins/oak/README.md</a>.</p>
+<ul class="simple">
+<li><p><strong>Hardware H.264 encoding</strong> on the device’s built-in video encoder</p></li>
+<li><p><strong>Raw H.264 recording</strong>: NAL units written directly to a file, with no container</p></li>
+<li><p><strong>OpenXR integration</strong>: optional CloudXR runtime integration</p></li>
+<li><p><strong>Self-contained build</strong>: DepthAI is built automatically through CMake</p></li>
+</ul>
+<section id="build">
+<h3>Build<a class="headerlink" href="#build" title="Link to this heading">#</a></h3>
+<p>DepthAI v3.x is fetched and built automatically via FetchContent. Its transitive
+dependencies are managed by <strong>vcpkg</strong>: rather than tracking our own <code class="docutils literal notranslate"><span class="pre">vcpkg.json</span></code>, the
+build downloads <strong>DepthAI’s own vcpkg manifest</strong> for the pinned tag at configure time (see
+<code class="docutils literal notranslate"><span class="pre">cmake/DepthAIVcpkgManifest.cmake</span></code>) and enables its <code class="docutils literal notranslate"><span class="pre">usb</span></code> feature for libusb. The first
+build takes about 10 to 15 minutes; later builds are fast.</p>
+<p>Complete the <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">source-build prerequisites</span></a> first,
+then install the OAK-specific dependencies:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Install build tools for vcpkg to build libusb (Linux)</span>
+sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> </span>libudev-dev<span class="w"> </span>autoconf<span class="w"> </span>automake<span class="w"> </span>libtool<span class="w"> </span>pkg-config
+
+<span class="c1"># Install vcpkg (one-time)</span>
+git<span class="w"> </span>clone<span class="w"> </span>https://github.com/microsoft/vcpkg<span class="w"> </span>~/.vcpkg
+~/.vcpkg/bootstrap-vcpkg.sh
+<span class="nb">echo</span><span class="w"> </span><span class="s1">'export VCPKG_ROOT=~/.vcpkg'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.bashrc<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">source</span><span class="w"> </span>~/.bashrc
+</pre></div>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p><code class="docutils literal notranslate"><span class="pre">CMAKE_TOOLCHAIN_FILE</span></code> is a CMake constraint: it is only read on the <strong>first</strong>
+configure of a build tree and is silently ignored on any re-configure. <strong>If</strong> <code class="docutils literal notranslate"><span class="pre">build/</span></code>
+<strong>already exists, delete it before running the commands below</strong>, otherwise the vcpkg
+toolchain will not be picked up and configure will fail.</p>
+</div>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>IsaacCapture
+
+rm<span class="w"> </span>-rf<span class="w"> </span>build/<span class="w">   </span><span class="c1"># required if build/ already exists</span>
+cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_OAK_CAMERA<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-DCMAKE_TOOLCHAIN_FILE<span class="o">=</span><span class="nv">$VCPKG_ROOT</span>/scripts/buildsystems/vcpkg.cmake
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>camera_plugin_oak<span class="w"> </span>--parallel
+</pre></div>
+</div>
+</section>
+<section id="usage">
+<h3>Usage<a class="headerlink" href="#usage" title="Link to this heading">#</a></h3>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Record a single color stream</span>
+./build/src/plugins/oak/camera_plugin_oak<span class="w"> </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>Color,output<span class="o">=</span>./color.h264
+
+<span class="c1"># Record multiple streams</span>
+./build/src/plugins/oak/camera_plugin_oak<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>Color,output<span class="o">=</span>./color.h264<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>MonoLeft,output<span class="o">=</span>./left.h264<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>MonoRight,output<span class="o">=</span>./right.h264
+
+<span class="c1"># Record with a live preview window</span>
+./build/src/plugins/oak/camera_plugin_oak<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>Color,output<span class="o">=</span>./color.h264<span class="w"> </span>--preview
+
+<span class="c1"># Show help</span>
+./build/src/plugins/oak/camera_plugin_oak<span class="w"> </span>--help
+</pre></div>
+</div>
+<p>Press <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code> to stop recording.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 36.0%" />
+<col style="width: 18.0%" />
+<col style="width: 46.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Option</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--add-stream=camera=&lt;name&gt;,output=&lt;path&gt;</span></code></p></td>
+<td><p>(at least one required)</p></td>
+<td><p>Add a capture stream. <code class="docutils literal notranslate"><span class="pre">camera</span></code> is one of <code class="docutils literal notranslate"><span class="pre">Color</span></code>, <code class="docutils literal notranslate"><span class="pre">MonoLeft</span></code>, <code class="docutils literal notranslate"><span class="pre">MonoRight</span></code>.
+Repeatable.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--fps=N</span></code></p></td>
+<td><p>30</p></td>
+<td><p>Frame rate for all streams</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--bitrate=N</span></code></p></td>
+<td><p>8000000</p></td>
+<td><p>H.264 bitrate (bps)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--quality=N</span></code></p></td>
+<td><p>80</p></td>
+<td><p>H.264 quality (1–100)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--device-id=ID</span></code></p></td>
+<td><p>first available</p></td>
+<td><p>OAK device MxId</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--preview</span></code></p></td>
+<td><p>off</p></td>
+<td><p>Open a live SDL2 window showing the color camera feed</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--collection-prefix=PREFIX</span></code></p></td>
+<td></td>
+<td><p>Push per-frame metadata via OpenXR tensor extensions</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--mcap-filename=PATH</span></code></p></td>
+<td></td>
+<td><p>Record per-frame metadata to an MCAP file</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="record-camera-metadata-in-mcap">
+<h3>Record camera metadata in MCAP<a class="headerlink" href="#record-camera-metadata-in-mcap" title="Link to this heading">#</a></h3>
+<p>Each captured frame emits metadata (sequence number, timestamps) as FlatBuffer
+<code class="docutils literal notranslate"><span class="pre">FrameMetadataOak</span></code> messages. There are two ways to record it, and
+<code class="docutils literal notranslate"><span class="pre">--collection-prefix</span></code> and <code class="docutils literal notranslate"><span class="pre">--mcap-filename</span></code> are <strong>mutually exclusive</strong>.</p>
+<p><strong>Local MCAP file</strong> (<code class="docutils literal notranslate"><span class="pre">--mcap-filename</span></code>). The plugin writes per-stream metadata directly
+to an MCAP file. No host-side tracker or TeleopSession is required.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/oak/camera_plugin_oak<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>Color,output<span class="o">=</span>./color.h264<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-stream<span class="o">=</span><span class="nv">camera</span><span class="o">=</span>MonoLeft,output<span class="o">=</span>./left.h264<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--mcap-filename<span class="o">=</span>./metadata.mcap
+</pre></div>
+</div>
+<p><strong>TeleopSession</strong> (multi-device recording). Record camera metadata in the same MCAP file as
+other teleop data (hands, head, controllers, etc.):</p>
+<ol class="arabic simple">
+<li><p><strong>Plugin</strong>: launch <code class="docutils literal notranslate"><span class="pre">oak_camera</span></code> via PluginManager or
+<a class="reference internal" href="../../teleop/teleop_session.html"><span class="doc">TeleopSession</span></a>’s <code class="docutils literal notranslate"><span class="pre">PluginConfig</span></code>, passing
+<code class="docutils literal notranslate"><span class="pre">--collection-prefix</span></code> so the plugin pushes metadata via OpenXR <code class="docutils literal notranslate"><span class="pre">SchemaPusher</span></code>.</p></li>
+<li><p><strong>Host trackers</strong>: create one <code class="docutils literal notranslate"><span class="pre">FrameMetadataTrackerOak</span></code> <strong>per stream</strong>, each with
+collection id <code class="docutils literal notranslate"><span class="pre">{collection_prefix}/{StreamName}</span></code> using the <strong>same</strong> prefix the plugin
+was given (see <a class="reference internal" href="../trackers.html"><span class="doc">Spatial Trackers and Device Data</span></a>). TeleopSession’s DeviceIO layer uses the live tracker
+implementation to read the pushed tensors and write MCAP channels.</p></li>
+<li><p><strong>MCAP config</strong>: add every tracker to both <code class="docutils literal notranslate"><span class="pre">TeleopSessionConfig.</span><wbr><span class="pre">trackers</span></code> and
+<code class="docutils literal notranslate"><span class="pre">McapRecordingConfig.</span><wbr><span class="pre">tracker_</span><wbr><span class="pre">names</span></code>, each under its own base name. See also
+<a class="reference internal" href="../../references/mcap_record_replay.html"><span class="doc">MCAP Recording &amp; Replay</span></a>.</p></li>
+</ol>
+<div class="code-100col highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio</span><span class="w"> </span><span class="kn">import</span> <span class="n">FrameMetadataTrackerOak</span><span class="p">,</span> <span class="n">McapRecordingConfig</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">PluginConfig</span><span class="p">,</span> <span class="n">TeleopSession</span><span class="p">,</span> <span class="n">TeleopSessionConfig</span>
+
+<span class="n">PLUGIN_ROOT</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"install/plugins"</span><span class="p">)</span>  <span class="c1"># after a full build and cmake --install build</span>
+<span class="n">COLLECTION_PREFIX</span> <span class="o">=</span> <span class="s2">"oak_camera"</span>
+<span class="n">STREAM_NAMES</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"Color"</span><span class="p">,</span> <span class="s2">"MonoLeft"</span><span class="p">]</span>
+
+<span class="c1"># One tracker per stream, each on the collection the plugin publishes it under.</span>
+<span class="n">oak_trackers</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">name</span><span class="p">:</span> <span class="n">FrameMetadataTrackerOak</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">COLLECTION_PREFIX</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">STREAM_NAMES</span>
+<span class="p">}</span>
+
+<span class="n">config</span> <span class="o">=</span> <span class="n">TeleopSessionConfig</span><span class="p">(</span>
+    <span class="n">app_name</span><span class="o">=</span><span class="s2">"OakTeleop"</span><span class="p">,</span>
+    <span class="n">pipeline</span><span class="o">=</span><span class="n">pipeline</span><span class="p">,</span>  <span class="c1"># your retargeting pipeline</span>
+    <span class="n">trackers</span><span class="o">=</span><span class="nb">list</span><span class="p">(</span><span class="n">oak_trackers</span><span class="o">.</span><span class="n">values</span><span class="p">()),</span>
+    <span class="n">mcap_config</span><span class="o">=</span><span class="n">McapRecordingConfig</span><span class="p">(</span>
+        <span class="s2">"recording.mcap"</span><span class="p">,</span>
+        <span class="p">[(</span><span class="n">tracker</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"oak_metadata_</span><span class="si">{</span><span class="n">name</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">tracker</span> <span class="ow">in</span> <span class="n">oak_trackers</span><span class="o">.</span><span class="n">items</span><span class="p">()],</span>
+    <span class="p">),</span>
+    <span class="n">plugins</span><span class="o">=</span><span class="p">[</span>
+        <span class="n">PluginConfig</span><span class="p">(</span>
+            <span class="n">plugin_name</span><span class="o">=</span><span class="s2">"oak_camera"</span><span class="p">,</span>
+            <span class="n">plugin_root_id</span><span class="o">=</span><span class="s2">"oak_camera"</span><span class="p">,</span>
+            <span class="n">search_paths</span><span class="o">=</span><span class="p">[</span><span class="n">PLUGIN_ROOT</span><span class="p">],</span>
+            <span class="n">plugin_args</span><span class="o">=</span><span class="p">[</span>
+                <span class="s2">"--add-stream=camera=Color,output=./color.h264"</span><span class="p">,</span>
+                <span class="s2">"--add-stream=camera=MonoLeft,output=./left.h264"</span><span class="p">,</span>
+                <span class="sa">f</span><span class="s2">"--collection-prefix=</span><span class="si">{</span><span class="n">COLLECTION_PREFIX</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+            <span class="p">],</span>
+        <span class="p">),</span>
+    <span class="p">],</span>
+<span class="p">)</span>
+
+<span class="k">with</span> <span class="n">TeleopSession</span><span class="p">(</span><span class="n">config</span><span class="p">)</span> <span class="k">as</span> <span class="n">session</span><span class="p">:</span>
+    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+        <span class="n">session</span><span class="o">.</span><span class="n">step</span><span class="p">()</span>  <span class="c1"># metadata is recorded each update</span>
+</pre></div>
+</div>
+<p>The test script <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/tests/python/xr_runtime/test_oak_camera.py" rel="noopener noreferrer" target="_blank">tests/python/xr_runtime/test_oak_camera.py</a> runs the same
+SchemaPusher flow with <code class="docutils literal notranslate"><span class="pre">PluginManager</span></code> and <code class="docutils literal notranslate"><span class="pre">DeviceIOSession</span></code> directly. It loads the
+plugin from <code class="docutils literal notranslate"><span class="pre">install/plugins</span></code>, so it needs a full build and install of the tree configured
+above, not only <code class="docutils literal notranslate"><span class="pre">camera_plugin_oak</span></code>. With <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> installed in the active
+environment (step 4 of <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>), start the CloudXR
+service and load its environment (see <a class="reference internal" href="../../references/cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>), then run
+from the repository root:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel
+cmake<span class="w"> </span>--install<span class="w"> </span>build
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+<span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+python<span class="w"> </span>tests/python/xr_runtime/test_oak_camera.py<span class="w"> </span>--mode<span class="w"> </span>schema-pusher
+</pre></div>
+</div>
+</section>
+<section id="output-format">
+<h3>Output format<a class="headerlink" href="#output-format" title="Link to this heading">#</a></h3>
+<p>The plugin writes raw H.264 NAL units (Annex B format) to <code class="docutils literal notranslate"><span class="pre">.h264</span></code> files. To play or
+convert:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Play with ffplay</span>
+ffplay<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>recording.h264
+
+<span class="c1"># Convert to MP4</span>
+ffmpeg<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>-i<span class="w"> </span>recording.h264<span class="w"> </span>-c<span class="w"> </span>copy<span class="w"> </span>output.mp4
+
+<span class="c1"># Convert with specific framerate</span>
+ffmpeg<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>-framerate<span class="w"> </span><span class="m">30</span><span class="w"> </span>-i<span class="w"> </span>recording.h264<span class="w"> </span>-c<span class="w"> </span>copy<span class="w"> </span>output.mp4
+</pre></div>
+</div>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">How the recorder is built</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">OakCamera</span></code> encodes H.264 on the device. A <code class="docutils literal notranslate"><span class="pre">FrameSink</span></code> hands each frame to a
+<code class="docutils literal notranslate"><span class="pre">RawDataWriter</span></code>, which writes the <code class="docutils literal notranslate"><span class="pre">.h264</span></code> file, and to a <code class="docutils literal notranslate"><span class="pre">MetadataPusher</span></code>, which
+pushes the frame’s metadata as an OpenXR tensor. All of them are in the plugin’s
+<code class="docutils literal notranslate"><span class="pre">core/</span></code>.</p>
+<p class="sd-card-text">Transitive dependencies come through <strong>vcpkg</strong>, DepthAI and SDL2 through FetchContent:</p>
+<ul class="simple">
+<li><p class="sd-card-text"><strong>DepthAI v3.x</strong>: the OAK camera interface (FetchContent)</p></li>
+<li><p class="sd-card-text"><strong>SDL2</strong>: the live preview window (FetchContent, used by <code class="docutils literal notranslate"><span class="pre">--preview</span></code>)</p></li>
+<li><p class="sd-card-text"><strong>vcpkg</strong>: DepthAI’s transitive dependencies (nlohmann-json, spdlog, libusb,
+libarchive, etc.), resolved from DepthAI’s own auto-downloaded manifest, with the
+<code class="docutils literal notranslate"><span class="pre">usb</span></code> feature enabled for libusb</p></li>
+</ul>
+</div>
+</details></section>
+</section>
+<section id="troubleshooting">
+<h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Check that the OAK device is connected</span>
+lsusb<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>03e7
+</pre></div>
+</div>
+<p>For more connection troubleshooting, see the
+<a class="reference external" href="https://docs.luxonis.com/hardware/platform/deploy/usb-deployment-guide" rel="noopener noreferrer" target="_blank">OAK USB deployment guide</a>.</p>
+<p>To inspect a recording:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Verify recording (convert to MP4 first)</span>
+ffmpeg<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>-i<span class="w"> </span>recording.h264<span class="w"> </span>-c<span class="w"> </span>copy<span class="w"> </span>recording.mp4
+ffprobe<span class="w"> </span>recording.mp4
+
+<span class="c1"># Check frame count</span>
+ffprobe<span class="w"> </span>-show_entries<span class="w"> </span><span class="nv">stream</span><span class="o">=</span>nb_frames<span class="w"> </span>recording.mp4
+</pre></div>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="zed.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">ZED cameras</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="add_camera.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Add a New Camera</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#read-frames-camera-oak">Read frames: camera_oak</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#what-a-camera-publishes">What a camera publishes</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#record-h-264-the-oak-recorder">Record H.264: the OAK recorder</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#build">Build</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#usage">Usage</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#record-camera-metadata-in-mcap">Record camera metadata in MCAP</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#output-format">Output format</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
