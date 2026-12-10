@@ -239,6 +239,46 @@ def test_default_profile_gives_the_head_camera_settings():
     )
 
 
+def test_s56c_shf3l_profile_gives_four_sized_streams():
+    config = ss.load_sender_config(ss.EGOCAP_ROOT / "configs/s56c-shf3l-camera-settings.yaml")
+    assert ss.sender_settings(config) == ss.SenderSettings(
+        port=5000,
+        fps=30,
+        total_bitrate_mbps=24,
+        stream_ids=("head_left", "head_right", "wrist_left", "wrist_right"),
+        full_range=True,
+        sipl=True,
+        sizes=((2560, 1984), (2560, 1984), (1920, 1536), (1920, 1536)),
+    )
+
+
+@pytest.mark.parametrize("assign_roles", [False, True])
+def test_s56c_shf3l_profile_launches_every_stream_with_only_explicit_roles(recorded_main, assign_roles):
+    profile = ss.EGOCAP_ROOT / "configs/s56c-shf3l-camera-settings.yaml"
+    roles = {"head_left": "ego", "wrist_left": "wrist_left", "wrist_right": "wrist_right"} if assign_roles else {}
+    role_args = [arg for name, role in roles.items() for arg in ("--stream-role", f"{name}={role}")]
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--sender-config", str(profile), "--no-rectify", *role_args]) == 0
+    received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
+    assert [(stream["name"], stream["width"], stream["height"]) for stream in received] == [
+        ("head_left", 2560, 1984),
+        ("head_right", 2560, 1984),
+        ("wrist_left", 1920, 1536),
+        ("wrist_right", 1920, 1536),
+    ]
+    declared = yaml.safe_load((recorded_main.workdir / "streams.yaml").read_text())["livekit"]["streams"]
+    state = _state(recorded_main)["cameras"]
+    for source, stream in zip(received, declared, strict=True):
+        name = source["name"]
+        assert (stream["name"], stream["track"], stream["width"], stream["height"]) == (
+            name,
+            f"sensing-{name}",
+            source["width"] // 2,
+            source["height"] // 2,
+        )
+        assert f"--stream {name}=sensing-{name}:2" in _command(recorded_main, "bridge")
+        assert state[name]["role"] == roles.get(name)
+
+
 def test_argus_backend_is_not_full_range():
     config = {**ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG), "capture_backend": "argus"}
     settings = ss.sender_settings(config)
