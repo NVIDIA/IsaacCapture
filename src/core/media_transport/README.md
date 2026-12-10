@@ -226,3 +226,34 @@ report are not. Future audio, tactile and control streams can reuse qualificatio
 while defining their own correlation IDs, stage names and meaningful totals.
 Timing capability means metadata can be carried, not that a cross-machine span
 is automatically valid or that display/camera optical latency has been measured.
+
+## Built-in TCP baseline
+
+Link `media_transport::providers` and construct `Provider` without a library path
+to use TCP; supplying a library delegates to the existing `Plugin` loader. The
+same video and message interfaces apply. `BUILD_MEDIA_TRANSPORT_TCP=ON` enables
+the library independently; the media bridge example enables it automatically.
+
+A `tcp-listen://IP:PORT/identity` provider serves H.264 publishers and message
+channels; a `tcp://IP:PORT/identity` provider connects subscribers and message
+channels. Numeric IPv4 and bracketed IPv6 addresses avoid unbounded DNS lookup.
+One provider shares its listener across track and topic registrations. Different
+processes must use different listening ports. Identity and channel matching are
+routing checks, not authentication. There is no TLS or token verification.
+
+Each track/message channel has its own socket. Records use `MBTC`, big-endian
+version/type/length fields, bounded payloads and exact-length reads. Version 1
+supports hello, acknowledgment, H.264 access units and reliable binary messages.
+Access units carry frame ID, sender timestamp, keyframe flag and optional existing
+video timing metadata. Receivers validate sizes before allocation and preserve
+metadata through CPU or CUDA decode. Unknown records and partial/stalled records
+close the connection; no payload is deserialized into executable types.
+
+Each video publisher holds at most two queued access units plus the in-flight
+send. Overload clears queued dependencies and requests an IDR; dependent frames
+are suppressed until that keyframe. The receiver decodes in stream order before
+replacing its newest-image slot. Socket stalls are bounded by the shared TCP
+socket implementation. Message send/inbox queues use `MessageConfig::capacity`;
+send overflow throws and inbox overflow rejects newest. Lossy delivery is rejected.
+These limits bound buffering but do not bound network latency or provide a robot
+control safety policy. Continuous audio/tactile streams remain separate future work.

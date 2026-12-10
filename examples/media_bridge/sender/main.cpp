@@ -12,7 +12,7 @@
 
 #include <camera/camera_reader.hpp>
 #include <log_bridge/logger.hpp>
-#include <media_transport/transport.hpp>
+#include <media_transport/provider.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -92,7 +92,7 @@ int main(int argc, char** argv)
                        "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
-                       "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url wss://HOST:8443 --token-file FILE --track cam]\n"
+                       "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
                        "[--latency] adds SDK-ready through transport-submit timing metadata.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
             }
@@ -218,7 +218,7 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (groups.empty() || (output.empty() && url.empty()) || (url.empty() != token_file.empty()))
+        if (groups.empty() || (output.empty() && url.empty()) || (!url.empty() && !plugin_path.empty() && token_file.empty()))
             throw std::invalid_argument("Supply --group and --output and/or --url with --token-file");
         if (!clock_peers.empty() && url.empty())
             throw std::invalid_argument("--clock-peer requires a transport connection");
@@ -336,18 +336,22 @@ int main(int argc, char** argv)
             throw std::invalid_argument("GPU steps require a V4L2 sender build");
 #endif
         mt::Connection connection;
-        std::unique_ptr<mt::Plugin> plugin;
+        std::unique_ptr<mt::Provider> plugin;
         if (!url.empty())
         {
-            std::ifstream token_input(token_file);
-            if (!token_input)
-                throw std::runtime_error("Cannot open token file");
-            connection = { url, std::string((std::istreambuf_iterator<char>(token_input)), {}) };
-            while (!connection.token.empty() && (connection.token.back() == '\n' || connection.token.back() == '\r'))
-                connection.token.pop_back();
-            if (connection.token.empty())
-                throw std::runtime_error("Empty token file");
-            plugin = std::make_unique<mt::Plugin>(plugin_path);
+            connection.url = url;
+            if (!token_file.empty())
+            {
+                std::ifstream token_input(token_file);
+                if (!token_input)
+                    throw std::runtime_error("Cannot open token file");
+                connection = { url, std::string((std::istreambuf_iterator<char>(token_input)), {}) };
+                while (!connection.token.empty() && (connection.token.back() == '\n' || connection.token.back() == '\r'))
+                    connection.token.pop_back();
+                if (connection.token.empty())
+                    throw std::runtime_error("Empty token file");
+            }
+            plugin = std::make_unique<mt::Provider>(plugin_path);
         }
         for (auto& input : inputs)
             for (auto& track : input->tracks)
