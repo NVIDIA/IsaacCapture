@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The cuVSLAM adapter's trust rules on hand-written covariances, and its anchoring on hand-written poses. Needs no GPU.
+// The cuVSLAM adapter's trust rules on hand-written covariances and landmark counts, and its anchoring on hand-written
+// poses. Needs no GPU.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -67,9 +68,9 @@ std::vector<Transform> non_finite_poses()
     return result;
 }
 
-// After kStartupGroups - 1 trusted groups, @p untrusted with @p pose restarts the count, so Tracking starts
-// kStartupGroups later.
-void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {})
+// After kStartupGroups - 1 trusted groups, @p untrusted with @p pose and @p landmarks restarts the count, so Tracking
+// starts kStartupGroups later.
+void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {}, std::size_t landmarks = 1)
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
@@ -77,7 +78,7 @@ void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {
     {
         REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
     }
-    CHECK(trust.next(untrusted, pose) == CuvslamTrustStep::Restart);
+    CHECK(trust.next(untrusted, pose, 0, landmarks) == CuvslamTrustStep::Restart);
     for (int i = 1; i < kStartupGroups; ++i)
     {
         CHECK(trust.next(&prior) == CuvslamTrustStep::Hold);
@@ -147,6 +148,7 @@ TEST_CASE("A group that fails the cuVSLAM adapter's start-up check restarts the 
     {
         check_restart(&prior, pose);
     }
+    check_restart(&prior, {}, 0);
 }
 
 TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a missing or non-finite pose or an invalid or all-zero diagonal",
@@ -193,6 +195,7 @@ TEST_CASE("An all-zero diagonal counts toward the cuVSLAM adapter's start-up onl
 {
     const CuvslamCovariance zero{};
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CHECK(CuvslamTrust{}.next(&zero, {}, 0, 0) == CuvslamTrustStep::Restart); // Unless it has no landmarks.
     CuvslamTrust trust;
     CHECK(trust.next(&zero) == CuvslamTrustStep::Hold);
     for (int i = 2; i < kStartupGroups; ++i)
@@ -258,6 +261,71 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step faster than
         }
         CHECK(trust.next(&prior, moved(5000, 180), kStartupGroups * kMs) == CuvslamTrustStep::Anchor);
         CHECK(trust.next(&prior, moved(5000.1, 180), (kStartupGroups + 33) * kMs) == CuvslamTrustStep::Track);
+    }
+}
+
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step longer than its odometry can bridge",
+          "[unit][pose_provider]")
+{
+    constexpr int64_t kMaxStep = 125 * kMs;
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+
+    SECTION("the limit is 125 ms")
+    {
+        CHECK(anchored().next(&prior, {}, kMaxStep) == CuvslamTrustStep::Track);
+    }
+    SECTION("a longer step fails with the pose unchanged and a normal covariance")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, {}, kMaxStep + 1) == CuvslamTrustStep::FailGap);
+        CHECK(trust.last_time_ns() == 0);
+    }
+    SECTION("the gap is named before a missing pose")
+    {
+        CHECK(anchored().next(nullptr, {}, kMaxStep + 1) == CuvslamTrustStep::FailGap);
+    }
+    SECTION("each step is measured from the previous group")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, {}, kMaxStep * 4 / 5) == CuvslamTrustStep::Track);
+        CHECK(trust.next(&prior, {}, kMaxStep * 8 / 5) == CuvslamTrustStep::Track);
+    }
+    SECTION("start-up steps are not checked")
+    {
+        CuvslamTrust trust;
+        for (int i = 1; i < kStartupGroups; ++i)
+        {
+            REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+        }
+        CHECK(trust.next(&prior, {}, 1000 * kMs) == CuvslamTrustStep::Anchor);
+        CHECK(trust.next(&prior, {}, 1033 * kMs) == CuvslamTrustStep::Track);
+    }
+}
+
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a pose with no landmarks", "[unit][pose_provider]")
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+
+    SECTION("one landmark is enough")
+    {
+        CHECK(anchored().next(&prior, {}, 33 * kMs, 1) == CuvslamTrustStep::Track);
+    }
+    SECTION("none fails with the pose unchanged and a normal covariance")
+    {
+        CHECK(anchored().next(&prior, {}, 33 * kMs, 0) == CuvslamTrustStep::FailNoLandmarks);
+    }
+    SECTION("a gap, a missing pose, an invalid diagonal, a non-finite pose and an all-zero diagonal come first")
+    {
+        const CuvslamCovariance zero{};
+        CHECK(anchored().next(&prior, {}, CuvslamTrust::kMaxStepNs + 1, 0) == CuvslamTrustStep::FailGap);
+        CHECK(anchored().next(nullptr, {}, 33 * kMs, 0) == CuvslamTrustStep::Fail);
+        CHECK(anchored().next(&invalid_diagonals().front(), {}, 33 * kMs, 0) == CuvslamTrustStep::Fail);
+        CHECK(anchored().next(&prior, non_finite_poses().front(), 33 * kMs, 0) == CuvslamTrustStep::FailNonFinitePose);
+        CHECK(anchored().next(&zero, {}, 33 * kMs, 0) == CuvslamTrustStep::FailZeroCovariance);
+    }
+    SECTION("no landmarks comes before a jump")
+    {
+        CHECK(anchored().next(&prior, moved(0.972, 0), 33 * kMs, 0) == CuvslamTrustStep::FailNoLandmarks);
     }
 }
 

@@ -8,10 +8,12 @@
 #include <sys/eventfd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -33,6 +35,14 @@ std::string trim(std::string_view text)
     }
     const auto last = text.find_last_not_of(" \t\r");
     return std::string(text.substr(first, last - first + 1));
+}
+
+// @p ns in milliseconds, to one decimal.
+std::string milliseconds(int64_t ns)
+{
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), "%.1f", double(ns) * 1e-6);
+    return text.data();
 }
 
 bool finite_positive(double value)
@@ -85,6 +95,15 @@ std::string check_stream(const StreamSetup& stream)
         return name + "camera extrinsic is not a rigid transform";
     }
     return {};
+}
+
+// cuVSLAM's odometry for @p setup, with the landmark export that the trust rules count; GetLastLandmarks() throws
+// without it. The export copies tracks out and leaves the poses unchanged.
+std::unique_ptr<cuvslam::Odometry> make_odometry(const ResolvedPoseSetup& setup)
+{
+    cuvslam::Odometry::Config config = cuvslam::Odometry::GetDefaultConfig();
+    config.enable_landmarks_export = true;
+    return std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup), config);
 }
 
 } // namespace
@@ -166,7 +185,7 @@ EngineCapabilities CuvslamPoseEngine::capabilities() const
 
 EngineIdentity CuvslamPoseEngine::identity() const
 {
-    return EngineIdentity{ "pose_engine_cuvslam", "1", "cuVSLAM",
+    return EngineIdentity{ "pose_engine_cuvslam", "2", "cuVSLAM",
                            std::string(cuvslam::GetVersion(nullptr, nullptr, nullptr)) };
 }
 
@@ -224,7 +243,7 @@ void CuvslamPoseEngine::initialize(const ResolvedPoseSetup& setup)
     parse_cuvslam_settings(setup.engine_settings, settings);
     // Built here so that a CUDA or rig error fails initialize(), and outside the lock because CUDA start-up is slow
     // and health() must not block. The caller serializes lifecycle calls, so the state cannot change meanwhile.
-    auto odometry = std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup), cuvslam::Odometry::GetDefaultConfig());
+    auto odometry = make_odometry(setup);
     std::lock_guard lock(mutex_);
     odometry_ = std::move(odometry);
     settings_ = settings;
@@ -429,8 +448,11 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
     // Track() is synchronous: it has finished reading the host pixels when it returns.
     const cuvslam::PoseEstimate estimate = odometry_->Track(images);
     const Transform pose = estimate.world_from_rig ? from_cuvslam(estimate.world_from_rig->pose) : Transform{};
-    switch (trust_.next(
-        estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose, group.fusion_time_ns))
+    // Without a pose the export can still hold an earlier group's landmarks; the trust rules do not read the count
+    // then.
+    const std::size_t landmarks = estimate.world_from_rig ? odometry_->GetLastLandmarks().size() : 0;
+    switch (trust_.next(estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose,
+                        group.fusion_time_ns, landmarks))
     {
     case CuvslamTrustStep::Restart:
         // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world. A rebuild that throws
@@ -438,8 +460,7 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
         odometry_.reset();
         try
         {
-            odometry_ =
-                std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup_), cuvslam::Odometry::GetDefaultConfig());
+            odometry_ = make_odometry(setup_);
         }
         catch (const std::exception& e)
         {
@@ -469,7 +490,18 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
         return std::nullopt;
     case CuvslamTrustStep::FailJump:
         failure = "cuVSLAM's pose at image group " + std::to_string(group.group_id) +
-                  " moved faster than a camera can since the previous one";
+                  " jumped farther from the previous one than a camera can move in that time";
+        return std::nullopt;
+    case CuvslamTrustStep::FailGap:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) + ": it came " +
+                  milliseconds(group.fusion_time_ns - trust_.last_time_ns()) +
+                  " ms after the previous group, more than the " +
+                  std::to_string(CuvslamTrust::kMaxStepNs / 1'000'000) + " ms its odometry can bridge";
+        return std::nullopt;
+    case CuvslamTrustStep::FailNoLandmarks:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) +
+                  ": it found no landmarks, as in a view with nothing to track, such as covered lenses, a blank surface "
+                  "or an over-exposed image";
         return std::nullopt;
     case CuvslamTrustStep::Anchor:
         T_cuvslamworld_slamworld_ = pose;

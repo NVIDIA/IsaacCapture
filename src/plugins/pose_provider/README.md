@@ -64,8 +64,8 @@ To use an engine adapter instead of the stub, also pass
 adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
 scripted camera input and the `CameraReader` input against the camera input contract, the
 latter against a `Publisher` and an `Endpoint` in the test process, the undistortion on
-synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses and
-covariances, and runs `PoseProvider` on a scripted camera input with the stub and with
+synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses, covariances
+and landmark counts, and runs `PoseProvider` on a scripted camera input with the stub and with
 a scripted engine, with an output that records what it would publish and a run log it reads
 back; the `pose_engine_*` tests check adapter registration. `pose_provider_tests` also runs
 `pose_provider_plugin` to check its command-line options, so building it builds the plugin
@@ -149,8 +149,6 @@ contains `,`, and the group contains no `:`.
   next frame; a warning marks where a run of them starts. Like other skipped frame sets, it
   does not hold off the stall limit, so a camera whose SDK flags every frame set fails the run
   with `CameraInput`, and the reason says that the camera SDK flags its frame sets as suspect.
-  With a ZED, whose SDK flags the images of a covered lens, lenses that stay covered for the
-  stall limit end the run, at the start too.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
@@ -366,24 +364,32 @@ selects the GPU cases.
   first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
   +Y down, at that pose).
 - **Start-up:** cuVSLAM can return a pose for a view it cannot track, such as covered lenses,
-  so the adapter reports `Initializing` until 15 consecutive image groups have a finite pose whose
-  covariance diagonal is finite and non-negative and whose x, y and z variances sum to at most
-  25 square meters, half a second at 30 Hz. An all-zero diagonal after a fresh odometry's first
-  group fails this check, and a group that fails it restarts cuVSLAM's odometry for the next
-  group. Each restart builds the new odometry on the adapter's worker thread. Under load that
-  can take longer than a frame period, and a group that arrives while `image_capacity` groups
-  are pending is dropped, so the 15 consecutive groups are the ones the adapter accepted and
-  can span more than 15 frames.
-  The check was measured at full resolution: with `--downscale` above 1, a start with covered lenses
-  can reach `Tracking` before they are uncovered. A camera whose SDK flags the images of covered
-  lenses, such as a ZED, ends the run at the stall limit instead; see Suspect images under
-  [Camera input](#camera-input).
+  so the adapter reports `Initializing` until 15 consecutive image groups have at least one
+  landmark and a finite pose whose covariance diagonal is finite and non-negative and whose x, y
+  and z variances sum to at most 25 square meters, half a second at 30 Hz. An all-zero diagonal
+  after a fresh odometry's first group fails this check, and a group that fails it restarts
+  cuVSLAM's odometry for the next group. Each restart builds the new odometry on the adapter's
+  worker thread. Under load that can take longer than a frame period, and a group that arrives
+  while `image_capacity` groups are pending is dropped, so the 15 consecutive groups are the ones
+  the adapter accepted and can span more than 15 frames.
+  A start with covered lenses can still reach `Tracking` before they are uncovered when cuVSLAM
+  finds a few landmarks in the covered images; in replays the checks under Lost tracking then
+  ended the run within about a second.
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
-  continue in a new world frame. It also fails on a pose that moved faster than 7 m/s or turned
-  faster than 1000 degrees per second since the previous one, a step under 5 ms counting as 5 ms:
-  measured hand-held and head-mounted motion stays well under that, and every jump seen was above.
+  continue in a new world frame. A pose with no landmarks fails the run too: cuVSLAM can return a
+  pose, often the previous one unchanged, for a view in which it finds nothing to track, as can
+  happen with covered lenses, a blank surface or an over-exposed image, so one such frame ends the
+  run. The adapter turns on cuVSLAM's landmark export to count them; in replays the export left the
+  poses unchanged and added a median of 0.03 to 0.17 ms per group. The run also fails on a pose that
+  moved faster than 7 m/s or turned faster than 1000 degrees per second since the previous one, a
+  step under 5 ms counting as 5 ms: measured hand-held and head-mounted motion stays well under
+  that, and every jump seen was above. A group that is captured more than 125 ms after the previous
+  one also fails the run as lost tracking, whatever left the gap: lost or skipped captures, or
+  dropped frames or image groups. Across a longer gap cuVSLAM can miss the turn made in it and keep
+  reporting `Tracking`, off by that turn for the rest of the run. The limit passes two lost frames
+  in a row at 30 Hz and six at 60 Hz; a camera at 8 Hz or slower cannot be tracked by this adapter.
 - **`engine_settings`:** `image_capacity=<n>` (default 2: one group in flight, one waiting) and
   `pose_capacity=<n>` (default 16), separated by `;` or newlines, set with `--engine-settings`,
   for example `--engine-settings='image_capacity=8;pose_capacity=32'`; without it the defaults
