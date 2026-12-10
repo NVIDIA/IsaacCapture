@@ -263,3 +263,13 @@ this repository.
   recorded layout and the plugin's arguments are what they were before. Absent data needs its own marker,
   and a rule that never blends it with reported data when the episode is time aligned.
 - A commit's README hunks describe only what that commit ships; check each against the branch, not a local tree.
+
+## Command-line tools carry their own procedure
+
+- The steps an operator follows to use a tool (which devices are worn, switched on or in view, and what to do)
+  are written once, in the tool's `--help`. Its README summarizes and points there, and no page UI is added for
+  a tool unless that is asked for.
+- A script brought in from experiments is product code once it is here: drop diagnostics, plots and report
+  fields that no acceptance check or consumer uses, and keep each check's threshold and advice in one table.
+- A calibration result belongs to the station: a tool saves it in the station's calibration directory and
+  keeps what else that file holds; it is never a file in the checkout.
