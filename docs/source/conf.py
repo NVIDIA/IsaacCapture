@@ -62,6 +62,8 @@ _pip_version_pin = _pip_pin(_smv_ref_name(), version)
 # -- General configuration -----------------------------------------------------
 
 extensions = [
+    "myst_parser",
+    "sphinx.ext.autodoc",
     "sphinx.ext.githubpages",
     "sphinx_copybutton",
     "sphinx_multiversion",
@@ -69,6 +71,15 @@ extensions = [
     "ecosystem_grid",
     "breakable_literals",
 ]
+
+autodoc_mock_imports = ["numpy", "pyarrow", "cv2"]
+autodoc_member_order = "bysource"
+sys.path.insert(
+    0,
+    os.path.abspath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    ),
+)
 
 exclude_patterns = ["build", "_templates", "_data", "_ext", "Thumbs.db", ".DS_Store"]
 

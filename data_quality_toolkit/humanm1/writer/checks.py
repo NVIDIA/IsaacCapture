@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Value checks: what a field, a frame and an episode's descriptive values must satisfy."""
+
+from __future__ import annotations
+
+import math
+import numbers
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from .. import schema
+
+
+@dataclass(frozen=True)
+class Issue:
+    """A finding before it is located: the writer adds destination, episode and frame."""
+
+    code: str
+    message: str
+    severity: str = "warning"
+    effect: str = "continues"
+    phase: str = "declaration"
+    field: str | None = None
+    video_id: str | None = None
+    observed: Any = None
+    expected: Any = None
+    unit: str | None = None
+
+
+def is_int(value: Any) -> bool:
+    """An integer that is not a bool (NumPy integers included)."""
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
+
+
+def is_real(value: Any) -> bool:
+    """A real number that is not a bool."""
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
+
+
+class WriterError(ValueError):
+    """A value or call the writer refuses. A matching ``Finding`` has been reported before this is raised."""
+
+
+class UsageError(WriterError):
+    """A call on a handle that is closed or finished."""
+
+
+def is_rigid(matrix: np.ndarray) -> bool:
+    """A finite 4x4 with an orthonormal, right-handed rotation block and bottom row [0, 0, 0, 1]."""
+    if matrix.shape != (4, 4) or not np.all(np.isfinite(matrix)):
+        return False
+    rot = matrix[:3, :3]
+    return bool(
+        np.allclose(rot @ rot.T, np.eye(3), atol=1e-4)
+        and np.isclose(np.linalg.det(rot), 1.0, atol=1e-4)
+        and np.allclose(matrix[3], [0, 0, 0, 1])
+    )
+
+
+def field_spec(name: str, declared: Mapping[str, Any]) -> tuple[tuple[int, ...], str] | None:
+    """``(value shape, kind)`` of an accepted observation field, or None when the name is unknown."""
+    for col in schema.SUPPLIED_COLUMNS:
+        if col.name == name:
+            shape = _shape_of(name)
+            return shape, "mask" if name.endswith("_hand_mask") else "plain"
+    if name in declared and declared[name].get("per_frame"):
+        return (4, 4), "rigid"
+    return None
+
+
+def _shape_of(name: str) -> tuple[int, ...]:
+    if name.endswith("_cam_rotation"):
+        return (schema.HAND_JOINTS, 4)
+    if name.endswith("_cam"):
+        return (schema.HAND_JOINTS, 3)
+    if name == "observation.state.camera_position":
+        return (3,)
+    if name == "observation.state.camera_rotation":
+        return (4,)
+    return ()
+
+
+def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarray | str:
+    """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused."""
+    spec = field_spec(name, declared)
+    if spec is None:
+        return f"unknown observation field {name!r}"
+    shape, kind = spec
+    try:
+        arr = np.array(value, dtype=np.float64, copy=True)
+    except (TypeError, ValueError):
+        return f"{name} is not numeric"
+    if arr.shape != shape:
+        return f"{name} must have shape {shape}, got {arr.shape}"
+    if not np.all(np.isfinite(arr)):
+        return f"{name} holds a non-finite value"
+    if kind == "mask" and arr not in (0, 1):
+        return f"{name} must be 0 or 1"
+    if name.endswith("_hand_confidence") and not 0.0 <= float(arr) <= 1.0:
+        return f"{name} must be in [0, 1]"
+    if name == "observation.state.camera_rotation" and not math.isclose(
+        float(np.linalg.norm(arr)), 1.0, abs_tol=1e-3
+    ):
+        return "observation.state.camera_rotation must be a unit quaternion"
+    if kind == "rigid" and not is_rigid(arr):
+        return f"{name} is not a rigid 4x4 transform"
+    return arr
+
+
+def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:
+    """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations."""
+    pos = row[f"observation.state.hand_{side}_cam"]
+    rot = row[f"observation.state.hand_{side}_cam_rotation"]
+    conf = float(row[f"{side}_hand_confidence"])
+    if conf == 0.0:
+        if np.any(pos != 0) or np.any(rot != 0):
+            return f"{side} hand has confidence 0 but nonzero positions or rotations", False
+        return None, False
+    if not np.allclose(np.linalg.norm(rot, axis=-1), 1.0, atol=1e-3):
+        return f"{side} hand has a tracked joint with a non-unit quaternion", False
+    return None, bool(np.any(np.linalg.norm(pos, axis=-1) > schema.MAX_JOINT_RANGE_M))
+
+
+def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[Issue], list[str]]:
+    """``(backfill findings, hard errors)`` for the episode metadata mapping."""
+    findings: list[Issue] = []
+    errors: list[str] = []
+    eid = metadata.get("episode_id")
+    if not isinstance(eid, str) or not eid:
+        return findings, ["episode_id must be a nonempty string"]
+    required = ["rig_id", "collector_id", "scene_id", "task", "scene", "environment", "country", "capture_privacy"]
+    if collection:
+        required.append("task_diversity_id")
+    for key in required:
+        if key not in metadata:
+            errors.append(f"metadata lacks {key!r} (pass an explicit null when it is unavailable)")
+        elif metadata[key] is None:
+            findings.append(Issue(f"backfill.{key}", f"{key} is unavailable", field=key))
+        elif not isinstance(metadata[key], str) or not metadata[key]:
+            errors.append(f"{key} must be a nonempty string or an explicit null")
+    country = metadata.get("country")
+    if isinstance(country, str) and not (len(country) == 2 and country.isalpha() and country.isupper()):
+        errors.append(f"country {country!r} is not an uppercase ISO 3166-1 alpha-2 code")
+    privacy = metadata.get("capture_privacy")
+    if isinstance(privacy, str) and privacy not in schema.CAPTURE_PRIVACY:
+        errors.append(f"capture_privacy {privacy!r} is not public or private")
+    env = metadata.get("environment")
+    if isinstance(env, str) and not any(env.endswith(f" - {c}") for c in schema.ENVIRONMENT_CATEGORIES):
+        errors.append("environment must read '<description> - <category>' with a documented category")
+    return findings, errors

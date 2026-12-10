@@ -1,0 +1,583 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Parquet and JSON output of the writer: staged rows, final data file, episode table, dictionaries, info.json."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from .. import schema
+from ..types import ShardConfig
+from . import media
+from .checks import Issue, is_int, is_real, is_rigid
+
+if TYPE_CHECKING:
+    from .core import EpisodeWriter, ShardWriter
+
+#: Relative difference between a decoded and a declared frame rate that is still the same rate.
+FPS_TOLERANCE = 0.01
+
+
+def calibration_columns(
+    declared: Mapping[str, Mapping[str, Any]],
+) -> tuple[tuple[schema.Column, ...], dict[str, Any]]:
+    """Observation columns and descriptors for the calibration features a shard declares."""
+    cols: list[schema.Column] = []
+    out: dict[str, Any] = {}
+    for name, descriptor in declared.items():
+        descriptor = dict(descriptor)
+        if name.startswith("camera_extrinsics/"):
+            cols.append(schema.calibration_column(name, 16))
+            descriptor["shape"] = [16]
+        elif name.startswith("camera_intrinsics/"):
+            cols.append(schema.calibration_column(name, int(descriptor["shape"][0])))
+        else:
+            continue
+        out[name] = descriptor
+    return tuple(cols), out
+
+
+def _numbers(value: Any) -> list[float] | None:
+    """``value`` as a list of finite real numbers (bools refused), or None when it is not such a sequence."""
+    if isinstance(value, (str, bytes, Mapping)):
+        return None
+    try:
+        items = list(value)
+    except TypeError:
+        return None
+    if not all(is_real(v) and math.isfinite(v) for v in items):
+        return None
+    return [float(v) for v in items]
+
+
+_SUBTASK_TYPES = ("string", "int64", "float64", "bool", "list<string>")
+_STANDARD_SUBTASK = frozenset(
+    ("subtask_index", "episode_index", "timestamp_start", "timestamp_end", "source_id", "subtask")
+)
+
+
+def check_calibration_features(declared: Any) -> str | None:
+    """A message for the first malformed calibration feature declaration, or None."""
+    if not isinstance(declared, Mapping):
+        return "calibration_features must be a mapping"
+    for name, descriptor in declared.items():
+        if not isinstance(name, str) or not name.startswith(("camera_intrinsics/", "camera_extrinsics/")):
+            return f"{name!r} is not a camera_intrinsics/<cam> or camera_extrinsics/T_<i>_<j> feature"
+        if not name.split("/", 1)[1]:
+            return f"{name!r} names no camera"
+        if not isinstance(descriptor, Mapping):
+            return f"{name} descriptor must be a mapping"
+        if name.startswith("camera_extrinsics/"):
+            if descriptor.get("per_frame") is not True:
+                return f"{name} must declare per_frame: true"
+            continue
+        shape = descriptor.get("shape")
+        if (
+            isinstance(shape, (str, bytes, Mapping))
+            or not hasattr(shape, "__len__")
+            or len(shape) != 1
+            or not is_int(shape[0])
+            or shape[0] <= 0
+        ):
+            return f"{name} needs a one-dimensional positive integer shape"
+    return None
+
+
+def check_subtask_columns(declared: Any) -> str | None:
+    """A message for the first malformed extra subtask column declaration, or None."""
+    if not isinstance(declared, Mapping):
+        return "subtask_columns must be a mapping"
+    for name, descriptor in declared.items():
+        if not isinstance(name, str) or not name or name in _STANDARD_SUBTASK:
+            return f"{name!r} is not a usable extra subtask column name"
+        if not isinstance(descriptor, Mapping) or descriptor.get("type") not in _SUBTASK_TYPES:
+            return f"{name} needs a type, one of {_SUBTASK_TYPES}"
+    return None
+
+
+def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str]]:
+    """Backfill findings and hard errors for one episode's calibration; malformed shapes are errors, not raises."""
+    findings: list[Issue] = []
+    errors: list[str] = []
+    if not isinstance(calibration, Mapping):
+        return findings, ["calibration must be a mapping"]
+    views = calibration.get("views", {})
+    extrinsics = calibration.get("extrinsics", {})
+    if not isinstance(views, Mapping):
+        errors.append("calibration.views must be a mapping")
+        views = {}
+    if not isinstance(extrinsics, Mapping):
+        errors.append("calibration.extrinsics must be a mapping")
+        extrinsics = {}
+    for video_id in config.views:
+        if video_id not in views:
+            errors.append(f"calibration.views lacks {video_id!r}")
+            continue
+        entry = views[video_id]
+        if entry is None:
+            findings.append(
+                Issue("backfill.calibration", f"{video_id} calibration unavailable", video_id=video_id)
+            )
+            continue
+        if not isinstance(entry, Mapping):
+            errors.append(f"{video_id} calibration must be a mapping or an explicit null")
+            continue
+        names, values = entry.get("parameter_names"), _numbers(entry.get("intrinsics"))
+        listed = None
+        if names is not None and not isinstance(names, (str, bytes, Mapping)):
+            try:
+                listed = list(names)
+            except TypeError:
+                listed = None
+        if not isinstance(entry.get("model"), str) or not entry.get("model"):
+            errors.append(f"{video_id} calibration needs a model name")
+        elif not listed or not all(isinstance(n, str) and n for n in listed):
+            errors.append(f"{video_id} parameter_names must be a nonempty sequence of names")
+        elif not values or len(values) != len(listed):
+            errors.append(f"{video_id} intrinsics must be finite numbers, as many as parameter_names")
+    for name, matrix in extrinsics.items():
+        if matrix is None:
+            findings.append(Issue("backfill.extrinsics", f"{name} unavailable", field=str(name)))
+            continue
+        try:
+            arr = np.array(matrix, dtype=np.float64)
+        except (TypeError, ValueError):
+            arr = None
+        if arr is None or not is_rigid(arr):
+            errors.append(f"extrinsic {name} is not a rigid 4x4 transform")
+    return findings, errors
+
+
+# -- staged rows ---------------------------------------------------------------------------------------------
+def _pa():
+    import pyarrow as pa
+
+    return pa
+
+
+def _staging_schema(shard: ShardWriter):
+    pa = _pa()
+    fields = [pa.field("frame_index", pa.int64()), pa.field("timestamp", pa.float64())]
+    for col in schema.SUPPLIED_COLUMNS:
+        base = pa.int64() if col.kind == "int64" else pa.float32()
+        fields.append(pa.field(col.name, pa.list_(base, col.length) if col.length else base))
+    for name, d in shard.declared.items():
+        if d.get("per_frame"):
+            fields.append(pa.field(name, pa.list_(pa.float64(), 16)))
+    return pa.schema(fields)
+
+
+def _vector(values: list[np.ndarray], length: int, typ) -> Any:
+    pa = _pa()
+    flat = np.concatenate([np.asarray(v).reshape(-1) for v in values]) if values else np.empty(0)
+    return pa.FixedSizeListArray.from_arrays(pa.array(flat, type=typ), length)
+
+
+def append_rows(episode: EpisodeWriter, rows: list[dict[str, Any]]) -> Any:
+    """Write ``rows`` as one row group of the episode's staging file; the file opens on first use."""
+    import pyarrow.parquet as pq
+
+    sch = _staging_schema(episode.shard)
+    if episode.rows_file is None:
+        path = episode.shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        episode.rows_handle = path.open("wb")
+        episode.rows_file = pq.ParquetWriter(episode.rows_handle, sch)
+    arrays = []
+    for f in sch:
+        if f.name == "frame_index":
+            arrays.append(_pa().array([r["frame_index"] for r in rows], f.type))
+        elif f.name == "timestamp":
+            arrays.append(_pa().array([r["timestamp"] for r in rows], f.type))
+        elif _pa().types.is_fixed_size_list(f.type):
+            arrays.append(_vector([r["fields"][f.name] for r in rows], f.type.list_size, f.type.value_type))
+        else:
+            arrays.append(_pa().array([float(r["fields"][f.name]) for r in rows], f.type))
+    episode.rows_file.write_table(_pa().Table.from_arrays(arrays, schema=sch))
+    episode.rows_handle.flush()
+    return episode.rows_file
+
+
+# -- episode close -------------------------------------------------------------------------------------------
+def finalize_episode(episode: EpisodeWriter) -> None:
+    """Verify one episode's rows, videos and annotations; on success append its rows to the shard data file."""
+    import pyarrow.parquet as pq
+
+    shard = episode.shard
+
+    def block(code: str, message: str, phase: str = "episode_close", **where: Any) -> None:
+        shard.emit(code, message, phase=phase, episode=episode, effect="publication_blocked", **where)
+
+    if episode.rows_file is not None:
+        episode.rows_file.close()
+        episode.rows_handle.close()
+    path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
+    stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
+    frames = len(stamps)
+    if frames == 0:
+        block("episode.empty", "the episode has no observations")
+    for video_id, geometry in shard.config.views.items():
+        entry = episode.videos.get(video_id)
+        if entry is not None and entry.get("failed"):
+            continue
+        if entry is None or entry["frames"] is None:
+            block("video.missing", f"{video_id} was not submitted", "video", video_id=video_id)
+            continue
+        try:
+            info = media.probe(entry["path"])
+        except OSError as error:
+            block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
+            continue
+        entry["info"] = info
+        if (info.width, info.height) != (geometry.width, geometry.height):
+            block(
+                "video.resolution",
+                f"{video_id} decodes at {info.width}x{info.height}",
+                "video",
+                video_id=video_id,
+                observed=[info.width, info.height],
+                expected=[geometry.width, geometry.height],
+                unit="pixels",
+            )
+        if not (math.isfinite(info.fps) and info.fps > 0):
+            shard.emit(
+                "video.fps.unverified", f"{video_id} frame rate could not be read", phase="video", episode=episode,
+                severity="warning", effect="continues", video_id=video_id,
+            )  # fmt: skip
+        elif abs(info.fps - shard.config.fps) > FPS_TOLERANCE * shard.config.fps:
+            block(
+                "video.fps", f"{video_id} decodes at {info.fps:g} fps", "video", video_id=video_id,
+                observed=info.fps, expected=shard.config.fps, unit="fps",
+            )  # fmt: skip
+        if info.codec is None:
+            block(
+                "video.codec.unrecognized",
+                f"{video_id}: the codec could not be identified",
+                "video",
+                video_id=video_id,
+            )
+        elif info.codec != entry["codec"]:
+            block(
+                "video.codec", f"{video_id} is {info.codec}", "video", video_id=video_id,
+                observed=info.codec, expected=entry["codec"],
+            )  # fmt: skip
+        if not (info.frames == entry["frames"] == frames):
+            block(
+                "video.frame_count",
+                f"{video_id}: decoded {info.frames}, reported {entry['frames']}, observations {frames}",
+                "video", video_id=video_id, observed=info.frames, expected=frames, unit="frames",
+            )  # fmt: skip
+        for issue in media.encoder_findings(entry["path"], video_id):
+            shard.emit_issue(issue, episode)
+    tier, per_frame = _annotations(episode, stamps, block)
+    if not episode.blocked:
+        shard.sink.add_episode(episode, stamps, tier, per_frame)
+
+
+def _annotations(episode, stamps, err):
+    """``(tier, subtask occurrence index per frame)``; every frame belongs to exactly one occurrence for T1_T2."""
+    subs = sorted(episode.subtasks, key=lambda s: s["start"])
+    if not subs:
+        return "T1", np.full(len(stamps), schema.NO_SUBTASK)
+    if len(stamps) == 0:
+        return "T1_T2", np.empty(0, dtype=np.int64)
+    for a, b in zip(subs, subs[1:], strict=False):
+        if a["end"] != b["start"]:
+            err(
+                "subtask.coverage",
+                f"intervals must meet: {a['label']!r} ends {a['end']}, {b['label']!r} starts {b['start']}",
+            )
+    if subs[0]["start"] > stamps[0] or subs[-1]["end"] <= stamps[-1]:
+        err("subtask.coverage", "intervals must cover the episode up to and including its last observation")
+    starts = np.array([s["start"] for s in subs])
+    which = np.searchsorted(starts, stamps, side="right") - 1
+    if np.any(which < 0) or any(stamps[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
+        err("subtask.coverage", "an observation lies outside every subtask interval")
+    return "T1_T2", which
+
+
+# -- shard-level tables --------------------------------------------------------------------------------------
+def _dictionary(mapping: dict[str, int], value: str | None) -> int:
+    if value is None:
+        return -1
+    return mapping.setdefault(value, len(mapping))
+
+
+class ShardSink:
+    """Accumulates shard-level state on the worker thread and publishes the shard."""
+
+    def __init__(self, shard: ShardWriter) -> None:
+        self.shard = shard
+        self.tasks: dict[str, int] = {}
+        self.environments: dict[str, int] = {}
+        self.scenes: dict[str, int] = {}
+        self.labels: dict[str, int] = {}
+        self.records: list[dict[str, Any]] = []
+        self.subtask_rows: list[dict[str, Any]] = []
+        self.total_frames = 0
+        self.writer: Any = None
+        self.views: dict[str, tuple[int, int, str]] = {}
+        self._schema = schema.arrow_schema(shard.extra)
+
+    def add_episode(self, episode, stamps, tier, which) -> None:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        shard, m = self.shard, episode.metadata
+        subs = sorted(episode.subtasks, key=lambda s: s["start"])
+        for s in subs:
+            self.subtask_rows.append(
+                {**s, "episode_index": episode.index, "subtask_index": _dictionary(self.labels, s["label"])}
+            )
+        task = _dictionary(self.tasks, m.get("task"))
+        env = _dictionary(self.environments, m.get("environment"))
+        scene = _dictionary(self.scenes, m.get("scene"))
+        if self.writer is None:
+            path = shard.staging / schema.DATA_PATH.format(chunk_index=0, file_index=0)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.writer = pq.ParquetWriter(path, self._schema)
+        start = self.total_frames
+        offset = 0
+        label_ids = np.array([self.labels[s["label"]] for s in subs], dtype=np.int64)
+        source = pq.ParquetFile(shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet")
+        for batch in source.iter_batches(batch_size=4096):
+            n = batch.num_rows
+            cols = {
+                "index": pa.array(np.arange(start + offset, start + offset + n), pa.int64()),
+                "episode_index": pa.array(np.full(n, episode.index), pa.int64()),
+                "frame_index": batch.column("frame_index"),
+                "timestamp": batch.column("timestamp").cast(pa.float32()),
+                "task_index": pa.array(np.full(n, task), pa.int64()),
+                "subtask_index": pa.array(
+                    label_ids[which[offset : offset + n]] if len(subs) else np.full(n, schema.NO_SUBTASK),
+                    pa.int64(),
+                ),
+                "environment_index": pa.array(np.full(n, env), pa.int64()),
+                "scene_index": pa.array(np.full(n, scene), pa.int64()),
+                "scene_id": pa.array([m.get("scene_id")] * n, pa.large_string()),
+                "collector_id": pa.array([m.get("collector_id")] * n, pa.large_string()),
+            }
+            for col in schema.SUPPLIED_COLUMNS:
+                cols[col.name] = batch.column(col.name)
+            for col in shard.extra:
+                if col.name in batch.schema.names:
+                    cols[col.name] = batch.column(col.name)
+                else:
+                    cols[col.name] = self._intrinsics(episode, col, n)
+            self.writer.write_table(
+                pa.Table.from_arrays([cols[f.name] for f in self._schema], schema=self._schema)
+            )
+            offset += n
+        self.total_frames += offset
+        record = {
+            "index": episode.index, "length": offset, "from": start, "to": start + offset, "tier": tier,
+            "metadata": m, "calibration": episode.calibration, "videos": {},
+        }  # fmt: skip
+        for video_id, entry in episode.videos.items():
+            info = entry["info"]
+            known = self.views.setdefault(video_id, (info.width, info.height, entry["codec"]))
+            if known != (info.width, info.height, entry["codec"]):
+                shard.emit(
+                    "video.inconsistent",
+                    f"{video_id} is {info.width}x{info.height} {entry['codec']} but the shard declares "
+                    f"{known[0]}x{known[1]} {known[2]}",
+                    phase="video", effect="publication_blocked", episode=episode, video_id=video_id,
+                )  # fmt: skip
+            if info.start is None or info.end is None:
+                shard.emit(
+                    "video.interval.unverified",
+                    f"{video_id}: presentation times could not be read; nominal 0 to frames/fps is recorded",
+                    phase="video", severity="warning", episode=episode, video_id=video_id,
+                )  # fmt: skip
+                record["videos"][video_id] = (0.0, offset / shard.config.fps, episode.index)
+            else:
+                record["videos"][video_id] = (info.start, info.end, episode.index)
+        self.records.append(record)
+        os.remove(shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet")
+
+    def _intrinsics(self, episode, col, n):
+        pa = _pa()
+        view = episode.calibration.get("views", {}).get(schema.IMAGE_PREFIX + col.name.split("/", 1)[1])
+        values = list(view["intrinsics"]) if view else [math.nan] * col.length
+        return pa.FixedSizeListArray.from_arrays(
+            pa.array(np.tile(np.array(values, dtype=np.float64), n)), col.length
+        )
+
+    # -- publication ------------------------------------------------------------------------------------------
+    def finish(self) -> None:
+        """Publish the shard if nothing blocks it; the outcome is reported through validation findings only."""
+        shard = self.shard
+
+        def block(code: str, message: str) -> None:
+            shard.emit(code, message, phase="shard_close", effect="publication_blocked")
+
+        if self.writer is not None:
+            self.writer.close()
+        if not shard.episodes:
+            block("shard.empty", "a shard needs at least one episode")
+        if shard.episodes and (shard.failed or len(self.records) != len(shard.episodes)):
+            block("shard.incomplete", "an episode did not verify; nothing is published")
+        hours = sum(r["length"] for r in self.records) / shard.config.fps / 3600
+        if hours > schema.MAX_SHARD_HOURS:
+            block("shard.hours", f"shard exceeds the {schema.MAX_SHARD_HOURS:g} hour limit")
+        if shard.failed:
+            return
+        try:
+            self._write_metadata()
+            problem = self._self_check()
+            if problem:
+                block("shard.verify", problem)
+                return
+            shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
+            os.rename(shard.staging, shard.destination)
+        except OSError as error:
+            block("shard.publish", f"{type(error).__name__}: {error}")
+            return
+        shard.published = True
+
+    def _write_metadata(self) -> None:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        shard, root = self.shard, self.shard.staging
+        d = root / schema.DICTIONARY_DIR
+        d.mkdir(parents=True, exist_ok=True)
+        for name, column, mapping in (
+            ("tasks", "task", self.tasks),
+            ("environments", "environment", self.environments),
+            ("scenes", "scene", self.scenes),
+        ):  # fmt: skip
+            table = pa.table(
+                {
+                    f"{column}_index": pa.array(list(mapping.values()), pa.int64()),
+                    column: pa.array(list(mapping), pa.string()),
+                }
+            )
+            pq.write_table(
+                table.replace_schema_metadata(schema.pandas_index_metadata(column, [f"{column}_index"])),
+                d / f"{name}.parquet",
+            )
+        self._write_subtasks(d / "subtasks.parquet")
+        self._write_episodes()
+        info = {
+            "codebase_version": schema.CODEBASE_VERSION, "data_format_version": schema.DATA_FORMAT_VERSION,
+            "total_episodes": len(self.records), "total_frames": self.total_frames, "total_tasks": len(self.tasks),
+            "total_videos": len(self.records) * len(self.views), "total_chunks": 1, "chunks_size": 200,
+            "fps": shard.config.fps, "splits": {"train": f"0:{len(self.records)}"},
+            "data_path": schema.DATA_PATH, "video_path": schema.VIDEO_PATH, "delivery_layout": shard.config.layout,
+            "features": schema.features(self.views, shard.config.fps, shard.extra, shard.declared),
+        }  # fmt: skip
+        (root / "meta").mkdir(exist_ok=True)
+        (root / "meta" / "info.json").write_text(json.dumps(info, indent=2, sort_keys=True))
+
+    def _write_subtasks(self, path: Path) -> None:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        rows = self.subtask_rows
+        extra = self.shard.config.subtask_columns
+        cols = {
+            "subtask_index": pa.array([r["subtask_index"] for r in rows], pa.int64()),
+            "episode_index": pa.array([r["episode_index"] for r in rows], pa.int64()),
+            "timestamp_start": pa.array([r["start"] for r in rows], pa.float64()),
+            "timestamp_end": pa.array([r["end"] for r in rows], pa.float64()),
+            "source_id": pa.array([r["source_id"] for r in rows], pa.string()),
+            "subtask": pa.array([r["label"] for r in rows], pa.string()),
+        }
+        for name, d in extra.items():
+            typ = {
+                "string": pa.string(),
+                "int64": pa.int64(),
+                "float64": pa.float64(),
+                "bool": pa.bool_(),
+                "list<string>": pa.list_(pa.string()),
+            }[d["type"]]
+            cols[name] = pa.array([r["attributes"].get(name) for r in rows], typ)
+        table = pa.table(cols).replace_schema_metadata(
+            schema.pandas_index_metadata("subtask", [c for c in cols if c != "subtask"])
+        )
+        pq.write_table(table, path)
+
+    def _write_episodes(self) -> None:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        cols: dict[str, tuple[Any, list]] = {}
+
+        def put(name, typ, value):
+            cols.setdefault(name, (typ, []))[1].append(value)
+
+        shard = self.shard
+        extr = sorted(
+            {k for r in self.records for k in r["calibration"].get("extrinsics", {})}
+            | {n.split("/", 1)[1] for n, d in shard.declared.items() if d.get("per_frame")}
+        )
+        for r in self.records:
+            m, cal = r["metadata"], r["calibration"]
+            put("episode_index", pa.int64(), r["index"])
+            put("length", pa.int64(), r["length"])
+            put("data/chunk_index", pa.int64(), 0)
+            put("data/file_index", pa.int64(), 0)
+            put("dataset_from_index", pa.int64(), r["from"])
+            put("dataset_to_index", pa.int64(), r["to"])
+            put("meta/episodes/chunk_index", pa.int64(), 0)
+            put("meta/episodes/file_index", pa.int64(), 0)
+            for video_id in self.views:
+                lo, hi, file_index = r["videos"][video_id]
+                put(f"videos/{video_id}/chunk_index", pa.int64(), 0)
+                put(f"videos/{video_id}/file_index", pa.int64(), file_index)
+                put(f"videos/{video_id}/from_timestamp", pa.float64(), lo)
+                put(f"videos/{video_id}/to_timestamp", pa.float64(), hi)
+                suffix = video_id.removeprefix(schema.IMAGE_PREFIX)
+                view = cal.get("views", {}).get(video_id)
+                put(f"camera_model/{suffix}", pa.large_string(), view and view["model"])
+                put(
+                    f"camera_intrinsics_parameter_names/{suffix}",
+                    pa.list_(pa.large_string()),
+                    view and list(view["parameter_names"]),
+                )
+                put(
+                    f"camera_intrinsics/{suffix}",
+                    pa.list_(pa.float64()),
+                    view and [float(v) for v in view["intrinsics"]],
+                )
+            for name in extr:
+                matrix = cal.get("extrinsics", {}).get(name)
+                put(
+                    f"camera_extrinsics/{name}",
+                    pa.list_(pa.float64()),
+                    None if matrix is None else [float(v) for v in np.asarray(matrix).reshape(16)],
+                )
+            for key in ("episode_id", "rig_id", "country", "capture_privacy"):
+                put(key, pa.large_string(), m.get(key))
+            put("annotation_tier", pa.large_string(), r["tier"])
+            if shard.config.layout == "packaging":
+                put("vendor_id", pa.large_string(), shard.config.vendor_id)
+            else:
+                put("task_diversity_id", pa.large_string(), m.get("task_diversity_id"))
+            put("tasks", pa.list_(pa.string()), [m["task"]] if m.get("task") else [])
+        table = pa.table({k: pa.array(v, t) for k, (t, v) in cols.items()})
+        path = self.shard.staging / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, path)
+
+    def _self_check(self) -> str | None:
+        import pyarrow.parquet as pq
+
+        root = self.shard.staging
+        data = root / schema.DATA_PATH.format(chunk_index=0, file_index=0)
+        if pq.ParquetFile(data).metadata.num_rows != self.total_frames:
+            return "data file row count differs from the written total"
+        eps = pq.read_table(root / schema.EPISODES_PATH.format(chunk_index=0, file_index=0))
+        if eps.num_rows != len(self.records):
+            return "episode table row count differs from the written episodes"
+        return None
