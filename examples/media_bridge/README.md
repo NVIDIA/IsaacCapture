@@ -5,43 +5,131 @@ SPDX-License-Identifier: Apache-2.0
 
 # Media Bridge
 
-Native C++ camera plugin → CameraReader → H.264 encoder → built-in TCP or transport plugin →
-receiver/display. LiveKit uses the unmodified C++ SDK. Camera SDKs stay in their
+Media bridge distributes the workload of robotic activity between the robot site itself,
+designated the role of CLIENT, and a workstation, designated the role of HOST. Multi-modal
+media can be transfessred both directions between the two, be it loss-less, lossy, or
+abstracted into an opaquae data channel by the operator.
+Media bridge extensively uses two abstractions, one for the camera (or sensor) and one
+for the network transport between the two roles. A typical video installation will take
+the form:
+
+> Native camera plugin → CameraReader → Video encoder → Native transport plugin →
+Receiver/Recorder/Display
+
+TCP is built in and is the default; LiveKit is a sample of an optional
+transport plugin. LiveKit uses the unmodified C++ SDK. Camera SDKs stay in their
 plugins; the bridge supports host NV12/GRAY8 and, with format conversion,
-BGRA8/RGBA8 and CUDA pixels. Linux clients can use Jetson V4L2/NVENC or the
+BGRA8/RGBA8 and CUDA pixels. Linux clients can use V4L2/NVENC or the
 optional FFmpeg/libx264 software encoder. No Python or GStreamer process is needed.
 
-The stock LiveKit C++ provider returns CPU RGBA. The [experimental RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
+The stock LiveKit C++ provider returns CPU RGBA. The [real-time protocol (RTP) receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc)
 adds GPU receive, CUDA IPC and clock-qualified partial-P2P measurement without SDK patches. Frame metadata
 alone does not synchronize the two machines. TCP also supports continuous sample
-blocks, demonstrated below with synthetic audio and tactile streams; device capture,
-playback and actuation integrations remain application work.
+blocks, demonstrated below with synthetic audio and tactile streams.
 
-## Built-in TCP baseline
+## Choose your transport
 
-TCP is the default when `--transport-plugin` is omitted. No LiveKit SDK, SFU,
-Go helper, certificates or token bundle is needed. The camera client listens;
-the host connects to it. This baseline currently supports H.264 video and reliable
-opaque messages and continuous sample blocks. It has no encryption or
-authentication: use it on a trusted LAN or protected VPN. TCP retransmissions can
-increase latency under loss; this is a simple research baseline, not a promise of
-LiveKit's congestion control or Internet connectivity features.
+Start with **TCP** for a direct connection on a trusted LAN/VPN. Install **LiveKit**
+only if you want its SFU, congestion control and room-based publishing/subscription.
+You can install both and use the same bridge executables for either path.
 
-Use the same source revision on both sites. The TCP implementation is currently
-on the local `jsepulveda/media-bridge-tcp-baseline` branch. In each new terminal:
+| Choice | One-time installation | How the run commands select it |
+| --- | --- | --- |
+| TCP (default) | Bridge and a camera plugin; no transport SDK or server | Omit `--transport-plugin`; use `tcp-listen://` on the client and `tcp://` on the host |
+| LiveKit | Bridge, camera plugin, LiveKit SDK/plugin; Docker Compose on the server host | Pass the LiveKit library with `--transport-plugin`, a `wss://` URL and a token file |
+| Third-party transport | Bridge, camera plugin and that provider's library/dependencies | Pass its library with `--transport-plugin` and use its documented endpoint/credentials |
+
+TCP commands deliberately omit the plugin argument. Both sites must use matching
+transport protocols; there is no automatic fallback between them.
+
+## Identifying the Host/Client Network
+
+For this guide, connect both computers to the same reachable LAN or VPN so that
+host and client can communicate. This can be a shared office network or a direct
+Ethernet cable. Routed networks can also work when routing and firewall rules
+permit the connection; sharing a network alone does not open the required ports.
+
+On **each computer**, open a terminal and run:
 
 ```bash
+ip -brief -4 address
+```
+
+This lists network interfaces, their state and their IPv4 addresses. For example,
+`eno1 UP 192.168.90.2/24` means that interface has address `192.168.90.2`; omit
+`/24` when entering the address below. Choose the Ethernet, Wi-Fi or VPN interface
+that connects the two computers. Do not use `lo` / `127.0.0.1` (the computer itself)
+or Docker/container bridge addresses. If an interface has no IPv4 address,
+configure its network connection first; attaching a direct cable does not
+necessarily assign addresses automatically.
+
+On the **host**, set these variables using the addresses you found:
+
+```bash
+export HOST_IP=192.168.90.1
+export CLIENT_IP=192.168.90.2
+export CLIENT_USER=username
+```
+
+These are example addresses for a configured hardwired connection. Replace them
+with your host and client's actual network addresses. Replace `username` with
+the login name on the **client**, which may differ from your host login. Run
+`whoami` in a local client terminal if you are unsure of that name.
+
+To operate client processes from the host, open another host terminal, repeat
+the variable exports above, and connect with:
+
+```bash
+ssh $CLIENT_USER@$CLIENT_IP
+```
+
+The client must have an SSH server running and allow SSH through its firewall.
+On first connection, verify the displayed host-key fingerprint against the client
+before accepting it, then authenticate with your client password or SSH key.
+After login, commands in that terminal run on the **client**; use a separate
+terminal for each long-running process. Run `hostname` and `whoami` to check
+which computer and account you are using. `exit` returns to the host.
+
+Variables belong to the terminal where you set them: new terminals and SSH
+sessions do not automatically inherit these settings. Set the needed variables
+again there. Later command blocks include example addresses; replace those with
+the same addresses you identified here so they do not overwrite your settings
+with a different network. The transport-specific firewall steps appear below.
+
+# One-time Preparation for Two Computer Sites
+
+Clone Isaac Capture to **both the host and client** first, using the same source
+revision. Set the installation path in each terminal. In the most common video
+application, the host receives/displays; the client captures/encodes.
+
+```bash
+export TRANSPORT=tcp
 export IC_DIR="$HOME/IsaacCapture"
 cd $IC_DIR
 ```
 
-### TCP build — host
+`TRANSPORT` is a shell variable used to name credential bundles, **not a
+C++ build define or an automatic provider selector**. To use a plugin like LiveKit,
+use `TRANSPORT=livekit`, but additionally follow the LiveKit commands, which pass
+the library, URL and credentials explicitly.
 
-Install the repository [build prerequisites](../../CONTRIBUTING.md), plus FFmpeg
-and SDL2 development packages. CPU decoding is the default. To build CUDA decoding
+Install the repository [build prerequisites](../../CONTRIBUTING.md). Choose
+**Option A** for TCP only, **Option B** for LiveKit plus the built-in TCP baseline,
+or follow a third-party provider's installation instructions after building the
+baseline. You do not need to install LiveKit to use TCP or another provider.
+Build the [camera plugin](#camera-plugin-build--client) once on the client,
+regardless of transport. Credentials never install source code or libraries.
+
+### Option A: TCP only (default)
+
+#### Host build — TCP
+
+Install FFmpeg and SDL2 development packages. CPU decoding is the default. To build CUDA decoding
 and the GPU/IPC viewers, set `MEDIA_BRIDGE_GPU=ON` with a working CUDA Toolkit.
 
 ```bash
+export IC_DIR="$HOME/IsaacCapture"
+cd $IC_DIR
 sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev libswscale-dev libsdl2-dev
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
@@ -52,19 +140,22 @@ cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-media-bridge --parallel 4 --target media_bridge_receiver media_bridge_messages
 ```
 
-### TCP build — camera client
+#### Client build — TCP
 
 For a Jetson with NVENC, install the JetPack-matched CUDA Toolkit and Jetson
 Multimedia API, plus `pkg-config libavcodec-dev libavutil-dev libswscale-dev`.
 Build the sender independently of any network SDK:
 
 ```bash
+export IC_DIR="$HOME/IsaacCapture"
+cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
   -DBUILD_MEDIA_BRIDGE_SENDER=ON -DBUILD_MEDIA_BRIDGE_RECEIVER=OFF \
   -DMEDIA_BRIDGE_V4L2=ON -DMEDIA_BRIDGE_SOFTWARE_ENCODER=OFF -DMEDIA_BRIDGE_GPU=OFF \
   -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=native \
   -DBUILD_TRANSPORT_LIVEKIT_NATIVE=OFF -DBUILD_PLUGINS=OFF -DBUILD_VIZ=OFF \
+  -DBUILD_MEDIA_BRIDGE_XR=OFF \
   -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF
 cmake --build build-media-bridge --parallel 4 --target media_bridge_sender media_bridge_messages
 ```
@@ -73,11 +164,211 @@ On a machine without NVENC, replace `MEDIA_BRIDGE_V4L2=ON` with `OFF`, set
 `MEDIA_BRIDGE_SOFTWARE_ENCODER=ON`, and omit the CUDA compiler/architecture flags.
 The software backend requires FFmpeg with libx264 and host-memory camera output.
 
-### TCP camera and sender — client terminals
+### Option B: LiveKit plugin (TCP remains available)
 
-Build the desired [camera plugin](#camera-plugin-build--client) separately.
-The transport uses CameraReader and does not depend on a particular camera SDK.
-For example, launch the OAK stereo plugin in client terminal 1:
+Extract the [LiveKit C++ SDK 1.13.1](https://github.com/livekit/client-sdk-cpp/releases/tag/v1.13.1)
+archive matching each machine's OS/architecture outside the checkout. Set
+`LIVEKIT_CPP_DIR` to that installation. These builds include the built-in TCP
+provider too, so you can test both without two application builds. If you already
+built Option A, reconfigure the same build directory with the commands below.
+The stock LiveKit receiver returns CPU frames; the optional
+[RTP receive path](#experimental-patch-free-rtp-receive-and-cuda-ipc) adds GPU decode.
+
+#### Host build — LiveKit
+
+Install Docker Engine with Compose separately. This build needs SDL2 and OpenSSL;
+the native setup tool generates certificates and tokens without downloading Python packages.
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=livekit
+sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev libswscale-dev libsdl2-dev libssl-dev curl
+export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1"
+cd $IC_DIR
+cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
+  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
+cmake --build build-media-bridge --parallel 4 --target \
+  media_bridge_receiver media_bridge_messages media_bridge_setup_network isaac_transport_livekit_native
+```
+
+#### Client build — LiveKit
+
+For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
+The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
+Install `pkg-config libavcodec-dev libavutil-dev` as well: FFmpeg's `h264_metadata`
+bitstream filter normalizes encoded colour signalling without decoding video.
+
+```bash
+sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev
+```
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=livekit
+source /etc/os-release
+export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-$VERSION_ID-arm64-1.13.1"
+cd $IC_DIR
+cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
+  -DBUILD_MEDIA_BRIDGE_SENDER=ON -DBUILD_MEDIA_BRIDGE_RECEIVER=OFF \
+  -DMEDIA_BRIDGE_V4L2=ON -DMEDIA_BRIDGE_SOFTWARE_ENCODER=OFF \
+  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=native \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
+cmake --build build-media-bridge --parallel 4 \
+  --target media_bridge_sender media_bridge_run media_bridge_messages isaac_transport_livekit_native
+```
+
+**Without NVENC:** install `libavcodec-dev libavutil-dev libswscale-dev` and an
+FFmpeg build with `libx264`. Run the client configure above with
+`-DMEDIA_BRIDGE_V4L2=OFF -DMEDIA_BRIDGE_SOFTWARE_ENCODER=ON`, omit the CUDA options,
+and select the SDK archive for your architecture. Use `--encoder software` on
+sender commands. This path needs host-memory camera frames and no CUDA/MMAPI;
+it consumes CPU and may not sustain every resolution/rate. Both backends can be
+built on Jetson and selected explicitly. libx264 is an optional system dependency;
+review its licensing when distributing an FFmpeg installation.
+
+### Camera plugin build — client
+
+This preparation is shared by TCP, LiveKit and third-party transports.
+Use any compatible CameraReader plugin. Camera and sender run as the same normal
+user. Do not run two plugins with the same group name. The host needs no camera
+YAML: stream names are selected below and dimensions arrive with the video.
+
+**ZED:** install the [ZED SDK](https://www.stereolabs.com/developers/release)
+matching the client's L4T release, including C++ headers (not `runtime_only`).
+Confirm USB 3 enumeration and capture in ZED Explorer first. Build the
+[ZED plugin](../../src/plugins/camera_zed/README.md):
+
+```bash
+cd $IC_DIR
+cmake -S . -B build-camera-zed -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_ZED=ON -DBUILD_TESTING=OFF \
+  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+  -DISAAC_TELEOP_PYTHON_VERSION=3.12 -DZED_SDK_ROOT=/usr/local/zed
+cmake --build build-camera-zed --target camera_zed_plugin --parallel 4
+export CAMERA_PLUGIN="$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin"
+export CAMERA_CONFIG="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
+```
+
+The ZED example supplies GPU BGRA8; use the V4L2/CUDA build above. Software
+encoding requires changing the camera configuration to supported host output.
+
+**OAK:** install the C++ DepthAI 3 SDK and USB udev rules following the
+[OAK plugin guide](../../src/plugins/camera_oak/README.md). Python `depthai` alone
+is insufficient. Existing working installations can be reused. Adjust these SDK
+and dependency paths (including the architecture triplet). Keep both prefixes:
+the SDK installation alone may not include its static-link dependencies. If
+CMake reports a missing imported target such as `fmt::fmt`, verify the dependency
+prefix and update this checkout before retrying configure:
+
+
+```bash
+sudo apt-get install -y libusb-1.0-0-dev libssl-dev
+export DEPTHAI_PREFIX="$HOME/media-bridge-deps/depthai-install"
+export DEPTHAI_DEPENDENCIES="$HOME/media-bridge-deps/depthai-build/vcpkg_installed/arm64-linux"
+cd $IC_DIR
+cmake -S . -B build-camera -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_OAK=ON -DBUILD_TESTING=OFF \
+  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+  -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
+  -DCMAKE_PREFIX_PATH="$DEPTHAI_PREFIX;$DEPTHAI_DEPENDENCIES"
+cmake --build build-camera --target camera_oak_plugin --parallel 4
+export CAMERA_PLUGIN="$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin"
+```
+
+**Argus / Sensing:** install the board vendor's driver and trigger
+setup first. Build Farbod's [Argus plugin](../../src/plugins/camera_argus/README.md)
+from this checkout. This example uses the daemon-client build, so
+`nvargus-daemon` must be running (the plugin's default in-process build instead
+requires it stopped). The CUDA Toolkit and Jetson Multimedia API must match JetPack:
+
+```bash
+cd $IC_DIR
+cmake -S . -B build-camera-argus -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
+  -DBUILD_PLUGIN_CAMERA_ARGUS=ON -DCAMERA_ARGUS_USE_DAEMON=ON \
+  -DCUDAToolkit_ROOT=/usr/local/cuda \
+  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
+  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12
+cmake --build build-camera-argus --target camera_argus_plugin --parallel 4
+```
+
+After a reboot, prepare the Sensing driver/PWM at **30 Hz** using the vendor's
+instructions, then start/restart `nvargus-daemon`. Do not reload drivers while
+any camera process is using them. `v4l2-ctl --list-devices` confirms device nodes,
+not that frames are arriving. The sample
+[argus-s56-stereo.yaml](argus-s56-stereo.yaml) selects Argus sensors 0/1, mode 0.
+Mode numbering depends on the installed driver: verify **2560x1984 at 30 fps**
+with the sender's `--list` command after starting the plugin, and adjust `mode`
+if needed. Verify the physical left/right order too; Argus indices are not
+`/dev/video` indices. Other sensors/modes need their own configuration, not
+changes to the transport.
+
+Use `layout: blocks` for Argus NV12 video: CameraReader exposes its DMA-BUFs
+directly to V4L2/NVENC, avoiding a conversion from row layout. The sender keeps
+the camera frame set leased until both encoders finish. On failure it stops encoder reads before
+releasing that lease. Row-layout DMA-BUF input also works, but was slower in our
+Orin test. Host/CUDA pixel inputs retain the copy/conversion path. Use the
+V4L2 sender for DMA-BUF input, not the host-memory software encoder.
+CameraReader retains the plugin's capture timeline. The default timestamp is
+`sdk_ready_ns`, not sensor exposure time. TCP and the LiveKit RTP receive path
+support clock-qualified partial-P2P; stock LiveKit C++ receive lacks the markers
+needed for that complete measurement.
+
+**S56 exposure and gain:** the sample YAML defaults to fixed controls to favor
+stable streaming performance. Under `cameras.head` in
+[argus-s56-stereo.yaml](argus-s56-stereo.yaml):
+
+```yaml
+    exposure_us: 9000
+    analog_gain: 1.3
+    digital_gain: 1.0
+```
+
+These select 9 ms exposure, 1.3× analog gain and 1× ISP digital gain for both
+eyes. Comment out all three values to restore automatic exposure and gain,
+then restart the camera plugin. Automatic controls adapt to changing lighting,
+but may increase encoding latency and reduce streaming frame rate; fixed values
+improved performance in our S56 flashing-light tests. Adjust manual values for
+your lighting; they are not a latency guarantee. Sensor exposure itself is outside
+the online partial-P2P measurement. See the
+[Argus controls reference](../../src/plugins/camera_argus/README.md) for supported values.
+
+# Network Setup for Two Computer Sites, TCP Baseline
+
+## Start the camera plugin — client
+
+Choose one command below and leave it running in its own client terminal.
+Then continue to the [TCP sender/viewer](#built-in-tcp-baseline) or
+[LiveKit sender and receiver](#livekit-sender-and-receiver), depending on your transport.
+
+ZED **two-stream stereo**:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+"$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin" \
+  --config="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
+```
+
+OAK **mono color**:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+"$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
+  --config="$IC_DIR/examples/media_bridge/oak-cameras.yaml"
+```
+
+OAK **two-stream stereo**:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
@@ -85,11 +376,49 @@ export IC_DIR="$HOME/IsaacCapture"
   --config="$IC_DIR/examples/media_bridge/oak-stereo.yaml"
 ```
 
+OAK **three streams (stereo + color)**:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+"$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
+  --config="$IC_DIR/examples/media_bridge/oak-three-streams.yaml"
+```
+
+Argus **S56 stereo, 2560x1984 at 30 fps** (Orin client):
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+"$IC_DIR/build-camera-argus/src/plugins/camera_argus/app/camera_argus_plugin" \
+  --config="$IC_DIR/examples/media_bridge/argus-s56-stereo.yaml"
+```
+
+Wait until the plugin reports `head` ready before starting the sender. If it
+reports a missing sensor or mode, fix the board/configuration first. The initial
+pair can take several seconds to arrive.
+
+## Built-in TCP baseline
+
+
+TCP is the default when `--transport-plugin` is omitted. No LiveKit SDK, SFU,
+Go helper, certificates or token bundle is needed. The camera client listens;
+the host connects to it. This baseline currently supports H.264 video and reliable
+opaque messages and continuous sample blocks. It has no encryption or
+authentication: use it on a trusted LAN or protected VPN. TCP retransmissions can
+increase latency under loss; this is a simple research baseline, not a promise of
+LiveKit's congestion control or Internet connectivity features.
+
+### TCP camera and sender — client terminals
+
+Start your camera in client terminal 1 using the
+[shared startup commands](#start-the-camera-plugin--client). The commands below
+use the `head/left` and `head/right` streams from a stereo camera.
+
 In client terminal 2, set the client's address and allow the host through the
 client firewall if UFW is active. Replace both addresses with your site values:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=tcp
 export CLIENT_IP=10.29.90.226
 export HOST_IP=10.29.90.137
 sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17600 proto tcp
@@ -98,6 +427,12 @@ sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17600 proto tcp
   --camera-timeout 15 --seconds 3600 --latency \
   --url "tcp-listen://$CLIENT_IP:17600/client-camera"
 ```
+
+For a third stream, such as OAK color alongside stereo, start the camera plugin
+with `oak-three-streams.yaml` and add `--group face` to the sender above:
+`--group head --group face --all-streams`. This publishes `head/left`,
+`head/right` and `face/color`. Restart the existing sender with these options;
+do not launch a second sender on the same port. `--bitrate` applies per stream.
 
 The one-hour duration is a test limit; Ctrl-C stops earlier. `--latency` carries
 video timing markers without SDK patches. Omit it to disable them. The sender
@@ -108,11 +443,17 @@ One viewer is served per track; a replacement connection supersedes the old one.
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=tcp
 export CLIENT_IP=10.29.90.226
 "$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver" \
   --url "tcp://$CLIENT_IP:17600/host-viewer" --publisher client-camera \
   --track head/left --track head/right --stereo head/left,head/right --seconds 3600
 ```
+
+To view all three OAK streams, add `--track face/color` to the receiver above.
+Keep `--stereo head/left,head/right` so only the two monochrome streams form the
+stereo pair. Use the full stream name `face/color`, not the group name `face`,
+and ensure the sender includes `--group face` as described above.
 
 CPU window display is the default. In a CUDA-enabled host build, append
 `--display gpu` for direct GPU display or `--display gpu-ipc` for CUDA IPC.
@@ -124,6 +465,7 @@ For clock-qualified PP2P, keep this additional host terminal running, then appen
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=tcp
 export CLIENT_IP=10.29.90.226
 export CLIENT_USER="[username_on_client]"
 mkdir -p "$HOME/media-bridge-results/tcp"
@@ -143,6 +485,7 @@ between processes):
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=tcp
 export CLIENT_IP=10.29.90.226
 export HOST_IP=10.29.90.137
 sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17601 proto tcp
@@ -155,6 +498,7 @@ Then run on the host:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=tcp
 export CLIENT_IP=10.29.90.226
 "$IC_DIR/build-media-bridge/examples/media_bridge/messages/media_bridge_messages" \
   --url "tcp://$CLIENT_IP:17601/host" --peer client --topic demo \
@@ -236,6 +580,8 @@ for implementing a device source or another transport provider. Synthetic tests
 validate transport mechanics; real audio/tactile quality and device synchronization
 require the corresponding hardware integration.
 
+# Network Setup for Two Computer Sites, Transport Plugin
+
 ## Substituting a transport provider
 
 The same sender, receiver and messaging executables select built-in TCP when
@@ -274,210 +620,32 @@ receiver before switching; simultaneous LiveKit connections with the same token
 identity evict each other. A receive-only provider rejects publishing/messaging,
 and a CPU-only provider rejects GPU receive instead of silently falling back.
 
-## LiveKit setup (optional transport provider)
+## Plugin setup (optional transport provider)
 
-The following sections retain the LiveKit deployment path. Selecting its library
-with `--transport-plugin` uses LiveKit instead of the built-in TCP implementation.
+For LiveKit, complete one-time preparation above, [Option B](#option-b-livekit-plugin-tcp-remains-available)
+on both sites, then perform the setup below before starting the camera and
+sender/receiver. For another transport plugin, follow its provider-specific
+server and credential setup instructions at this point.
 
-### One-time preparation — both sites
-
-Use the same revision on both sites. Before these changes merge, check out the
-review branch supplied with the PR after cloning. Set `IC_DIR` in each terminal:
-
-```bash
-git clone --branch jsepulveda/media-bridge-operations \
-  https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacCapture"
-export IC_DIR="$HOME/IsaacCapture"
-cd $IC_DIR
-```
-
-Install the repository [build prerequisites](../../CONTRIBUTING.md) and extract the
-[LiveKit C++ SDK 1.13.1](https://github.com/livekit/client-sdk-cpp/releases/tag/v1.13.1)
-archive matching each machine's OS/architecture outside the checkout. Set
-`LIVEKIT_CPP_DIR` to that installation. Bundles transfer credentials, not source
-or libraries; build at the checkout path you actually use on each computer.
-
-### Host build
-
-Install Docker Engine with Compose separately. This build needs SDL2 and OpenSSL;
-the native setup tool generates certificates and tokens without downloading Python packages.
-
-```bash
-sudo apt-get install -y libsdl2-dev libssl-dev curl
-export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1"
-cd $IC_DIR
-cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
-  -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
-  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
-  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
-  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
-  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
-cmake --build build-media-bridge --parallel 4 --target \
-  media_bridge_receiver media_bridge_messages media_bridge_setup_network isaac_transport_livekit_native
-```
-
-### Client build
-
-For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
-The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
-Install `pkg-config libavcodec-dev libavutil-dev` as well: FFmpeg's `h264_metadata`
-bitstream filter normalizes encoded colour signalling without decoding video.
-
-```bash
-sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev
-```
-
-```bash
-source /etc/os-release
-export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-$VERSION_ID-arm64-1.13.1"
-cd $IC_DIR
-cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
-  -DBUILD_MEDIA_BRIDGE_SENDER=ON -DBUILD_MEDIA_BRIDGE_RECEIVER=OFF \
-  -DMEDIA_BRIDGE_V4L2=ON -DMEDIA_BRIDGE_SOFTWARE_ENCODER=OFF \
-  -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
-  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=native \
-  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
-  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
-  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
-cmake --build build-media-bridge --parallel 4 \
-  --target media_bridge_sender media_bridge_run media_bridge_messages isaac_transport_livekit_native
-```
-
-**Without NVENC:** install `libavcodec-dev libavutil-dev libswscale-dev` and an
-FFmpeg build with `libx264`. Run the client configure above with
-`-DMEDIA_BRIDGE_V4L2=OFF -DMEDIA_BRIDGE_SOFTWARE_ENCODER=ON`, omit the CUDA options,
-and select the SDK archive for your architecture. Use `--encoder software` on
-sender commands. This path needs host-memory camera frames and no CUDA/MMAPI;
-it consumes CPU and may not sustain every resolution/rate. Both backends can be
-built on Jetson and selected explicitly. libx264 is an optional system dependency;
-review its licensing when distributing an FFmpeg installation.
-
-### Camera plugin build — client
-
-Use any compatible CameraReader plugin. Camera and sender run as the same normal
-user. Do not run two plugins with the same group name. The host needs no camera
-YAML: stream names are selected below and dimensions arrive with the video.
-
-**Argus / Sensing S56 on Orin:** install the board vendor's driver and trigger
-setup first. Build Farbod's [Argus plugin](../../src/plugins/camera_argus/README.md)
-from this checkout. This example uses the daemon-client build, so
-`nvargus-daemon` must be running (the plugin's default in-process build instead
-requires it stopped). The CUDA Toolkit and Jetson Multimedia API must match JetPack:
-
-```bash
-cd $IC_DIR
-cmake -S . -B build-camera-argus -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
-  -DBUILD_PLUGIN_CAMERA_ARGUS=ON -DCAMERA_ARGUS_USE_DAEMON=ON \
-  -DCUDAToolkit_ROOT=/usr/local/cuda \
-  -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
-  -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12
-cmake --build build-camera-argus --target camera_argus_plugin --parallel 4
-```
-
-After a reboot, prepare the Sensing driver/PWM at **30 Hz** using the vendor's
-instructions, then start/restart `nvargus-daemon`. Do not reload drivers while
-any camera process is using them. `v4l2-ctl --list-devices` confirms device nodes,
-not that frames are arriving. The sample
-[argus-s56-stereo.yaml](argus-s56-stereo.yaml) selects Argus sensors 0/1, mode 0.
-Mode numbering depends on the installed driver: verify **2560x1984 at 30 fps**
-with the sender's `--list` command after starting the plugin, and adjust `mode`
-if needed. Verify the physical left/right order too; Argus indices are not
-`/dev/video` indices. Other sensors/modes need their own configuration, not
-changes to the transport.
-
-Use `layout: blocks` for Argus NV12 video: CameraReader exposes its DMA-BUFs
-directly to V4L2/NVENC, avoiding a conversion from row layout. The sender keeps
-the camera frame set leased until both encoders finish. On failure it stops encoder reads before
-releasing that lease. Row-layout DMA-BUF input also works, but was slower in our
-Orin test. Host/CUDA pixel inputs retain the copy/conversion path. Use the
-V4L2 sender for DMA-BUF input, not the host-memory software encoder.
-CameraReader retains the plugin's capture timeline; the stock
-transport currently stamps frames with `sdk_ready_ns`, not sensor exposure time,
-and does not provide clock-qualified partial-P2P measurements.
-
-**S56 exposure and gain:** the sample YAML defaults to fixed controls to favor
-stable streaming performance. Under `cameras.head` in
-[argus-s56-stereo.yaml](argus-s56-stereo.yaml):
-
-```yaml
-    exposure_us: 9000
-    analog_gain: 1.3
-    digital_gain: 1.0
-```
-
-These select 9 ms exposure, 1.3× analog gain and 1× ISP digital gain for both
-eyes. Comment out all three values to restore automatic exposure and gain,
-then restart the camera plugin. Automatic controls adapt to changing lighting,
-but may increase encoding latency and reduce streaming frame rate; fixed values
-improved performance in our S56 flashing-light tests. Adjust manual values for
-your lighting; they are not a latency guarantee. Sensor exposure itself is outside
-the online partial-P2P measurement. See the
-[Argus controls reference](../../src/plugins/camera_argus/README.md) for supported values.
-
-**OAK:** install the C++ DepthAI 3 SDK and USB udev rules following the
-[OAK plugin guide](../../src/plugins/camera_oak/README.md). Python `depthai` alone
-is insufficient. Existing working installations can be reused. Adjust these SDK
-and dependency paths (including the architecture triplet):
-
-```bash
-sudo apt-get install -y libusb-1.0-0-dev libssl-dev
-export DEPTHAI_PREFIX="$HOME/media-bridge-deps/depthai-install"
-export DEPTHAI_DEPENDENCIES="$HOME/media-bridge-deps/depthai-build/vcpkg_installed/arm64-linux"
-cd $IC_DIR
-cmake -S . -B build-camera -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
-  -DBUILD_PLUGIN_CAMERA_OAK=ON -DBUILD_TESTING=OFF \
-  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
-  -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
-  -DCMAKE_PREFIX_PATH="$DEPTHAI_PREFIX;$DEPTHAI_DEPENDENCIES"
-cmake --build build-camera --target camera_oak_plugin --parallel 4
-export CAMERA_PLUGIN="$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin"
-```
-
-**ZED:** install the [ZED SDK](https://www.stereolabs.com/developers/release)
-matching the client's L4T release, including C++ headers (not `runtime_only`).
-Confirm USB 3 enumeration and capture in ZED Explorer first. Build the
-[ZED plugin](../../src/plugins/camera_zed/README.md):
-
-```bash
-cd $IC_DIR
-cmake -S . -B build-camera-zed -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_PLUGINS=ON \
-  -DBUILD_PLUGIN_CAMERA_ZED=ON -DBUILD_TESTING=OFF \
-  -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
-  -DISAAC_TELEOP_PYTHON_VERSION=3.12 -DZED_SDK_ROOT=/usr/local/zed
-cmake --build build-camera-zed --target camera_zed_plugin --parallel 4
-export CAMERA_PLUGIN="$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin"
-export CAMERA_CONFIG="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
-```
-
-The ZED example supplies GPU BGRA8; use the V4L2/CUDA build above. Software
-encoding requires changing the camera configuration to supported host output.
-
-## Network setup for two computers
 
 ### Host Site Setup
 
 **1. Generate matched credentials.** Inspect addresses with:
 
-```bash
-ip -brief -4 address
-```
-
 Stop existing sender/receiver/message processes before replacing credentials.
 Use your reachable LAN/VPN addresses; these are direct-Ethernet examples:
 
 ```bash
-export IC_DIR="$HOME/IsaacCapture"
-export HOST_IP=192.168.90.1
-export CLIENT_IP=192.168.90.2
-export CLIENT_USER="[username_on_client]"  # Replace with the client's login
+export HOST_IP=192.168.90.1     # Replace with the host's IP
+export CLIENT_IP=192.168.90.2   # Replace with the client's IP
+export CLIENT_USER="[username]" # Replace with the client's login
+
 export TRANSPORT=livekit
 export BUNDLE="$HOME/media-bridge-$TRANSPORT"
+
+export IC_DIR="$HOME/IsaacCapture"
 cd $IC_DIR
+
 if [[ -f "$BUNDLE/host/compose.yaml" ]]; then
   docker compose -f "$BUNDLE/host/compose.yaml" down
 fi &&
@@ -535,21 +703,22 @@ the rule permits all UDP from that host. Use equivalent rules for other firewall
 Port 7880 stays loopback-only. To remove a rule you added, repeat it with
 `ufw delete allow`; preserve pre-existing rules.
 
+## LiveKit sender and receiver
+
+After completing [LiveKit setup](#livekit-setup-optional-transport-provider)
+and camera startup, use these commands. TCP users can skip this section.
+
 ### Client Site Processes
 
-**4. Start the camera plugin** in its own terminal. Choose one complete command.
+**4. Start the camera plugin** in a new client terminal:
 
-Argus **S56 stereo, 2560x1984 at 30 fps** (Orin client):
+ZED **two-stream stereo**:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
-"$IC_DIR/build-camera-argus/src/plugins/camera_argus/app/camera_argus_plugin" \
-  --config="$IC_DIR/examples/media_bridge/argus-s56-stereo.yaml"
+"$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin" \
+  --config="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
 ```
-
-Wait until the plugin reports `head` ready before starting the sender. If it
-reports a missing sensor or mode, fix the board/configuration first. The initial
-pair can take several seconds to arrive.
 
 OAK **mono color**:
 
@@ -575,13 +744,17 @@ export IC_DIR="$HOME/IsaacCapture"
   --config="$IC_DIR/examples/media_bridge/oak-three-streams.yaml"
 ```
 
-ZED **two-stream stereo**:
+Argus **S56 stereo, 2560x1984 at 30 fps** (Orin client):
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
-"$IC_DIR/build-camera-zed/src/plugins/camera_zed/app/camera_zed_plugin" \
-  --config="$IC_DIR/examples/media_bridge/zed-cameras.yaml"
+"$IC_DIR/build-camera-argus/src/plugins/camera_argus/app/camera_argus_plugin" \
+  --config="$IC_DIR/examples/media_bridge/argus-s56-stereo.yaml"
 ```
+
+Wait until the plugin reports `head` ready before starting the sender. If it
+reports a missing sensor or mode, fix the board/configuration first. The initial
+pair can take several seconds to arrive.
 
 **5. Start the sender**, in a new client terminal:
 
@@ -727,7 +900,7 @@ individual window-update gaps over 100 ms, and asynchronous LiveKit RTP statisti
 These include cumulative packet-send delay and packet counts; compare their deltas.
 Redirect diagnostic output to a file when investigating terminal-related stalls.
 
-## Optional opaque-message test
+## LiveKit opaque-message test
 
 Send application-defined binary status/control records without a camera. Start
 both commands within 60 seconds; each fails if no message is received. First run
@@ -756,6 +929,8 @@ Expect nonzero received totals without payload mismatches. Repeat with
 `--payload-file FILE` for custom data. Reliable delivery is not application
 acknowledgement or actuator safety; applications own freshness and validation.
 
+# Further Topics
+
 ## Extending the bridge
 
 For the provider implementation workflow and validation checklist, start with the
@@ -769,6 +944,9 @@ outside the provider. Video handles with the same URL/token share a LiveKit room
 use unique track names and one process per identity.
 
 ## Sender profiles, recovery and deployment
+
+The deployment commands below use the LiveKit credential bundles from network
+setup. TCP startup above requires no bundle or SFU.
 
 Use [sender-profile.yaml](sender-profile.yaml) to keep stream selection, published
 track names, URL, token path, encoder settings, clock peers and GPU steps together.

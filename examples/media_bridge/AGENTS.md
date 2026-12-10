@@ -97,3 +97,11 @@ SPDX-License-Identifier: Apache-2.0
   build artifacts as well as sources. Reuse only FETCHCONTENT_SOURCE_DIR_* inputs.
 
 - GPU display tests must use the active X11 display and its authorization; do not assume :0.
+- Present built-in TCP as the default setup path and transport SDKs as optional.
+  Distinguish shell bundle labels from actual provider-selection arguments; keep
+  shared camera preparation outside provider-specific installation sections.
+  State common build prerequisites once before the transport choices; list only
+  additional dependencies within each option.
+
+- Keep camera alternatives in ZED, OAK, then Argus/Sensing order in both build
+  and startup instructions.
