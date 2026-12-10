@@ -27,6 +27,7 @@ from ..conversion.artifact import JointArtifacts, artifacts_for
 from ..conversion.diagnostics import ExportRecipe, diagnose_alignment
 from ..conversion.evaluation import Evaluation, evaluation_of, source_findings
 from ..conversion.lerobot import EMBODIMENTS, Delivered, Embodiment, read_delivered, video_identities
+from ..conversion.matched import ClockAlignment, matched_evaluation
 from ..conversion.robot import SIDES, load_robot_profile
 from ..conversion.writer import published_evaluation
 from ..descriptors import CriterionDescriptor, MetricSpec
@@ -143,6 +144,48 @@ def _delivered_evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluati
     return Evaluation(embodiment, delivered.commands(embodiment), None, None, None), delivered
 
 
+def _reference(settings: dict[str, Any]) -> tuple[str | None, ClockAlignment | None]:
+    """The native episode and clock alignment a profile declares for matching a delivered export to targets."""
+    ref = settings.get("reference") or {}
+    offset = ref.get("time_offset_s")
+    alignment = None if offset is None else ClockAlignment(float(offset), ref.get("tolerance_s"))
+    return ref.get("native_episode"), alignment
+
+
+def _fidelity_evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, dict[str, Any] | None]:
+    """The evaluation fidelity is graded on, and the target-matching coverage when commands were delivered.
+
+    A delivered export is matched to targets of its native recording at each command's target instant; converted
+    episodes already carry theirs.
+    """
+    if getattr(data.ref, "reader", "native") != "lerobot":
+        ev, art = _evaluation(data, profile)
+        _require_targets(art, "wrist")
+        return ev, None
+    settings = profile.joint_quality or {}
+    delivered = _read_delivered(str(data.ref.path), data.ref.revision)
+    embodiment = _embodiment(settings)
+    native, alignment = _reference(settings)
+    recipe = settings.get("export_recipe")
+    model = embodiment.model
+    hand = _hand_model(model)
+    return matched_evaluation(
+        delivered, embodiment, model, native, alignment, ExportRecipe(**recipe) if recipe else None, hand
+    )
+
+
+def _hand_model(model: Any) -> Any:
+    """The Sharpa hand model bound to ``model``, or ``None`` when its hand joints do not match."""
+    if model is None:
+        return None
+    try:
+        from ..conversion.sharpa import SharpaHandModel
+
+        return SharpaHandModel(model)
+    except (EvidenceUnavailable, ImportError, OSError):
+        return None
+
+
 def _evaluation(data: EpisodeData, profile: Profile) -> tuple[Evaluation, JointArtifacts | None]:
     """The shared evaluation of this episode's commands, and the artifacts it belongs to (none if delivered)."""
     if getattr(data.ref, "reader", "native") == "lerobot":
@@ -250,8 +293,8 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
 
     The right-minus-left residual, from the same per-wrist residuals, is reported as a diagnostic.
     """
-    ev, art = _evaluation(data, profile)
-    _require_targets(art, "wrist")
+    ev, coverage = _fidelity_evaluation(data, profile)
+    art = None if coverage is not None else _evaluation(data, profile)[1]
     budgets, weights = _budgets(profile), _durations(ev.commands.times)
     errors = {s: ev.wrist_error(s) for s in SIDES}
     ok = {
@@ -278,7 +321,11 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
         assessed,
         budgets,
         {"peak_position_mm": peak_p, "peak_rotation_deg": peak_r},
-        {"relative_placement": relative, "source_findings": _findings(art, "wrist")},
+        {
+            "relative_placement": relative,
+            "source_findings": _findings(art, "wrist") if art is not None else [],
+            **({"target_matching": coverage} if coverage is not None else {}),
+        },
         [],
     )
 
@@ -304,14 +351,14 @@ HAND_ARTICULATION_FIDELITY = CriterionDescriptor(
 
 def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> dict[str, Any]:
     """Residuals of the forward kinematics of the emitted finger angles against the target landmarks."""
-    ev, art = _evaluation(data, profile)
-    _require_targets(art, "landmark")
+    ev, coverage = _fidelity_evaluation(data, profile)
+    art = None if coverage is not None else _evaluation(data, profile)[1]
     budgets = _budgets(profile)
-    weights = _durations(art.times)
+    weights = _durations(ev.commands.times)
     ok, peaks, compared = {}, [], {}
     for side in SIDES:
         resid, indices = ev.hand_residuals_mm(side)
-        compared[side] = [art.targets.landmark_names[i] for i in indices]
+        compared[side] = [ev.targets.landmark_names[i] for i in indices]
         ok[side] = np.all(resid <= budgets["landmark_mm"], axis=1)
         valid = ev.targets.hand_valid[side]
         peaks.append(float(resid[valid].max()) if valid.any() else 0.0)
@@ -322,7 +369,11 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
         assessed,
         budgets,
         {"peak_landmark_mm": max(peaks)},
-        {"compared_landmarks": compared, "source_findings": _findings(art, "hand")},
+        {
+            "compared_landmarks": compared,
+            "source_findings": _findings(art, "hand") if art is not None else [],
+            **({"target_matching": coverage} if coverage is not None else {}),
+        },
         [],
     )
 
