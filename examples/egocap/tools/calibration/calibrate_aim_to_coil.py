@@ -196,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         "--finger", choices=common.FINGERS, required=True, help="the finger whose sensor is clamped"
     )
     args = parser.parse_args(argv)
+    # Checked before a take is recorded or solved.
+    operator = common.station_operator(args.results, args.operator)
     episode = record.episode_for(args, "wrist offset: aim to coil", True, PROCEDURE)
     track, sensor_times, b = load(episode, args.side, args.finger)
     times = sensor_times - sensor_times[0]
@@ -247,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         delay_high=delay_ms,
         ambiguity=common.multistart_ambiguity_deg(results, ACCEPT["ambiguity"][2]),
     )
-    return common.finish(args.results, args.side, "T_controller_manus", x, ACCEPT, values)
+    return common.finish(args.results, args.side, "T_controller_manus", x, ACCEPT, values, operator)
 
 
 if __name__ == "__main__":

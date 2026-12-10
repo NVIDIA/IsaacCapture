@@ -82,7 +82,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--results",
         type=Path,
         default=calibration_dir() / common.RESULTS_NAME,
-        help="file a passed result is saved in",
+        help="file a passed result is saved in; the station's file is installed, with --operator",
+    )
+    parser.add_argument(
+        "--operator", metavar="NAME", help="who saves into the station's file, for its calibration log"
     )
     parser.add_argument("--takes-dir", type=Path, default=Path("calibration_takes"), help="where a take is kept")
 

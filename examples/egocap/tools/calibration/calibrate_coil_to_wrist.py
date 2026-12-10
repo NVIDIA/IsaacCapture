@@ -131,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     record.add_arguments(parser)
     args = parser.parse_args(argv)
+    # Checked before a take is recorded or solved.
+    operator = common.station_operator(args.results, args.operator)
     episode = record.episode_for(args, "wrist offset: coil to wrist", False, PROCEDURE)
     times, usable, sensors, tips = load(episode, args.side)
     problem = Problem(sensors, tips)
@@ -180,7 +182,15 @@ def main(argv: list[str] | None = None) -> int:
         ambiguity=common.multistart_ambiguity_deg(results, ACCEPT["ambiguity"][2]),
     )
     return common.finish(
-        args.results, args.side, "T_coil_wrist", coil_from_wrist, ACCEPT, values, still=still, narrow=narrow
+        args.results,
+        args.side,
+        "T_coil_wrist",
+        coil_from_wrist,
+        ACCEPT,
+        values,
+        operator,
+        still=still,
+        narrow=narrow,
     )
 
 

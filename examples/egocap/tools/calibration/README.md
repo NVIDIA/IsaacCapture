@@ -41,8 +41,8 @@ The tools record from a CaptureServer and need nothing else of the stack: no pag
 From the `egocap` directory:
 
 ```bash
-uv run python tools/calibration/calibrate_aim_to_coil.py --side left --finger middle
-uv run python tools/calibration/calibrate_coil_to_wrist.py --side left
+uv run python tools/calibration/calibrate_aim_to_coil.py --side left --finger middle --operator NAME
+uv run python tools/calibration/calibrate_coil_to_wrist.py --side left --operator NAME
 ```
 
 The tool then:
@@ -85,6 +85,7 @@ that Manus reports.
 | `--capture-server URL` | CaptureServer to record from; default `ws://127.0.0.1:8082` |
 | `--takes-dir DIR` | where the recorded take is kept; default `calibration_takes/` in the working directory |
 | `--results FILE` | where a passed result is saved; default `wrist_calibration_offsets.json` in the station's calibration directory |
+| `--operator NAME` | who saves into the station's file, for its calibration log; needed for a file of that name |
 | `EPISODE` (first argument) | solve a recording again instead of recording a new take |
 
 `EPISODE` is an episode directory, or a session directory to use its last episode. A recording made with the
@@ -94,13 +95,21 @@ fingertip sensors; it has controller data only while the headset sees both contr
 ## Results
 
 A passed calibration replaces its entry in `wrist_calibration_offsets.json` in the station's calibration
-directory (`EGOCAP_CALIBRATION_DIR`, by default `~/egocap_data/calibration`). Anything else in that file is
-kept. A recording copies the file into every session, so each session carries the calibration it was
-recorded with.
+directory (`EGOCAP_CALIBRATION_DIR`, by default `~/egocap_data/calibration`). A recording copies the file into
+every session, so each session carries the calibration it was recorded with. The file is installed like any
+station calibration ([`CALIBRATION_TOOLS.md`](../../CALIBRATION_TOOLS.md)): the file it replaces is archived
+under `history/`, the new one states it as superseded, and the calibration log names `--operator`, which a
+save into that file therefore needs and the tools ask for before recording.
 
 ```json
-{"left": {"T_controller_manus": [...], "T_coil_wrist": [...]}, "right": {...}}
+{"left": {"T_controller_manus": [...], "T_coil_wrist": [...]}, "right": {...}, "pose_source": "openxr"}
 ```
+
+The page's controller–glove offset tool ([`CALIBRATION_TOOLS.md`](../../CALIBRATION_TOOLS.md)) keeps its own
+offsets in the same file; a save keeps every key it does not write, that tool's included. It also stamps the
+file `"pose_source": "openxr"`, without which the page tool and the launcher distrust the file. A save is
+refused, and nothing written, when the file cannot be read, names another pose source, or holds the page
+tool's offsets without a stamp: stamping those would vouch for offsets this tool did not make.
 
 Both are 4x4, in meters. `T_controller_manus` maps the main-coil frame into the controller aim frame;
 `T_coil_wrist` maps the recorded `hand_pose` wrist frame into the main-coil frame. Chained with a recorded
@@ -108,7 +117,7 @@ controller pose they place the glove's hand in the room:
 `T_room_wrist = controller pose x T_controller_manus x T_coil_wrist`.
 
 A failed take saves nothing, so the earlier result stays. To try a calibration without touching the
-station's file, pass `--results` with another path.
+station's file, pass `--results` with a file of another name: it is written as it is, with no operator.
 
 ## If it does not work
 

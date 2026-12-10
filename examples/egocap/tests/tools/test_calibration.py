@@ -27,6 +27,14 @@ from tests.backend.test_recording_adapter import default_tracking_values  # noqa
 
 from capture_server import protocol  # noqa: E402
 from capture_server.client import CaptureFrame  # noqa: E402
+from egocap.calibration import provenance, station_store  # noqa: E402
+from egocap.calibration.files import pose_source_problem  # noqa: E402
+from egocap.calibration.wrist_offset import (  # noqa: E402
+    WristOffset,
+    hands_with_offsets,
+    offsets_from_record,
+    offsets_record,
+)
 from egocap_web.recording_adapter import MANUS_GLOVE_SENSORS_SPEC  # noqa: E402
 
 RATE_HZ = 60.0
@@ -121,10 +129,85 @@ def test_coil_to_wrist_recovers_the_transform_and_saves_it_in_the_station_file(t
     station = tmp_path / "calibration" / "wrist_calibration_offsets.json"
     station.parent.mkdir()
     station.write_text('{"other": 1}')
-    assert coil_to_wrist.main([str(_coil_to_wrist_episode(tmp_path)), "--side", "left"]) == 0
+    assert (
+        coil_to_wrist.main([str(_coil_to_wrist_episode(tmp_path)), "--side", "left", "--operator", "Sam Lee"]) == 0
+    )
     results = json.loads(station.read_text())
-    assert results == {"other": 1, "left": {"T_coil_wrist": results["left"]["T_coil_wrist"]}}
+    assert provenance.without_validity(results) == {
+        "other": 1,
+        "pose_source": "openxr",
+        "left": {"T_coil_wrist": results["left"]["T_coil_wrist"]},
+    }
     assert np.allclose(np.array(results["left"]["T_coil_wrist"]), TRUTH, atol=1e-4)
+    # The page tool's readers trust the stamp and find none of their own offsets in it.
+    assert pose_source_problem(results, station.name) is None and hands_with_offsets(results) == []
+    # Installed through the station's store: the replaced file is archived and named, and the log says who.
+    assert results["provenance"]["validity"]["supersedes"]["sha256"]
+    assert any(
+        path.name.endswith("_replaced_wrist_calibration_offsets.json") for path in station.parent.rglob("*")
+    )
+    assert station_store.ledger(station.parent)["wrist_sensor_fit"]["operator"] == "Sam_Lee"
+
+
+def test_saving_into_the_station_file_without_an_operator_is_refused_before_anything_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    monkeypatch.setattr(record, "episode_for", lambda *args: pytest.fail("nothing is recorded or solved"))
+    with pytest.raises(SystemExit, match="needs --operator NAME"):
+        coil_to_wrist.main(["--side", "left"])
+    with pytest.raises(SystemExit, match="needs --operator NAME"):
+        aim_to_coil.main(["--side", "right", "--finger", "middle", "--operator", " "])
+    assert not (tmp_path / "calibration").exists()
+
+
+def test_a_save_keeps_the_page_tools_offsets_in_the_shared_file(tmp_path):
+    episode = _coil_to_wrist_episode(tmp_path)
+    page = offsets_record(
+        {"left": WristOffset((1.0, 2.0, 3.0), (0.01, 0.02, 0.03)), "right": WristOffset()}, n_samples=40
+    )
+    directory = tmp_path / "calibration"
+    station_store.install(directory, "wrist_calibration_offsets.json", page, kind="wrist", operator="Alex")
+    station = directory / "wrist_calibration_offsets.json"
+    installed = json.loads(station.read_text())
+    status = coil_to_wrist.main([str(episode), "--side", "left", "--results", str(station), "--operator", "Sam"])
+    results = json.loads(station.read_text())
+    assert status == 0 and "T_coil_wrist" in results["left"]
+    # Everything the page tool wrote stands; only the install's validity is new, and it names the file replaced.
+    ours, theirs = provenance.without_validity(results), provenance.without_validity(installed)
+    assert {key: value for key, value in ours.items() if key not in ("left", "right")} == {
+        key: value for key, value in theirs.items() if key not in ("left", "right")
+    }
+    for side in ("left", "right"):
+        assert installed[side].items() <= results[side].items()
+    assert offsets_from_record(results) == offsets_from_record(installed)
+    assert results["provenance"]["validity"]["supersedes"]["calibrated_at"] == installed["calibrated_at"]
+    assert set(station_store.ledger(directory)) == {"wrist", "wrist_sensor_fit"}
+
+
+@pytest.mark.parametrize(
+    "content, said",
+    [
+        ("{not json", "cannot be read as JSON"),
+        ('{"left": [1, 2]}', "is not laid out by hand"),
+        ('{"schema_version": 99}', "is written in layout 99"),
+        ('{"pose_source": "lighthouse"}', "was made with another tracking source"),
+        (None, "does not state its pose source"),
+    ],
+)
+def test_a_file_the_save_must_not_rewrite_is_refused_and_left_as_it_was(tmp_path, capsys, content, said):
+    episode = _coil_to_wrist_episode(tmp_path)
+    if content is None:
+        # The page tool's offsets from before its files were stamped: a save must not vouch for them.
+        unstamped = json.loads(
+            json.dumps(offsets_record({"left": WristOffset(), "right": WristOffset()}, n_samples=8))
+        )
+        del unstamped["pose_source"]
+        content = json.dumps(unstamped)
+    results = episode.parents[1] / "results.json"
+    results.write_text(content)
+    with pytest.raises(SystemExit, match=said) as refused:
+        coil_to_wrist.main([str(episode), "--side", "left", "--results", str(results)])
+    assert "Nothing was saved" in str(refused.value) and "PASS" not in capsys.readouterr().out
+    assert results.read_text() == content
 
 
 def test_a_failed_take_says_what_to_change_and_keeps_the_earlier_result(tmp_path, capsys):
