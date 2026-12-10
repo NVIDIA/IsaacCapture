@@ -55,6 +55,42 @@ async def test_monitor_reaches_begun_against_real_mock_server(unused_tcp_port):
         await _stop_server(server)
 
 
+@pytest.mark.parametrize(
+    "datasets",
+    [(p.ManusDataset.HUMAN,), (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)],
+    ids=["default", "sensors"],
+)
+async def test_monitor_requests_the_configured_manus_datasets(unused_tcp_port, datasets):
+    server = await _start_server(unused_tcp_port)
+    try:
+        config = _config(unused_tcp_port, plugins=(p.PluginType.MANUS,), manus_datasets=datasets)
+        monitor = CaptureStatusMonitor(config, backend_instance_id="b1")
+        await monitor.start()
+        await _poll_until(lambda: monitor.snapshot().running)
+
+        assert monitor.native.started.effective_config.plugins[0].datasets == datasets
+
+        previous_session = monitor.native.started.session_id
+        monitor.set_plugins([ManusPluginConfig()])
+        await monitor.restart("refresh glove configuration")
+        await _poll_until(lambda: monitor.snapshot().running and monitor.snapshot().session_id != previous_session)
+        assert monitor.native.started.effective_config.plugins[0].datasets == datasets
+
+        await monitor.stop()
+    finally:
+        await _stop_server(server)
+
+
+async def test_sensor_selection_preserves_calibration_files_when_plugins_are_replaced(unused_tcp_port):
+    datasets = (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+    monitor = CaptureStatusMonitor(_config(unused_tcp_port, manus_datasets=datasets), backend_instance_id="b1")
+    monitor.set_plugins([ManusPluginConfig(left_calibration="left.mcal", right_calibration="right.mcal")])
+
+    assert monitor.plugins == (
+        ManusPluginConfig(datasets=datasets, left_calibration="left.mcal", right_calibration="right.mcal"),
+    )
+
+
 async def test_monitor_reports_terminal_on_explicit_stop(unused_tcp_port):
     server = await _start_server(unused_tcp_port)
     try:

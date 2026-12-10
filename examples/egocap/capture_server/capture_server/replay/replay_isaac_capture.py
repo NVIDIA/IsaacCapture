@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from capture_server.acquisition.clock import Clock, MonotonicClock
 from capture_server.acquisition.tensor_indices import ControllerInputIndex, HandInputIndex, HeadInputIndex
 from capture_server.mock.mock_isaac_capture import (
@@ -35,6 +37,8 @@ from capture_server.mock.mock_isaac_capture import (
     DeviceStatus,
     HandsSource,
     HeadSource,
+    JointName,
+    JointSe3PoseTracker,
     NoopContext,
     OptionalTensorGroup,
     OutputCombiner,
@@ -45,6 +49,7 @@ from capture_server.mock.mock_isaac_capture import (
     StatusReason,
     StatusSnapshot,
     TeleopSessionConfig,
+    sensor_frame,
 )
 
 from . import tracking_map
@@ -56,6 +61,8 @@ __all__ = [
     "ControllersSource",
     "HandsSource",
     "HeadSource",
+    "JointName",
+    "JointSe3PoseTracker",
     "NoopContext",
     "OutputCombiner",
     "PluginConfig",
@@ -88,6 +95,8 @@ class TeleopSession:
     ) -> None:
         self.config = config
         self.frame_count = 0
+        # The real session's DeviceIO handle, which trackers are read against; a recording has none.
+        self.deviceio_session = None
         self._episode = episode
         self._playback = playback
         self._clock = clock or MonotonicClock()
@@ -121,6 +130,8 @@ class TeleopSession:
         # start offsets, so "the current row" is per table, never a common index.
         controller_row = controllers.latest_row(position) if controllers is not None else -1
         hand_row = hands.latest_row(position) if hands is not None else -1
+        for tracker in self.config.trackers:
+            tracker.frame = self._sensors("left" if tracker.collection_id.endswith("left") else "right", hand_row)
 
         result: dict[str, OptionalTensorGroup] = {}
         for leaf_key, (source_node, selector) in self.config.pipeline.outputs.items():
@@ -172,6 +183,16 @@ class TeleopSession:
             anchor = controllers.arrays[f"{side}_pose"][controller_row]
         group = tracking_map.hand_group(table.arrays[f"{side}_hand_pose"][hand_row], anchor, side)
         return group if group is not None else OptionalTensorGroup(len(HandInputIndex))
+
+    def _sensors(self, side: str, row: int) -> Any:
+        """One glove's recorded sensor frame for hand-table *row*, or None where the episode has none."""
+        table = self._episode.hands
+        poses = table.arrays.get(f"{side}_sensor_pose") if table is not None and row >= 0 else None
+        # An all-zero stack is how a recording marks a glove that reported no sensors.
+        if poses is None or not poses[row].any():
+            return None
+        quaternions = [tracking_map.quaternion_xyzw(pose[:3, :3]) for pose in poses[row]]
+        return sensor_frame(np.hstack([poses[row][:, :3, 3], quaternions]))
 
     def get_status(self) -> StatusSnapshot:
         """Native-shaped inventory describing the recording: one replay provider standing in for the OpenXR

@@ -84,6 +84,23 @@ def test_config_factory_does_not_carry_a_latency(tmp_path):
     assert app_module._recording_config_factory(monitor, None, tmp_path)().latency is None
 
 
+@pytest.mark.parametrize("sensors", [False, True])
+@pytest.mark.parametrize("opens_sessions", [False, True])
+def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity(
+    tmp_path, sensors, opens_sessions
+):
+    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    config = app_module._recording_config_factory(
+        monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
+    )()
+    glove = next(source for source in config.numeric_sources if source.name == "manus_glove")
+    fields = {field.name for field in glove.fields}
+
+    assert {"left_hand_joint_valid", "right_hand_joint_valid"} <= fields
+    assert ("left_sensor_pose" in fields) is sensors
+    assert ("right_sensor_count" in fields) is sensors
+
+
 def test_recorder_token_is_signed_when_the_key_pair_is_set(monkeypatch):
     monkeypatch.setenv("LIVEKIT_API_KEY", "key")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")

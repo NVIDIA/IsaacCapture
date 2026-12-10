@@ -19,7 +19,9 @@ expect these values:
 * the index source's own fields are only filtered by ``valid_indices``; every other source's fields are
   interpolated at the kept times by their declared rule, written as ``<field>_interp``: ``pose`` (4x4
   transforms: linear position, slerp rotation), ``linear`` (element-wise, also used for a 4x4 field with extra
-  leading dimensions) or ``nearest`` (the value at the nearest sample); ``raw`` fields are not resampled.
+  leading dimensions), ``present`` (``linear``, but the nearest sample where one neighbour is all zero, the
+  mark of a sample that was not reported) or ``nearest`` (the value at the nearest sample); ``raw`` fields are
+  not resampled.
 
 There is no file access here. The times passed in are each source's recorded capture time; the only adjustment
 made to them is the camera lag the caller passes, which is zero unless the caller knows one.
@@ -51,7 +53,7 @@ __all__ = [
 ]
 
 #: How one field is resampled onto the kept times.
-FieldRule = Literal["pose", "linear", "nearest", "raw"]
+FieldRule = Literal["pose", "linear", "present", "nearest", "raw"]
 
 
 class AlignmentError(ValueError):
@@ -166,6 +168,18 @@ def _linear(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.nd
     return interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
 
 
+def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Element-wise linear between two samples that are both reported or both all zero (absent); where only
+    one is reported, the nearest sample, since a blend of an absent sample and a reported one is neither."""
+    times, values = _clean(times, values)
+    out = interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
+    reported = values.reshape(len(values), -1).any(axis=1)
+    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
+    mixed = reported[after - 1] != reported[after]
+    out[mixed] = values[find_nearest_timestamp_indices(times, targets)][mixed]
+    return out
+
+
 def _pose(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Rigid transforms ``(N, 4, 4)``: linear position and slerp rotation, with a bottom row of [0, 0, 0, 1]."""
     times, values = _clean(times, values)
@@ -194,6 +208,8 @@ def interpolate_field(
         return _pose(times, values, targets)
     if rule in ("pose", "linear"):
         return _linear(times, values, targets)
+    if rule == "present":
+        return _present(times, values, targets)
     raise AlignmentError(f"unknown field rule {rule!r}")
 
 
@@ -226,8 +242,9 @@ class AlignedEpisode:
 
 
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
-#: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's joint transforms
-#: are interpolated element-wise, so their shape never selects slerp; triggers and sensor values are continuous;
+#: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's transform stacks
+#: are interpolated element-wise, so their shape never selects slerp, and a sensor stack is never blended with
+#: an unreported (all-zero) one; triggers and sensor values are continuous;
 #: a count is the nearest sample's; buttons and flags are not resampled, so they are absent here (raw).
 FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     "RGBCameraFrame": {"pose": "pose"},
@@ -241,6 +258,7 @@ FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     },
     "ManusFrame": {
         **{f"{side}_hand_pose": "linear" for side in ("left", "right")},
+        **{f"{side}_sensor_pose": "present" for side in ("left", "right")},
         **{
             f"{side}_sensor_{kind}": "linear"
             for side in ("left", "right")

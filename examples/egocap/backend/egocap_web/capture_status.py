@@ -334,7 +334,8 @@ class CaptureStatusMonitor:
     ) -> None:
         self._config = config
         # What the next attempt asks CaptureServer to start as plugins; see set_plugins().
-        self._plugins: tuple[PluginChoice, ...] = tuple(config.plugins)
+        self._plugins: tuple[PluginChoice, ...] = ()
+        self.set_plugins(config.plugins)
         # Fans each accepted callback to preview (below) AND recording
         # consumption -- both share this one native connection; this
         # module never holds two CaptureClient attempts at once. None (the
@@ -512,7 +513,15 @@ class CaptureStatusMonitor:
     def set_plugins(self, plugins: Sequence[PluginChoice]) -> None:
         """Chooses the plugins the next attempt asks CaptureServer to start. An attempt already accepted is
         not changed: ``restart`` is what makes a new choice take effect."""
-        self._plugins = tuple(plugins)
+        # Calibration changes replace the Manus request, but its selected datasets belong to this run.
+        self._plugins = tuple(
+            replace(plugin, datasets=self._config.manus_datasets)
+            if isinstance(plugin, ManusPluginConfig)
+            else ManusPluginConfig(datasets=self._config.manus_datasets)
+            if plugin is p.PluginType.MANUS and self._config.manus_sensors
+            else plugin
+            for plugin in plugins
+        )
 
     @property
     def released(self) -> str | None:

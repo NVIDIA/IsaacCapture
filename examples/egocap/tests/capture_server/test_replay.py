@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -325,6 +326,50 @@ def _start_pipeline(pipeline, quality: int = 90):
 def _mean_bgr(frame) -> np.ndarray:
     image = cv2.imdecode(np.frombuffer(frame.getData(), dtype=np.uint8), cv2.IMREAD_COLOR)
     return image.reshape(-1, 3).mean(axis=0)
+
+
+def test_session_serves_the_recorded_raw_sensors_through_the_trackers(episode_dir):
+    reported = np.tile(np.eye(4), (5, 1, 1))
+    reported[:, :3, 3] = [[0.01 * tip, 0.02, 0.03] for tip in range(5)]
+    reported[:, :3, :3] = tracking_map._rot_z(math.pi / 2)
+    # The first row reports no sensors; the right glove never does.
+    left = np.stack([np.zeros((5, 4, 4)), *[reported] * (HAND_ROWS - 1)])
+    hands = zarr.open_group(str(episode_dir), mode="r+")["manus_glove"]
+    _write(hands, "left_sensor_pose", left)
+    _write(hands, "right_sensor_pose", np.zeros((HAND_ROWS, 5, 4, 4)))
+
+    episode = load_episode(episode_dir)
+    clock = FakeClock(100.0)
+    sdk = replay_isaac_capture
+    trackers = [sdk.JointSe3PoseTracker("manus_sensors_left"), sdk.JointSe3PoseTracker("manus_sensors_right")]
+    config = replace(_graph(sdk), trackers=trackers)
+    playback = PlaybackClock(episode.period, clock=clock)
+    with sdk.TeleopSession(config, episode=episode, playback=playback, clock=clock) as session:
+        clock.t += 0.02
+        session.step()
+        assert trackers[0].get_data(session.deviceio_session) is None, "an all-zero row is an unreported set"
+
+        clock.t += 0.05
+        session.step()
+        tip = trackers[0].get_data(session.deviceio_session).lookup(sdk.JointName.HAND_RAW_LITTLE_TIP).pose
+        assert (tip.position.x, tip.position.y, tip.position.z) == pytest.approx((0.04, 0.02, 0.03))
+        orientation = (tip.orientation.x, tip.orientation.y, tip.orientation.z, tip.orientation.w)
+        assert orientation == pytest.approx((0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)))
+        assert trackers[1].get_data(session.deviceio_session) is None
+
+
+def test_session_without_recorded_sensors_reports_none(episode_dir):
+    episode = load_episode(episode_dir)
+    clock = FakeClock(100.0)
+    sdk = replay_isaac_capture
+    tracker = sdk.JointSe3PoseTracker("manus_sensors_left")
+    config = replace(_graph(sdk), trackers=[tracker])
+    with sdk.TeleopSession(
+        config, episode=episode, playback=PlaybackClock(episode.period, clock=clock), clock=clock
+    ) as session:
+        clock.t += 0.07
+        session.step()
+        assert tracker.get_data(session.deviceio_session) is None
 
 
 def test_pipeline_serves_due_frames_in_order_skips_overdue_ones_and_loops(episode_dir):
