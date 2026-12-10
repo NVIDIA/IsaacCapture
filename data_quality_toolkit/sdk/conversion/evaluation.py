@@ -127,11 +127,18 @@ class Evaluation:
         return ~within
 
 
+def joined_targets(art: Any) -> Targets:
+    """The artifact's targets aligned to its commands by the recipe it was converted under."""
+    return art.targets.joined(
+        int(art.provenance.get("target_offset_rows", 0)), str(art.provenance.get("target_terminal", "hold"))
+    )
+
+
 def evaluation_of(art: Any) -> Evaluation:
     """The shared evaluation of an artifacts object's in-memory commands, built once per artifacts instance."""
     if getattr(art, "_evaluation", None) is None:
         art._evaluation = Evaluation(
-            art.robot, Commands.from_artifacts(art), art.targets, art.status, art.hand_model
+            art.robot, Commands.from_artifacts(art), joined_targets(art), art.status, art.hand_model
         )
     return art._evaluation
 

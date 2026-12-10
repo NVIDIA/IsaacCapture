@@ -82,6 +82,38 @@ class Targets:
     hand_valid: dict[str, np.ndarray]
     reasons: dict[str, list[str]]
 
+    def joined(self, offset_rows: int, terminal: str = "hold") -> Targets:
+        """These targets re-indexed so that row ``i`` is the target for a command row ``i`` at ``i + offset_rows``.
+
+        Rows past the last target repeat it with ``terminal="hold"``, or are marked invalid with ``"invalid"``.
+        """
+        if terminal not in ("hold", "invalid"):
+            raise ValueError(f"unknown terminal rule {terminal!r}")
+        if offset_rows == 0:
+            return self
+        n = self.times.shape[0]
+        source = np.arange(n) + offset_rows
+        beyond = (source < 0) | (source >= n)
+        source = np.clip(source, 0, n - 1)
+
+        def pick(array: np.ndarray) -> np.ndarray:
+            return array[source]
+
+        def pick_valid(array: np.ndarray) -> np.ndarray:
+            out = array[source]
+            return out & ~beyond if terminal == "invalid" else out
+
+        return Targets(
+            self.times,
+            pick(self.head_relative),
+            {s: pick(v) for s, v in self.wrist.items()},
+            {s: pick(v) for s, v in self.landmarks.items()},
+            self.landmark_names,
+            {s: pick_valid(v) for s, v in self.valid.items()},
+            {s: pick_valid(v) for s, v in self.hand_valid.items()},
+            {s: [v[i] for i in source] for s, v in self.reasons.items()},
+        )
+
 
 def openxr_to_flu(poses: np.ndarray) -> np.ndarray:
     """Poses given in OpenXR world axes, re-expressed in forward-left-up axes (rotation conjugated)."""
@@ -146,9 +178,13 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     camera_chain = robot.base_from_camera @ invert(take.t_headset_camera) @ head0_inv
     raw = {}
     for side in SIDES:
-        offset = np.eye(4)
-        offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
-        raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ invert(offset))
+        if take.controller_from_wrist is not None:
+            wrist_in_controller = take.controller_from_wrist[side]
+        else:
+            offset = np.eye(4)
+            offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
+            wrist_in_controller = invert(offset)
+        raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ wrist_in_controller)
     finite = {s: np.all(np.isfinite(raw[s]), axis=(1, 2)) for s in SIDES}
     # Gravity correction turns the whole episode about the centroid of both wrists' valid positions.
     points = np.concatenate([raw[s][finite[s] & take.tracked[s], :3, 3] for s in SIDES])

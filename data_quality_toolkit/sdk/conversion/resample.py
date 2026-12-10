@@ -69,6 +69,25 @@ def uniform_grid(start: float, stop: float, fps: float) -> np.ndarray:
     return start + np.arange(int(np.floor((stop - start) * fps + 1e-9)) + 1) / fps
 
 
+def brackets(times: np.ndarray, grid: np.ndarray, max_gap_s: float) -> dict[str, np.ndarray]:
+    """The source samples each grid instant was drawn from, as indices into ``times`` in its recorded order.
+
+    ``lo``/``hi`` bracket the instant, ``frac`` is its position between them, ``gap_s`` their spacing, and
+    ``kind`` is ``exact`` (an observed sample), ``interpolated`` or ``outside`` (beyond the recorded span or
+    bracketed by samples further apart than ``max_gap_s``).
+    """
+    order = np.argsort(times, kind="stable")
+    ts = times[order]
+    hi = np.clip(np.searchsorted(ts, grid, side="left"), 1, max(ts.shape[0] - 1, 1))
+    lo = hi - 1
+    span = ts[hi] - ts[lo]
+    frac = np.where(span > 0, (grid - ts[lo]) / np.where(span > 0, span, 1), 0.0)
+    inside = (grid >= ts[0]) & (grid <= ts[-1]) & (span <= max_gap_s)
+    hit_hi, hit_lo = np.abs(ts[hi] - grid) <= _EXACT_S, np.abs(ts[lo] - grid) <= _EXACT_S
+    kind = np.where(hit_hi | hit_lo, "exact", np.where(inside, "interpolated", "outside"))
+    return {"lo": order[lo], "hi": order[hi], "frac": frac, "gap_s": span, "kind": kind}
+
+
 def resample_poses(
     times: np.ndarray, poses: np.ndarray, valid: np.ndarray, grid: np.ndarray, max_gap_s: float
 ) -> tuple[np.ndarray, np.ndarray]:

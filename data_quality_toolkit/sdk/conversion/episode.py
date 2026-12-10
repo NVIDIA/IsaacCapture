@@ -18,7 +18,7 @@ import numpy as np
 import zarr
 
 from ..errors import EvidenceUnavailable
-from .resample import resample_poses, uniform_grid
+from .resample import brackets, resample_poses, uniform_grid
 from .robot import SIDES
 
 #: Stored time arrays of the aligned (index-source) rows, in order of preference.
@@ -44,6 +44,13 @@ class Take:
     calibration_ids: dict[str, str]
     #: Row rate in Hz: the requested grid for raw episodes, the median recorded rate for aligned ones.
     fps: float = 30.0
+    #: How the wrist was calibrated: ``"click"`` (one saved offset) or ``"two_matrix"`` (aim-to-coil then
+    #: coil-to-wrist). The two-matrix variant carries ``controller_from_wrist`` in forward-left-up axes.
+    wrist_method: str = "click"
+    controller_from_wrist: dict[str, np.ndarray] | None = None
+    #: Source brackets of each grid row by stream (``pico_controller``, ``manus_glove``); ``None`` for aligned
+    #: episodes, whose rows were interpolated by the recorder.
+    brackets: dict[str, dict[str, np.ndarray]] | None = None
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -137,6 +144,7 @@ def _align_native(pico: zarr.Group, manus: zarr.Group, fps: float, max_gap_s: fl
             tp, raw_ctrl[side], tracked_mask(raw_ctrl[side]), grid, max_gap_s
         )
         tracked[side] &= head_ok
+    trace = {"pico_controller": brackets(tp, grid, max_gap_s), "manus_glove": brackets(tm, grid, max_gap_s)}
     skeleton, valid = {}, {}
     for side in SIDES:
         raw = _array(manus, f"{side}_hand_pose", (25, 4, 4), f"manus_glove/{side}_hand_pose")
@@ -149,7 +157,7 @@ def _align_native(pico: zarr.Group, manus: zarr.Group, fps: float, max_gap_s: fl
             node_ok = np.any(raw != 0, axis=(2, 3))
         node_ok = node_ok & np.all(np.isfinite(raw), axis=(2, 3))
         skeleton[side], valid[side] = resample_poses(tm, raw, node_ok, grid, max_gap_s)
-    return grid, head, controller, skeleton, valid, tracked
+    return grid, head, controller, skeleton, valid, tracked, trace
 
 
 def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1) -> Take:
@@ -168,10 +176,11 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
     pico, manus = root["pico_controller"], root["manus_glove"]
     if "head_pose_interp" in pico:
         times, head, controller, skeleton, valid, tracked = _read_aligned(pico, manus)
+        trace = None
         steps = np.diff(times)
         fps = float(1.0 / np.median(steps)) if steps.size and np.median(steps) > 0 else fps
     else:
-        times, head, controller, skeleton, valid, tracked = _align_native(pico, manus, fps, max_gap_s)
+        times, head, controller, skeleton, valid, tracked, trace = _align_native(pico, manus, fps, max_gap_s)
     session = calibration_dir(episode)
     extrinsics = _read_json(session / EXTRINSICS_FILE)
     offsets = _read_json(session / WRIST_OFFSETS_FILE)
@@ -180,19 +189,103 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
             raise EvidenceUnavailable(
                 f"{label} was not made with {POSE_SOURCE} poses: unsupported calibration variant"
             )
+    method = wrist_method(offsets)
     try:
         t_hc = np.asarray(extrinsics["T_headset_camera"], dtype=np.float64)
-        rotation, translation = {}, {}
-        for side in SIDES:
-            entry = offsets[side]
-            rotation[side] = np.asarray(entry[f"hand_{side}_pico_rotation"], dtype=np.float64)
-            translation[side] = np.asarray(entry[f"hand_{side}_pico_translation"], dtype=np.float64)
+        rotation, translation, controller_from_wrist = {}, {}, None
+        if method == "click":
+            for side in SIDES:
+                entry = offsets[side]
+                rotation[side] = np.asarray(entry[f"hand_{side}_pico_rotation"], dtype=np.float64)
+                translation[side] = np.asarray(entry[f"hand_{side}_pico_translation"], dtype=np.float64)
+        else:
+            controller_from_wrist = {s: two_matrix_controller_from_wrist(offsets[s]) for s in SIDES}
+            for side in SIDES:
+                # Not used by this variant; the identity keeps the click fields well-formed.
+                rotation[side], translation[side] = np.eye(3), np.zeros(3)
     except (KeyError, TypeError, ValueError) as exc:
         raise EvidenceUnavailable(f"a calibration transform is missing or malformed: {exc!r}") from exc
     if t_hc.shape != (4, 4) or any(rotation[s].shape != (3, 3) or translation[s].shape != (3,) for s in SIDES):
         raise EvidenceUnavailable("a calibration transform has the wrong shape")
     ids = {name: _digest(session / name) for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)}
-    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids, fps)
+    return Take(
+        times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids, fps, method,
+        controller_from_wrist, trace,
+    )  # fmt: skip
+
+
+def camera_provenance(take: Take, robot: Any = None) -> dict[str, Any]:
+    """The camera calibration a take's targets were built with, and what is not verified about camera timing.
+
+    Targets use the headset-to-camera extrinsics only; nothing here checks that video frames are time-aligned to
+    the pose streams, so that is stated rather than implied. The robot-side camera placement is the robot
+    profile's ``base_from_camera``: it is recorded with its profile, and is declared there, not measured here.
+    """
+    alignment: dict[str, Any] = {"source": "not recorded: no robot profile supplied", "verified": False}
+    if robot is not None:
+        alignment = {
+            "source": f"robot profile {robot.profile_id}",
+            "profile_digest": robot.digest,
+            "base_from_camera": np.asarray(robot.base_from_camera).tolist(),
+            "verified": False,
+        }
+    return {
+        "robot_camera_alignment": alignment,
+        "extrinsics": {
+            "file": EXTRINSICS_FILE,
+            "sha256": take.calibration_ids.get(EXTRINSICS_FILE),
+            "T_headset_camera": np.asarray(take.t_headset_camera).tolist(),
+            "pose_source": POSE_SOURCE,
+        },
+        "video_pose_alignment": "not verified: targets come from pose streams and the extrinsics only",
+    }
+
+
+#: Wrist calibration variants, by the ``method`` a ``wrist_calibration_offsets.json`` declares.
+CLICK, TWO_MATRIX = "click", "two_matrix"
+
+
+def wrist_method(offsets: dict[str, Any]) -> str:
+    """The wrist calibration variant of a calibration record, from its explicit ``method``.
+
+    A record with no ``method`` is the click variant if it carries that variant's saved offsets. Anything
+    ambiguous or undeclared is unavailable evidence: the variant is never guessed from which keys happen to exist.
+    """
+    declared = offsets.get("method")
+    has_click = any(f"hand_{s}_pico_rotation" in (offsets.get(s) or {}) for s in SIDES)
+    has_two = any(
+        "T_controller_manus" in (offsets.get(s) or {}) or "T_coil_wrist" in (offsets.get(s) or {}) for s in SIDES
+    )
+    if declared is None:
+        if has_click and has_two:
+            raise EvidenceUnavailable("the wrist calibration carries click and two-matrix transforms, no method")
+        if has_two:
+            raise EvidenceUnavailable("the wrist calibration has two-matrix transforms but declares no method")
+        return CLICK
+    if declared not in (CLICK, TWO_MATRIX):
+        raise EvidenceUnavailable(f"unsupported wrist calibration method {declared!r}")
+    if declared == CLICK and has_two and not has_click:
+        raise EvidenceUnavailable("the wrist calibration declares method click but carries two-matrix transforms")
+    return declared
+
+
+def two_matrix_controller_from_wrist(entry: dict[str, Any]) -> np.ndarray:
+    """The wrist in the controller frame, ``T_controller_manus @ T_coil_wrist``, in forward-left-up axes.
+
+    The matrices are expressed in the controller's recorded (OpenXR) axes; conjugating by the axis change carries
+    the product into the frame the converter works in, so that ``flu(aim) @ result == flu(aim @ product)``.
+    """
+    from .targets import C
+
+    product = np.asarray(entry["T_controller_manus"], dtype=np.float64) @ np.asarray(
+        entry["T_coil_wrist"], dtype=np.float64
+    )
+    if product.shape != (4, 4) or not np.all(np.isfinite(product)):
+        raise ValueError("the two-matrix transforms must be finite 4x4 matrices")
+    flu = np.eye(4)
+    flu[:3, :3] = C @ product[:3, :3] @ C.T
+    flu[:3, 3] = C @ product[:3, 3]
+    return flu
 
 
 def _digest(path: Path) -> str:

@@ -92,6 +92,35 @@ def _is_skipped(name: str) -> bool:
     return name.startswith(".") or name.endswith(_SKIPPED_SUFFIXES)
 
 
+#: Where a LeRobot dataset keeps its metadata.
+INFO_PATH = "meta/info.json"
+
+
+def lerobot_data_files(root: Path, info: dict) -> list[Path]:
+    """The episode parquet files ``info['data_path']`` names under ``root``, sorted.
+
+    The template's fields match any value. A template that is absolute, climbs out of ``root`` or is not a string
+    names no files: the layout is unsupported, which the reader reports.
+    """
+    template = info.get("data_path")
+    if not isinstance(template, str) or Path(template).is_absolute() or ".." in Path(template).parts:
+        return []
+    return sorted(p for p in root.glob(re.sub(r"\{[^}]*\}", "*", template)) if p.is_file())
+
+
+def is_lerobot_episode(path: Path) -> bool:
+    """Whether ``path`` is a LeRobot v2.x dataset root.
+
+    Data files are not required here: a root whose layout cannot be read is registered and reported unavailable by
+    the reader, rather than silently skipped.
+    """
+    info = path / INFO_PATH
+    try:
+        return info.is_file() and str(json.loads(info.read_text()).get("codebase_version", "")).startswith("v2")
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def is_episode(path: Path) -> bool:
     """Whether path is an episode: a Zarr group with at least one source group that stores capture times."""
     if _zarr_metadata(path) is None:
@@ -168,7 +197,13 @@ def scan(
     seen: dict[Path, str] = {}  # resolved path -> id already registered, for duplicate references
     skip = work_dir.resolve() if work_dir is not None else None
 
-    def register(root: Path, path: Path, episode_id: str | None = None, shard_id: str | None = None) -> None:
+    def register(
+        root: Path,
+        path: Path,
+        episode_id: str | None = None,
+        shard_id: str | None = None,
+        reader: str = "native",
+    ) -> None:
         """Add one episode, once per real path, and note a second path that claims an identity already seen."""
         real = path.resolve()
         if real in seen:
@@ -176,7 +211,11 @@ def scan(
             return
         try:
             episode = Episode(
-                episode_id or _episode_id(root, path), path, source_revision(path), shard_id=shard_id
+                episode_id or _episode_id(root, path),
+                path,
+                source_revision(path),
+                reader=reader,
+                shard_id=shard_id,
             )
         except OSError as exc:
             result.unreadable.append({"path": str(path), "reason": str(exc)})
@@ -216,6 +255,9 @@ def _walk(
     result.folders_visited += 1
     if on_progress is not None:
         on_progress(result.folders_visited, len(result.episodes))
+    if is_lerobot_episode(directory):
+        register(root, directory, reader="lerobot")
+        return
     if is_episode(directory):
         # An episode owns its subdirectories; descending would visit every chunk directory.
         register(root, directory)
