@@ -79,7 +79,8 @@ def test_the_shipped_orin_config_is_synthetic_yaml_with_the_built_in_compositor(
 
     configs = EXAMPLE_DIR / "configs" / "stabilized"
     orin = yaml.safe_load((configs / "synthetic_orin.yaml").read_text())
-    assert orin["render"].pop("composition") == "builtin"
+    composition = orin["render"].pop("composition")
+    assert composition == "builtin"
     assert orin == yaml.safe_load((configs / "synthetic.yaml").read_text())
 
 

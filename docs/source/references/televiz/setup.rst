@@ -14,7 +14,7 @@ Requirements
   :doc:`system requirements </references/requirements>`.
 - Or a Jetson; see :ref:`televiz-jetson`:
 
-  - **Orin:** `JetPack 6.2.x <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__
+  - **Orin:** `JetPack 6.2 <https://developer.nvidia.com/embedded/jetpack-sdk-62>`__
   - **Thor:** `JetPack 7.2.1
     <https://docs.nvidia.com/jetson/agx-thor-devkit/user-guide/latest/setup_jetpack.html>`__
   - A camera's own SDK can narrow this: check which JetPack releases the vendor's SDK
@@ -155,11 +155,6 @@ The steps are the same on an Orin and a Thor, with ``--jetson`` added
   ``--mode none`` for a stabilized one). In the CloudXR web client select
   **H.264** as **Video Codec**, or **H.265** if the client then says Running and shows no
   image.
-
-Run on a Jetson AGX Orin with JetPack 6.2 and a Jetson AGX Thor with JetPack 7.2.1: the setup,
-``--check``, and both views without a display, in a desktop window and in a headset. The window
-and headset runs used the drawn cameras and a real one: an OAK-D on the Thor in both views, a
-USB camera on the Orin in the fixed view.
 
 .. _televiz-cameras-setup:
 
