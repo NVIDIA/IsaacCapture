@@ -183,17 +183,18 @@ def test_a_save_keeps_the_page_tools_offsets_in_the_shared_file(tmp_path):
     assert set(station_store.ledger(directory)) == {"wrist", "wrist_sensor_fit"}
 
 
+@pytest.mark.parametrize("station", [False, True], ids=["trial file", "station file"])
 @pytest.mark.parametrize(
     "content, said",
     [
-        ("{not json", "cannot be read as JSON"),
+        ("{not json", "cannot be read as a JSON object"),
         ('{"left": [1, 2]}', "is not laid out by hand"),
         ('{"schema_version": 99}', "is written in layout 99"),
         ('{"pose_source": "lighthouse"}', "was made with another tracking source"),
         (None, "does not state its pose source"),
     ],
 )
-def test_a_file_the_save_must_not_rewrite_is_refused_and_left_as_it_was(tmp_path, capsys, content, said):
+def test_a_file_the_save_must_not_rewrite_is_refused_and_left_as_it_was(tmp_path, capsys, content, said, station):
     episode = _coil_to_wrist_episode(tmp_path)
     if content is None:
         # The page tool's offsets from before its files were stamped: a save must not vouch for them.
@@ -202,12 +203,36 @@ def test_a_file_the_save_must_not_rewrite_is_refused_and_left_as_it_was(tmp_path
         )
         del unstamped["pose_source"]
         content = json.dumps(unstamped)
-    results = episode.parents[1] / "results.json"
+    results = tmp_path / "calibration" / ("wrist_calibration_offsets.json" if station else "results.json")
+    results.parent.mkdir()
     results.write_text(content)
+    operator = ["--operator", "Sam"] if station else []
     with pytest.raises(SystemExit, match=said) as refused:
-        coil_to_wrist.main([str(episode), "--side", "left", "--results", str(results)])
+        coil_to_wrist.main([str(episode), "--side", "left", "--results", str(results), *operator])
     assert "Nothing was saved" in str(refused.value) and "PASS" not in capsys.readouterr().out
+    assert [path.name for path in results.parent.iterdir()] == [results.name]
     assert results.read_text() == content
+
+
+def test_an_install_made_while_the_take_was_solved_is_kept(tmp_path, monkeypatch):
+    episode = _coil_to_wrist_episode(tmp_path)
+    directory = tmp_path / "calibration"
+    page = offsets_record(
+        {"left": WristOffset((5.0, 0.0, 0.0), (0.01, 0.0, 0.0)), "right": WristOffset()}, n_samples=9
+    )
+    real = station_store.install_changed
+
+    def page_installs_first(*args, **kwargs):
+        station_store.install(directory, "wrist_calibration_offsets.json", page, kind="wrist", operator="Alex")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(station_store, "install_changed", page_installs_first)
+    station = directory / "wrist_calibration_offsets.json"
+    assert (
+        coil_to_wrist.main([str(episode), "--side", "left", "--results", str(station), "--operator", "Sam"]) == 0
+    )
+    results = json.loads(station.read_text())
+    assert "T_coil_wrist" in results["left"] and offsets_from_record(results) == offsets_from_record(page)
 
 
 def test_a_failed_take_says_what_to_change_and_keeps_the_earlier_result(tmp_path, capsys):

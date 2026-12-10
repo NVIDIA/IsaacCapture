@@ -19,7 +19,7 @@ import numpy as np
 import zarr
 from scipy.spatial.transform import Rotation
 
-from egocap.calibration import provenance, station_store
+from egocap.calibration import station_store
 from egocap.calibration.files import OPENXR_POSES, POSE_SOURCE_KEY, pose_source_problem, states_pose_source
 from egocap.calibration.provenance import layout_problem
 from egocap.calibration.wrist_offset import SIDES, hands_with_offsets
@@ -184,35 +184,74 @@ def station_operator(results: Path, operator: str | None) -> str | None:
     return name
 
 
-def writable_results(results: Path) -> dict:
-    """The record of ``results`` a passed result is added to, or a refusal when the file must not be rewritten.
+#: What a refused save tells the operator to do; the take is kept, so solving it again records nothing.
+_SAVE_ADVICE = "Nothing was saved. Solve the take again with --results and another file."
+
+
+def results_problem(saved: object, name: str) -> str | None:
+    """Why a save must not rewrite the results file ``name`` that holds ``saved``; None when it may.
 
     The station file is shared with the page's controller-glove offset tool, whose keys a save keeps. A save stamps
     the file with the OpenXR pose source, so a file that would be stamped without being re-made is refused: one
-    naming another pose source, or holding that tool's offsets without a stamp. So is one this build cannot read,
-    which a rewrite would replace.
+    naming another pose source, or holding that tool's offsets without a stamp.
     """
-    # No file yet: the first passed result creates it.
-    if not results.is_file():
-        return {}
-    advice = "Nothing was saved. Solve the take again with --results and another file."
-    # A rewrite would replace a file it cannot parse, and with it whatever another tool kept there.
-    try:
-        saved = json.loads(results.read_text())
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise SystemExit(f"{results} cannot be read as JSON. {advice}") from None
     # Every result lives under a hand's name; anything else there is not this file.
     if not isinstance(saved, dict) or any(not isinstance(saved.get(side, {}), dict) for side in SIDES):
-        raise SystemExit(f"{results} is not laid out by hand. {advice}")
+        return f"{name} is not laid out by hand"
     # In a layout newer than this build the keys a save keeps may no longer mean what it takes them to.
-    newer = layout_problem(saved, results.name)
+    newer = layout_problem(saved, name)
     if newer is not None:
-        raise SystemExit(f"{newer}. {advice}")
+        return newer
     # Stamping offsets made from other poses, or never stamped, would make readers trust them unchecked.
-    problem = pose_source_problem(saved, results.name)
+    problem = pose_source_problem(saved, name)
     if problem is not None and (states_pose_source(saved) or hands_with_offsets(saved)):
-        raise SystemExit(f"{problem}. {advice}")
-    return saved
+        return problem
+    return None
+
+
+def with_result(saved: dict, side: str, name: str, result: np.ndarray) -> dict:
+    """``saved`` with ``result`` as ``saved[side][name]``, stamped with the pose source these tools solve from."""
+    record = {**saved, side: {**saved.get(side, {}), name: result.tolist()}}
+    # The page's offset tool and the launcher trust the shared file only with this stamp; our poses are OpenXR's.
+    record[POSE_SOURCE_KEY] = OPENXR_POSES
+    return record
+
+
+def _install_result(results: Path, side: str, name: str, result: np.ndarray, operator: str) -> None:
+    """Install ``result`` into the station's file through the station's calibration store."""
+
+    def change(installed: dict | None) -> dict:
+        """The record to install, made from the installed one while the store holds the directory."""
+        # The store hands no record for a file that is there but unreadable; a rewrite would replace it whole.
+        if installed is None and results.exists():
+            raise station_store.StationStoreError(f"{RESULTS_NAME} cannot be read as a JSON object")
+        problem = results_problem(installed or {}, RESULTS_NAME)
+        if problem is not None:
+            raise station_store.StationStoreError(problem)
+        return with_result(installed or {}, side, name, result)
+
+    # Never rewritten in place: sessions hold the file's hash, so the store archives the file it replaces, states
+    # it as superseded and notes who installed. Merging under its lock keeps what another install wrote meanwhile.
+    try:
+        station_store.install_changed(results.parent, RESULTS_NAME, change, kind=STATION_KIND, operator=operator)
+    except station_store.StationStoreError as refused:
+        raise SystemExit(f"{refused}. {_SAVE_ADVICE}") from None
+
+
+def _write_trial(results: Path, side: str, name: str, result: np.ndarray) -> None:
+    """Write ``result`` into a trial file, which is the operator's own and no station's calibration."""
+    saved: object = {}
+    # A rewrite would replace a file it cannot parse, and with it whatever another tool kept there.
+    if results.is_file():
+        try:
+            saved = json.loads(results.read_text())
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            raise SystemExit(f"{results.name} cannot be read as a JSON object. {_SAVE_ADVICE}") from None
+    problem = results_problem(saved, results.name)
+    if problem is not None:
+        raise SystemExit(f"{problem}. {_SAVE_ADVICE}")
+    results.parent.mkdir(parents=True, exist_ok=True)
+    results.write_text(json.dumps(with_result(saved, side, name, result), indent=2, sort_keys=True) + "\n")
 
 
 def finish(
@@ -230,7 +269,7 @@ def finish(
     ``accept`` maps a check to (label, ``<`` or ``>``, threshold, unit, advice); a failed row prints its advice,
     which says what to change in the next take. ``names`` fill the ``{...}`` fields of labels and advice. A
     passed 4x4 ``result`` replaces ``results[side][name]``, stamps the file's pose source and keeps the rest of
-    it (see :func:`writable_results`); a failed one never replaces an earlier result. ``operator`` installs the
+    it (see :func:`results_problem`); a failed one never replaces an earlier result. ``operator`` installs the
     station's file (see :func:`station_operator`).
     """
     passed = True
@@ -245,27 +284,10 @@ def finish(
     if not passed:
         print("  => FAIL. Nothing was saved; record again.")
         return 1
-    saved = writable_results(results)
-    saved.setdefault(side, {})[name] = result.tolist()
-    # The page's offset tool and the launcher trust the shared file only with this stamp; our poses are OpenXR's.
-    saved[POSE_SOURCE_KEY] = OPENXR_POSES
     operator = station_operator(results, operator)
     if operator is not None:
-        # Installed like any station calibration, never rewritten in place: sessions hold the file's hash, so the
-        # store archives the file it replaces, states it as superseded and notes who installed in its log.
-        try:
-            station_store.install(
-                results.parent,
-                RESULTS_NAME,
-                provenance.without_validity(saved),
-                kind=STATION_KIND,
-                operator=operator,
-            )
-        except station_store.StationStoreError as refused:
-            raise SystemExit(f"{refused}. Nothing was saved.") from None
+        _install_result(results, side, name, result, operator)
     else:
-        # A trial file is the operator's own and is written as it is.
-        results.parent.mkdir(parents=True, exist_ok=True)
-        results.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+        _write_trial(results, side, name, result)
     print(f"  => PASS. Saved as {side} {name} in {results}")
     return 0
