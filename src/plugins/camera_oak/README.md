@@ -42,9 +42,11 @@ not share a device at the same time.
 ## Building it
 
 The plugin is built with `-DBUILD_PLUGIN_CAMERA_OAK=ON`, on Linux, where
-[DepthAI](https://github.com/luxonis/depthai-core) 3 is installed. It is found as a CMake
-package; point `depthai_DIR` or `CMAKE_PREFIX_PATH` at it when it is not in a default place.
-Without it the plugin is skipped with a warning.
+[DepthAI](https://github.com/luxonis/depthai-core) 3 is installed: its C++ library, not the
+Python package. It is found as a CMake package; point `CMAKE_PREFIX_PATH` at its install
+prefix when it is not in a default place. Without it the plugin is skipped with a warning.
+Installing it is described on the
+[OAK camera page](../../../docs/source/device/cameras/oak.rst#read-frames-camera_oak).
 
 ## Running it
 
