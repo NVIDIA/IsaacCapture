@@ -41,11 +41,9 @@ from recording_service.recorder import TakeContext
 try:
     import data_quality_toolkit.human1m.writer  # noqa: F401
     import pyarrow  # noqa: F401
-    from data_quality_toolkit.human1m.writer.checks import WriterError
 
     _REAL_WRITER_REASON = None
 except ImportError as exc:  # pragma: no cover - depends on the environment
-    WriterError = RuntimeError
     _REAL_WRITER_REASON = f"the Human-1M writer is not importable: {exc}"
 real_writer = pytest.mark.skipif(
     _REAL_WRITER_REASON is not None or shutil.which("ffprobe") is None or shutil.which("ffmpeg") is None,
