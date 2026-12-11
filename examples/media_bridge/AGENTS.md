@@ -88,3 +88,6 @@ SPDX-License-Identifier: Apache-2.0
   Do not duplicate API reference manuals or camera-specific startup guides.
 - Desktop configure commands must reset optional XR display flags when reusing a build tree.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.
+
+- Initial-frame and stereo-pair deadlines must allow the same startup window;
+  a steady-state pairing timeout must not shorten cold-start tolerance.
