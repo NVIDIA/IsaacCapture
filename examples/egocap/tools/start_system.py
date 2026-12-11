@@ -1238,12 +1238,15 @@ def check_station_cameras(station_config: Path) -> None:
         data = yaml.safe_load(station_config.read_text())
         # Only the first station is ever read by the backend.
         station = next(iter(data["stations"].values()))
-        requested = list(station.get("video_sources") or [])
+        requested = [
+            source.get("name", source) if isinstance(source, dict) else source
+            for source in station.get("video_sources") or []
+        ]
     except (OSError, yaml.YAMLError, KeyError, StopIteration, TypeError, AttributeError) as error:
         raise StartupError(f"cannot read the station file {station_config}: {error}") from error
     if requested:
         raise StartupError(
-            f"the station file {station_config} lists video_sources; a station's cameras are the "
+            f"the station file {station_config} lists video_sources {requested}; a station's cameras are the "
             "LiveKit streams from the Orin, so leave video_sources out"
         )
 
