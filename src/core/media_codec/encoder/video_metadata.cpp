@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-#include "h264_metadata.hpp"
+#include "video_metadata.hpp"
 extern "C"
 {
 #include <libavcodec/bsf.h>
@@ -19,11 +19,11 @@ void check(int status)
     {
         char error[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(status, error, sizeof error);
-        throw std::runtime_error(std::string("H.264 colour metadata: ") + error);
+        throw std::runtime_error(std::string("Video colour metadata: ") + error);
     }
 }
 }
-struct H264Metadata::Impl
+struct VideoMetadata::Impl
 {
     AVBSFContext* context = nullptr;
     AVPacket* packet = nullptr;
@@ -33,14 +33,18 @@ struct H264Metadata::Impl
         av_bsf_free(&context);
     }
 };
-H264Metadata::H264Metadata(bool full_range, bool bt709) : impl(std::make_unique<Impl>())
+VideoMetadata::VideoMetadata(isaaccapture::media_transport::VideoCodec codec, bool full_range, bool bt709)
+    : impl(std::make_unique<Impl>())
 {
-    const auto* filter = av_bsf_get_by_name("h264_metadata");
+    using isaaccapture::media_transport::VideoCodec;
+    if (codec != VideoCodec::H264 && codec != VideoCodec::HEVC)
+        throw std::invalid_argument("V4L2 metadata supports H.264 and HEVC only");
+    const auto* filter = av_bsf_get_by_name(codec == VideoCodec::HEVC ? "hevc_metadata" : "h264_metadata");
     if (!filter)
-        throw std::runtime_error("FFmpeg h264_metadata filter is required for encoder colour signalling");
+        throw std::runtime_error("FFmpeg codec metadata filter is required for encoder colour signalling");
     check(av_bsf_alloc(filter, &impl->context));
     impl->context->par_in->codec_type = AVMEDIA_TYPE_VIDEO;
-    impl->context->par_in->codec_id = AV_CODEC_ID_H264;
+    impl->context->par_in->codec_id = codec == VideoCodec::HEVC ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
     impl->context->time_base_in = AVRational{ 1, 1000000 };
     check(av_opt_set_int(impl->context->priv_data, "video_full_range_flag", full_range, 0));
     // Conversion selects a YUV matrix, not camera primaries or transfer; leave those unspecified.
@@ -50,11 +54,11 @@ H264Metadata::H264Metadata(bool full_range, bool bt709) : impl(std::make_unique<
     if (!impl->packet)
         throw std::bad_alloc();
 }
-H264Metadata::~H264Metadata() = default;
-std::vector<std::uint8_t> H264Metadata::apply(const std::vector<std::uint8_t>& bytes)
+VideoMetadata::~VideoMetadata() = default;
+std::vector<std::uint8_t> VideoMetadata::apply(const std::vector<std::uint8_t>& bytes)
 {
     if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-        throw std::runtime_error("Invalid H.264 access unit size");
+        throw std::runtime_error("Invalid video access unit size");
     check(av_new_packet(impl->packet, static_cast<int>(bytes.size())));
     std::memcpy(impl->packet->data, bytes.data(), bytes.size());
     check(av_bsf_send_packet(impl->context, impl->packet));
@@ -65,7 +69,7 @@ std::vector<std::uint8_t> H264Metadata::apply(const std::vector<std::uint8_t>& b
     if (extra != AVERROR(EAGAIN))
     {
         av_packet_unref(impl->packet);
-        throw std::runtime_error("H.264 metadata filter must return exactly one access unit per input");
+        throw std::runtime_error("Video metadata filter must return exactly one access unit per input");
     }
     return result;
 }

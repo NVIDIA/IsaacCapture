@@ -58,12 +58,12 @@ void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned
 }
 V4L2Encoder::V4L2Encoder(
     std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate, bool dmabuf, EncoderOptions options)
-    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_h264", O_NONBLOCK)),
+    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_video", O_NONBLOCK)),
       width(w),
       height(h),
       direct_dmabuf(dmabuf),
       options(options),
-      metadata(options.full_range, options.bt709)
+      metadata(options.codec, options.full_range, options.bt709)
 {
     if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
         throw std::runtime_error("NV12 encoding requires positive even dimensions up to 8192");
@@ -71,7 +71,9 @@ V4L2Encoder::V4L2Encoder(
         throw std::runtime_error("Invalid encoder frame rate or bitrate");
     if (!encoder)
         throw std::runtime_error("Cannot open Jetson hardware encoder");
-    check(encoder->setCapturePlaneFormat(V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024), "H264 format");
+    const bool hevc = options.codec == isaaccapture::media_transport::VideoCodec::HEVC;
+    check(encoder->setCapturePlaneFormat(hevc ? V4L2_PIX_FMT_H265 : V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024),
+          hevc ? "HEVC format (requires hardware/driver support)" : "H264 format");
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
     // Thor's GPU encoder cannot import the SURFACE_ARRAY buffers used by the
     // processing hook. Stage CUDA rows through its supported pinned input instead;
@@ -89,7 +91,9 @@ V4L2Encoder::V4L2Encoder(
     check(encoder->setOutputPlaneFormat(
               V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
           "NV12 input");
-    check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
+    check(encoder->setProfile(hevc ? static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H265_PROFILE_MAIN) :
+                                     static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE)),
+          "8-bit codec profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
     frame_rate = fps;
     set_bitrate(bitrate);
@@ -101,7 +105,7 @@ V4L2Encoder::V4L2Encoder(
     check(encoder->setNumBFrames(0), "disable frame reordering");
     check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
     // JetPack 6.2 accepts the range control but can still emit limited-range VUI.
-    // Normalize the compressed SPS with h264_metadata; verify emitted flags, not ioctl success.
+    // Normalize the compressed SPS with the codec metadata filter; verify emitted flags, not ioctl success.
     check(encoder->setInsertVuiEnabled(true), "insert colour VUI");
     check(encoder->setExtendedColorFormat(options.full_range), "colour range");
     check(encoder->output_plane.setupPlane(
@@ -297,9 +301,10 @@ try
     std::vector<std::uint8_t> bytes(returned->planes[0].data, returned->planes[0].data + output_planes[0].bytesused);
     check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
     dequeue(encoder->output_plane, input, returned, "reclaim input");
-    // Thor may omit repeated SPS/PPS despite the control; late joiners need them with IDRs.
-    bool idr = false, has_sps = false, has_pps = false;
-    std::size_t sps_end = 0;
+    // Drivers may omit repeated parameter sets despite the control. Late joiners
+    // need an ordered, complete set (VPS/SPS/PPS for HEVC) before their first IDR.
+    const bool hevc = options.codec == isaaccapture::media_transport::VideoCodec::HEVC;
+    bool idr = false, has_vps = false, has_sps = false, has_pps = false;
     auto start_code = [&bytes](std::size_t i) -> std::size_t
     {
         if (i + 3 <= bytes.size() && bytes[i] == 0 && bytes[i + 1] == 0)
@@ -322,34 +327,31 @@ try
         auto end = i + prefix + 1;
         while (end < bytes.size() && !start_code(end))
             ++end;
-        const auto type = bytes[i + prefix] & 31;
-        idr |= type == 5;
-        if (type == 7 || type == 8)
+        const auto type = hevc ? (bytes[i + prefix] >> 1) & 63 : bytes[i + prefix] & 31;
+        idr |= hevc ? (type == 19 || type == 20) : type == 5;
+        const bool is_vps = hevc && type == 32;
+        const bool is_sps = type == (hevc ? 33 : 7);
+        const bool is_pps = type == (hevc ? 34 : 8);
+        if (is_vps || is_sps || is_pps)
         {
-            auto& saved = type == 7 ? sps : pps;
+            auto& saved = is_vps ? vps : is_sps ? sps : pps;
             saved.assign(bytes.begin() + i, bytes.begin() + end);
-            if (type == 7)
-                sps_end = end;
-            has_sps |= type == 7;
-            has_pps |= type == 8;
+            has_vps |= is_vps;
+            has_sps |= is_sps;
+            has_pps |= is_pps;
         }
         i = end;
     }
-    if (idr && (!has_sps || !has_pps))
+    last_keyframe = idr;
+    if (idr && (!has_sps || !has_pps || (hevc && !has_vps)))
     {
-        if (sps.empty() || pps.empty())
-            throw std::runtime_error("IDR frame has no cached SPS/PPS");
-        if (has_sps && !has_pps)
-        {
-            // A late joiner must receive the referenced SPS before the cached PPS.
-            bytes.insert(bytes.begin() + sps_end, pps.begin(), pps.end());
-            return metadata.apply(bytes);
-        }
+        if (sps.empty() || pps.empty() || (hevc && vps.empty()))
+            throw std::runtime_error("IDR frame has no complete cached parameter sets");
         std::vector<std::uint8_t> complete;
-        if (!has_sps)
-            complete.insert(complete.end(), sps.begin(), sps.end());
-        if (!has_pps)
-            complete.insert(complete.end(), pps.begin(), pps.end());
+        if (hevc)
+            complete.insert(complete.end(), vps.begin(), vps.end());
+        complete.insert(complete.end(), sps.begin(), sps.end());
+        complete.insert(complete.end(), pps.begin(), pps.end());
         complete.insert(complete.end(), bytes.begin(), bytes.end());
         return metadata.apply(complete);
     }
@@ -361,4 +363,9 @@ catch (...)
     // Stop device reads before the caller unwinds and releases borrowed camera memory.
     cancel();
     throw;
+}
+
+bool V4L2Encoder::keyframe(const std::vector<std::uint8_t>&) const
+{
+    return last_keyframe;
 }

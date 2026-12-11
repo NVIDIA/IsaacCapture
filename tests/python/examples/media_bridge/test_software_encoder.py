@@ -23,9 +23,9 @@ def test_encoded_access_units(tmp_path, format_name, color_range, color_matrix, 
     if not sender or not camera:
         pytest.skip("Set sender and synthetic camera executable paths")
     backend = os.environ.get("MEDIA_BRIDGE_ENCODER_TEST", "software")
-    if backend == "v4l2" and codec != "h264":
-        pytest.skip("V4L2 currently implements H.264 only")
-    if codec != "h264":
+    if backend == "v4l2" and codec == "av1":
+        pytest.skip("V4L2 currently implements H.264 and HEVC")
+    if backend == "software" and codec != "h264":
         encoders = subprocess.run(
             ["ffmpeg", "-hide_banner", "-encoders"],
             capture_output=True,

@@ -206,7 +206,7 @@ cmake --build build-media-bridge --parallel 4 --target \
 For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
 The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
 Install `pkg-config libavcodec-dev libavutil-dev` as well: FFmpeg's `h264_metadata`
-bitstream filter normalizes encoded colour signalling without decoding video.
+and `hevc_metadata` filters normalize encoded colour signalling without decoding video.
 
 ```bash
 sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev
@@ -949,7 +949,8 @@ use unique track names and one process per identity.
 ## HEVC and AV1 over TCP
 
 H.264 remains the default. TCP also supports `--codec hevc` (alias `h265`) and
-`--codec av1`. This initial path uses software encoding: FFmpeg must include
+`--codec av1`. HEVC supports V4L2 hardware encoding on supported Jetsons; AV1
+currently uses software encoding in this bridge. For software encoding, FFmpeg must include
 `libx265` for HEVC or `libaom-av1` for AV1 (`libx264` for H.264). It accepts
 host-memory NV12, GRAY8, RGBA8 or BGRA8 camera output, including OAK streams.
 DMA-BUF-only camera output needs a host-memory path before using this software
@@ -959,6 +960,8 @@ this is a functional baseline, not a claim of equivalent latency.
 First update both checkouts to the same codec-capable revision. Rebuilding alone
 does not update source code. `media_bridge_sender --help` must list `--codec`;
 if it does not, check the client branch and executable path before continuing.
+
+### Software encoding — HEVC or AV1
 
 On the **client**, enable the software backend in the existing build:
 
@@ -978,9 +981,9 @@ ffmpeg -hide_banner -encoders | grep -E 'libx264|libx265|libaom-av1'
 ```
 
 The CMake command retains the other options from one-time preparation. Both encoder
-backends can coexist; `--encoder software` selects the new codecs. V4L2 currently
-rejects HEVC/AV1 explicitly. Hardware encoding support and LiveKit/Adamo codec
-integration are separate follow-ups; SDK support alone does not enable our plugin.
+backends can coexist; `--encoder software` explicitly selects CPU encoding.
+LiveKit/Adamo codec integration remains a separate follow-up; SDK support alone
+does not enable those codecs in our plugins.
 
 With the camera plugin running, send **HEVC stereo** from the client (use the
 client's IP from network setup):
@@ -1000,6 +1003,35 @@ Alternatively, stop that sender and send **AV1 stereo**:
   --bitrate 4000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
   --url "tcp-listen://$CLIENT_IP:17600/client-camera" --profiling on
 ```
+
+### Hardware encoding — HEVC on Jetson
+
+The camera plugin and CameraReader remain unchanged. Build the client using the
+V4L2 option in one-time preparation (`MEDIA_BRIDGE_V4L2=ON`), then select
+`--encoder v4l2 --codec hevc`. This uses MMAPI hardware encoding, with host pixel
+conversion or the existing NV12 DMA-BUF path as appropriate to the camera.
+
+Stop the software sender first, then run on the **client**:
+
+```bash
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" \
+  --group head --all-streams --encoder v4l2 --codec hevc \
+  --bitrate 4000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --url "tcp-listen://$CLIENT_IP:17600/client-camera" --profiling on
+```
+
+Thor hardware HEVC was verified with OAK monochrome stereo and colour camera
+output. H.264 remains available with `--codec h264`. This bridge uses 8-bit HEVC
+Main, no B frames and repeated parameter sets for late-joining viewers.
+
+Thor supports hardware H.264/HEVC encoding, but **not AV1 encoding**, according to
+[NVIDIA's Jetson Multimedia API documentation](https://docs.nvidia.com/jetson/archives/r38.2/ApiReference/l4t_mm_16_multivideo_transcode.html).
+AV1 hardware availability differs across Jetson devices; this bridge's V4L2
+backend currently rejects AV1 even on a device whose hardware may support it.
+Use `--encoder software --codec av1` until a hardware AV1 backend is implemented
+and validated. Device age alone does not establish codec support.
+
+### Receiving any TCP codec
 
 The **host** learns the codec from the TCP handshake; the viewer command is the
 same for all three codecs. Restart the viewer when switching codecs:

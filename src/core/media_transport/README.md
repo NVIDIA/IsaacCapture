@@ -184,7 +184,7 @@ contract described below; opaque messages are not a substitute.
 ## Shared components and provider capabilities
 
 `media_codec::encoder` supplies the `Encoder` interface and existing software
-(libx264/libx265/libaom-av1) and Jetson V4L2 (H.264) implementations. It consumes CameraReader image views;
+(libx264/libx265/libaom-av1) and Jetson V4L2 (H.264/HEVC) implementations. It consumes CameraReader image views;
 the application retains each camera lease until encoding completes or is cancelled.
 `media_codec::decoder` supplies `Decoder` and its FFmpeg implementation, returning
 host RGBA or CUDA NV12. These libraries live under `src/core/media_codec`, depend

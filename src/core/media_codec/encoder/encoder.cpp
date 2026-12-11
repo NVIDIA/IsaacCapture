@@ -17,8 +17,10 @@ std::unique_ptr<Encoder> make_encoder(const std::string& backend,
                                       EncoderOptions options)
 {
 #ifdef MEDIA_BRIDGE_V4L2
-    if (backend == "v4l2" && options.codec != isaaccapture::media_transport::VideoCodec::H264)
-        throw std::invalid_argument("V4L2 currently supports H.264 only; select --encoder software for HEVC/AV1");
+    if (backend == "v4l2" && options.codec != isaaccapture::media_transport::VideoCodec::H264 &&
+        options.codec != isaaccapture::media_transport::VideoCodec::HEVC)
+        throw std::invalid_argument(
+            "V4L2 supports H.264 and HEVC; select --encoder software for AV1 (Thor does not support AV1 encoding)");
     if (backend == "v4l2")
         return std::make_unique<V4L2Encoder>(width, height, fps, bitrate, dmabuf, options);
 #endif
