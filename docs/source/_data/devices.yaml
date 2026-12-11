@@ -132,6 +132,22 @@ devices:
         - email: Veronica.li@bytedance.com
         - phone: +1 (909) 569-2774
 
+  - id: pico-space-pro
+    name: PICO Space Pro
+    url: https://www.picoxr.com/global/products/pico-space-pro
+    group: xr
+    modes: Motion controllers, hand tracking
+    since: main
+    company:
+      name: PICO
+      logo: pico.svg
+      logo_dark: pico-dark.svg
+    details:
+      setup:
+        - label: How To Connect
+          ref: connect-quest-pico
+        - Isaac Teleop Web Client — runs in the headset browser
+
   - id: pico-motion-tracker
     name: PICO Motion Tracker
     url: https://www.picoxr.com/global/products/pico-motion-tracker
