@@ -1094,7 +1094,7 @@ The ripple arguments are amplitude in pixels, wavelength in pixels and phase in
 radians. For downsampling instead, replace the step with `box-downscale=2`:
 S56 becomes 1280×992 and OAK colour becomes 640×360. For a center-magnifying
 fisheye-style effect using the same remap kernel, see the
-[fisheye sample](HOST_RECTIFICATION_SAMPLE.md#fisheye-style-center-magnification).
+[fisheye sample](CLIENT_RECTIFICATION_SAMPLE.md).
 
 On the **host**, receive the colour example with this mono command, using the
 connection environment from step 5 in the same terminal:
