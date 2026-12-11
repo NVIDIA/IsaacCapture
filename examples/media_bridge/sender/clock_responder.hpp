@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <media_transport/transport.hpp>
+#include <media_transport/provider.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -19,14 +19,19 @@
 class ClockResponder
 {
 public:
-    ClockResponder(isaaccapture::media_transport::Plugin& plugin,
+    ClockResponder(isaaccapture::media_transport::Provider& plugin,
                    const isaaccapture::media_transport::Connection& connection,
                    const std::vector<std::string>& peers)
     {
+        const auto& capabilities = plugin.capabilities();
+        const auto delivery =
+            capabilities && !capabilities->supports(isaaccapture::media_transport::Capability::LossyMessages) ?
+                isaaccapture::media_transport::Delivery::Reliable :
+                isaaccapture::media_transport::Delivery::Lossy;
         for (const auto& peer : peers)
             sessions.push_back(plugin.messages(connection, { peer, "isaaccapture.clock-sync", 16 }));
         worker = std::jthread(
-            [this](std::stop_token stop)
+            [this, delivery](std::stop_token stop)
             {
                 try
                 {
@@ -50,7 +55,7 @@ public:
                                 reply[0] = 'R';
                                 put(reply, 13, t2);
                                 put(reply, 21, now());
-                                session->send(reply, isaaccapture::media_transport::Delivery::Lossy);
+                                session->send(reply, delivery);
                             }
                         }
                         std::this_thread::sleep_for(std::chrono::milliseconds(1));

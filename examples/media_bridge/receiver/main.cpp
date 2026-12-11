@@ -10,7 +10,7 @@
 #endif
 
 #include <log_bridge/logger.hpp>
-#include <media_transport/transport.hpp>
+#include <media_transport/provider.hpp>
 
 #include <SDL.h>
 #include <algorithm>
@@ -169,7 +169,7 @@ int main(int argc, char** argv)
             if (arg == "--help")
             {
                 std::cout
-                    << "media_bridge_receiver --transport-plugin /absolute/plugin.so --url wss://HOST:8443 --token-file FILE\n"
+                    << "media_bridge_receiver --url tcp://IP:PORT/LOCAL_ID [--transport-plugin /absolute/plugin.so --token-file FILE]\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
                        "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH]\n"
                        "GPU modes use NVDEC and device NV12; default window uses CPU RGBA. XR requires an XR-enabled build and exactly two stereo tracks.\n";
@@ -248,16 +248,20 @@ int main(int argc, char** argv)
         if (xr)
             throw std::invalid_argument("XR display is not built; configure BUILD_VIZ=ON and BUILD_MEDIA_BRIDGE_XR=ON");
 #endif
-        if (url.empty() || token_file.empty() || publisher.empty())
-            throw std::invalid_argument("Supply URL, token file, publisher and track");
-        std::ifstream input(token_file);
-        if (!input)
-            throw std::runtime_error("Cannot open token file");
-        std::string token((std::istreambuf_iterator<char>(input)), {});
-        while (!token.empty() && (token.back() == '\n' || token.back() == '\r'))
-            token.pop_back();
-        if (token.empty())
-            throw std::runtime_error("Empty token file");
+        if (url.empty() || (!plugin_path.empty() && token_file.empty()) || publisher.empty())
+            throw std::invalid_argument("Supply URL and publisher; external plugins also require a token file");
+        std::string token;
+        if (!token_file.empty())
+        {
+            std::ifstream input(token_file);
+            if (!input)
+                throw std::runtime_error("Cannot open token file");
+            token.assign(std::istreambuf_iterator<char>(input), {});
+            while (!token.empty() && (token.back() == '\n' || token.back() == '\r'))
+                token.pop_back();
+            if (token.empty())
+                throw std::runtime_error("Empty token file");
+        }
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
 #ifdef MEDIA_BRIDGE_XR
@@ -275,7 +279,7 @@ int main(int argc, char** argv)
             gpu_display = std::make_unique<GpuDisplay>(tracks, display_mode == "gpu-ipc");
 #endif
         latency::Report latency_report(clock_file);
-        mt::Plugin plugin(plugin_path);
+        mt::Provider plugin(plugin_path);
         struct Track
         {
             std::shared_ptr<mt::Subscriber> reader;

@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include <media_transport/transport.hpp>
+#ifdef MEDIA_TRANSPORT_TEST_PROVIDER
+#    include <media_transport/provider.hpp>
+#endif
 
 #include <cstdlib>
 #include <filesystem>
@@ -26,94 +29,105 @@ void rejects(F f)
     }
     check(rejected);
 }
+template <class Loader>
+void exercise(char** argv)
+{
+    {
+        Loader provider(argv[3]);
+        check(provider.capabilities().has_value());
+        check(provider.capabilities()->supports(mt::Capability::HostRgbaReceive));
+        check(!provider.capabilities()->supports(mt::Capability::CudaNv12Receive));
+        rejects([&] { provider.publisher({}, {}); });
+        rejects([&] { provider.messages({}, {}); });
+        mt::Connection gpu;
+        gpu.gpu_decode = true;
+        rejects([&] { provider.subscriber(gpu, "publisher", "track"); });
+    }
+    check(setenv("MOCK_BAD_CAPS", "1", 1) == 0);
+    rejects([&] { Loader invalid(argv[3]); });
+    unsetenv("MOCK_BAD_CAPS");
+    std::filesystem::remove(argv[2]);
+    check(setenv("MOCK_DESTROYED", argv[2], 1) == 0);
+    rejects([] { Loader invalid("relative.so"); });
+    rejects([] { Loader invalid("/no/such/transport-plugin.so"); });
+    check(setenv("MOCK_BAD_ABI", "1", 1) == 0);
+    rejects([&] { Loader invalid(argv[1]); });
+    unsetenv("MOCK_BAD_ABI");
+    for (const char* stage : { "MOCK_THROW_ENTRY", "MOCK_THROW_CREATE" })
+    {
+        check(setenv(stage, "1", 1) == 0);
+        for (const bool unknown : { false, true })
+        {
+            if (unknown)
+                check(setenv("MOCK_THROW_UNKNOWN", "1", 1) == 0);
+            bool translated = false;
+            try
+            {
+                Loader invalid(argv[1]);
+            }
+            catch (const std::runtime_error& error)
+            {
+                const std::string text = error.what();
+                translated = text.find(unknown ? "non-standard" : "mock provider failure") != std::string::npos;
+            }
+            check(translated);
+            unsetenv("MOCK_THROW_UNKNOWN");
+        }
+        unsetenv(stage);
+    }
+    std::shared_ptr<mt::MessageSession> messages;
+    {
+        Loader plugin(argv[1]);
+        check(!plugin.capabilities());
+        rejects([&] { plugin.messages({}, {}); });
+        messages = plugin.messages({}, { "peer", "topic" });
+    }
+    check(!std::filesystem::exists(argv[2]));
+    rejects([&] { messages->send({}, mt::Delivery::Reliable); });
+    rejects([&] { messages->send(std::vector<std::uint8_t>(mt::max_message_bytes + 1), mt::Delivery::Reliable); });
+    rejects([&] { messages->send({ 1 }, static_cast<mt::Delivery>(99)); });
+    messages->send({ 0, 255, 42 }, mt::Delivery::Reliable);
+    auto message = messages->take();
+    std::weak_ptr<mt::MessageSession> observer = messages;
+    messages.reset();
+    check(std::filesystem::exists(argv[2]));
+    check(observer.expired());
+    observer.reset();
+    check(message && message->payload == std::vector<std::uint8_t>({ 0, 255, 42 }));
+    std::filesystem::remove(argv[2]);
+    std::shared_ptr<mt::Subscriber> subscriber;
+    {
+        Loader plugin(argv[1]);
+        check(!plugin.capabilities());
+        rejects([&] { plugin.publisher({}, {}); });
+        subscriber = plugin.subscriber({}, "publisher", "track");
+    }
+    check(!std::filesystem::exists(argv[2]));
+    setenv("MOCK_SHORT_FRAME", "1", 1);
+    rejects([&] { subscriber->take(); });
+    unsetenv("MOCK_SHORT_FRAME");
+    auto frame = subscriber->take();
+    check(frame && frame->pixels.get()[0] == 42);
+    subscriber.reset();
+    check(!std::filesystem::exists(argv[2]));
+    check(frame->pixels.get()[0] == 42);
+    frame.reset();
+    check(std::filesystem::exists(argv[2]));
+    std::filesystem::remove(argv[2]);
+}
 int main(int argc, char** argv)
 {
     try
     {
         check(argc == 4);
-        {
-            mt::Plugin provider(argv[3]);
-            check(provider.capabilities().has_value());
-            check(provider.capabilities()->supports(mt::Capability::HostRgbaReceive));
-            check(!provider.capabilities()->supports(mt::Capability::CudaNv12Receive));
-            rejects([&] { provider.publisher({}, {}); });
-            rejects([&] { provider.messages({}, {}); });
-            mt::Connection gpu;
-            gpu.gpu_decode = true;
-            rejects([&] { provider.subscriber(gpu, "publisher", "track"); });
-        }
-        check(setenv("MOCK_BAD_CAPS", "1", 1) == 0);
-        rejects([&] { mt::Plugin invalid(argv[3]); });
-        unsetenv("MOCK_BAD_CAPS");
-        std::filesystem::remove(argv[2]);
-        check(setenv("MOCK_DESTROYED", argv[2], 1) == 0);
-        rejects([] { mt::Plugin invalid("relative.so"); });
-        rejects([] { mt::Plugin invalid("/no/such/transport-plugin.so"); });
-        check(setenv("MOCK_BAD_ABI", "1", 1) == 0);
-        rejects([&] { mt::Plugin invalid(argv[1]); });
-        unsetenv("MOCK_BAD_ABI");
-        for (const char* stage : { "MOCK_THROW_ENTRY", "MOCK_THROW_CREATE" })
-        {
-            check(setenv(stage, "1", 1) == 0);
-            for (const bool unknown : { false, true })
-            {
-                if (unknown)
-                    check(setenv("MOCK_THROW_UNKNOWN", "1", 1) == 0);
-                bool translated = false;
-                try
-                {
-                    mt::Plugin invalid(argv[1]);
-                }
-                catch (const std::runtime_error& error)
-                {
-                    const std::string text = error.what();
-                    translated = text.find(unknown ? "non-standard" : "mock provider failure") != std::string::npos;
-                }
-                check(translated);
-                unsetenv("MOCK_THROW_UNKNOWN");
-            }
-            unsetenv(stage);
-        }
-        std::shared_ptr<mt::MessageSession> messages;
-        {
-            mt::Plugin plugin(argv[1]);
-            check(!plugin.capabilities());
-            rejects([&] { plugin.messages({}, {}); });
-            messages = plugin.messages({}, { "peer", "topic" });
-        }
-        check(!std::filesystem::exists(argv[2]));
-        rejects([&] { messages->send({}, mt::Delivery::Reliable); });
-        rejects([&] { messages->send(std::vector<std::uint8_t>(mt::max_message_bytes + 1), mt::Delivery::Reliable); });
-        rejects([&] { messages->send({ 1 }, static_cast<mt::Delivery>(99)); });
-        messages->send({ 0, 255, 42 }, mt::Delivery::Reliable);
-        auto message = messages->take();
-        std::weak_ptr<mt::MessageSession> observer = messages;
-        messages.reset();
-        check(std::filesystem::exists(argv[2]));
-        check(observer.expired());
-        observer.reset();
-        check(message && message->payload == std::vector<std::uint8_t>({ 0, 255, 42 }));
-        std::filesystem::remove(argv[2]);
-        std::shared_ptr<mt::Subscriber> subscriber;
-        {
-            mt::Plugin plugin(argv[1]);
-            check(!plugin.capabilities());
-            rejects([&] { plugin.publisher({}, {}); });
-            subscriber = plugin.subscriber({}, "publisher", "track");
-        }
-        check(!std::filesystem::exists(argv[2]));
-        setenv("MOCK_SHORT_FRAME", "1", 1);
-        rejects([&] { subscriber->take(); });
-        unsetenv("MOCK_SHORT_FRAME");
-        auto frame = subscriber->take();
-        check(frame && frame->pixels.get()[0] == 42);
-        subscriber.reset();
-        check(!std::filesystem::exists(argv[2]));
-        check(frame->pixels.get()[0] == 42);
-        frame.reset();
-        check(std::filesystem::exists(argv[2]));
-        std::filesystem::remove(argv[2]);
-        std::cout << "Native transport loader errors and retained frame lifetime: passed\n";
+        exercise<mt::Plugin>(argv);
+#ifdef MEDIA_TRANSPORT_TEST_PROVIDER
+        exercise<mt::Provider>(argv);
+        mt::Provider baseline;
+        check(baseline.capabilities()->supports(mt::Capability::H264Publish));
+        rejects([&] { baseline.publisher({ "wss://127.0.0.1:8443", {} }, {}); });
+#endif
+        std::cout << "Transport selection, capability checks and retained frame lifetime: passed\n";
         return 0;
     }
     catch (const std::exception& e)

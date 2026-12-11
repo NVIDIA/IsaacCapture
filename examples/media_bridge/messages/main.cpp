@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include <log_bridge/logger.hpp>
-#include <media_transport/transport.hpp>
+#include <media_transport/provider.hpp>
 
 #include <atomic>
 #include <charconv>
@@ -43,10 +43,11 @@ std::string read_file(const std::string& path, std::size_t limit)
 }
 void usage()
 {
-    std::cout << "media_bridge_messages --transport-plugin /absolute/plugin.so --url wss://host:8443\n"
-                 "  --token-file FILE --peer ID --topic TOPIC [--payload-file FILE]\n"
-                 "  [--delivery reliable|lossy] [--seconds 30] [--interval-ms 1000] [--verify-payload]\n"
-                 "Uses 1..1024 opaque bytes. Exit 1 if no peer messages arrive. Never prints payloads/tokens.\n";
+    std::cout
+        << "media_bridge_messages --url tcp[-listen]://IP:PORT/LOCAL_ID\n"
+           "  --peer ID --topic TOPIC [--payload-file FILE]\n  [--transport-plugin /absolute/plugin.so --token-file FILE]\n"
+           "  [--delivery reliable|lossy] [--seconds 30] [--interval-ms 1000] [--verify-payload]\n"
+           "Uses 1..1024 opaque bytes. Exit 1 if no peer messages arrive. Never prints payloads/tokens.\n";
 }
 }
 int main(int argc, char** argv)
@@ -97,8 +98,8 @@ int main(int argc, char** argv)
             else
                 throw std::invalid_argument("Unknown option or invalid delivery mode");
         }
-        if (library.empty() || url.empty() || token_file.empty())
-            throw std::invalid_argument("Transport plugin, URL and token file are required");
+        if (url.empty() || (!library.empty() && token_file.empty()))
+            throw std::invalid_argument("Supply URL; external plugins also require a token file");
         mt::MessageInbox validate(config);
     }
     catch (const std::exception& e)
@@ -117,10 +118,10 @@ int main(int argc, char** argv)
             payload.assign(bytes.begin(), bytes.end());
         }
         mt::validate_payload(payload, delivery);
-        auto token = read_file(token_file, 16384);
+        auto token = token_file.empty() ? std::string{} : read_file(token_file, 16384);
         while (!token.empty() && (token.back() == '\n' || token.back() == '\r'))
             token.pop_back();
-        mt::Plugin plugin(library);
+        mt::Provider plugin(library);
         auto session = plugin.messages({ url, token }, config);
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
