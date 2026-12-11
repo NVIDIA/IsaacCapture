@@ -95,7 +95,9 @@ Run
 
 With ``--auto``, or with no configuration file and no ``--camera``, the plugin serves every
 video node that captures in a format it reads, each as a camera named after its node:
-``/dev/video2`` is ``v4l2-video2``.
+``/dev/video2`` is ``v4l2-video2``. Such a camera is tied to the port it was found on:
+unplugged and plugged in again there, it is the same camera, whatever number the kernel
+gives it.
 
 What a camera publishes
 -----------------------

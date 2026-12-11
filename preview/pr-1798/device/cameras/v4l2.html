@@ -568,7 +568,9 @@ and can change with a reboot or when a camera is plugged in again. The links und
 </div>
 <p>With <code class="docutils literal notranslate"><span class="pre">--auto</span></code>, or with no configuration file and no <code class="docutils literal notranslate"><span class="pre">--camera</span></code>, the plugin serves every
 video node that captures in a format it reads, each as a camera named after its node:
-<code class="docutils literal notranslate"><span class="pre">/dev/video2</span></code> is <code class="docutils literal notranslate"><span class="pre">v4l2-video2</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">/dev/video2</span></code> is <code class="docutils literal notranslate"><span class="pre">v4l2-video2</span></code>. Such a camera is tied to the port it was found on:
+unplugged and plugged in again there, it is the same camera, whatever number the kernel
+gives it.</p>
 </section>
 <section id="what-a-camera-publishes">
 <h2>What a camera publishes<a class="headerlink" href="#what-a-camera-publishes" title="Link to this heading">#</a></h2>
