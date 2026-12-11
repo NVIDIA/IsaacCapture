@@ -469,10 +469,10 @@ class Human1MFormat:
     def _unmeasurable(policy: CaptureQcConfig) -> list[str]:
         # The service's decision recognizes canonical gate names; a different label silently becomes advisory.
         named = {
-            # Follows the flag: a disabled rate check is skipped, as in native capture QC.
+            # Gate switches are independent of source declarations; a disabled gate cannot hold publication.
             CAMERA_MIN_FPS: policy.camera_min_fps_enabled and bool(policy.camera_expected_fps),
             CAMERA_FRAME_PARITY: bool(policy.camera_parity),
-            SUSTAINED_FREEZE: bool(policy.pose_streams),
+            SUSTAINED_FREEZE: policy.freeze_enabled and bool(policy.pose_streams),
             AVATAR_HAND_LIVENESS: bool(policy.avatar_hand_sources),
             PICO_BODY_JOINTS: policy.pico_body is not None,
             (TRACKING_GAP if policy.tracking_gap_marks_bad else TRACKING_GAP_WARNING): bool(

@@ -842,3 +842,10 @@ def test_discard_never_follows_or_depends_on_an_unusable_final_destination(tmp_p
     fmt().remove(tmp_path, manifest(storage_phase="SEALED"))
     assert not pending.exists()
     assert (foreign / "keep").read_text() == "untouched"
+
+
+def test_a_disabled_freeze_gate_does_not_hold_a_human1m_take(tmp_path):
+    policy = CaptureQcConfig(pose_streams=((PICO, "head_pose"),), freeze_enabled=False)
+    report = fmt().check_capture(tmp_path, policy)
+    assert report.outcome is Outcome.PASSED
+    assert decide(report) is QcDecision.PASSED
