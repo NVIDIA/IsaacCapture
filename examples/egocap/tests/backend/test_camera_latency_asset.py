@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from egocap.calibration.files import CAMERA_LATENCY
 from egocap_web import app as app_module
 from egocap_web.recording_session import RecordingSessionCoordinator
+from recording_service import native_recorder
 from recording_service import recording_service as service_module
 from tests.backend import qc_takes
 from tests.backend.test_takes_left_behind_wire import _context, _send, _take
@@ -66,7 +67,7 @@ async def test_a_take_left_waiting_before_the_latency_file_was_named_is_recovere
         earlier = _context(_backend(root))
         with monkeypatch.context() as patched:
             patched.setattr(
-                service_module, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error"))
+                native_recorder, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error"))
             )
             (left,) = (await _take(earlier))["pending_takes"]
         assert (left["phase"], left["recoverable"]) == ("CHECKED", True)

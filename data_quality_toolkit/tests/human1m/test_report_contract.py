@@ -153,7 +153,8 @@ def test_close_failure_blocks_publication(tmp_path):
         path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
         encode_mp4(path, [pattern(video_id, i) for i in range(N - 1 if video_id == MAIN else N)])
         episode.submit_video_file(video_id, N)
-    assert close(world, episode) is None
+    published = close(world, episode)
+    assert published is None
     (finding,) = world.of(code="video.frame_count")
     assert (finding.video_id, finding.effect, finding.severity) == (MAIN, "publication_blocked", "error")
     assert "shard.incomplete" in world.blocked()
@@ -166,7 +167,8 @@ def test_backfill_warning_continues(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1", country=None), calibration())
     write_rows_for(episode)
     encode_episode_videos(episode, N)
-    assert close(world, episode) is not None
+    published = close(world, episode)
+    assert published is not None
     (finding,) = world.findings
     assert (finding.code, finding.severity, finding.effect) == ("backfill.country", "warning", "continues")
     assert (finding.episode_index, finding.episode_id) == (0, "ep-1")
@@ -212,7 +214,8 @@ def test_failure_reason_blocks_publication_with_the_exact_message(tmp_path):
         "video",
     )
     assert (failed.episode_index, failed.frame_index, failed.episode_id) == (0, None, "ep-1")
-    assert close(world, episode) is None
+    published = close(world, episode)
+    assert published is None
     assert len(world.of(code="video.capture_failed")) == 1  # reported once
     assert world.destination.with_name("shard.partial").is_dir()
 
@@ -345,7 +348,8 @@ def test_end_shard_with_a_noop_handler_and_no_handler(tmp_path):
         write_rows_for(episode)
         encode_episode_videos(episode, N)
         assert world.published is None  # not published before end_shard
-        assert close(world, episode) == world.destination
+        published = close(world, episode)
+        assert published == world.destination
         assert not world.shard._thread.is_alive()
     assert seen == []
 

@@ -347,11 +347,13 @@ def _annotations(episode, stamps, err):
                 "subtask.coverage",
                 f"intervals must meet: {a['label']!r} ends {a['end']}, {b['label']!r} starts {b['start']}",
             )
-    if subs[0]["start"] > stamps[0] or subs[-1]["end"] <= stamps[-1]:
+    # Cover both the supplied clock and its delivered float32 representation; label the delivered values.
+    stored = stamps.astype(np.float32).astype(np.float64)
+    if subs[0]["start"] > min(stamps[0], stored[0]) or subs[-1]["end"] <= max(stamps[-1], stored[-1]):
         err("subtask.coverage", "intervals must cover the episode up to and including its last observation")
     starts = np.array([s["start"] for s in subs])
-    which = np.searchsorted(starts, stamps, side="right") - 1
-    if np.any(which < 0) or any(stamps[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
+    which = np.searchsorted(starts, stored, side="right") - 1
+    if np.any(which < 0) or any(stored[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
         err("subtask.coverage", "an observation lies outside every subtask interval")
     return "T1_T2", which
 
@@ -481,6 +483,8 @@ class ShardSink:
                 block("shard.verify", problem)
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
+            # rename() replaces an empty destination directory. An atomic no-replace rename
+            # (renameat2 RENAME_NOREPLACE) would close that, but it is Linux-only, so not done.
             os.rename(shard.staging, shard.destination)
         except OSError as error:
             block("shard.publish", f"{type(error).__name__}: {error}")

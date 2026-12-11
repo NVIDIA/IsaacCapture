@@ -51,7 +51,7 @@ def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def in_thread(fn, name=None):
+def in_thread(fn, name=None, *, daemon=False):
     """Run ``fn`` on a thread; return ``(thread, outcome)`` where outcome holds ``error`` once done."""
     outcome = SimpleNamespace(error=None, done=threading.Event())
 
@@ -63,7 +63,7 @@ def in_thread(fn, name=None):
         finally:
             outcome.done.set()
 
-    thread = threading.Thread(target=run, name=name)
+    thread = threading.Thread(target=run, name=name, daemon=daemon)
     thread.start()
     return thread, outcome
 
@@ -217,7 +217,8 @@ def test_repeated_discard_is_harmless(tmp_path):
     assert_gone(world)
     assert world.findings == []
     retry = make_world(tmp_path)  # the destination is reusable straight away
-    assert close(retry, add_episode(retry, "ep-1", N)) is not None
+    published = close(retry, add_episode(retry, "ep-1", N))
+    assert published is not None
     for _ in range(3):
         world.shard.discard()  # the old handle still does nothing, and does not touch the new shard
     assert (retry.destination / "meta" / "info.json").is_file()
@@ -225,7 +226,8 @@ def test_repeated_discard_is_harmless(tmp_path):
 
 def test_discard_after_publication_leaves_the_shard_intact(tmp_path):
     world = make_world(tmp_path)
-    assert close(world, add_episode(world, "ep-1", N)) is not None
+    published = close(world, add_episode(world, "ep-1", N))
+    assert published is not None
     before = snapshot(world.destination)
     for _ in range(3):
         with pytest.raises(UsageError):
@@ -239,7 +241,8 @@ def test_discard_after_a_blocked_end_shard_removes_the_leftover(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     for i in range(N):
         write_frame(episode, i)
-    assert close(world, episode) is None  # no videos: blocked
+    published = close(world, episode)
+    assert published is None  # no videos: blocked
     assert partial(world).is_dir()
     world.shard.discard()
     assert_gone(world)
@@ -572,3 +575,70 @@ def test_staging_mkdir_failures_are_a_shard_staging_finding(tmp_path, monkeypatc
     assert sorted(p.name for p in tmp_path.iterdir()) == ["contested.partial"]  # no other leftovers
     assert [p.name for p in (tmp_path / "contested.partial").iterdir()] == ["theirs.txt"]
     assert (tmp_path / "contested.partial" / "theirs.txt").read_text() == "winner"
+
+
+@pytest.mark.parametrize("terminal", ["end_shard", "discard"])
+def test_discard_joins_a_terminal_request_after_its_wait_is_interrupted(tmp_path, monkeypatch, terminal):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    _, gate = park_worker(world, episode)
+    if terminal == "end_shard":
+        episode.end_episode()
+    real_put = world.shard._tasks.put
+
+    def interrupt_wait(task):
+        if task[0] in ("shard", "discard"):
+            event = task[1]
+            real_wait = event.wait
+
+            def once(timeout=None):
+                event.wait = real_wait
+                raise KeyboardInterrupt
+
+            event.wait = once
+        real_put(task)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.shard._tasks, "put", interrupt_wait)
+        with pytest.raises(KeyboardInterrupt):
+            getattr(world.shard, terminal)()
+    thread, outcome = in_thread(world.shard.discard, daemon=True)
+    gate.set()
+    thread.join(5)
+    assert outcome.done.is_set(), "recovery queued a second terminal request behind an exiting worker"
+    assert outcome.error is None
+    assert_gone(world)
+    assert not world.shard._thread.is_alive() and not world.shard._verifier.is_alive()
+
+
+def test_interrupted_discard_cannot_remove_a_successor_reservation(tmp_path, monkeypatch):
+    world = make_world(tmp_path)
+    real_put = world.shard._tasks.put
+
+    def interrupt_after_cleanup(task):
+        if task[0] == "discard":
+            event = task[1]
+            real_wait = event.wait
+
+            def once(timeout=None):
+                event.wait = real_wait
+                assert real_wait(TIMEOUT)
+                raise KeyboardInterrupt
+
+            event.wait = once
+        real_put(task)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.shard._tasks, "put", interrupt_after_cleanup)
+        with pytest.raises(KeyboardInterrupt):
+            world.shard.discard()
+    world.shard._thread.join(TIMEOUT)
+    successor = make_world(tmp_path)
+    sentinel = partial(successor) / "keep.bin"
+    sentinel.write_bytes(b"successor recording")
+    try:
+        world.shard.discard()
+        assert sentinel.read_bytes() == b"successor recording"
+        assert successor.shard._thread.is_alive() and successor.shard._verifier.is_alive()
+    finally:
+        successor.shard.discard()

@@ -178,7 +178,8 @@ def test_ffprobe_timeout_blocks_the_interval_and_leaves_gop_unverified(tmp_path,
     monkeypatch.setattr(media, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
     world = make_world(tmp_path)
     episode = full_episode(world)
-    assert close(world, episode) is None
+    published = close(world, episode)
+    assert published is None
     intervals = world.of(code="video.interval")
     assert {f.video_id for f in intervals} == set(VIEW_IDS)
     assert all((f.severity, f.effect) == ("error", "publication_blocked") for f in intervals)
@@ -186,3 +187,39 @@ def test_ffprobe_timeout_blocks_the_interval_and_leaves_gop_unverified(tmp_path,
     assert {f.video_id for f in gop} == set(VIEW_IDS)
     assert all((f.severity, f.effect) == ("warning", "continues") for f in gop)
     assert seen and all(timeout == media.FFPROBE_TIMEOUT_S for timeout in seen)  # every call is bounded
+
+
+@pytest.mark.parametrize("timestamp,boundary", [(0.099999999, 0.1), (0.100000002, 0.100000002)])
+def test_subtask_membership_matches_delivered_float32_timestamps(tmp_path, timestamp, boundary):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    with episode.begin_frame(0, timestamp) as frame:
+        for name, value in values(0).items():
+            frame.write(name, value)
+    episode.write_subtask("before", start=0.0, end=boundary, source_id="s0")
+    episode.write_subtask("after", start=boundary, end=1.0, source_id="s1")
+    encode_episode_videos(episode, 1)
+    path = close(world, episode)
+    assert path is not None, world.findings
+    files = read_shard(path)
+    stored = files.data.column("timestamp")[0].as_py()
+    label_id = files.data.column("subtask_index")[0].as_py()
+    occurrences = files.subtasks.to_pylist()
+    matching = [row for row in occurrences if row["timestamp_start"] <= stored < row["timestamp_end"]]
+    assert len(matching) == 1
+    assert label_id == matching[0]["subtask_index"]
+
+
+@pytest.mark.parametrize("timestamp,start,end", [(0.099999999, 0.0, 0.1), (0.100000002, 0.100000002, 1.0)])
+def test_subtask_coverage_also_includes_the_delivered_timestamp(tmp_path, timestamp, start, end):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    with episode.begin_frame(0, timestamp) as frame:
+        for name, value in values(0).items():
+            frame.write(name, value)
+    episode.write_subtask("only", start=start, end=end, source_id="s")
+    encode_episode_videos(episode, 1)
+    path = close(world, episode)
+    assert path is None
+    assert "subtask.coverage" in world.blocked()
+    world.shard.discard()
