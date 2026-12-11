@@ -23,6 +23,7 @@ import threading
 import pytest
 from synthetic import CAPTURE, make_config, record, submit_all, take_samples
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording import capture_qc
 from egocap.recording.capture_qc import policy_to_dict
@@ -53,7 +54,7 @@ async def _sealed(root, own, monkeypatch, *, exempt=False, **samples):
     service = own(RecordingService(make_config(root)))
     session = await service.open_session()
     with monkeypatch.context() as patched:
-        patched.setattr(impl, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable")))
+        patched.setattr(native, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable")))
         episode = await service.start_episode("t", "op", exempt_from_capture_checks=exempt)
         for sample in take_samples(**samples):
             service.submit_sample(episode.episode_id, sample)
@@ -174,7 +175,9 @@ async def test_a_take_that_already_holds_its_verdict_keeps_it_and_the_policy_tha
     service = own(RecordingService(make_config(tmp_path / "out")))
     session = await service.open_session()
     with monkeypatch.context() as patched:
-        patched.setattr(impl, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(OSError("rename refused")))
+        patched.setattr(
+            native, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(OSError("rename refused"))
+        )
         result = await record(service)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     checked = _manifest(session)
@@ -198,7 +201,7 @@ async def test_checks_that_fail_to_run_again_leave_the_record_naming_the_policy_
     service, _pending = await _reopened(make_config(tmp_path / "out", capture=EDITED), session, own)
     with monkeypatch.context() as patched:
         patched.setattr(
-            impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable"))
+            native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable"))
         )
         again = await service.recover_episode(episode_id)
     assert again.disposition is Disposition.RECOVERY_REQUIRED
@@ -225,14 +228,14 @@ async def test_a_recorder_that_died_between_the_seal_and_the_verdict_leaves_a_ta
 ):
     service = own(RecordingService(make_config(tmp_path / "out")))
     session = await service.open_session()
-    real, reached, go_on = impl.check_episode, threading.Event(), threading.Event()
+    real, reached, go_on = native.check_episode, threading.Event(), threading.Event()
 
     def held(*args):
         reached.set()
         assert go_on.wait(30.0)
         return real(*args)
 
-    monkeypatch.setattr(impl, "check_episode", held)
+    monkeypatch.setattr(native, "check_episode", held)
     episode, answered = await _stop_at_once(service, frozen=True)
     assert answered.disposition is Disposition.CHECKING
     await asyncio.to_thread(reached.wait, 30.0)
@@ -241,7 +244,7 @@ async def test_a_recorder_that_died_between_the_seal_and_the_verdict_leaves_a_ta
     go_on.set()
     on_time = await service.episode_verdict(episode.episode_id)
     assert on_time.qc_decision is QcDecision.FLAGGED_BAD and on_time.issues == ()
-    monkeypatch.setattr(impl, "check_episode", real)
+    monkeypatch.setattr(native, "check_episode", real)
 
     restarted = own(RecordingService(make_config(tmp_path / "after_the_crash", capture=EDITED)))
     left = await restarted.open_session(session.session_id)
@@ -268,7 +271,7 @@ async def test_checks_after_the_stop_that_could_not_run_are_made_by_the_upgraded
     session = await service.open_session()
     with monkeypatch.context() as patched:
         patched.setattr(
-            impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable"))
+            native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable"))
         )
         episode, answered = await _stop_at_once(service)
         assert answered.disposition is Disposition.CHECKING
@@ -292,7 +295,7 @@ async def test_a_take_left_by_a_stop_that_did_not_wait_is_still_refused_under_an
     service = own(RecordingService(make_config(tmp_path / "out")))
     session = await service.open_session()
     with monkeypatch.context() as patched:
-        patched.setattr(impl, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable")))
+        patched.setattr(native, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("checker unavailable")))
         episode, _answered = await _stop_at_once(service)
         verdict = await service.episode_verdict(episode.episode_id)
     assert verdict.disposition is Disposition.RECOVERY_REQUIRED

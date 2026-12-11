@@ -20,6 +20,7 @@ import pytest
 import zarr
 from real import CAMERA, make_config, needs_real_episode, samples, submit_all
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording import capture_qc
 from egocap.recording.episode_layout import MANIFEST_SCHEMA_VERSION, read_manifest
@@ -136,17 +137,17 @@ async def test_camera_rejection_wins_when_the_pose_is_also_frozen(tmp_path, own)
 
 async def test_a_failed_rejection_cleanup_stays_visible_and_recovers(tmp_path, monkeypatch, own):
     """If removing the rejected take's data fails it is retained and listed; recovery finishes the rejection."""
-    real_remove = impl.remove_owned_episode
+    real_remove = native.remove_owned_episode
 
     def failing(*args):
         raise OSError("disk went away")
 
-    monkeypatch.setattr(impl, "remove_owned_episode", failing)
+    monkeypatch.setattr(native, "remove_owned_episode", failing)
     service, result = await _record(_config(tmp_path, expected_fps=1e6), own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED and "disk went away" in " ".join(result.issues)
     (pending,) = service.pending_episodes()
     assert pending.pending_path.exists()
-    monkeypatch.setattr(impl, "remove_owned_episode", real_remove)
+    monkeypatch.setattr(native, "remove_owned_episode", real_remove)
     recovered = await service.recover_episode(pending.episode_id)
     assert recovered.disposition is Disposition.REJECTED and recovered.qc_decision is QcDecision.REJECTED_CAMERA
     assert not pending.pending_path.exists() and not service.pending_episodes()
@@ -154,13 +155,13 @@ async def test_a_failed_rejection_cleanup_stays_visible_and_recovers(tmp_path, m
 
 async def test_recovery_after_the_data_was_removed_but_the_rejection_was_not_recorded(tmp_path, monkeypatch, own):
     """A crash between removing the data and recording REJECTED leaves only the record: recovery completes it."""
-    real_remove = impl.remove_owned_episode
+    real_remove = native.remove_owned_episode
 
     def removes_then_fails(session_path, manifest):
         real_remove(session_path, manifest)
         raise OSError("lost the checkpoint")
 
-    monkeypatch.setattr(impl, "remove_owned_episode", removes_then_fails)
+    monkeypatch.setattr(native, "remove_owned_episode", removes_then_fails)
     service, result = await _record(_config(tmp_path, expected_fps=1e6), own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     (pending,) = service.pending_episodes()
@@ -235,7 +236,7 @@ async def test_missing_data_of_a_checked_take_that_was_not_rejected_is_retained_
     def failing(*args):
         raise OSError("cannot publish")
 
-    monkeypatch.setattr(impl, "finalize_episode_dir", failing)
+    monkeypatch.setattr(native, "finalize_episode_dir", failing)
     service, result = await _record(_config(tmp_path), own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     (pending,) = service.pending_episodes()
@@ -290,7 +291,7 @@ async def test_a_take_sealed_by_the_previous_version_is_still_recoverable_and_up
     def failing(*args):
         raise OSError("checker unavailable")
 
-    monkeypatch.setattr(impl, "check_episode", failing)
+    monkeypatch.setattr(native, "check_episode", failing)
     first, result = await _record(config, own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     session = result.pending_path.parent
@@ -350,7 +351,7 @@ async def test_a_take_sealed_under_one_algorithm_is_judged_and_recorded_under_th
     started = read_manifest(next((session.session_path / ".recording").glob("episode_*.json")))
     assert started.storage_phase == "WRITING"
     assert started.capture_policy["algorithm_version"] == impl.ALGORITHM_VERSION
-    monkeypatch.setattr(impl, "check_episode", failing)
+    monkeypatch.setattr(native, "check_episode", failing)
     await submit_all(service, episode.episode_id, samples(ROWS))
     result = await service.stop_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
@@ -409,7 +410,7 @@ async def test_a_freeze_check_that_could_not_run_retains_the_take_instead_of_lab
         (),
         (CheckResult("sustained_freeze:pico_controller/head_pose", Outcome.ERROR, ("could not run: boom",)),),
     )
-    monkeypatch.setattr(impl, "check_capture_quality", lambda *args: errored)
+    monkeypatch.setattr(native, "check_capture_quality", lambda *args: errored)
     service, result = await _record(_config(tmp_path), own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED and result.final_path is None
     assert any("could not run: boom" in i for i in result.issues)
@@ -441,7 +442,9 @@ async def test_a_checked_record_without_an_intent_derives_the_same_intent_from_i
 ):
     """A kept take and a camera-rejected take, checked before intents were recorded, both recover correctly."""
     config = _config(tmp_path, expected_fps=1.0)
-    monkeypatch.setattr(impl, "finalize_episode_dir", lambda *a: (_ for _ in ()).throw(OSError("cannot publish")))
+    monkeypatch.setattr(
+        native, "finalize_episode_dir", lambda *a: (_ for _ in ()).throw(OSError("cannot publish"))
+    )
     service, result = await _record(config, own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     session = result.pending_path.parent
@@ -455,13 +458,13 @@ async def test_a_checked_record_without_an_intent_derives_the_same_intent_from_i
     assert kept.disposition is Disposition.KEPT and kept.qc_decision is QcDecision.PASSED
 
     rejecting = _config(tmp_path / "second", expected_fps=1e6)
-    real_remove = impl.remove_owned_episode
+    real_remove = native.remove_owned_episode
 
     def removes_then_fails(session_path, manifest):
         real_remove(session_path, manifest)
         raise OSError("lost the checkpoint")
 
-    monkeypatch.setattr(impl, "remove_owned_episode", removes_then_fails)
+    monkeypatch.setattr(native, "remove_owned_episode", removes_then_fails)
     service, result = await _record(rejecting, own)
     session = result.pending_path.parent
     await service.close()
@@ -478,7 +481,7 @@ async def test_a_capture_check_that_cannot_run_retains_the_take_and_a_recovery_r
     tmp_path, monkeypatch, own
 ):
     """An unmeasured gate says nothing about the take: it stays SEALED, never kept as unflagged data."""
-    real = impl.check_capture_quality
+    real = native.check_capture_quality
     unmeasured = ("could not be measured",)
 
     def erroring(pending_dir, config):
@@ -488,7 +491,7 @@ async def test_a_capture_check_that_cannot_run_retains_the_take_and_a_recovery_r
         )
         return dataclasses.replace(report, outcome=Outcome.ERROR, issues=unmeasured, check_results=results)
 
-    monkeypatch.setattr(impl, "check_capture_quality", erroring)
+    monkeypatch.setattr(native, "check_capture_quality", erroring)
     service, result = await _record(_config(tmp_path), own)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     assert any("capture quality check errored" in i for i in result.issues)

@@ -19,6 +19,7 @@ from egocap_web import session_roles
 from egocap_web.recording_session import RecordingSessionCoordinator
 from egocap_web.session_roles import SESSION_ROLES_NAME, SessionRoles, recorded_roles, roles_record
 from recording_service import Disposition, RecordingService
+from recording_service import native_recorder as native_module
 from recording_service import recording_service as service_module
 from tests.backend import qc_takes
 from tests.backend.test_takes_left_behind_wire import _context, _send, _take
@@ -207,7 +208,7 @@ async def test_a_take_interrupted_before_the_record_existed_is_recovered_and_kep
     earlier = _context(backend(None))
     with monkeypatch.context() as patched:
         patched.setattr(
-            service_module, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error"))
+            native_module, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error"))
         )
         (left,) = (await _take(earlier))["pending_takes"]
     assert (left["phase"], left["recoverable"]) == ("CHECKED", True)

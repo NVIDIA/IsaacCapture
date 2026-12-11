@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from synthetic import make_config, record, submit_all, take_samples
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME
 from recording_service import CalibrationAsset, ConfigurationError, Disposition, Outcome, RecordingService
@@ -67,12 +68,12 @@ async def test_a_camera_rejection_writes_one_line(tmp_path, own):
 
 async def test_an_integrity_rejection_writes_one_line_with_the_integrity_issues(tmp_path, own, monkeypatch):
     service, session = await _open(make_config(tmp_path / "out"), own)
-    real_check = impl.check_episode
+    real_check = native.check_episode
 
     def failed(*args):
         return dataclasses.replace(real_check(*args), outcome=Outcome.FAILED, issues=("cam: rows missing",))
 
-    monkeypatch.setattr(impl, "check_episode", failed)
+    monkeypatch.setattr(native, "check_episode", failed)
     result = await record(service)
     assert result.disposition is Disposition.REJECTED
     (line,) = _lines(session.session_path)
@@ -142,7 +143,7 @@ async def test_a_take_judged_after_a_restart_gets_its_line_then(tmp_path, own, m
     root = tmp_path / "out"
     service, session = await _open(make_config(root, quarantine=True), own)
     # The capture check cannot run, so the take stays SEALED: nothing has judged it and nothing is written.
-    monkeypatch.setattr(impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
     result = await record(service, take_samples(frozen=True))
     assert result.disposition is Disposition.RECOVERY_REQUIRED and _lines(session.session_path) == []
     await service.close()
