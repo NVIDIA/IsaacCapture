@@ -81,9 +81,11 @@ class Ledger:
 class _Stream(Generic[S]):
     """The held samples of one source, in corrected-time order."""
 
-    def __init__(self, name: str, offset: float) -> None:
+    def __init__(self, name: str, offset: float, *, strict: bool = False) -> None:
         self.name = name
         self.offset = offset
+        # A strict stream refuses two samples at one corrected time (the reference: one exposure, one row).
+        self.strict = strict
         self.items: deque[tuple[float, S]] = deque()
         self.ended = False
         self.last = -math.inf
@@ -95,6 +97,8 @@ class _Stream(Generic[S]):
             raise AlignmentError("align.time", self.name, None, "capture time is not finite")
         if t < self.last - _EPS:
             raise AlignmentError("align.order", self.name, t, "capture times go backwards")
+        if self.strict and t <= self.last + _EPS:
+            raise AlignmentError("align.duplicate", self.name, t, "two exposures share one capture time")
         self.last = t
         self.items.append((t, sample))
         self.ledger.consumed += 1
@@ -129,7 +133,7 @@ class Aligner:
         self.max_samples = max_samples
         self.max_seconds = max_seconds
         self.max_image_bytes = max_image_bytes
-        self._ref: _Stream[VideoSample] = _Stream(reference, offsets.get(reference, 0.0))
+        self._ref: _Stream[VideoSample] = _Stream(reference, offsets.get(reference, 0.0), strict=True)
         self._views = {v: _Stream[VideoSample](v, offsets.get(v, 0.0)) for v in views}
         self._num = {n: _Stream[NumericSample](n, offsets.get(n, 0.0)) for n in numeric}
         self._origin: float | None = None
@@ -155,7 +159,9 @@ class Aligner:
         """No more samples at all: resolve what can be, and fail any row that still cannot."""
         for stream in self._all():
             stream.ended = True
-        return self._drain(final=True)
+        rows = self._drain(final=True)
+        self._flush_remaining()
+        return rows
 
     # -- accounting -------------------------------------------------------------------------------------------
     def ledger(self) -> dict[str, Ledger]:
@@ -285,9 +291,23 @@ class Aligner:
         if before is None:
             return None
         (t0, a), (t1, b) = before, after
-        if t1 - t0 > MAX_BRACKET_S + _EPS or (a.continuity != b.continuity):
+        # Unknown continuity on either side is no evidence of one segment, so it is never interpolated across.
+        if t1 - t0 > MAX_BRACKET_S + _EPS or a.continuity is None or a.continuity != b.continuity:
             return None
         return Bracket(a, b, (t - t0) / (t1 - t0))
+
+    def _flush_remaining(self) -> None:
+        """After the last sample, count what a stream still holds so ``held`` is zero and the ledger exact."""
+        for name, stream in self._num.items():
+            while stream.items:
+                _, gone = stream.items.popleft()
+                if id(gone) in self._used[name]:
+                    self._used[name].discard(id(gone))
+                else:
+                    stream.ledger.unused += 1
+        for stream in [self._ref, *self._views.values()]:
+            stream.ledger.unused += len(stream.items)
+            stream.items.clear()
 
     def _discard_stale(self) -> None:
         """Drop samples no pending row can still use, counting them as unused."""

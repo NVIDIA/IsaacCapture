@@ -19,6 +19,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from .human1m_align import Bracket, Row
+from .models import NumericSample
 
 #: Source slots of the 25-entry glove array that make the 21 delivered joints: wrist, then thumb to little finger.
 JOINT_SLOTS = (0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 21, 22, 23, 24)
@@ -95,11 +96,21 @@ def interpolate(a: np.ndarray, b: np.ndarray, weight: float) -> np.ndarray:
     return out
 
 
+def _recorded_pose(sample: NumericSample, name: str) -> np.ndarray:
+    """One recorded 4x4 pose, refusing the identity that the recorder writes for an untracked pose."""
+    matrix = np.asarray(sample.fields[name], dtype=np.float64)
+    if np.array_equal(matrix, np.eye(4)):
+        # A refused row ends the take: nothing may stand in for a pose the device did not report.
+        raise MissingEvidence(name, "untracked (identity placeholder)")
+    return matrix
+
+
 def _pose(bracket: Bracket, name: str) -> np.ndarray:
-    first = np.asarray(bracket.before.fields[name], dtype=np.float64)
+    """The pose ``name`` at the row time; either bracket endpoint being a placeholder refuses the row."""
+    first = _recorded_pose(bracket.before, name)
     if bracket.after is None:
         return first
-    return interpolate(first, np.asarray(bracket.after.fields[name], dtype=np.float64), bracket.weight)
+    return interpolate(first, _recorded_pose(bracket.after, name), bracket.weight)
 
 
 _SLOTS = list(JOINT_SLOTS)

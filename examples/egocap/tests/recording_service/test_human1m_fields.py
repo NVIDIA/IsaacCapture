@@ -37,6 +37,10 @@ def rigid(translation=(0.0, 0.0, 0.0), rotvec=(0.0, 0.0, 0.0)) -> np.ndarray:
     return out
 
 
+#: A tracked pose that is the identity to within test tolerance; an exact identity is the untracked placeholder.
+TRACKED = rigid(rotvec=(0.0, 0.0, 1e-9))
+
+
 def sample(source: str, t: float, fields: dict, seq: int | None = None) -> NumericSample:
     return NumericSample(source, t, t, fields, source_sequence=seq)
 
@@ -51,9 +55,9 @@ def joint_poses() -> np.ndarray:
 
 def pico_fields(head=None, left=None, right=None) -> dict:
     return {
-        "head_pose": np.eye(4) if head is None else head,
-        "left_pose": np.eye(4) if left is None else left,
-        "right_pose": np.eye(4) if right is None else right,
+        "head_pose": TRACKED if head is None else head,
+        "left_pose": TRACKED if left is None else left,
+        "right_pose": TRACKED if right is None else right,
     }
 
 
@@ -457,7 +461,7 @@ def test_bracket_without_after_uses_before_only():
 
 
 def test_bracket_interpolates_head_and_controller():
-    before = pico_fields(head=rigid((0, 0, 0)), left=rigid((0, 0, 0)))
+    before = pico_fields(head=TRACKED, left=TRACKED)
     after = pico_fields(head=rigid((4, 0, 0)), left=rigid((4, 8, 0)))
     pico = Bracket(sample(PICO, 0.0, before), sample(PICO, 1.0, after), 0.25)
     out = observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
@@ -567,3 +571,33 @@ def test_non_exact_bracket_matches_per_joint_slerp_reference(seed):
             np.testing.assert_allclose(positions[n], transform[:3, 3], atol=1e-6)
             want = _quat_of(transform)
             assert min(np.abs(rotations[n] - want).max(), np.abs(rotations[n] + want).max()) < 1e-6, (side, n)
+
+
+# --- untracked (identity placeholder) poses are refused ---
+
+
+@pytest.mark.parametrize("name", ["head_pose", "left_pose", "right_pose"])
+def test_exact_identity_pose_is_refused(name):
+    pico = exact(PICO, {**pico_fields(), name: np.eye(4)})
+    with pytest.raises(MissingEvidence, match=name):
+        observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
+
+
+@pytest.mark.parametrize("end", ["before", "after"])
+@pytest.mark.parametrize("name", ["head_pose", "left_pose"])
+def test_identity_placeholder_at_either_bracket_endpoint_is_refused(name, end):
+    ends = {
+        "before": pico_fields(head=rigid((1, 0, 0)), left=rigid((1, 0, 0))),
+        "after": pico_fields(head=rigid((2, 0, 0)), left=rigid((2, 0, 0))),
+    }
+    ends[end][name] = np.eye(4)
+    pico = Bracket(sample(PICO, 0.0, ends["before"]), sample(PICO, 1.0, ends["after"]), 0.5)
+    with pytest.raises(MissingEvidence, match=name):
+        observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
+
+
+def test_untracked_controller_of_a_zero_confidence_hand_is_not_used():
+    pico = exact(PICO, {**pico_fields(), "left_pose": np.eye(4)})
+    inputs = make_inputs(hand_evidence=evidence(mask=0, confidence=0.0))
+    out = observation_fields(row(pico, exact(MANUS, glove_fields())), inputs)
+    assert out["left_hand_confidence"] == 0.0

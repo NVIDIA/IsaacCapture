@@ -58,6 +58,11 @@ EPISODE_ID = "ep-0"
 INDEX = 0
 
 
+# Within tolerance of the identity but not the exact identity, which is the untracked placeholder.
+_TRACKED = np.eye(4)
+_TRACKED[0, 1] = 1e-9
+
+
 def _eye25() -> np.ndarray:
     return np.stack([np.eye(4)] * 25)
 
@@ -151,8 +156,10 @@ def samples(rows: int = ROWS) -> list:
         out.append(VideoSample("side", frame_image(k), PixelFormat.BGR8, t, t, source_sequence=k))
     for j in range(int((last + 0.2) * 100) + 1):
         t = 10.0 + j / 100.0
-        out.append(NumericSample(PICO, t, t, {k: np.eye(4) for k in ("head_pose", "left_pose", "right_pose")}))
-        out.append(NumericSample(MANUS, t, t, glove_fields()))
+        out.append(
+            NumericSample(PICO, t, t, {k: _TRACKED for k in ("head_pose", "left_pose", "right_pose")}, ("test", 1))
+        )
+        out.append(NumericSample(MANUS, t, t, glove_fields(), ("test", 1)))
     out.sort(key=lambda s: s.capture_time)
     return out
 
@@ -526,6 +533,144 @@ def test_finalize_without_a_shard_or_final_output_raises(tmp_path):
     make_container(tmp_path)
     with pytest.raises(FileNotFoundError, match="not published"):
         fmt().finalize(tmp_path, manifest())
+
+
+# --- finalize is retryable after a crash at any step, and never deletes what it does not own ---
+
+
+@pytest.fixture
+def staged(tmp_path, monkeypatch):
+    """A pending container holding a published-looking shard plus leftovers, with shard identity stubbed."""
+    pending = make_container(tmp_path)
+    (pending / SHARD_DIR).mkdir()
+    (pending / SHARD_DIR / "data.bin").write_text("x")
+    (pending / "delivery.json").write_text("{}")
+    (pending / "left_over").mkdir()
+    (pending / "left_over" / "f").write_text("y")
+    monkeypatch.setattr(rec, "_shard_identity", lambda shard: EPISODE_ID)
+    return tmp_path, pending
+
+
+def _fail_once(monkeypatch, target, name, when=lambda *a: True):
+    """Make ``target.name`` raise OSError on its first matching call, then behave normally."""
+    real = getattr(target, name)
+    state = {"armed": True}
+
+    def wrapper(*args, **kwargs):
+        if state["armed"] and when(*args):
+            state["armed"] = False
+            raise OSError("simulated crash")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, wrapper)
+
+
+def test_finalize_publishes_the_shard_and_clears_the_container(staged):
+    session, pending = staged
+    assert fmt().finalize(session, manifest()) == session / "episode_0"
+    assert (session / "episode_0" / "data.bin").exists() and not pending.exists()
+
+
+def test_finalize_retries_after_the_rename_failed(staged, monkeypatch):
+    session, pending = staged
+    _fail_once(monkeypatch, Path, "rename")
+    with pytest.raises(OSError):
+        fmt().finalize(session, manifest())
+    assert (pending / SHARD_DIR).exists()
+    assert fmt().finalize(session, manifest()) == session / "episode_0"
+    assert not pending.exists()
+
+
+@pytest.mark.parametrize("step", ["rmtree", "unlink", "rmdir"])
+def test_finalize_retries_after_a_failure_during_cleanup(staged, monkeypatch, step):
+    session, pending = staged
+    if step == "rmtree":
+        _fail_once(monkeypatch, rec.shutil, "rmtree")
+    elif step == "unlink":
+        # The ownership marker is deleted last; a failure there leaves it in place.
+        _fail_once(monkeypatch, Path, "unlink", lambda self, *a: self.name == IDENTITY_FILE)
+    else:
+        _fail_once(monkeypatch, Path, "rmdir", lambda self, *a: self.name == "episode_0.pending")
+    with pytest.raises(OSError):
+        fmt().finalize(session, manifest())
+    assert (session / "episode_0").exists()
+    assert fmt().finalize(session, manifest()) == session / "episode_0"
+    assert not pending.exists()
+
+
+def test_finalize_finishes_an_empty_container_left_after_the_marker_went(staged):
+    session, pending = staged
+    fmt().finalize(session, manifest())
+    pending.mkdir()
+    assert fmt().finalize(session, manifest()) == session / "episode_0"
+    assert not pending.exists()
+
+
+def test_finalize_stops_when_the_marker_changes_between_cleanup_steps(staged, monkeypatch):
+    session, pending = staged
+    real = rec.shutil.rmtree
+
+    def rmtree_then_hand_over(path, *args, **kwargs):
+        real(path, *args, **kwargs)
+        write_json_atomic(pending / IDENTITY_FILE, {IDENTITY_ATTR: "someone-else"})
+
+    monkeypatch.setattr(rec.shutil, "rmtree", rmtree_then_hand_over)
+    with pytest.raises(PermissionError, match="not owned"):
+        fmt().finalize(session, manifest())
+    # Nothing was deleted after the owner changed: the foreign marker and the rest of its contents remain.
+    assert (pending / IDENTITY_FILE).exists() and (pending / "delivery.json").exists()
+
+
+def test_finalize_never_deletes_a_container_without_its_marker(staged):
+    session, pending = staged
+    (pending / IDENTITY_FILE).unlink()
+    with pytest.raises(PermissionError):
+        fmt().finalize(session, manifest())
+    assert (pending / SHARD_DIR).exists() and not (session / "episode_0").exists()
+
+
+def test_finalize_after_the_rename_refuses_a_foreign_container(staged):
+    session, pending = staged
+    (pending / SHARD_DIR).rename(session / "episode_0")
+    write_json_atomic(pending / IDENTITY_FILE, {IDENTITY_ATTR: "other"})
+    with pytest.raises(PermissionError):
+        fmt().finalize(session, manifest())
+    assert (pending / "delivery.json").exists()
+
+
+def test_finalize_after_the_rename_keeps_the_container_if_the_shard_is_not_the_takes(staged, monkeypatch):
+    session, pending = staged
+    (pending / SHARD_DIR).rename(session / "episode_0")
+    monkeypatch.setattr(rec, "_shard_identity", lambda shard: None)
+    with pytest.raises(FileNotFoundError):
+        fmt().finalize(session, manifest())
+    assert (pending / "delivery.json").exists()
+
+
+def test_finalize_refuses_when_the_final_directory_appears(staged):
+    session, pending = staged
+    (session / "episode_0").mkdir()
+    with pytest.raises(FileExistsError):
+        fmt().finalize(session, manifest())
+    assert (pending / SHARD_DIR).exists()
+
+
+def test_finalize_refuses_a_shard_of_another_episode(staged, monkeypatch):
+    session, pending = staged
+    monkeypatch.setattr(rec, "_shard_identity", lambda shard: "other")
+    with pytest.raises(PermissionError):
+        fmt().finalize(session, manifest())
+    assert (pending / SHARD_DIR).exists()
+
+
+def test_finalize_unlinks_a_symlink_leftover_without_following_it(staged):
+    session, pending = staged
+    outside = session / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("k")
+    (pending / "link").symlink_to(outside, target_is_directory=True)
+    fmt().finalize(session, manifest())
+    assert (outside / "keep").exists() and not pending.exists()
 
 
 def test_remove_deletes_an_owned_container(tmp_path):
