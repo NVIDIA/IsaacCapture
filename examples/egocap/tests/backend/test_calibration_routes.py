@@ -56,7 +56,13 @@ from egocap_web.streams_state import (
 )
 from recording_service import Disposition
 from tests.backend import test_preview_routes as capture_server_support
-from tests.backend.real_room import HEAD_STREAM, feed_the_room, livekit_room, wait_until_ready  # noqa: F401
+from tests.backend.real_room import (  # noqa: F401
+    HEAD_STREAM,
+    feed_the_room,
+    head_stream_of_size,
+    livekit_room,
+    wait_until_ready,
+)
 from tests.backend.test_calibration_service import (
     BOARD,
     CAMERA_TAKE,
@@ -1242,6 +1248,15 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
         server.stop()
 
 
+def recorded_video_size(path: Path) -> tuple[int, int]:
+    """The (width, height) of a recorded video file."""
+    capture = cv2.VideoCapture(str(path))
+    try:
+        return int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    finally:
+        capture.release()
+
+
 def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records_what_was_done_in_its_sessions(
     monkeypatch, unused_tcp_port, tmp_path
 ):
@@ -1279,14 +1294,16 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     output = tmp_path / "recordings"
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
-    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
+    # The camera whose picture the launcher corrected is the size the correction was built for.
+    small_head = head_stream_of_size(640, 480)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(small_head,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
-            feed_the_room(client)
+            feed_the_room(client, small_head)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             overview = client.get(ROOT, headers=auth).json()
@@ -1341,6 +1358,8 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
             assert stopped["phase"] == "saved", stopped
             episode = output / stopped["take"]
+            # The video is the size the correction was built for, which is what its saved intrinsics describe.
+            assert recorded_video_size(episode / "head_human_camera.mp4") == (640, 480)
             carried = episode.parent / "rectification.json"
             assert json.loads(carried.read_text()) == {"version": 1, "cameras": {"head_human_camera": applied}}
             # Copied and hashed like the calibration files, from the one file written when the backend started.
@@ -1422,14 +1441,16 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
         "head_camera_intrinsics.json is no longer the lens calibration this run's correction was built from, so "
         "no take can be recorded; start the capture stack again"
     )
-    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
+    # The camera whose picture the launcher corrected is the size the correction was built for.
+    small_head = head_stream_of_size(640, 480)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(small_head,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
-            feed_the_room(client)
+            feed_the_room(client, small_head)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # The session could not carry the lens its video passes through: no take, from either page, and
@@ -1461,6 +1482,7 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
             stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
             assert stopped["phase"] == "saved", stopped
             session = (output / stopped["take"]).parent
+            assert recorded_video_size(output / stopped["take"] / "head_human_camera.mp4") == (640, 480)
             assert (session / "head_camera_lens_intrinsics.json").read_text() == json.dumps(good_record())
             assert (session / "rectification.json").is_file()
     finally:

@@ -8,6 +8,7 @@ application is up."""
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 
@@ -31,6 +32,11 @@ HEAD_STREAM = p.LiveKitCameraStream(
     height=720,
     fps=30.0,
 )
+
+
+def head_stream_of_size(width: int, height: int) -> p.LiveKitCameraStream:
+    """The head camera as ``HEAD_STREAM`` offers it, at another picture size."""
+    return dataclasses.replace(HEAD_STREAM, width=width, height=height)
 
 
 @pytest.fixture(autouse=True)
@@ -60,8 +66,9 @@ def livekit_room(monkeypatch):
 _FEEDERS: list[tuple[threading.Event, threading.Thread]] = []
 
 
-def feed_the_room(client) -> None:
-    """Send the head camera's frames into the stand-in room at the camera's rate for as long as the test runs."""
+def feed_the_room(client, stream: p.LiveKitCameraStream = HEAD_STREAM) -> None:
+    """Send the head camera's frames, at the size and rate of ``stream``, into the stand-in room for as long as
+    the test runs."""
     stop = threading.Event()
 
     def feed() -> None:
@@ -69,16 +76,16 @@ def feed_the_room(client) -> None:
         due = time.monotonic()
         while not stop.is_set():
             for receiver in list(FakeReceiver.instances):
-                queue = receiver.queues.get(HEAD_STREAM.stream_id)
+                queue = receiver.queues.get(stream.stream_id)
                 if queue is not None and queue.qsize() < 4:
-                    counters = receiver.counters[HEAD_STREAM.stream_id]
+                    counters = receiver.counters[stream.stream_id]
                     counters.subscribed = True
                     counters.received += 1
                     client.portal.call(
                         queue.put_nowait,
-                        room_frame(HEAD_STREAM.stream_id, width=HEAD_STREAM.width, height=HEAD_STREAM.height),
+                        room_frame(stream.stream_id, width=stream.width, height=stream.height),
                     )
-            due += 1 / HEAD_STREAM.fps
+            due += 1 / stream.fps
             stop.wait(max(0.0, due - time.monotonic()))
 
     thread = threading.Thread(target=feed, daemon=True)
