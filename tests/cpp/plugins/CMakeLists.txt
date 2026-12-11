@@ -15,6 +15,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # What the tests of the camera plugins share. Headers only.
     add_subdirectory(camera_support)
     add_subdirectory(camera_synthetic)
+    add_subdirectory(camera_v4l2)
 endif()
 
 if(BUILD_PLUGIN_OGLO)
