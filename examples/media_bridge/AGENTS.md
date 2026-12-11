@@ -97,6 +97,23 @@ SPDX-License-Identifier: Apache-2.0
   build artifacts as well as sources. Reuse only FETCHCONTENT_SOURCE_DIR_* inputs.
 
 - GPU display tests must use the active X11 display and its authorization; do not assume :0.
+- Present built-in TCP as the default setup path and transport SDKs as optional.
+  Distinguish shell bundle labels from actual provider-selection arguments; keep
+  shared camera preparation outside provider-specific installation sections.
+  State common build prerequisites once before the transport choices; list only
+  additional dependencies within each option.
+
+- Keep camera alternatives in ZED, OAK, then Argus/Sensing order in both build
+  and startup instructions.
+
+- Profiling defaults must agree in CLI and YAML; off must suppress reporting and
+  sender marker attachment. Report unavailable timing explicitly, and do not
+  imply a missing stage or unqualified remote clock has zero latency.
+- Timed hardware trials must finish their sender before the next trial reuses
+  its listen port; a receiver exit does not stop a remote sender.
+
+- For helper-based receive, state that connection exports and viewer launch share
+  one terminal, and that helper subscriptions must cover every viewer track.
 - Initial-frame and stereo-pair deadlines must allow the same startup window;
   a steady-state pairing timeout must not shorten cold-start tolerance.
 

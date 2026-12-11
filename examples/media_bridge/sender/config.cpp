@@ -76,11 +76,13 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
         const auto root = YAML::LoadFile(file);
         if (!root.IsMap())
             throw std::invalid_argument("Sender config must be a YAML mapping");
+        if (root["latency"] && root["profiling"])
+            throw std::invalid_argument("Use profiling or legacy latency in a sender profile, not both");
         const std::set<std::string> sequences = { "group", "stream", "clock-peer", "gpu-step" };
         const std::set<std::string> scalars = { "url",        "token-file",  "transport-plugin", "ca-file",
                                                 "encoder",    "seconds",     "camera-timeout",   "bitrate",
                                                 "idr-frames", "color-range", "color-matrix",     "timestamp",
-                                                "track",      "output" };
+                                                "track",      "output",      "profiling" };
         const std::set<std::string> paths = { "token-file", "transport-plugin", "ca-file", "output" };
         const auto base = std::filesystem::absolute(file).parent_path();
         auto path = [&](const std::string& text)
@@ -117,7 +119,7 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             if (!scalars.count(key) && !sequences.count(key) && key != "all-streams" && key != "latency" &&
                 key != "track-map")
                 throw std::invalid_argument("Unknown sender config key: " + key);
-            if (overrides.count("--" + key))
+            if (overrides.count("--" + key) || (key == "profiling" && overrides.count("--latency")))
                 continue;
             if (key == "all-streams")
             {
@@ -126,8 +128,11 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             }
             else if (key == "latency")
             {
-                if (entry.second.as<bool>())
-                    result.push_back("--latency");
+                if (!overrides.count("--profiling"))
+                {
+                    result.push_back("--profiling");
+                    result.push_back(entry.second.as<bool>() ? "on" : "off");
+                }
             }
             else if (key == "track-map")
             {

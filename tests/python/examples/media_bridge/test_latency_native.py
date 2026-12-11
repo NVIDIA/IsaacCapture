@@ -59,3 +59,42 @@ int main() {
         check=True,
     )
     subprocess.run([str(binary)], check=True)
+
+
+def test_reporting_modes(tmp_path):
+    root = repo_root()
+    source = tmp_path / "report.cpp"
+    source.write_text(
+        f'#include "{root}/examples/media_bridge/receiver/latency.hpp"\n'
+        + "#include <cassert>\n"
+        + r"""
+int main(int, char** argv){
+ using namespace isaaccapture::media_transport;
+ auto t=latency::now();
+ std::string file=argv[1];
+ {std::ofstream f(file);f<<"MB_CLOCK_1 7\n"<<t-100000000<<' '<<t-98000000<<' '<<t-99000000<<'\n'<<t+100000000<<' '<<t+102000000<<' '<<t+101000000<<'\n';}
+ DecodedFrame f; f.timing=FrameTiming{{t-11000000,t-10000000,t-9000000,t-8000000,t-7000000,t-6000000},7};
+ f.transport_available_ns=t-5000000;f.decode_begin_ns=t-4000000;f.decode_ready_ns=t-3000000;
+ for(bool verbose:{false,true}) {latency::Report r(file);r.add("eye",f,t-2000000,t-1000000,t);r.update();std::ostringstream out;auto title=r.print(out,verbose);assert(title.find("11.0 ms")!=std::string::npos);assert((out.str().find("encoder begin")!=std::string::npos)==verbose);}
+ latency::Report disabled(file, false);disabled.add("eye",f,t,t,t);disabled.update();std::ostringstream silent;disabled.print(silent,false);assert(silent.str().empty());
+ latency::Report noClock("");std::ostringstream out;noClock.print(out,false);assert(out.str().find("--clock-file")!=std::string::npos);
+ latency::Report noTiming(file);f.timing.reset();noTiming.add("eye",f,t,t,t);noTiming.update();out.str("");noTiming.print(out,false,"provider lacks receive timing");assert(out.str().find("provider lacks")!=std::string::npos);
+}
+"""
+    )
+    binary = tmp_path / "report"
+    subprocess.run(
+        [
+            "c++",
+            "-std=c++20",
+            "-I",
+            str(root / "src/core/media_transport/cpp/inc"),
+            "-I",
+            str(root / "src/core/media_profiling/inc"),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
+    subprocess.run([str(binary), str(tmp_path / "clock.txt")], check=True)
