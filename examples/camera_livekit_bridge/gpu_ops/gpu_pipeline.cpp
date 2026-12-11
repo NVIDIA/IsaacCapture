@@ -171,7 +171,15 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
     if (name == "box-downscale")
     {
         std::size_t used = 0;
-        const auto divisor = std::stoul(args, &used);
+        unsigned long divisor = 0;
+        try
+        {
+            divisor = std::stoul(args, &used);
+        }
+        catch (const std::exception&)
+        {
+            throw std::invalid_argument("box-downscale divisor must be 1..16");
+        }
         if (used != args.size() || divisor < 1 || divisor > 16)
             throw std::invalid_argument("box-downscale divisor must be 1..16");
         return make_box_downscale_step(static_cast<uint32_t>(divisor));

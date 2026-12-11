@@ -8,8 +8,8 @@
 namespace camera_bridge
 {
 
-// The rectify kernels' thread block, and the most blocks CUDA takes along x or y of a launch grid. This header
-// includes no CUDA header, so the limit is tested on the host.
+// Conservatively cap both launch dimensions at CUDA's y-axis limit. The x-axis
+// allows larger grids; no supported image size needs that additional range.
 constexpr unsigned kRectifyBlockX = 32;
 constexpr unsigned kRectifyBlockY = 8;
 constexpr unsigned kCudaMaxGridBlocks = 65535;
