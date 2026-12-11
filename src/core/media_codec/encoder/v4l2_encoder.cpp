@@ -73,6 +73,15 @@ V4L2Encoder::V4L2Encoder(
         throw std::runtime_error("Cannot open Jetson hardware encoder");
     check(encoder->setCapturePlaneFormat(V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024), "H264 format");
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // Thor's GPU encoder cannot import the SURFACE_ARRAY buffers used by the
+    // processing hook. Stage CUDA rows through its supported pinned input instead;
+    // keep Orin's native DMA-BUF path intact.
+    if (direct_dmabuf && gpu_enabled(*encoder))
+    {
+        direct_dmabuf = false;
+        isaaccapture::Logger::get("isaaccapture.media_bridge.encoder")
+            ->info("GPU encoder: staging DMA-BUF CUDA rows through pinned input memory");
+    }
     // Thor's default device allocation cannot be written with host memcpy.
     if (!direct_dmabuf)
         configure_input_memory(*encoder);

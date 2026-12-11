@@ -78,3 +78,13 @@ if(MEDIA_BRIDGE_GPU)
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(media_bridge_gpu_native PROPERTIES LABELS "integration;gpu")
 endif()
+
+if(MEDIA_BRIDGE_HOST_PROCESSING AND TARGET media_bridge_receiver)
+    add_test(NAME media_bridge_host_gpu_processing
+        COMMAND ${CMAKE_COMMAND} -E env
+            "MEDIA_BRIDGE_GPU_OPS_TEST=$<TARGET_FILE:gpu_ops>"
+            "MEDIA_BRIDGE_REMAP_TEST=$<TARGET_FILE:remap_table>"
+            uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_host_gpu_processing.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(media_bridge_host_gpu_processing PROPERTIES LABELS "integration;gpu")
+endif()

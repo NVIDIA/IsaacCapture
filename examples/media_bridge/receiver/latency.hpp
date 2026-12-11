@@ -30,7 +30,8 @@ using isaaccapture::media_profiling::qualify;
 struct Observation
 {
     isaaccapture::media_transport::FrameTiming sender;
-    std::array<std::uint64_t, 6> host{}; // available, decode begin/end, take, pair ready, submit begin.
+    std::array<std::uint64_t, 8> host{}; // available, decode begin/end, take, pair, processing begin/end, submit.
+    bool processed = false;
 };
 // Timing-only bounded buffers; pixels are never retained for clock qualification.
 class Report
@@ -43,7 +44,9 @@ public:
              const isaaccapture::media_transport::DecodedFrame& frame,
              std::uint64_t take,
              std::uint64_t pair,
-             std::uint64_t submit)
+             std::uint64_t submit,
+             std::uint64_t processing_begin = 0,
+             std::uint64_t processing_end = 0)
     {
         if (!enabled)
             return;
@@ -61,9 +64,10 @@ public:
             q.pop_front();
             ++unqualified;
         }
-        q.push_back(
-            { *frame.timing,
-              { frame.transport_available_ns, frame.decode_begin_ns, frame.decode_ready_ns, take, pair, submit } });
+        q.push_back({ *frame.timing,
+                      { frame.transport_available_ns, frame.decode_begin_ns, frame.decode_ready_ns, take, pair,
+                        processing_begin ? processing_begin : pair, processing_end ? processing_end : pair, submit },
+                      processing_begin != 0 });
     }
     void update()
     {
@@ -95,24 +99,26 @@ public:
                     valid = valid && o.sender.sender_ns[i] && (!i || o.sender.sender_ns[i] >= o.sender.sender_ns[i - 1]);
                 if (valid)
                 {
-                    std::array<double, 12> t{};
+                    std::array<double, 14> t{};
                     for (std::size_t i = 0; i < 6; ++i)
                     {
                         t[i] = double(o.sender.sender_ns[i]) - offset->value;
-                        t[i + 6] = double(o.host[i]);
                     }
+                    for (std::size_t i = 0; i < o.host.size(); ++i)
+                        t[i + 6] = double(o.host[i]);
                     // Reject negative estimates; never clamp a clock-qualified network span to zero.
                     if (t[6] < t[5] || offset->uncertainty + (t.back() - t.front()) * 200e-6 > 5e6)
                         valid = false;
                     if (valid)
                     {
                         auto& v = values[track];
+                        processed[track] = processed[track] || o.processed;
                         if (v.size() < 2048)
                         {
-                            std::array<double, 12> row{};
-                            for (std::size_t i = 0; i < 11; ++i)
+                            std::array<double, 14> row{};
+                            for (std::size_t i = 0; i < 13; ++i)
                                 row[i] = (t[i + 1] - t[i]) / 1e6;
-                            row[11] = (t.back() - t.front()) / 1e6;
+                            row[13] = (t.back() - t.front()) / 1e6;
                             v.push_back(row);
                         }
                         else
@@ -130,13 +136,14 @@ public:
     {
         if (!enabled)
             return {};
-        static const std::array<const char*, 12> labels = {
+        static const std::array<const char*, 14> labels = {
             "SDK ready -> reader ready",         "reader ready -> encoder begin",
             "encoder begin -> encoded ready",    "encoded ready -> publish begin",
             "publish begin -> transport submit", "transport submit -> encoded available",
             "encoded available -> decode begin", "decode begin -> decoded ready",
             "decoded ready -> viewer take",      "viewer take -> pair ready",
-            "pair ready -> viewer submit",       "TOTAL SDK ready -> viewer submit"
+            "pair ready -> GPU processing",      "GPU processing",
+            "GPU processing -> viewer submit",   "TOTAL SDK ready -> viewer submit"
         };
         std::ostringstream title;
         title << std::fixed << std::setprecision(1) << "Partial P2P: ";
@@ -158,23 +165,27 @@ public:
         {
             if (verbose)
                 out << "\n" << track << " (SDK available -> viewer submission; excludes optical endpoints)\n";
-            for (std::size_t col = verbose ? 0 : 11; col < 12; ++col)
+            for (std::size_t col = verbose ? 0 : 13; col < 14; ++col)
             {
+                if (!processed[track] && (col == 10 || col == 11))
+                    continue;
                 std::vector<double> v;
                 for (const auto& row : rows)
                     v.push_back(row[col]);
                 std::sort(v.begin(), v.end());
                 const double mean = std::accumulate(v.begin(), v.end(), 0.0) / v.size();
                 if (verbose)
-                    out << std::left << std::setw(41) << labels[col] << std::right << std::fixed << std::setprecision(2)
-                        << " mean=" << std::setw(7) << mean << " ms p95=" << std::setw(7)
+                    out << std::left << std::setw(41)
+                        << ((!processed[track] && col == 12) ? "pair ready -> viewer submit" : labels[col])
+                        << std::right << std::fixed << std::setprecision(2) << " mean=" << std::setw(7) << mean
+                        << " ms p95=" << std::setw(7)
                         << v[std::min(v.size() - 1, static_cast<std::size_t>(std::ceil(.95 * v.size()) - 1))]
                         << " ms n=" << v.size();
-                if (verbose && (col == 5 || col == 11))
+                if (verbose && (col == 5 || col == 13))
                     out << " clock +/-" << uncertainty << " ms";
                 if (verbose)
                     out << '\n';
-                if (col == 11)
+                if (col == 13)
                     title << track << ' ' << mean << " ms | ";
             }
             if (verbose)
@@ -186,6 +197,7 @@ public:
             out << "Clock uncertainty budget +/-5 ms; unqualified=" << unqualified
                 << "; missing timing=" << missing_timing << "\n";
         values.clear();
+        processed.clear();
         uncertainty = 0;
         missing_timing = 0;
         return title.str();
@@ -195,7 +207,8 @@ private:
     std::string path;
     bool enabled;
     std::map<std::string, std::deque<Observation>> pending;
-    std::map<std::string, std::vector<std::array<double, 12>>> values;
+    std::map<std::string, std::vector<std::array<double, 14>>> values;
+    std::map<std::string, bool> processed;
     double uncertainty = 0;
     std::uint64_t unqualified = 0, missing_timing = 0, next_poll = 0;
 };

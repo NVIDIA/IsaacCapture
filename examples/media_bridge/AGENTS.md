@@ -119,3 +119,17 @@ SPDX-License-Identifier: Apache-2.0
 
 - When extracting shared components from experimental work, compile their tests
   against the public interface; do not carry test calls to unmerged codec APIs.
+
+- Processing examples must state the camera pixel format and published track name;
+  single-stream publication defaults to `cam`, even when the source ID differs.
+  Validate a hardware-specific memory handoff before claiming processing support.
+
+- Keep client pre-encoding processing walkthroughs in the client sample document
+  and host post-decoding walkthroughs in the host sample document. Each must
+  include its own generator and site-specific commands; cross-link alternatives.
+- When generating Markdown containing shell examples, use an outer heredoc
+  delimiter that cannot occur in any embedded example.
+
+- Public operator documentation identifies related pipelines by project name, not
+  individual contributors. Remap examples must distinguish colour from stereo
+  and state input-format limitations alongside the applicable command.

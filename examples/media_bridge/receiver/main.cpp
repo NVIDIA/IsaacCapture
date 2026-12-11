@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+#ifdef MEDIA_BRIDGE_HOST_PROCESSING
+#    include "gpu_processor.hpp"
+#endif
 #include "latency.hpp"
 #ifdef MEDIA_BRIDGE_GPU
 #    include "gpu_display.hpp"
@@ -157,7 +160,7 @@ int main(int argc, char** argv)
             return GpuDisplay::child(std::stoi(argv[2]), std::stoul(argv[3]));
 #endif
         std::string url, token_file, plugin_path, publisher = "client-camera", stereo;
-        std::vector<std::string> tracks;
+        std::vector<std::string> tracks, gpu_steps;
         double seconds = 3600;
         std::string clock_file, profiling = "on";
         bool immediate = false;
@@ -172,6 +175,7 @@ int main(int argc, char** argv)
                     << "media_bridge_receiver --url tcp://IP:PORT/LOCAL_ID [--transport-plugin /absolute/plugin.so --token-file FILE]\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
                        "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH] [--profiling on|off|verbose]\n"
+                       "  [--gpu-step [TRACK:]NAME[=ARGS] ...] (host processing after decode)\n"
                        "GPU modes use NVDEC and device NV12; default window uses CPU RGBA. XR requires an XR-enabled build and exactly two stereo tracks.\n";
                 return 0;
             }
@@ -204,6 +208,8 @@ int main(int argc, char** argv)
                 display_mode = value;
             else if (arg == "--profiling")
                 profiling = value;
+            else if (arg == "--gpu-step")
+                gpu_steps.push_back(value);
             else if (arg == "--clock-file")
                 clock_file = value;
             else if (arg == "--seconds")
@@ -236,6 +242,33 @@ int main(int argc, char** argv)
             eyes = { left - tracks.begin(), right - tracks.begin() };
         }
         const bool gpu = display_mode == "gpu" || display_mode == "gpu-ipc";
+        if (!gpu_steps.empty() && !gpu)
+            throw std::invalid_argument("Host --gpu-step requires --display gpu or gpu-ipc");
+#ifndef MEDIA_BRIDGE_HOST_PROCESSING
+        if (!gpu_steps.empty())
+            throw std::invalid_argument("Configure MEDIA_BRIDGE_HOST_PROCESSING=ON for host --gpu-step");
+#else
+        std::vector<std::vector<std::string>> selected_steps(tracks.size());
+        for (const auto& spec : gpu_steps)
+        {
+            const auto colon = spec.find(':');
+            const auto equals = spec.find('=');
+            const bool scoped = colon != std::string::npos && (equals == std::string::npos || colon < equals);
+            if (scoped)
+            {
+                const auto track = std::find(tracks.begin(), tracks.end(), spec.substr(0, colon));
+                if (track == tracks.end())
+                    throw std::invalid_argument("Unknown GPU processing track: " + spec.substr(0, colon));
+                selected_steps[track - tracks.begin()].push_back(spec.substr(colon + 1));
+            }
+            else
+                for (auto& steps : selected_steps)
+                    steps.push_back(spec);
+        }
+        std::vector<std::unique_ptr<GpuProcessor>> processors;
+        for (auto& steps : selected_steps)
+            processors.push_back(steps.empty() ? nullptr : std::make_unique<GpuProcessor>(std::move(steps)));
+#endif
         if (headless && gpu)
             throw std::invalid_argument("GPU display requires a visible window");
 #ifndef MEDIA_BRIDGE_GPU
@@ -302,10 +335,19 @@ int main(int argc, char** argv)
         auto report = start, last_pair = start;
         std::uint64_t pairs = 0, previous_pairs = 0;
         std::vector<std::optional<mt::DecodedFrame>> presented(tracks.size());
-        std::vector<std::uint64_t> paired_at(tracks.size());
+        std::vector<std::uint64_t> paired_at(tracks.size()), processing_begin(tracks.size()),
+            processing_end(tracks.size());
         auto show = [&](std::size_t i, std::uint64_t pair_ready)
         {
             paired_at[i] = pair_ready;
+#ifdef MEDIA_BRIDGE_HOST_PROCESSING
+            if (processors[i])
+            {
+                processing_begin[i] = latency::now();
+                channels[i].pending.front() = processors[i]->process(channels[i].pending.front());
+                processing_end[i] = latency::now();
+            }
+#endif
 #ifdef MEDIA_BRIDGE_GPU
             if (gpu_display)
                 gpu_display->upload(i, channels[i].pending.front());
@@ -420,8 +462,8 @@ int main(int argc, char** argv)
                 for (std::size_t i = 0; i < presented.size(); ++i)
                     if (presented[i])
                     {
-                        latency_report.add(
-                            tracks[i], *presented[i], presented[i]->consumer_take_ns, paired_at[i], submit);
+                        latency_report.add(tracks[i], *presented[i], presented[i]->consumer_take_ns, paired_at[i],
+                                           submit, processing_begin[i], processing_end[i]);
                         presented[i].reset();
                     }
             };
