@@ -9,17 +9,17 @@ namespace isaaccapture::media_transport
 void validate_payload(const std::vector<std::uint8_t>& payload, Delivery delivery)
 {
     if (payload.empty() || payload.size() > max_message_bytes)
-        throw std::invalid_argument("Messages require 1..1024 payload bytes");
+        throw std::invalid_argument("Messages require 1.." + std::to_string(max_message_bytes) + " payload bytes");
     if (delivery != Delivery::Reliable && delivery != Delivery::Lossy)
         throw std::invalid_argument("Invalid message delivery mode");
 }
 MessageInbox::MessageInbox(MessageConfig c) : config(std::move(c))
 {
-    if (config.peer.empty() || config.peer.size() > 256 || config.topic.empty() || config.topic.size() > 128 ||
-        config.peer.find('\0') != std::string::npos || config.topic.find('\0') != std::string::npos ||
-        !config.capacity || config.capacity > 1024)
-        throw std::invalid_argument(
-            "Messages require a peer (1..256 bytes), topic (1..128 bytes), and capacity (1..1024)");
+    if (config.peer.empty() || config.peer.size() > max_peer_bytes || config.topic.empty() ||
+        config.topic.size() > max_topic_bytes || config.peer.find('\0') != std::string::npos ||
+        config.topic.find('\0') != std::string::npos || !config.capacity || config.capacity > max_message_capacity)
+        throw std::invalid_argument("Messages require nonempty peer/topic within configured byte limits and capacity 1.." +
+                                    std::to_string(max_message_capacity));
 }
 void MessageInbox::push(const std::string& sender,
                         const std::string& topic,

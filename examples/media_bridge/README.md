@@ -18,13 +18,13 @@ small application-defined records already work through opaque messages.
 
 ## One-time preparation — both sites
 
-Clone the same review branch on the host and client, or save local edits and switch
-an existing checkout to it. After merge, use `main`. Set `IC_DIR` in each terminal:
+Use the same revision on both sites. Before these changes merge, check out the
+review branch supplied with the PR after cloning. Set `IC_DIR` in each terminal:
 
 ```bash
-git clone --branch jsepulveda/media-bridge-livekit-cadence \
-  https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacTeleop"
-export IC_DIR="$HOME/IsaacTeleop"
+git clone \
+  https://github.com/NVIDIA/IsaacCapture.git "$HOME/IsaacCapture"
+export IC_DIR="$HOME/IsaacCapture"
 cd $IC_DIR
 ```
 
@@ -202,7 +202,7 @@ Stop existing sender/receiver/message processes before replacing credentials.
 Use your reachable LAN/VPN addresses; these are direct-Ethernet examples:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 export HOST_IP=192.168.90.1
 export CLIENT_IP=192.168.90.2
 export CLIENT_USER="[username_on_client]"  # Replace with the client's login
@@ -285,7 +285,7 @@ pair can take several seconds to arrive.
 OAK **mono color**:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 "$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
   --config="$IC_DIR/examples/media_bridge/oak-cameras.yaml"
 ```
@@ -293,7 +293,7 @@ export IC_DIR="$HOME/IsaacTeleop"
 OAK **two-stream stereo**:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 "$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
   --config="$IC_DIR/examples/media_bridge/oak-stereo.yaml"
 ```
@@ -301,7 +301,7 @@ export IC_DIR="$HOME/IsaacTeleop"
 OAK **three streams (stereo + color)**:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 "$IC_DIR/build-camera/src/plugins/camera_oak/app/camera_oak_plugin" \
   --config="$IC_DIR/examples/media_bridge/oak-three-streams.yaml"
 ```
@@ -317,7 +317,7 @@ export IC_DIR="$HOME/IsaacTeleop"
 **5. Start the sender**, in a new client terminal:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 export TRANSPORT=livekit
 export CLIENT_BUNDLE="$HOME/media-bridge-$TRANSPORT-client"
 source "$CLIENT_BUNDLE/connection.env"
@@ -387,7 +387,7 @@ not running/reachable under this user, not a transport failure.
 **6. Receive and display**, in a new host terminal:
 
 ```bash
-export IC_DIR="$HOME/IsaacTeleop"
+export IC_DIR="$HOME/IsaacCapture"
 export TRANSPORT=livekit
 export HOST_BUNDLE="$HOME/media-bridge-$TRANSPORT/host"
 source "$HOST_BUNDLE/connection.env"

@@ -16,12 +16,18 @@ enum class Delivery
     Reliable,
     Lossy
 };
+// Small control/status messages: a bounded application budget, not a transport MTU.
+// The default queue admits 64 KiB of payload; providers may impose smaller wire limits.
 inline constexpr std::size_t max_message_bytes = 1024;
-/// Exact peer (1..256 bytes) and topic (1..128 bytes), no NUL; capacity 1..1024 messages.
+inline constexpr std::size_t max_peer_bytes = 256;
+inline constexpr std::size_t max_topic_bytes = 128;
+inline constexpr std::size_t max_message_capacity = 1024;
+inline constexpr std::size_t default_message_capacity = 64;
+/// Exact nonempty peer/topic, no NUL; byte and queue bounds are the constants above.
 struct MessageConfig
 {
     std::string peer, topic;
-    std::size_t capacity = 64;
+    std::size_t capacity = default_message_capacity;
 };
 /// Owned binary bytes outlive the session. Applications define schemas, units, clocks and safety policy.
 struct Message
@@ -37,7 +43,7 @@ struct MessageStats
     std::uint64_t accepted = 0, dropped = 0, filtered = 0;
     std::size_t queued = 0;
 };
-/// Throws for payloads outside 1..1024 bytes or an unknown delivery mode; binary NUL is valid.
+/// Throws std::invalid_argument for empty/oversize payloads or unknown delivery; binary NUL is valid.
 void validate_payload(const std::vector<std::uint8_t>&, Delivery);
 // Thread-safe bounded FIFO for provider callbacks. Filter exact peer/topic before copying.
 // Reject newest on overflow, including reliable messages; preserve the queued FIFO.
@@ -63,6 +69,7 @@ class MessageSession
 public:
     virtual ~MessageSession() = default;
     // Synchronous SDK submission; may block/throw. Do not call from real-time capture/control callbacks.
+    // Must enforce validate_payload before submission; invalid input throws std::invalid_argument.
     // The provider must not retain caller storage after return. No acknowledgement or replay guarantee.
     virtual void send(const std::vector<std::uint8_t>& payload, Delivery) = 0;
     // Nonblocking owned FIFO read; empty means no queued message. Failures throw.

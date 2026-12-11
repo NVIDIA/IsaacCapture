@@ -107,7 +107,10 @@ void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
 {
     if (!encoder)
         throw std::logic_error("Encoder is closed");
+    if (bitrate == current_bitrate)
+        return;
     check(encoder->setBitrate(bitrate), "bitrate");
+    current_bitrate = bitrate;
 }
 void V4L2Encoder::cancel() noexcept
 {
