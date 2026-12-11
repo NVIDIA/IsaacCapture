@@ -97,6 +97,13 @@ void GpuPipeline::add(std::unique_ptr<GpuStep> step)
 
 std::string GpuPipeline::prepare(const ImageSize& source)
 {
+    // prepare() is called only after outstanding enqueue work has completed.
+    for (auto& scratch : m_scratch)
+    {
+        cudaFree(scratch.y);
+        cudaFree(scratch.uv);
+    }
+    m_scratch.clear();
     m_source = source;
     m_inputs.clear();
     ImageSize size = source;

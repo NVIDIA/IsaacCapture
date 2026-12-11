@@ -263,6 +263,7 @@ int main(int argc, char** argv)
 #ifdef MEDIA_BRIDGE_XR
         // Initialize the runtime before subscribing so headset startup does not age queued frames.
         std::unique_ptr<XrDisplay> xr_display;
+        std::optional<std::pair<mt::DecodedFrame, mt::DecodedFrame>> xr_pair;
         if (xr)
             xr_display = std::make_unique<XrDisplay>();
 #endif
@@ -357,7 +358,7 @@ int main(int argc, char** argv)
                 }
                 else if (ended)
                     channel.ended = true;
-                if (Clock::now() - channel.last_frame > std::chrono::seconds(15))
+                if (Clock::now() - channel.last_frame > std::chrono::seconds(channel.received ? 15 : 60))
                     throw std::runtime_error("No video frame for 15 seconds: " + tracks[i]);
                 finished = finished || channel.ended;
             }
@@ -373,7 +374,7 @@ int main(int argc, char** argv)
                         const auto pair_ready = latency::now();
 #ifdef MEDIA_BRIDGE_XR
                         if (xr_display)
-                            xr_display->upload(left.pending.front(), right.pending.front());
+                            xr_pair = std::make_pair(left.pending.front(), right.pending.front());
 #endif
                         show(eyes->first, pair_ready);
                         show(eyes->second, pair_ready);
@@ -432,9 +433,17 @@ int main(int argc, char** argv)
             {
                 if (changed)
                     record_submission(latency::now());
+                if (xr_pair)
+                {
+                    xr_display->upload(xr_pair->first, xr_pair->second);
+                    xr_pair.reset();
+                }
                 xr_display->present();
                 if (xr_display->closed())
+                {
+                    stopped = true;
                     break;
+                }
             }
 #endif
             if (finished)
@@ -480,7 +489,7 @@ int main(int argc, char** argv)
         for (std::size_t i = 0; i < channels.size(); ++i)
         {
             const auto& c = channels[i];
-            if (!c.shown)
+            if (!c.shown && !stopped)
                 throw std::runtime_error("No displayed frames: " + tracks[i]);
             logger->info("Finished: track={} received={} shown={} metadata={} pairing_dropped={}", tracks[i],
                          c.received, c.shown, c.metadata, c.pairing_dropped);

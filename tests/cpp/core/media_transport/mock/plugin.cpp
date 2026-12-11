@@ -30,9 +30,10 @@ class Sub : public mt::Subscriber
 public:
     std::optional<mt::DecodedFrame> take() override
     {
+        fail_if_requested("MOCK_THROW_TAKE");
         mt::DecodedFrame f;
         f.width = f.height = 1;
-        f.byte_size = 4;
+        f.byte_size = std::getenv("MOCK_SHORT_FRAME") ? 3 : 4;
         auto p = std::shared_ptr<std::uint8_t>(new std::uint8_t[4]{ 42, 0, 0, 255 }, [](auto* p) { delete[] p; });
         f.pixels = p;
         return f;

@@ -4,6 +4,7 @@
 
 #include <log_bridge/logger.hpp>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -50,9 +51,9 @@ void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned
             check(-1, operation);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    isaaccapture::Logger::get("isaaccapture.media_bridge.encoder")
-        ->debug("Encoder stage={} elapsed_ms={:.2f}", operation,
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+    static auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.encoder");
+    logger->debug("Encoder stage={} elapsed_ms={:.2f}", operation,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
 }
 }
 V4L2Encoder::V4L2Encoder(
@@ -81,6 +82,7 @@ V4L2Encoder::V4L2Encoder(
           "NV12 input");
     check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
+    frame_rate = fps;
     set_bitrate(bitrate);
     // The V4L2 control uses bits. Bound the reservoir to one frame to limit IDR bursts.
     check(encoder->setVirtualBufferSize(bitrate / fps), "one-frame rate-control buffer");
@@ -116,7 +118,11 @@ void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
 {
     if (!encoder)
         throw std::logic_error("Encoder is closed");
+    if (bitrate == current_bitrate)
+        return;
     check(encoder->setBitrate(bitrate), "bitrate");
+    check(encoder->setVirtualBufferSize(std::max(1u, bitrate / frame_rate)), "rate-control buffer");
+    current_bitrate = bitrate;
 }
 void V4L2Encoder::cancel() noexcept
 {

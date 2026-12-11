@@ -32,11 +32,16 @@ struct SurfaceMap
     CUgraphicsResource resource = nullptr;
     CUeglFrame frame{};
     bool mapped = false;
-    void open(NvBufSurface* value)
+    void open(NvBufSurface* value, unsigned width, unsigned height)
     {
         surface = value;
         if (!surface || surface->batchSize != 1 || !surface->surfaceList)
             throw std::runtime_error("GPU processing requires one NV12 surface");
+        const auto& plane = surface->surfaceList[0];
+        if (plane.width != width || plane.height != height ||
+            (plane.colorFormat != NVBUF_COLOR_FORMAT_NV12 && plane.colorFormat != NVBUF_COLOR_FORMAT_NV12_ER) ||
+            plane.planeParams.num_planes != 2)
+            throw std::runtime_error("GPU processing surface does not match NV12 stream dimensions");
         if (!surface->surfaceList[0].mappedAddr.eglImage)
         {
             if (NvBufSurfaceMapEglImage(surface, 0) != 0)
@@ -46,7 +51,8 @@ struct SurfaceMap
         driver(cuGraphicsEGLRegisterImage(
             &resource, surface->surfaceList[0].mappedAddr.eglImage, CU_GRAPHICS_MAP_RESOURCE_FLAGS_NONE));
         driver(cuGraphicsResourceGetMappedEglFrame(&frame, resource, 0, 0));
-        if (frame.planeCount != 2)
+        if (frame.planeCount != 2 || frame.width != width || frame.height != height ||
+            (frame.frameType == CU_EGL_FRAME_TYPE_PITCH && frame.pitch < width))
             throw std::runtime_error("GPU processing requires two NV12 planes");
     }
     ~SurfaceMap()
@@ -65,6 +71,7 @@ struct FrameProcessor::Impl
     cudaStream_t stream = nullptr;
     NvBufSurface* destination = nullptr;
     std::unique_ptr<SurfaceMap> destination_map;
+    // CameraReader retains imported slot FDs for its lifetime; rebuild with a new reader.
     std::map<int, std::unique_ptr<SurfaceMap>> sources;
     unsigned char* scratch = nullptr;
     ~Impl()
@@ -114,7 +121,7 @@ FrameProcessor::FrameProcessor(const core::camera::StreamDescription& source,
     if (NvBufSurfaceCreate(&impl->destination, 1, &params) != 0)
         throw std::runtime_error("Cannot allocate GPU processing output");
     impl->destination_map = std::make_unique<SurfaceMap>();
-    impl->destination_map->open(impl->destination);
+    impl->destination_map->open(impl->destination, size.width, size.height);
     if (impl->destination_map->frame.frameType != CU_EGL_FRAME_TYPE_PITCH)
         throw std::runtime_error("Processing output must have CUDA row addresses");
     impl->output.width = size.width;
@@ -158,7 +165,7 @@ core::camera::ImageView FrameProcessor::process(const core::camera::ImageView& i
                 NvBufSurface* surface = nullptr;
                 if (image.dmabuf < 0 || NvBufSurfaceFromFd(image.dmabuf, reinterpret_cast<void**>(&surface)) != 0)
                     throw std::runtime_error("Cannot resolve source DMA-BUF");
-                candidate->open(surface);
+                candidate->open(surface, w, h);
                 map = std::move(candidate);
             }
             auto& frame = map->frame;
@@ -175,9 +182,13 @@ core::camera::ImageView FrameProcessor::process(const core::camera::ImageView& i
             }
         }
         else if (image.stream->on_gpu())
+        {
+            if (image.stream->planes[0].stride_bytes < w || image.stream->planes[1].stride_bytes < w)
+                throw std::runtime_error("Invalid CUDA processing source pitch");
             input = { reinterpret_cast<const uint8_t*>(image.cuda_plane(0)),
                       reinterpret_cast<const uint8_t*>(image.cuda_plane(1)), image.stream->planes[0].stride_bytes,
                       image.stream->planes[1].stride_bytes };
+        }
         else
         {
             for (unsigned p = 0; p < 2; ++p)
