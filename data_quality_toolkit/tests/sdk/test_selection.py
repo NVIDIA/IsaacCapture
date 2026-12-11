@@ -144,12 +144,12 @@ def test_profile_from_file_and_dict(root, episode_factory, tmp_path):
 
 
 def test_unreadable_episode_not_raised(root, episode_factory):
-    """Corrupting an episode after the scan yields a non-completed result, not an exception."""
+    """An episode corrupted before the scan yields a non-completed result, not an exception."""
     path = episode_factory("a", {"cam": clean_times()})
-    ds = sdk.open_dataset(root)
     for f in (path / "cam" / "capture_time").rglob("*"):
         if f.is_file():
             f.write_text("{broken")
+    ds = sdk.open_dataset(root)
     r = run(ds.get_criterion("timestamp_integrity"), episode_id="a")
     assert r["status"] in ("unavailable", "error") and r["diagnostic"]["reason"]
 
@@ -158,7 +158,29 @@ def test_reader_not_available(root, episode_factory):
     """A reference naming an unknown reader is a ValidationError."""
     episode_factory("a", {"cam": clean_times()})
     ds = sdk.open_dataset(root)
-    ds.episodes[0] = EpisodeRef("a", ds.episodes[0].path, "r", reader="nope")
+    ds.episodes[0] = EpisodeRef("a", ds.episodes[0].path, ds.episodes[0].revision, reader="nope")
     assert "nope" not in READERS
     with pytest.raises(sdk.ValidationError, match="not available"):
         run(ds.get_criterion("timestamp_integrity"), episode_id="a")
+
+
+def test_a_reference_whose_source_changed_is_rejected(root, episode_factory):
+    """A dataset opened before an edit refuses to evaluate the edited episode; reopening works."""
+    path = episode_factory("a", {"cam": clean_times()})
+    ds = sdk.open_dataset(root)
+    (path / "extra.bin").write_bytes(b"changed")
+    with pytest.raises(sdk.ValidationError, match="changed since the dataset was opened"):
+        run(ds.get_criterion("timestamp_integrity"), episode_id="a")
+    assert run(sdk.open_dataset(root).get_criterion("timestamp_integrity"), episode_id="a")["status"]
+
+
+def test_calibration_beside_an_episode_is_part_of_its_revision(tmp_path):
+    """Editing a session calibration file changes the revision of every episode in that session."""
+    from data_quality_toolkit.sdk.discovery import source_revision
+
+    episode = tmp_path / "ep"
+    episode.mkdir()
+    (episode / "f").write_bytes(b"x")
+    before = source_revision(episode)
+    (tmp_path / "head_camera_extrinsics.json").write_text("{}")
+    assert source_revision(episode) != before

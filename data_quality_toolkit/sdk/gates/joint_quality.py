@@ -17,7 +17,7 @@ from .readiness import readiness
 
 DESCRIPTOR = GateDescriptor(
     id="joint_quality",
-    version="1.1",
+    version="1.2",
     purpose="Can the recorded movement be mapped onto the benchmark robot as smooth commands within its limits?",
     members={cid: desc.version for cid, (desc, _) in sorted(MEMBERS.items())},
     gate_rule_id="joint_quality_gate_rule",

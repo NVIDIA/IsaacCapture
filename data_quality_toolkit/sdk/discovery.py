@@ -112,6 +112,11 @@ def _identity(path: Path) -> str | None:
     return value if isinstance(value, str) else None
 
 
+#: Per-session calibration files beside an episode; their content is part of the episode's revision.
+EXTRINSICS_FILE = "head_camera_extrinsics.json"
+WRIST_OFFSETS_FILE = "wrist_calibration_offsets.json"
+
+
 def source_revision(path: Path) -> str:
     """A fingerprint of every file in an episode: relative name, size and modification time, chunks included.
 
@@ -139,6 +144,13 @@ def source_revision(path: Path) -> str:
     if sidecar.is_file():
         stat = sidecar.stat()
         digest.update(f"../{SIDECAR_CONFIG}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    # The calibration files beside the episode decide what joint results mean, so their content is part of it.
+    for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE):
+        try:
+            content = hashlib.sha256((path.parent / name).read_bytes()).hexdigest()
+        except OSError:
+            content = "absent"
+        digest.update(f"../{name}\0{content}\n".encode())
     return digest.hexdigest()[:16]
 
 

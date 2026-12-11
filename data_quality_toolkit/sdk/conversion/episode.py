@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import zarr
 
+from ..discovery import EXTRINSICS_FILE, WRIST_OFFSETS_FILE
 from ..errors import EvidenceUnavailable
 from .resample import resample_poses, uniform_grid
 from .robot import SIDES
@@ -24,8 +25,6 @@ from .robot import SIDES
 #: Stored time arrays of the aligned (index-source) rows, in order of preference.
 TIME_FIELDS = ("timestamp", "capture_time_interp", "capture_time")
 POSE_SOURCE = "openxr"
-EXTRINSICS_FILE = "head_camera_extrinsics.json"
-WRIST_OFFSETS_FILE = "wrist_calibration_offsets.json"
 
 
 @dataclass
@@ -46,15 +45,16 @@ class Take:
     fps: float = 30.0
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    """A JSON object file, or missing evidence naming it."""
+def _read_json(path: Path) -> tuple[dict[str, Any], str]:
+    """A JSON object file and the digest of the very bytes parsed, or missing evidence naming it."""
     try:
-        data = json.loads(path.read_text())
+        raw = path.read_bytes()
+        data = json.loads(raw)
     except (OSError, ValueError) as exc:
         raise EvidenceUnavailable(f"calibration file {path.name} cannot be read: {exc}") from exc
     if not isinstance(data, dict):
         raise EvidenceUnavailable(f"calibration file {path.name} is not a JSON object")
-    return data
+    return data, _digest(raw)
 
 
 def _array(group: zarr.Group, name: str, shape_tail: tuple[int, ...], label: str) -> np.ndarray:
@@ -175,8 +175,8 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
     else:
         times, head, controller, skeleton, valid, tracked = _align_native(pico, manus, fps, max_gap_s)
     session = calibration_dir(episode)
-    extrinsics = _read_json(session / EXTRINSICS_FILE)
-    offsets = _read_json(session / WRIST_OFFSETS_FILE)
+    extrinsics, extrinsics_id = _read_json(session / EXTRINSICS_FILE)
+    offsets, offsets_id = _read_json(session / WRIST_OFFSETS_FILE)
     for label, record in ((EXTRINSICS_FILE, extrinsics), (WRIST_OFFSETS_FILE, offsets)):
         if record.get("pose_source") != POSE_SOURCE:
             raise EvidenceUnavailable(
@@ -193,12 +193,12 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
         raise EvidenceUnavailable(f"a calibration transform is missing or malformed: {exc!r}") from exc
     if t_hc.shape != (4, 4) or any(rotation[s].shape != (3, 3) or translation[s].shape != (3,) for s in SIDES):
         raise EvidenceUnavailable("a calibration transform has the wrong shape")
-    ids = {name: _digest(session / name) for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)}
+    ids = {EXTRINSICS_FILE: extrinsics_id, WRIST_OFFSETS_FILE: offsets_id}
     return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids, fps)
 
 
-def _digest(path: Path) -> str:
-    """SHA-256 prefix of a file's bytes, for provenance."""
+def _digest(raw: bytes) -> str:
+    """SHA-256 prefix of file bytes, for provenance."""
     import hashlib
 
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    return hashlib.sha256(raw).hexdigest()[:16]

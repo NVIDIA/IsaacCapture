@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from ..discovery import source_revision
 from ..errors import EvidenceUnavailable
 from . import cache
 from .episode import read_take
@@ -23,7 +24,7 @@ from .solvers import make_solver
 from .targets import Targets, compute_targets
 
 #: Converter implementation revision; part of every artifact identity.
-CONVERTER_VERSION = "4"
+CONVERTER_VERSION = "5"
 
 
 @dataclass
@@ -124,9 +125,17 @@ def _calibration_digests(episode: Path) -> dict[str, str]:
 
     session = calibration_dir(Path(episode))
     return {
-        name: _digest(session / name) if (session / name).is_file() else "absent"
+        name: _digest((session / name).read_bytes()) if (session / name).is_file() else "absent"
         for name in (EXTRINSICS_FILE, WRIST_OFFSETS_FILE)
     }
+
+
+def _fingerprint(path: Path) -> str | None:
+    """The episode's source revision, or ``None`` when it cannot be listed (the build then reports why)."""
+    try:
+        return source_revision(path)
+    except OSError:
+        return None
 
 
 def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None) -> JointArtifacts:
@@ -139,12 +148,13 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
     if not settings or "robot_profile" not in settings:
         raise EvidenceUnavailable("the profile has no joint_quality.robot_profile")
     robot = load_robot_profile(settings["robot_profile"])
+    calibration = _calibration_digests(ref_path)
     digest = cache.cache_key(
         str(ref_path),
         revision,
         sorted(settings.items()),
         robot.digest,
-        _calibration_digests(ref_path),
+        calibration,
         CONVERTER_VERSION,
     )
     with _LOCK:
@@ -167,9 +177,19 @@ def artifacts_for(ref_path: Path, revision: str, settings: dict[str, Any] | None
             except (OSError, ValueError, KeyError):
                 built = None
         if built is None:
+            # The key was hashed before the build reads the files again, so a file replaced in between would
+            # file wrong commands under the old key. The build records the digests of the bytes it used and
+            # the inputs are re-fingerprinted afterwards; any difference refuses to cache or return the result.
+            before = _fingerprint(ref_path)
             built = build_artifacts(
                 ref_path, settings["robot_profile"], settings.get("solver", "dls"), settings.get("fps")
             )
+            if (
+                built.provenance["robot_digest"] != robot.digest
+                or built.provenance["calibration"] != calibration
+                or _fingerprint(ref_path) != before
+            ):
+                raise EvidenceUnavailable("an input changed during conversion; nothing was cached, retry")
             if entry is not None:
                 cache.save(built, entry)
         built.identity = digest

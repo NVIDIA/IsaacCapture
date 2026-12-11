@@ -24,6 +24,8 @@ from .evaluation import DATA_PATH, Evaluation, artifact_identity, commands_from_
 from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
 from .targets import pose_9d
 
+#: Largest allowed deviation of a frame interval from the declared period, as a fraction of that period.
+CADENCE_TOLERANCE = 0.25
 DIAGNOSTICS_PATH = "meta/diagnostics.parquet"
 MANIFEST_PATH = "meta/conversion_manifest.json"
 
@@ -110,6 +112,13 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
     n = art.angles.shape[0]
     rounded = round(art.fps)
     fps = rounded if abs(art.fps - rounded) <= 0.01 * rounded else art.fps
+    steps = np.diff(art.times)
+    if steps.size and np.abs(steps * fps - 1.0).max() > CADENCE_TOLERANCE:
+        worst = int(np.abs(steps * fps - 1.0).argmax())
+        raise ValidationError(
+            f"the take is not uniformly sampled at its declared {fps:g} Hz: the interval after row {worst} is "
+            f"{steps[worst] * 1e3:.1f} ms against {1e3 / fps:.1f} ms; a LeRobot export cannot represent it"
+        )
     state, action = pack(art)
     try:
         (staging / "data/chunk-000").mkdir(parents=True)
