@@ -62,3 +62,8 @@ add_test(NAME media_bridge_deployment
     COMMAND uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_deployment.py
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(media_bridge_deployment PROPERTIES LABELS "unit")
+
+add_test(NAME media_bridge_processing_host
+    COMMAND uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} pytest -v --tb=short test_processing_host.py
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_tests_properties(media_bridge_processing_host PROPERTIES LABELS "unit")
