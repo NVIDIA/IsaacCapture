@@ -151,6 +151,7 @@ public:
                         "frames lack sender timing; enable sender --profiling on and use a timing-capable transport" :
                         "waiting for complete frame timing and fresh, matching clock brackets")
                 << "\n";
+            missing_timing = 0;
             return "Partial P2P: UNQUALIFIED";
         }
         for (auto& [track, rows] : values)
@@ -186,6 +187,7 @@ public:
                 << "; missing timing=" << missing_timing << "\n";
         values.clear();
         uncertainty = 0;
+        missing_timing = 0;
         return title.str();
     }
 
