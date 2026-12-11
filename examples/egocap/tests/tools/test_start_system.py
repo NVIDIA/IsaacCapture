@@ -396,6 +396,20 @@ def test_check_station_cameras_refuses_a_station_that_lists_video_sources(tmp_pa
         ss.check_station_cameras(station)
 
 
+@pytest.mark.parametrize("video_sources", ["", "video_sources: []\n"])
+def test_check_station_cameras_accepts_a_flat_station(tmp_path: Path, video_sources: str):
+    station = tmp_path / "station.yaml"
+    station.write_text("meta: {egocap_station_name: bench}\n" + video_sources)
+    ss.check_station_cameras(station)
+
+
+def test_check_station_cameras_refuses_flat_video_sources(tmp_path: Path):
+    station = tmp_path / "station.yaml"
+    station.write_text("video_sources:\n  - {name: front, device_id: ABC}\n")
+    with pytest.raises(ss.StartupError, match=r"video_sources \['front'\].*leave video_sources out"):
+        ss.check_station_cameras(station)
+
+
 def test_stack_stop_all_terminates_child(tmp_path: Path):
     stack = ss.Stack(tmp_path)
     child = stack.start("sleeper", ["sleep", "30"])
