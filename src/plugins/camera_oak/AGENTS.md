@@ -25,3 +25,7 @@ The rules every camera plugin follows are under "Publishing cameras" in [`../../
 - **DepthAI starts threads when its library is loaded**, before the plugin blocks the stop signals. That is why `run_camera_plugin` forwards a stop signal such a thread is handed; do not work around it here.
 - **No DepthAI type outside `core/`,** and none of the device's on-board encoding: a camera plugin publishes pixels.
 - **Device tests take the device exclusively.** The cases carry a CTest `RESOURCE_LOCK`, and each begins by skipping when no device is plugged in and free.
+
+- Installed static SDKs may export private link targets without resolving them.
+  Resolve referenced dependencies in the consuming directory; do not rely on
+  imported targets created in sibling CMake scopes.
