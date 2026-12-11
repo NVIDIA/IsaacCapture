@@ -48,6 +48,19 @@ OpenXRSchemaPushChannel::OpenXRSchemaPushChannel(const OpenXRSessionHandles& han
         ->info("OpenXRSchemaPushChannel initialized for collection: {}", config_.collection_id);
 }
 
+OpenXRSchemaPushChannel::~OpenXRSchemaPushChannel()
+{
+    const XrResult result = close();
+    if (XR_FAILED(result))
+    {
+        // The caller's session outlives the channel and owns runtime cleanup.
+        push_tensor_.release();
+        isaaccapture::Logger::get("isaaccapture.core.OpenXRSchemaPushChannel")
+            ->warn("{} final collection close failed (result {}); cleanup left to the OpenXR session",
+                   config_.collection_id, static_cast<int>(result));
+    }
+}
+
 std::vector<std::string> OpenXRSchemaPushChannel::get_required_extensions()
 {
     std::vector<std::string> required_extensions = { XR_NVX1_PUSH_TENSOR_EXTENSION_NAME,
@@ -64,11 +77,29 @@ const SchemaPusherConfig& OpenXRSchemaPushChannel::config() const
     return config_;
 }
 
+XrResult OpenXRSchemaPushChannel::close() noexcept
+{
+    if (!push_tensor_)
+    {
+        return XR_SUCCESS;
+    }
+    const XrResult result = push_tensor_.get_deleter()(push_tensor_.get());
+    if (XR_SUCCEEDED(result))
+    {
+        push_tensor_.release();
+    }
+    return result;
+}
+
 void OpenXRSchemaPushChannel::push_buffer(const uint8_t* buffer,
                                           size_t size,
                                           int64_t sample_time_local_common_clock_ns,
                                           int64_t sample_time_raw_device_clock_ns)
 {
+    if (!push_tensor_)
+    {
+        throw std::runtime_error("Cannot push to a closed tensor collection");
+    }
     if (size > config_.max_flatbuffer_size)
     {
         throw std::runtime_error("Serialized data size (" + std::to_string(size) +

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -156,14 +156,19 @@ public:
     /*!
      * @brief Converts an XrTime value to system monotonic nanoseconds.
      * @param time XrTime value to convert.
+     * @param return_zero_on_invalid Return 0 for XR_ERROR_TIME_INVALID.
      * @return Nanoseconds on the system monotonic clock (CLOCK_MONOTONIC on Linux).
      * @throws std::runtime_error if time conversion failed.
      */
-    int64_t convert_xrtime_to_monotonic_ns(XrTime time) const
+    int64_t convert_xrtime_to_monotonic_ns(XrTime time, bool return_zero_on_invalid = false) const
     {
 #if defined(XR_USE_PLATFORM_WIN32)
         LARGE_INTEGER counter;
         XrResult result = pfn_time_to_win32_(handles_.instance, time, &counter);
+        if (return_zero_on_invalid && result == XR_ERROR_TIME_INVALID)
+        {
+            return 0;
+        }
         if (result != XR_SUCCESS)
         {
             throw std::runtime_error("xrConvertTimeToWin32PerformanceCounterKHR failed with code " +
@@ -181,6 +186,10 @@ public:
 #elif defined(XR_USE_TIMESPEC)
         struct timespec ts;
         XrResult result = pfn_time_to_timespec_(handles_.instance, time, &ts);
+        if (return_zero_on_invalid && result == XR_ERROR_TIME_INVALID)
+        {
+            return 0;
+        }
         if (result != XR_SUCCESS)
         {
             throw std::runtime_error("xrConvertTimeToTimespecTimeKHR failed with code " + std::to_string(result));
