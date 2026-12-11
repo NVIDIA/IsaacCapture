@@ -317,22 +317,30 @@ devices:
           url: https://www.agilink-ai.com/
         - email: business@agilink-ai.com
 
-  - id: revohuman-glove
-    name: RevoHuman Glove
-    url: https://github.com/BrainCoTech/brainco-revohuman-sdk
+  - id: revohuman-tactile-gloves
+    name: RevoHuman Tactile Gloves
+    url: https://www.brainco.cn/products/revo-human
     group: peripheral
-    modes: Hand tracking, joint encoders, tactile
+    modes: Finger Tracking, Finger Tactile
     since: main
+    company:
+      name: BrainCo
+      logo: brainco.png
+      logo_dark: brainco-dark.png
     details:
       setup:
         - label: RevoHuman Glove docs
           doc: /device/hand_tracking/revohuman
         - label: RevoHuman Glove Plugin
           url: https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/revohuman
+        - label: RevoHuman SDK
+          url: https://github.com/BrainCoTech/brainco-revohuman-sdk
       requirements:
-        - Linux, x86_64 or aarch64
         - RevoHuman C SDK 0.1.3
-        - USB connection to the plugin host
+        - Linux, x86_64 or aarch64
+        - USB serial
+      acquire:
+        - email: Shuyi.Wu@BrainCo.cn
 
   - id: noitom
     name: Noitom Robotics Motion Capture
