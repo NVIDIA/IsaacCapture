@@ -71,7 +71,10 @@ V4L2Encoder::~V4L2Encoder()
 }
 void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
 {
+    if (bitrate == current_bitrate)
+        return;
     check(encoder->setBitrate(bitrate), "bitrate");
+    current_bitrate = bitrate;
 }
 void V4L2Encoder::copy_input(const core::camera::ImageView& image)
 {

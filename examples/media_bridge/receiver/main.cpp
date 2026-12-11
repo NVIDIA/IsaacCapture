@@ -273,7 +273,7 @@ int main(int argc, char** argv)
                 }
                 else if (ended)
                     channel.ended = true;
-                if (Clock::now() - channel.last_frame > std::chrono::seconds(15))
+                if (Clock::now() - channel.last_frame > std::chrono::seconds(channel.received ? 15 : 60))
                     throw std::runtime_error("No video frame for 15 seconds: " + tracks[i]);
                 finished = finished || channel.ended;
             }
