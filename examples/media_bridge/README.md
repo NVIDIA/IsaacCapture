@@ -764,7 +764,7 @@ keep the existing provider for publishing and opaque messages.
 
 ### Build on the host
 
-Install [Go 1.26.8 or newer](https://go.dev/doc/install), and the host SDK/build
+Install [Go 1.27.5 or newer](https://go.dev/doc/install), and the host SDK/build
 prerequisites above, plus `libavcodec-dev libavutil-dev libswscale-dev libglew-dev`
 and the NVIDIA CUDA Toolkit. The Go module pins the unmodified SDK revision and
 checksums; no vendor source patches are applied. Build in a separate directory:
