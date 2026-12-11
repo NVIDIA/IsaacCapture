@@ -1,4 +1,3 @@
-#include <media_profiling/video_timing.hpp>
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include <livekit/encoded_video_source.h>
@@ -6,6 +5,7 @@
 #include <livekit/stats.h>
 #include <livekit/video_stream.h>
 #include <log_bridge/logger.hpp>
+#include <media_profiling/video_timing.hpp>
 #include <media_transport/transport.hpp>
 
 #include <algorithm>
