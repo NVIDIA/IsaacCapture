@@ -23,10 +23,20 @@ from typing import Any
 
 import cv2
 
-from egocap.recording.capture_qc import CaptureQcConfig
+from egocap.recording.capture_qc import (
+    AVATAR_HAND_LIVENESS,
+    CAMERA_FRAME_PARITY,
+    CAMERA_MIN_FPS,
+    PICO_BODY_JOINTS,
+    SUSTAINED_FREEZE,
+    TRACKING_GAP,
+    TRACKING_GAP_WARNING,
+    CaptureQcConfig,
+)
 from egocap.recording.dataset_check import CheckResult, Outcome, QualityReport
 from egocap.recording.episode_layout import (
     IDENTITY_ATTR,
+    AlreadyPublished,
     EpisodeManifest,
     episode_dir_names,
     final_dir,
@@ -112,7 +122,8 @@ class Human1MDataRecorder:
         self._encoders: dict[str, Any] = {}
         self._frames: dict[str, int] = {}
         self._rows = 0
-        self._sealed = False
+        self._published = False
+        self._encoder_released: dict[str, bool] = {}
 
     @property
     def container(self) -> Path:
@@ -227,9 +238,9 @@ class Human1MDataRecorder:
             raise Human1MError(
                 "the writer blocked publication: " + "; ".join(f"{f.code}: {f.message}" for f in blocking)
             )
+        self._published = True
         ledger = self._aligner.ledger()
         self._write_delivery(ledger)
-        self._sealed = True
         return {name: entry.consumed for name, entry in ledger.items()}
 
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
@@ -249,12 +260,17 @@ class Human1MDataRecorder:
     def _release(self, *, abandon: bool) -> bool:
         confirmed = True
         for name, encoder in self._encoders.items():
+            # release() may set its own closed flag before raising; a second no-op is no confirmation.
+            if name in self._encoder_released and (self._encoder_released[name] or not abandon):
+                confirmed = self._encoder_released[name] and confirmed
+                continue
             try:
                 ok = encoder.abandon() if abandon else encoder.release()
-                confirmed = confirmed and (ok is not False)
+                self._encoder_released[name] = ok is not False
             except Exception:  # noqa: BLE001 - one encoder that fails must not hide the others
                 logger.exception("releasing the encoder of %s failed", name)
-                confirmed = False
+                self._encoder_released[name] = False
+            confirmed = self._encoder_released[name] and confirmed
         return confirmed
 
     def abort(self) -> bool:
@@ -264,8 +280,9 @@ class Human1MDataRecorder:
         deletes its staging, so nothing of the shard is kept.
         """
         confirmed = self._release(abandon=False)
-        if not self._sealed:
-            confirmed = self._discard_shard() and confirmed
+        # Live encoders still own their reserved files; never remove staging while release is unconfirmed.
+        if confirmed and not self._published:
+            confirmed = self._discard_shard()
         return confirmed
 
     def _discard_shard(self) -> bool:
@@ -281,8 +298,8 @@ class Human1MDataRecorder:
     def abandon(self) -> bool:
         """Stop the encoders and delete the shard's staging, for a take whose data is going."""
         gone = self._release(abandon=True)
-        if not self._sealed:
-            gone = self._discard_shard() and gone
+        if gone and not self._published:
+            gone = self._discard_shard()
         return gone
 
 
@@ -450,14 +467,17 @@ class Human1MFormat:
 
     @staticmethod
     def _unmeasurable(policy: CaptureQcConfig) -> list[str]:
+        # The service's decision recognizes canonical gate names; a different label silently becomes advisory.
         named = {
             # Follows the flag: a disabled rate check is skipped, as in native capture QC.
-            "camera_rate": policy.camera_min_fps_enabled and bool(policy.camera_expected_fps),
-            "camera_parity": bool(policy.camera_parity),
-            "pose_streams": bool(policy.pose_streams),
-            "avatar_hands": bool(policy.avatar_hand_sources),
-            "pico_body": policy.pico_body is not None,
-            "tracking_gaps": bool(policy.tracking_gap_sources),
+            CAMERA_MIN_FPS: policy.camera_min_fps_enabled and bool(policy.camera_expected_fps),
+            CAMERA_FRAME_PARITY: bool(policy.camera_parity),
+            SUSTAINED_FREEZE: bool(policy.pose_streams),
+            AVATAR_HAND_LIVENESS: bool(policy.avatar_hand_sources),
+            PICO_BODY_JOINTS: policy.pico_body is not None,
+            (TRACKING_GAP if policy.tracking_gap_marks_bad else TRACKING_GAP_WARNING): bool(
+                policy.tracking_gap_sources
+            ),
         }
         return [name for name, enabled in named.items() if enabled]
 
@@ -577,14 +597,40 @@ class Human1MFormat:
         self._destroy_published_container(session_path, pending, final, manifest)
         return final
 
-    def remove(self, session_path: Path, manifest: EpisodeManifest) -> None:
-        """Delete this take's container; refuses a published take."""
+    def discardable_pending(self, session_path: Path, manifest: EpisodeManifest) -> Path | None:
+        """Validate container ownership before a discard intent; published output can never be discarded."""
         pending = self._pending(session_path, manifest)
+        if manifest.storage_phase in ("FINALIZED", "QUARANTINED"):
+            raise AlreadyPublished("the take is finalized output and is never deleted by discard")
+        # An owned pending container can be discarded even when the proposed final destination is unusable.
+        if pending.exists():
+            self._owned_container(pending, manifest)
+            if manifest.storage_phase == "CHECKED" and not (pending / SHARD_DIR).exists():
+                try:
+                    final = final_dir(session_path, manifest)
+                except (ValueError, PermissionError):
+                    return pending
+                if final.exists() and _shard_identity(final) == manifest.episode_id:
+                    raise AlreadyPublished(
+                        "the take is already in its final place and is never deleted by discard"
+                    )
+            return pending
         final = final_dir(session_path, manifest)
-        if not pending.exists():
-            if final.exists() and manifest.storage_phase != "DISCARDED":
-                raise PermissionError(f"{final} is finalized output and is never deleted by discard")
+        if final.exists() and manifest.storage_phase != "DISCARDED":
+            raise AlreadyPublished("the take is already in its final place and is never deleted by discard")
+        return None
+
+    def remove(self, session_path: Path, manifest: EpisodeManifest) -> None:
+        """Delete this take's container, preserving its ownership marker until all contents are gone."""
+        pending = self.discardable_pending(session_path, manifest)
+        if pending is None:
             return
-        self._owned_container(pending, manifest)
-        shutil.rmtree(pending)
+        # Keep identity last so an interrupted removal remains provably owned and retryable.
+        for child in sorted(pending.iterdir(), key=lambda child: child.name == IDENTITY_FILE):
+            self._owned_container(pending, manifest)
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        pending.rmdir()
         fsync_dir(session_path)
