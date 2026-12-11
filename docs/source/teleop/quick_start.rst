@@ -131,11 +131,8 @@ To inspect the resolved settings after startup:
 
    cat ~/.cloudxr/run/cloudxr.env
 
-.. note::
-
-   To manage the service yourself — check what is running, stop it, or use
-   launch modes like ``--host-client`` and ``--setup-oob`` — see
-   :doc:`/references/cloudxr`.
+See :doc:`/references/cloudxr` to check or stop the service or use launch modes such as
+``--host-client`` and ``--setup-oob``.
 
 .. list-table:: Environment variables
    :header-rows: 1
@@ -225,41 +222,13 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    emulates a Meta Quest 3 headset.
 
    For a real headset, open the same URL in your **Meta Quest or PICO browser**.
-   On PICO Space Pro, select **PICO Space Pro** under **Advanced settings → Device Profile**.
+   Update your headset's OS and browser to the latest versions before connecting.
+   An older OS may ship with an outdated browser engine that can prevent WebXR from connecting.
 
-   .. note::
-
-      The default client shows an in-XR control panel with connection information and controls
-      useful during development. To hide it, open **Advanced settings → In-XR comfort** before
-      connecting and set **Control panel when entering XR (saved per teleop application)** to
-      **Hide control panel**. Use the small **Show** control to reopen it in XR. See
-      :ref:`camera-streaming-web-client`.
-
-   .. important::
-
-      If using a physical headset, make sure it is updated to the latest firmware before connecting.
-      Older firmware may ship an outdated WebXR runtime that fails to connect or streams with reduced
-      functionality.
-
-   .. note::
-
-      The default streaming settings are 72 FPS and 25 Mbps for Quest headsets,
-      72 FPS and 100 Mbps for PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro.
-      You can adjust both under **Advanced settings** in the control panel.
-      Higher bitrates can saturate a typical 5 GHz Wi-Fi link and cause reprojection judder.
-
-      The client remembers your settings between sessions. A saved profile other than
-      ``Custom`` picks up the current recommended values on the next load, so updated
-      defaults reach you without clearing browser storage. Switch the profile to
-      ``Custom`` if you want your manual values to stick.
-
-   .. note::
-
-      When a teleop example starts the CloudXR service, it hosts the matching web client at
-      ``https://<your-ip>:48322/client/`` by default and prints that URL. The GitHub Pages URL above
-      remains available; pass ``--no-host-client`` to disable local hosting. Port 48322 is already
-      whitelisted in step :ref:`whitelist-firewall-ports`. See :doc:`/references/cloudxr` for service
-      hosting and existing-service behavior.
+   A teleop example that starts CloudXR also prints the URL of its matching web client,
+   ``https://<your-ip>:48322/client/``. You can use either URL. Pass ``--no-host-client`` to
+   disable local hosting. See :ref:`whitelist-firewall-ports` for port 48322 and
+   :doc:`/references/cloudxr` for hosting and existing-service behavior.
 
    .. tab-set::
       .. tab-item:: CloudXR web client
@@ -293,21 +262,28 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
       - In the new tab, you will see a **"Your connection is not private"** warning. Click **Advanced**, then **Proceed to <ip> (unsafe)**.
       - Once accepted, the page will show **Certificate Accepted**. Navigate back to the CloudXR.js client page.
 
-   .. important::
+   3. If CloudXR runs on **Jetson Orin**, set **Video Codec** to **H.264** in the web client.
+      Click **Connect** to begin teleoperation.
 
-      **Jetson Orin:** when the CloudXR runtime runs on Orin, set **Video Codec** to
-      **H.264** in the CloudXR web client.
+   On PICO 4 Ultra, the web client refreshes by default after session ends and connection
+   failures, keeping the last error visible until a stream connects. See
+   :ref:`web client refresh troubleshooting <cloudxr-web-client-refresh>` for refresh settings
+   and retry behavior, or the `CloudXR documentation`_ for advanced usage and troubleshooting.
 
-   3. Click **Connect** to begin teleoperation.
+   .. dropdown:: Web client settings
 
-   .. note::
-      On PICO 4 Ultra, the web client refreshes after session ends and connection
-      failures by default, keeping the last error visible until a stream connects.
-      See :ref:`web client refresh troubleshooting <cloudxr-web-client-refresh>`
-      for refresh settings and retry behavior.
+      The default client shows an in-XR control panel with connection information and controls.
+      To hide it, open **Advanced settings → In-XR comfort** before connecting and set
+      **Control panel when entering XR (saved per teleop application)** to **Hide control panel**.
+      Use the small **Show** control to reopen it in XR. See :ref:`camera-streaming-web-client`.
 
-      For advanced usage and troubleshooting of CloudXR, see the `CloudXR documentation`_ for more
-      details.
+      The streaming defaults are 72 FPS and 25 Mbps for Quest, 72 FPS and 100 Mbps for
+      PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro. Adjust either value under
+      **Advanced settings**. Higher bitrates can saturate a typical 5 GHz Wi-Fi link and
+      cause reprojection judder.
+
+      The client remembers your settings between sessions. Saved device profiles pick up
+      recommended defaults on the next load. Switch to ``Custom`` to keep your manual values.
 
    .. dropdown:: Offline / air-gapped use
 
@@ -327,14 +303,8 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
 
 .. dropdown:: Apple Vision Pro
 
-   For Apple Vision Pro, you will need to build and install the Isaac XR Teleop Sample Client. Follow
-   the instructions in the `Isaac XR Teleop Sample Client for Apple Vision Pro`_ repository to build
-   and install the sample client on your Apple Vision Pro.
-
-   .. note::
-
-      You will need v3.0.0 or newer of the `Isaac XR Teleop Sample Client for Apple Vision Pro`_
-      to connect to Isaac Teleop.
+   Follow the instructions in the `Isaac XR Teleop Sample Client for Apple Vision Pro`_ repository
+   to build and install version 3.0.0 or newer on your headset.
 
 
 .. _run-teleop-example:
