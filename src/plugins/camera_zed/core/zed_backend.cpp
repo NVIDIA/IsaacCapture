@@ -423,13 +423,17 @@ private:
         int failures = 0; // grabs in a row that gave no frame
         sl::ERROR_CODE flagged = sl::ERROR_CODE::SUCCESS; // the warning the SDK's frames come with
         std::uint64_t frame = 0;
+        constexpr std::int64_t slow_stage_ns = 250000000;
+        const auto slow_grab_ns =
+            std::max(slow_stage_ns, static_cast<std::int64_t>(2e9 / m_group.streams.front().frame_rate));
         while (!m_stopping)
         {
             const auto grab_begin = clock_ns(CLOCK_MONOTONIC);
             const sl::ERROR_CODE grabbed = m_camera.grab(runtime);
             FrameTimeline timeline;
             timeline.sdk_ready_ns = clock_ns(CLOCK_MONOTONIC);
-            if (timeline.sdk_ready_ns - grab_begin > 250000000)
+            if (grabbed <= sl::ERROR_CODE::SUCCESS && grabbed != sl::ERROR_CODE::CAMERA_REBOOTING &&
+                timeline.sdk_ready_ns - grab_begin > slow_grab_ns)
                 m_logger->warn("camera '{}' slow grab: {:.2f} ms, result={}", m_id,
                                (timeline.sdk_ready_ns - grab_begin) / 1e6, text_of(grabbed));
             const std::int64_t wall_ns = clock_ns(CLOCK_REALTIME);
@@ -486,7 +490,7 @@ private:
             const auto write_begin = clock_ns(CLOCK_MONOTONIC);
             const bool written = write(output, images);
             const auto write_end = clock_ns(CLOCK_MONOTONIC);
-            if (write_end - write_begin > 250000000)
+            if (write_end - write_begin > slow_stage_ns)
                 m_logger->warn("camera '{}' slow retrieve/synchronize: {:.2f} ms, written={}", m_id,
                                (write_end - write_begin) / 1e6, written);
             if (written)
@@ -499,7 +503,7 @@ private:
                 }
                 output.publish(images, timeline);
                 const auto published = clock_ns(CLOCK_MONOTONIC);
-                if (published - write_end > 250000000)
+                if (published - write_end > slow_stage_ns)
                     m_logger->warn("camera '{}' slow publish: {:.2f} ms", m_id, (published - write_end) / 1e6);
             }
         }
