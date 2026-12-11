@@ -760,6 +760,8 @@ const char* name(camera::PixelFormat format)
         return "NV12";
     case camera::PixelFormat::GRAY8:
         return "GRAY8";
+    case camera::PixelFormat::YUYV:
+        return "YUYV";
     }
     return "unknown";
 }

@@ -64,21 +64,76 @@ constexpr int LOST_AFTER_SILENCE_MS = 2000;
 // How long the camera's thread waits for a frame before it looks whether it was stopped.
 constexpr int WAIT_STEP_MS = 100;
 
-// A format of the driver that the plugin reads. `pairs` is a stereo camera's: every pixel is
-// two bytes, the left image's and the right image's.
+// What a frame of the driver holds, and so what the plugin publishes of it.
+enum class Content
+{
+    GREY, // one byte a pixel: one gray8 stream
+    PAIRS, // a stereo camera's: two bytes a pixel, the left image's and the right image's: two gray8 streams
+    YUYV, // colour, four bytes for every two pixels: one yuyv stream
+};
+
+// A format of the driver that the plugin reads.
 struct Format
 {
     std::string_view name; // the option's value: the driver's name for the format, in lower case
     std::uint32_t fourcc;
-    bool pairs;
+    Content content;
 };
 
 // In the order a camera that names no format is given one: a stereo camera comes up as a
-// stereo camera. The value of Y8I is spelt out because older kernel headers do not have it.
-constexpr std::array<Format, 2> FORMATS = { {
-    { "y8i", v4l2_fourcc('Y', '8', 'I', ' '), true },
-    { "grey", V4L2_PIX_FMT_GREY, false },
+// stereo camera, and a colour camera in colour. The value of Y8I is spelt out because older
+// kernel headers do not have it.
+constexpr std::array<Format, 3> FORMATS = { {
+    { "y8i", v4l2_fourcc('Y', '8', 'I', ' '), Content::PAIRS },
+    { "yuyv", V4L2_PIX_FMT_YUYV, Content::YUYV },
+    { "grey", V4L2_PIX_FMT_GREY, Content::GREY },
 } };
+
+// The bytes a row of `width` pixels takes in the driver's buffer, without padding.
+constexpr std::size_t row_bytes_of(Content content, std::uint32_t width)
+{
+    return std::size_t{ width } * (content == Content::GREY ? 1 : 2);
+}
+
+// What the driver says of a luma and chroma image's values. A driver that leaves a field to
+// the colour space's default is taken at the default, as V4L2 defines it; one that names no
+// colour space says nothing.
+core::camera::ColorMatrix color_matrix_of(const v4l2_pix_format& format)
+{
+    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
+    {
+        return core::camera::ColorMatrix::UNKNOWN;
+    }
+    const std::uint32_t encoding = format.ycbcr_enc == V4L2_YCBCR_ENC_DEFAULT ?
+                                       static_cast<std::uint32_t>(V4L2_MAP_YCBCR_ENC_DEFAULT(format.colorspace)) :
+                                       format.ycbcr_enc;
+    switch (encoding)
+    {
+    case V4L2_YCBCR_ENC_601:
+    case V4L2_YCBCR_ENC_XV601:
+        return core::camera::ColorMatrix::BT601;
+    case V4L2_YCBCR_ENC_709:
+    case V4L2_YCBCR_ENC_XV709:
+        return core::camera::ColorMatrix::BT709;
+    case V4L2_YCBCR_ENC_BT2020:
+        return core::camera::ColorMatrix::BT2020;
+    default:
+        return core::camera::ColorMatrix::UNKNOWN;
+    }
+}
+
+core::camera::ColorRange color_range_of(const v4l2_pix_format& format)
+{
+    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
+    {
+        return core::camera::ColorRange::UNKNOWN;
+    }
+    const std::uint32_t range =
+        format.quantization == V4L2_QUANTIZATION_DEFAULT ?
+            static_cast<std::uint32_t>(V4L2_MAP_QUANTIZATION_DEFAULT(false, format.colorspace, format.ycbcr_enc)) :
+            format.quantization;
+    return range == V4L2_QUANTIZATION_FULL_RANGE ? core::camera::ColorRange::FULL : core::camera::ColorRange::LIMITED;
+}
 
 // A camera that is not there to be opened, with the reason: the plugin leaves it out and
 // looks for it again.
@@ -283,7 +338,7 @@ public:
             FORMATS.begin(), FORMATS.end(), [&](const Format& format) { return format.name == format_name; });
         if (!format_name.empty() && named == FORMATS.end())
         {
-            options.fail("option 'format' is '" + format_name + "'; it takes grey or y8i");
+            options.fail("option 'format' is '" + format_name + "'; it takes grey, yuyv or y8i");
         }
         if ((width == 0) != (height == 0))
         {
@@ -364,7 +419,7 @@ private:
         }
         throw CameraNotThere(
             device + " does not offer " +
-            (asked != nullptr ? "format " + std::string(asked->name) : "a format the plugin reads (grey, y8i)") +
+            (asked != nullptr ? "format " + std::string(asked->name) : "a format the plugin reads (grey, yuyv, y8i)") +
             "; it offers " + (names.empty() ? "none" : names));
     }
 
@@ -412,11 +467,19 @@ private:
         }
         m_width = set.width;
         m_height = set.height;
-        const std::size_t row_bytes = std::size_t{ m_width } * (m_format.pairs ? 2 : 1);
-        m_driver_stride = std::max<std::size_t>(set.bytesperline, row_bytes);
+        m_driver_stride = std::max<std::size_t>(set.bytesperline, row_bytes_of(m_format.content, m_width));
         if (m_width == 0 || m_height == 0)
         {
             throw CameraNotThere(device + " gives an empty image in format " + std::string(m_format.name));
+        }
+        if (m_format.content == Content::YUYV)
+        {
+            if (m_width % 2 != 0)
+            {
+                throw CameraNotThere(device + " gives format yuyv at " + size + ", and a yuyv image has an even width");
+            }
+            m_color_range = color_range_of(set);
+            m_color_matrix = color_matrix_of(set);
         }
     }
 
@@ -447,18 +510,21 @@ private:
     void describe_group(const std::string& id, double frame_rate)
     {
         m_group.id = id;
-        const std::size_t streams = m_format.pairs ? 2 : 1;
-        for (std::size_t i = 0; i < streams; ++i)
+        const bool pairs = m_format.content == Content::PAIRS;
+        const std::uint32_t pixel_bytes = m_format.content == Content::YUYV ? 2 : 1;
+        for (std::size_t i = 0; i < (pairs ? 2u : 1u); ++i)
         {
             StreamDescription stream;
-            stream.id = id + "/" + (m_format.pairs ? (i == 0 ? "left" : "right") : "0");
-            stream.pixel_format = PixelFormat::GRAY8;
+            stream.id = id + "/" + (pairs ? (i == 0 ? "left" : "right") : "0");
+            stream.pixel_format = m_format.content == Content::YUYV ? PixelFormat::YUYV : PixelFormat::GRAY8;
             stream.width = m_width;
             stream.height = m_height;
             stream.plane_count = 1;
-            stream.planes[0] = { 0, m_width };
-            stream.slot_bytes = std::uint64_t{ m_width } * m_height;
+            stream.planes[0] = { 0, m_width * pixel_bytes };
+            stream.slot_bytes = std::uint64_t{ m_width } * pixel_bytes * m_height;
             stream.frame_rate = frame_rate;
+            stream.color_range = m_color_range;
+            stream.color_matrix = m_color_matrix;
             // The driver does not say how the sensor exposes an image, where its lens looks,
             // or which moment of the exposure its time marks.
             m_group.streams.push_back(stream);
@@ -564,8 +630,7 @@ private:
                 timeline.capture_ns = device_time_ns;
             }
             const std::span<const std::byte> frame = m_buffers.at(buffer.index, buffer.bytesused);
-            const std::size_t row_bytes = std::size_t{ m_width } * (m_format.pairs ? 2 : 1);
-            if (frame.size() < m_driver_stride * (m_height - 1) + row_bytes)
+            if (frame.size() < m_driver_stride * (m_height - 1) + row_bytes_of(m_format.content, m_width))
             {
                 // Part of an image, as a USB camera delivers when packets were lost: dropped,
                 // and its number with it.
@@ -615,14 +680,16 @@ private:
             images[stream].slot = image->slot;
             pixels[stream] = image->data;
         }
-        if (m_format.pairs)
+        if (m_format.content == Content::PAIRS)
         {
             split_pixel_pairs(frame, m_driver_stride, m_width, m_height, pixels[0], pixels[1]);
             return true;
         }
+        // Row by row, which leaves the driver's padding behind.
+        const std::size_t row_bytes = row_bytes_of(m_format.content, m_width);
         for (std::uint32_t row = 0; row < m_height; ++row)
         {
-            std::memcpy(pixels[0].data() + std::size_t{ row } * m_width, frame.data() + row * m_driver_stride, m_width);
+            std::memcpy(pixels[0].data() + row * row_bytes, frame.data() + row * m_driver_stride, row_bytes);
         }
         return true;
     }
@@ -641,6 +708,8 @@ private:
     std::uint32_t m_width = 0;
     std::uint32_t m_height = 0;
     std::size_t m_driver_stride = 0; // of a row in the driver's buffer
+    core::camera::ColorRange m_color_range = core::camera::ColorRange::UNKNOWN;
+    core::camera::ColorMatrix m_color_matrix = core::camera::ColorMatrix::UNKNOWN;
     GroupDescription m_group;
     std::thread m_thread;
     std::atomic<bool> m_stopping{ false };

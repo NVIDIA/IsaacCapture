@@ -46,7 +46,7 @@ Supported cameras
       :link: v4l2
       :link-type: doc
 
-      USB and other cameras with a Linux driver. Grey images, or a stereo pair from one
+      USB and other cameras with a Linux driver. Colour, grey, or a stereo pair from one
       device. No SDK.
       +++
       ``camera_v4l2``
@@ -181,7 +181,7 @@ each frame set spent its time. It is built beside the synthetic plugin, in
         - 1 to 8, captured together as one frame set
       * - ``format``
         - ``bgra8``
-        - ``bgra8``, ``rgba8``, ``gray8``, ``nv12``
+        - ``bgra8``, ``rgba8``, ``gray8``, ``nv12``, ``yuyv``
       * - ``memory``
         - ``host``
         - ``host``, or ``gpu`` for frames on a GPU, on the device ``gpu`` names

@@ -63,7 +63,7 @@ TEST_CASE("the V4L2 backend refuses options it does not accept before it opens a
     // The device named here does not exist: the options are refused first.
     const std::string camera = "head:device=/dev/no-such-video-device,";
     REQUIRE_THROWS_WITH(open_v4l2(camera + "format=mjpeg"),
-                        ContainsSubstring("camera 'head' (v4l2 backend)") && ContainsSubstring("grey or y8i"));
+                        ContainsSubstring("camera 'head' (v4l2 backend)") && ContainsSubstring("grey, yuyv or y8i"));
     REQUIRE_THROWS_WITH(open_v4l2(camera + "width=640"), ContainsSubstring("go together"));
     REQUIRE_THROWS_WITH(open_v4l2(camera + "height=480"), ContainsSubstring("go together"));
     REQUIRE_THROWS_WITH(open_v4l2(camera + "width=0,height=480"), ContainsSubstring("width"));
@@ -135,6 +135,33 @@ TEST_CASE("a grey V4L2 camera is read from another process", "[device][camera_v4
     REQUIRE(group.streams[0].pixel_format == PixelFormat::GRAY8);
     REQUIRE_FALSE(group.streams[0].on_gpu());
     REQUIRE(group.streams[0].planes[0].stride_bytes == group.streams[0].width);
+    require_frames_of_a_camera(*reader);
+    REQUIRE(plugin.stop(SIGTERM) == 0);
+}
+
+TEST_CASE("a colour V4L2 camera is read as yuyv from another process", "[device][camera_v4l2]")
+{
+    const std::optional<CameraConfig> camera = camera_with("yuyv");
+    if (!camera)
+    {
+        SKIP("no V4L2 camera with the yuyv format is plugged in");
+    }
+    TemporaryDirectory directory;
+    const std::string endpoint = directory.socket_path();
+    PluginProcess plugin = v4l2_plugin({ "--endpoint=" + endpoint, argument_of(*camera) });
+    std::optional<CameraReader> reader = open_when_ready(endpoint, "head", { .window = 2 });
+    REQUIRE(reader.has_value());
+    const GroupDescription& group = reader->group();
+    REQUIRE(group.streams.size() == 1);
+    const StreamDescription& stream = group.streams[0];
+    REQUIRE(stream.id == "head/0");
+    REQUIRE(stream.pixel_format == PixelFormat::YUYV);
+    REQUIRE(stream.width % 2 == 0);
+    REQUIRE(stream.plane_count == 1);
+    REQUIRE(stream.planes[0].stride_bytes == stream.width * 2);
+    REQUIRE(stream.slot_bytes == std::uint64_t{ stream.width } * 2 * stream.height);
+    // A driver that names a colour space says both how the values are to be read, or neither.
+    REQUIRE((stream.color_range == ColorRange::UNKNOWN) == (stream.color_matrix == ColorMatrix::UNKNOWN));
     require_frames_of_a_camera(*reader);
     REQUIRE(plugin.stop(SIGTERM) == 0);
 }

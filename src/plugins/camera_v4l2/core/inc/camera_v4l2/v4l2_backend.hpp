@@ -14,11 +14,13 @@ namespace plugins::camera_v4l2
 
 /**
  * @brief Cameras the Linux kernel has a video capture driver for, read through V4L2. Options:
- * `device` (the video node, /dev/video0 by default), `format` (`grey`, or `y8i` for a stereo
- * camera that delivers its left and right image in one frame), `width` and `height`, and `fps`.
+ * `device` (the video node, /dev/video0 by default), `format` (`grey`, `yuyv` for colour, or
+ * `y8i` for a stereo camera that delivers its left and right image in one frame), `width`
+ * and `height`, and `fps`.
  *
- * A `grey` camera publishes one gray8 stream. A `y8i` camera publishes two, left and right,
- * as one frame set: both come out of one buffer of the driver, so they are one capture.
+ * A `grey` camera publishes one gray8 stream and a `yuyv` camera one yuyv stream. A `y8i`
+ * camera publishes two gray8 streams, left and right, as one frame set: both come out of one
+ * buffer of the driver, so they are one capture.
  */
 core::camera::Backend v4l2_backend();
 

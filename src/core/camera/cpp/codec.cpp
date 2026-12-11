@@ -25,6 +25,7 @@ static_assert(static_cast<std::uint32_t>(PixelFormat::BGRA8) == CameraPixelForma
 static_assert(static_cast<std::uint32_t>(PixelFormat::RGBA8) == CameraPixelFormat_Rgba8);
 static_assert(static_cast<std::uint32_t>(PixelFormat::NV12) == CameraPixelFormat_Nv12);
 static_assert(static_cast<std::uint32_t>(PixelFormat::GRAY8) == CameraPixelFormat_Gray8);
+static_assert(static_cast<std::uint32_t>(PixelFormat::YUYV) == CameraPixelFormat_Yuyv);
 static_assert(static_cast<std::uint32_t>(MemoryKind::HOST) == CameraMemoryKind_Host);
 static_assert(static_cast<std::uint32_t>(MemoryKind::CUDA) == CameraMemoryKind_Cuda);
 static_assert(static_cast<std::uint32_t>(MemoryKind::DMABUF) == CameraMemoryKind_Dmabuf);
@@ -154,6 +155,7 @@ std::optional<PixelFormat> pixel_format_of(CameraPixelFormat format)
     case CameraPixelFormat_Rgba8:
     case CameraPixelFormat_Nv12:
     case CameraPixelFormat_Gray8:
+    case CameraPixelFormat_Yuyv:
         return static_cast<PixelFormat>(format);
     default:
         return std::nullopt;

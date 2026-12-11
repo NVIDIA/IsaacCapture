@@ -286,7 +286,7 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   the end of the exposure, or the end of the readout). Of a rolling shutter it is the first
   row's exposure that is meant.
 - **A colour range and matrix** say how the values of a luma and chroma image such as NV12
-  are to be read (`color_range`: `LIMITED`, luma from 16 to 235, or `FULL`, 0 to 255;
+  or YUYV are to be read (`color_range`: `LIMITED`, luma from 16 to 235, or `FULL`, 0 to 255;
   `color_matrix`: `BT601`, `BT709` or `BT2020`). A reader that turns such an image into RGB,
   or an encoder that signals what it carries, takes them from here. They mean nothing for an
   RGB or a gray format.
@@ -376,7 +376,9 @@ with CameraReader.open("head") as reader:
   The rules of "A camera on a GPU" apply: the buffer cannot be written to, and the
   array is kept until the device has finished what reads it.
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
-  has two planes, `plane(0)` and `plane(1)`. `data` is the flat bytes of the whole slot.
+  has two planes, `plane(0)` and `plane(1)`; `yuyv` is `(height, width, 2)`, a pixel's luma
+  and the chroma value it shares with its neighbour, U in an even column and V in an odd
+  one. `data` is the flat bytes of the whole slot.
 - A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
   not say, and its `shutter`, `capture_moment`, `color_range` and `color_matrix` are then
   the string `'unknown'`.

@@ -209,6 +209,29 @@ def test_each_pixel_format_has_its_shape(plugin):
             nv12.plane(2)
 
 
+def test_a_yuyv_image_is_an_array_of_luma_and_chroma_pairs(
+    short_directory, start_plugin
+):
+    endpoint = str(short_directory / "yuyv.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        "--camera=usb:width=64,height=48,streams=1,format=yuyv,fps=120",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with (
+        CameraReader.open("usb", endpoint=endpoint) as reader,
+        reader.next(2.0) as frames,
+    ):
+        assert reader.group.streams[0].pixel_format == "yuyv"
+        assert reader.group.streams[0].strides == [128]
+        yuyv = frames.image(0)
+        assert yuyv.array().shape == (48, 64, 2)
+        assert yuyv.data.shape == (64 * 48 * 2,)
+        assert_synthetic(yuyv, 0)
+
+
 def test_an_image_is_asked_for_in_the_memory_it_is_in(plugin):
     endpoint, _ = plugin
     with CameraReader.open("head", endpoint=endpoint) as reader:

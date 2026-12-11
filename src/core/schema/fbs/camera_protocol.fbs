@@ -15,7 +15,7 @@
 namespace core;
 
 // Zero means "a value this build does not know" for the kinds a newer peer may extend.
-enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4 }
+enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4, Yuyv = 5 }
 enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2, Dmabuf = 3 }
 
 // How a dmabuf stores an image, of the two ways a Jetson's hardware buffers do: row after

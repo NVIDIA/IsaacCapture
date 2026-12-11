@@ -36,6 +36,8 @@ const char* name_of(PixelFormat format)
         return "nv12";
     case PixelFormat::GRAY8:
         return "gray8";
+    case PixelFormat::YUYV:
+        return "yuyv";
     }
     return "unknown";
 }
@@ -177,6 +179,9 @@ Layout plane_layout_of(const StreamDescription& stream, std::uint32_t index)
         [[fallthrough]];
     case PixelFormat::GRAY8:
         return { {}, { rows, row_bytes }, { stride, 1 } };
+    case PixelFormat::YUYV:
+        // A pixel is its luma and the chroma value it shares: U for an even column, V for an odd one.
+        return { {}, { rows, row_bytes / 2, 2 }, { stride, 2, 1 } };
     }
     throw std::invalid_argument("the image has a pixel format this binding does not know");
 }

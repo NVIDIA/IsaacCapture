@@ -77,9 +77,13 @@ public:
         {
             format = PixelFormat::NV12;
         }
+        else if (format_name == "yuyv")
+        {
+            format = PixelFormat::YUYV;
+        }
         else if (format_name != "bgra8")
         {
-            options.fail("option 'format' is '" + format_name + "'; it takes bgra8, rgba8, gray8 or nv12");
+            options.fail("option 'format' is '" + format_name + "'; it takes bgra8, rgba8, gray8, nv12 or yuyv");
         }
         if (memory_name == "gpu")
         {

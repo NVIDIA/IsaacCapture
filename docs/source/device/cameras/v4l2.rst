@@ -6,9 +6,9 @@ V4L2 cameras
 
 ``camera_v4l2`` is the camera plugin for the cameras the Linux kernel has a video capture
 driver for: USB cameras, and any other device that shows up as ``/dev/video*``. It reads them
-through V4L2, the kernel's own interface, and needs no SDK. A grey camera publishes one image
-per capture. A stereo camera that delivers its left and right image in one frame publishes
-both as one frame set.
+through V4L2, the kernel's own interface, and needs no SDK. A colour or a grey camera
+publishes one image per capture. A stereo camera that delivers its left and right image in
+one frame publishes both as one frame set.
 
 .. list-table::
    :widths: 28 72
@@ -43,8 +43,8 @@ Configure
    cameras:
      head:
        backend: v4l2
-       device: /dev/video2
-       format: y8i
+       device: /dev/video0
+       format: yuyv
        width: 1280
        height: 720
        fps: 30
@@ -60,8 +60,8 @@ Configure
      - ``/dev/video0``
      - The camera's video node
    * - ``format``
-     - ``y8i`` when the device has it, otherwise ``grey``
-     - ``grey`` or ``y8i``, the driver's names for the formats
+     - the first of ``y8i``, ``yuyv`` and ``grey`` that the device has
+     - ``grey``, ``yuyv`` or ``y8i``, the driver's names for the formats
    * - ``width``, ``height``
      - the largest size the device has in the format
      - A size the device has in the format. The two go together.
@@ -110,6 +110,9 @@ What a camera publishes
    * - ``grey``
      - ``head/0``
      - ``gray8``
+   * - ``yuyv``
+     - ``head/0``
+     - ``yuyv``, the camera's uncompressed colour: luma for every pixel, chroma for every two
    * - ``y8i``
      - ``head/left`` and ``head/right``
      - ``gray8``, both of the same size
@@ -123,6 +126,9 @@ What a camera publishes
   ``capture_moment`` is unknown. ``sdk_ready_ns`` is when the driver handed the frame over.
 - **Parameters.** A driver does not say where a lens looks or how the sensor exposes an
   image, so a stream has no intrinsics and no pose, and its ``shutter`` is unknown.
+- **Colour.** A ``yuyv`` stream's ``color_range`` and ``color_matrix`` are what the driver
+  says of the camera's colour space. A camera's compressed formats, such as MJPEG, are not
+  read: a camera plugin publishes pixels and does not decode.
 
 Stereo cameras
 --------------

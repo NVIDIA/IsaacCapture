@@ -169,6 +169,8 @@ NvBufSurfaceColorFormat colour_of(PixelFormat format)
         return NVBUF_COLOR_FORMAT_NV12;
     case PixelFormat::GRAY8:
         return NVBUF_COLOR_FORMAT_GRAY8;
+    case PixelFormat::YUYV:
+        return NVBUF_COLOR_FORMAT_YUYV;
     }
     throw std::invalid_argument("a dmabuf of a pixel format this build does not know");
 }
