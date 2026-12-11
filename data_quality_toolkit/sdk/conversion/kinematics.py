@@ -120,11 +120,15 @@ class Urdf:
         """The joints from ``base`` down to ``tool``; ``ValidationError`` if ``tool`` is not below ``base``."""
         path: list[Joint] = []
         link = tool
+        seen = {link}
         while link != base:
             joint = self._by_child.get(link)
             if joint is None:
                 raise ValidationError(f"link {tool!r} is not below {base!r}")
             path.append(joint)
+            if joint.parent in seen:  # a parent cycle never reaches ``base``
+                raise ValidationError(f"the links above {tool!r} form a cycle")
+            seen.add(joint.parent)
             link = joint.parent
         return path[::-1]
 

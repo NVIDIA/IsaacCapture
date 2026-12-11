@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ..sdk.errors import ValidationError
@@ -63,6 +64,16 @@ def _list_processes(registry: Registry) -> str:
     return "\n".join(blocks)
 
 
+def _with_absolute_robot_profile(profile: Profile) -> Profile:
+    """The profile with ``joint_quality.robot_profile`` made absolute, so a resume elsewhere finds it."""
+    settings = profile.joint_quality
+    if not settings or not isinstance(settings.get("robot_profile"), str):
+        return profile
+    return replace(
+        profile, joint_quality={**settings, "robot_profile": str(Path(settings["robot_profile"]).resolve())}
+    )
+
+
 def main(argv: Sequence[str] | None = None, registry: Registry | None = None) -> int:
     """Entry point; returns the process exit status."""
     args = _build_parser().parse_args(argv)
@@ -81,7 +92,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
     else:
         try:
             overrides = _parse_options(args.option)
-            profile = Profile.load(args.profile) if args.profile else None
+            profile = _with_absolute_robot_profile(Profile.load(args.profile)) if args.profile else None
         except (ValueError, ValidationError, OSError) as exc:
             print(exc, file=sys.stderr)
             return EXIT_USAGE

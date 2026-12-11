@@ -132,6 +132,10 @@ def load_robot_profile(path: str | Path) -> RobotProfile:
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValidationError(f"robot profile {path} is malformed: {exc!r}") from exc
+    for limit_name in ("velocity_limit_rad_s", "acceleration_limit_rad_s2"):
+        limit = getattr(profile, limit_name)
+        if not (np.isfinite(limit) and limit > 0):  # NaN would pass every limit comparison
+            raise ValidationError(f"{limit_name} must be a finite positive number")
     for side in SIDES:
         if len(profile.arm_joints[side]) != ARM_DOF or len(profile.hand_joints[side]) != HAND_DOF:
             raise ValidationError(f"{side}: need {ARM_DOF} arm and {HAND_DOF} hand joints")

@@ -411,7 +411,8 @@ def test_results_validate_against_their_descriptors(tmp_path):
         result = evaluate_criterion(descriptor, compute, ref, prof)
         validate_result(CRITERIA[cid][0], result)
         seen[cid] = result["status"]
-    assert seen.pop("hand_articulation_fidelity") == "unavailable"
+    hand_status = seen.pop("hand_articulation_fidelity")
+    assert hand_status == "unavailable"
     assert set(seen.values()) == {"completed"}
 
 

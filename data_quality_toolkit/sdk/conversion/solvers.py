@@ -50,7 +50,6 @@ class Solver(Protocol):
 
     def solve(self, targets: Targets, robot: RobotProfile) -> SolveResult:
         """Solve every kept row, in order."""
-        ...
 
 
 def _pose_error(current: np.ndarray, target: np.ndarray) -> np.ndarray:

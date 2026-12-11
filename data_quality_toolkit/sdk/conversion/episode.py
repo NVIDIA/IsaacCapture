@@ -92,6 +92,8 @@ def _read_aligned(pico: zarr.Group, manus: zarr.Group):
     n = head.shape[0]
     if not (times.shape == (n,) and all(a.shape[0] == n for a in (*controller.values(), *skeleton.values()))):
         raise EvidenceUnavailable("the aligned streams do not have one common row count")
+    if not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
+        raise EvidenceUnavailable("the kept timestamps are not finite and strictly increasing")
     valid = {}
     for side in SIDES:
         name = f"{side}_hand_joint_valid_interp"

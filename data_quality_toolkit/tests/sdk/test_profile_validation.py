@@ -101,3 +101,18 @@ def test_directly_constructed_profile_fails_validate():
         sdk.Profile(streams={"cam-a": sdk.StreamProfile(expected_hz=-1)}).validate()
     with pytest.raises(sdk.ValidationError):
         sdk.Profile(minimum_rate_threshold=2).validate()
+
+
+@pytest.mark.parametrize(
+    "budgets",
+    [
+        {"full_fraction": -1},
+        {"minimum_fraction": NAN},
+        {"minimum_fraction": 0.9, "full_fraction": 0.5},
+        {"full_fraction": 1.5},
+    ],
+    ids=repr,
+)
+def test_joint_quality_fractions_must_be_ordered_in_range(budgets):
+    """A fraction outside (0, 1] or a minimum above full credit is rejected."""
+    bad({"profile_id": "x", "joint_quality": {"budgets": budgets}})

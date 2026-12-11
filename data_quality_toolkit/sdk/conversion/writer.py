@@ -170,13 +170,28 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
     return ConversionResult(output, output / MANIFEST_PATH, output / DIAGNOSTICS_PATH, n)
 
 
+def _private_default_root(path: Path) -> Path:
+    """Create ``path`` owner-only, or refuse a directory another account owns or others can write."""
+    import os
+    import stat
+
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValidationError(f"default export directory {path} is not private to this user; set export_dir")
+    return path
+
+
 def _export_root(art: JointArtifacts, settings: dict[str, Any]) -> Path:
     """Where this result's published dataset lives: one directory per artifact identity."""
     import os
     import tempfile
 
     base = settings.get("export_dir") or settings.get("cache_dir") or os.environ.get("DQT_CACHE_DIR")
-    base = Path(base) if base else Path(tempfile.gettempdir()) / "dqt-published"
+    if base:
+        base = Path(base)
+    else:
+        base = _private_default_root(Path(tempfile.gettempdir()) / f"dqt-published-{os.getuid()}")
     return base / "lerobot" / artifact_identity(art)
 
 
@@ -195,6 +210,8 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evalu
                 if not (root / MANIFEST_PATH).is_file():
                     raise
         pub = read_published(root)
+        if pub.action.shape[0] != len(art.times):  # a truncated export must not be scored as complete
+            raise EvidenceUnavailable("the published commands do not match the episode's rows")
         evaluation = Evaluation(
             art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.hand_model
         )
