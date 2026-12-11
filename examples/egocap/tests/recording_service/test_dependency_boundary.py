@@ -48,6 +48,10 @@ _ALLOWED_THIRD_PARTY_MODULES = frozenset(
         "uvicorn",
     }
 )
+#: The optional ``human1m`` extra's modules, importable only by the Human-1M adapter module, so a native install
+#: (and every other service module) stays free of them.
+_OPTIONAL_HUMAN1M_MODULES = frozenset({"data_quality_toolkit", "pyarrow"})
+_HUMAN1M_ADAPTER = "human1m_recorder.py"
 _ALLOWED_OWN_PACKAGES = frozenset({"egocap", "recording_service", "capture_server", "egocap_web"})
 _ALLOWED_TOP_LEVEL_MODULES = (
     frozenset(sys.stdlib_module_names) | _ALLOWED_THIRD_PARTY_MODULES | _ALLOWED_OWN_PACKAGES
@@ -94,7 +98,7 @@ def _scan(files, package: str):
     return {f.name: _forbidden(_edges(f, package)) for f in files if _forbidden(_edges(f, package))}
 
 
-def _undeclared(edges) -> list[str]:
+def _undeclared(edges, extra: frozenset[str] = frozenset()) -> list[str]:
     """Top-level imports that aren't stdlib, an allowed dependency, or one of this project's own
     four packages -- catches a monorepo import or other undeclared third-party package this file
     doesn't name specifically. This does NOT itself reject the acquisition names FORBIDDEN_PREFIXES
@@ -106,14 +110,20 @@ def _undeclared(edges) -> list[str]:
             out.append(m)
             continue
         top = m.split(".", 1)[0]
-        if top not in _ALLOWED_TOP_LEVEL_MODULES:
+        if top not in _ALLOWED_TOP_LEVEL_MODULES and top not in extra:
             out.append(f"{m}.{s}" if s else m)
     return out
 
 
 def _scan_undeclared(files, package: str):
     """Undeclared-import violations across files, keyed by file name."""
-    return {f.name: _undeclared(_edges(f, package)) for f in files if _undeclared(_edges(f, package))}
+    found = {}
+    for f in files:
+        extra = _OPTIONAL_HUMAN1M_MODULES if f.name == _HUMAN1M_ADAPTER else frozenset()
+        bad = _undeclared(_edges(f, package), extra)
+        if bad:
+            found[f.name] = bad
+    return found
 
 
 def test_service_modules_have_no_acquisition_edges():
@@ -180,3 +190,16 @@ def test_undeclared_import_negative_control_is_rejected(tmp_path):
     # installed (it's a test dependency), but not a [project.dependencies] entry
     path.write_text("import pytest\n")
     assert _undeclared(_edges(path, "recording_service")) == ["pytest"]
+
+
+def test_optional_human1m_imports_are_confined_to_the_adapter(tmp_path):
+    """The writer package and pyarrow are accepted in the adapter module and refused in any other module."""
+    source = "import pyarrow.parquet\nfrom data_quality_toolkit.human1m import writer\n"
+    adapter = tmp_path / _HUMAN1M_ADAPTER
+    other = tmp_path / "native_recorder.py"
+    adapter.write_text(source)
+    other.write_text(source)
+    assert _scan_undeclared([adapter], "recording_service") == {}
+    assert _scan_undeclared([other], "recording_service") == {
+        "native_recorder.py": ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
+    }

@@ -1,0 +1,587 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Human-1M recorder and take-format operations, against the real shard writer and against a scripted one.
+
+Tests marked ``real_writer`` need ``data_quality_toolkit.human1m`` (pyarrow, OpenCV, ``ffprobe``, ``ffmpeg``) and
+are skipped with the reason when it cannot be imported. The rest drive the recorder through its constructor hooks.
+"""
+
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from egocap.recording.capture_qc import CaptureQcConfig
+from egocap.recording.dataset_check import Outcome
+from egocap.recording.episode_layout import (
+    IDENTITY_ATTR,
+    EpisodeManifest,
+    episode_dir_names,
+    write_json_atomic,
+)
+from egocap.recording.episode_store import FieldSpec, NumericSourceSpec, VideoSourceSpec
+from recording_service import NumericSample, PixelFormat, VideoSample
+from recording_service import human1m_recorder as rec
+from recording_service.human1m_fields import MANUS, PICO, HandEvidence, Human1MInputs, MissingEvidence
+from recording_service.human1m_recorder import (
+    DELIVERY_FILE,
+    IDENTITY_FILE,
+    SHARD_DIR,
+    Human1MDataRecorder,
+    Human1MError,
+    Human1MFormat,
+)
+from recording_service.recorder import TakeContext
+
+try:
+    import data_quality_toolkit.human1m.writer  # noqa: F401
+    import pyarrow  # noqa: F401
+    from data_quality_toolkit.human1m.writer.checks import WriterError
+
+    _REAL_WRITER_REASON = None
+except ImportError as exc:  # pragma: no cover - depends on the environment
+    WriterError = RuntimeError
+    _REAL_WRITER_REASON = f"the Human-1M writer is not importable: {exc}"
+real_writer = pytest.mark.skipif(
+    _REAL_WRITER_REASON is not None or shutil.which("ffprobe") is None or shutil.which("ffmpeg") is None,
+    reason=_REAL_WRITER_REASON or "ffprobe/ffmpeg are not on PATH",
+)
+
+WIDTH, HEIGHT, FPS = 64, 48, 30.0
+ROWS = 6
+EPISODE_ID = "ep-0"
+INDEX = 0
+
+
+def _eye25() -> np.ndarray:
+    return np.stack([np.eye(4)] * 25)
+
+
+def pico_spec() -> NumericSourceSpec:
+    return NumericSourceSpec(
+        PICO, tuple(FieldSpec(k, "float64", (4, 4)) for k in ("head_pose", "left_pose", "right_pose"))
+    )
+
+
+def glove_spec() -> NumericSourceSpec:
+    fields = []
+    for side in ("left", "right"):
+        fields += [
+            FieldSpec(f"{side}_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec(f"{side}_hand_joint_valid", "bool", (25,)),
+        ]
+    return NumericSourceSpec(MANUS, tuple(fields))
+
+
+def glove_fields() -> dict:
+    out = {}
+    for side in ("left", "right"):
+        out[f"{side}_hand_pose"] = _eye25()
+        out[f"{side}_hand_joint_valid"] = np.ones(25, bool)
+    return out
+
+
+def video_specs() -> tuple[VideoSourceSpec, ...]:
+    return (
+        VideoSourceSpec("head", WIDTH, HEIGHT, FPS),
+        VideoSourceSpec("side", WIDTH, HEIGHT, FPS),
+    )
+
+
+def full_inputs() -> Human1MInputs:
+    evidence = HandEvidence({"left": 1, "right": 0}, {"left": 0.9, "right": 0.0})
+    keys = ("rig_id", "collector_id", "scene_id", "scene", "environment", "country", "capture_privacy")
+    pinhole = {
+        "model": "pinhole",
+        "parameter_names": ["fx", "fy", "cx", "cy"],
+        "intrinsics": [50.0, 50.0, 32.0, 24.0],
+    }
+    return Human1MInputs(
+        metadata={**dict.fromkeys(keys), "task_diversity_id": None},
+        calibration={
+            "views": {"observation.images.main": pinhole, "observation.images.side": pinhole},
+            "extrinsics": {},
+        },
+        head_T_camera=np.eye(4),
+        controller_T_glove={"left": np.eye(4), "right": np.eye(4)},
+        joint_basis=np.stack([np.eye(4)] * 21),
+        hand_evidence=lambda view, continuity, sequence: evidence,
+    )
+
+
+def manifest(**overrides) -> EpisodeManifest:
+    pending, final = episode_dir_names(INDEX)
+    fields = {
+        "session_id": "s",
+        "episode_id": EPISODE_ID,
+        "episode_index": INDEX,
+        "config_digest": "d",
+        "task": "wipe",
+        "operator": "o",
+        "sources": [],
+        "pending_path": pending,
+        "final_path": final,
+    }
+    fields.update(overrides)
+    return EpisodeManifest(**fields)
+
+
+def context(session: Path, **overrides) -> TakeContext:
+    m = manifest(**overrides)
+    return TakeContext(session / m.pending_path, m, (pico_spec(), glove_spec()), video_specs())
+
+
+def frame_image(k: int) -> np.ndarray:
+    image = np.full((HEIGHT, WIDTH, 3), 20 * (k % 10), np.uint8)
+    return image
+
+
+def samples(rows: int = ROWS) -> list:
+    """Two cameras at the reference rate and both trackers at 100 Hz, in capture order, with margin after."""
+    out: list = []
+    last = (rows - 1) / FPS
+    for k in range(rows):
+        t = 10.0 + k / FPS
+        out.append(VideoSample("head", frame_image(k), PixelFormat.RGB8, t, t, source_sequence=k))
+        out.append(VideoSample("side", frame_image(k), PixelFormat.BGR8, t, t, source_sequence=k))
+    for j in range(int((last + 0.2) * 100) + 1):
+        t = 10.0 + j / 100.0
+        out.append(NumericSample(PICO, t, t, {k: np.eye(4) for k in ("head_pose", "left_pose", "right_pose")}))
+        out.append(NumericSample(MANUS, t, t, glove_fields()))
+    out.sort(key=lambda s: s.capture_time)
+    return out
+
+
+def feed(recorder, rows: int = ROWS) -> None:
+    for sample in samples(rows):
+        recorder.append(sample)
+
+
+class CountingEncoder:
+    """An encoder that only counts; ``release``/``abandon`` record the call."""
+
+    instances: list = []
+
+    def __init__(self, encoder, path, width, height, fps, source_config=None):
+        self.path, self.writes, self.released, self.abandoned = path, 0, 0, 0
+        CountingEncoder.instances.append(self)
+
+    def write(self, frame):
+        assert frame.shape == (HEIGHT, WIDTH, 3)
+        self.writes += 1
+
+    def release(self):
+        self.released += 1
+        return True
+
+    def abandon(self):
+        self.abandoned += 1
+        return True
+
+
+@pytest.fixture(autouse=True)
+def _reset_encoders():
+    CountingEncoder.instances = []
+
+
+# -- a scripted shard --
+class FakeFrame:
+    def __init__(self, episode, index):
+        self.episode, self.index, self.fields, self.state = episode, index, {}, "open"
+
+    def write(self, name, value):
+        self.fields[name] = value
+
+    def end(self):
+        self.state = "ended"
+        self.episode.frames.append(self)
+
+    def discard(self):
+        self.state = "discarded"
+
+
+class FakeEpisode:
+    def __init__(self, shard, blocked_attempts):
+        self.shard, self.frames, self.blocked, self.attempts = shard, [], blocked_attempts, 0
+        self.submitted, self.ended = {}, False
+
+    def reserve_video_path(self, video_id, size, codec):
+        return self.shard.destination / f"{video_id}.mp4"
+
+    def begin_frame(self, index, time):
+        self.attempts += 1
+        if self.blocked is None or self.attempts <= self.blocked:
+            raise BlockingIOError("no capacity")
+        return FakeFrame(self, index)
+
+    def submit_video_file(self, video_id, count):
+        self.submitted[video_id] = count
+
+    def end_episode(self):
+        self.ended = True
+
+
+class FakeShard:
+    def __init__(self, destination, config, on_validation, blocked_attempts=0, findings=()):
+        self.destination, self.config, self.on_validation = destination, config, on_validation
+        self.episode = FakeEpisode(self, blocked_attempts)
+        self.findings, self.ended, self.discarded = findings, False, False
+
+    def begin_episode(self, metadata, calibration):
+        self.metadata, self.calibration = metadata, calibration
+        return self.episode
+
+    def end_shard(self):
+        self.ended = True
+        for finding in self.findings:
+            self.on_validation(finding)
+
+    def discard(self):
+        self.discarded = True
+
+
+def scripted(session: Path, *, blocked_attempts=0, findings=(), inputs=None, **overrides):
+    """A recorder over a scripted shard; returns (recorder, the shard once started)."""
+    ctx = context(session, **overrides)
+    ctx.pending_dir.mkdir(parents=True)
+    holder = SimpleNamespace(shard=None)
+
+    def begin(destination, config, on_validation):
+        holder.shard = FakeShard(destination, config, on_validation, blocked_attempts, findings)
+        return holder.shard
+
+    recorder = Human1MDataRecorder(ctx, inputs or full_inputs(), make_encoder=CountingEncoder, begin_shard=begin)
+    return recorder, holder
+
+
+# -- (1) open_recorder --
+def test_open_recorder_creates_the_container_with_its_identity(tmp_path):
+    fmt = Human1MFormat(lambda m: full_inputs())
+    recorder = fmt.open_recorder(context(tmp_path))
+    assert isinstance(recorder, Human1MDataRecorder)
+    container = tmp_path / "episode_0.pending"
+    assert recorder.container == container
+    assert json.loads((container / IDENTITY_FILE).read_text()) == {IDENTITY_ATTR: EPISODE_ID}
+    assert not (container / SHARD_DIR).exists()
+
+
+def test_the_reference_view_must_be_a_recorded_camera(tmp_path):
+    ctx = context(tmp_path)
+    with pytest.raises(Human1MError, match="reference view"):
+        Human1MDataRecorder(ctx, Human1MInputs(reference_view="wrist"))
+
+
+# -- (2) recorder, scripted --
+def test_scripted_take_delivers_rows_and_writes_each_encoder_once_per_row(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder)
+    consumed = recorder.seal()
+    episode = holder.shard.episode
+    assert len(episode.frames) == ROWS
+    assert [f.index for f in episode.frames] == list(range(ROWS))
+    assert all(len(f.fields) == 10 for f in episode.frames)
+    assert [e.writes for e in CountingEncoder.instances] == [ROWS, ROWS]
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+    assert episode.submitted == {"observation.images.main": ROWS, "observation.images.side": ROWS}
+    assert episode.ended and holder.shard.ended
+    assert consumed == {"head": ROWS, "side": ROWS, PICO: consumed[PICO], MANUS: consumed[MANUS]}
+    assert consumed[PICO] > 0 and consumed[MANUS] > 0
+    delivery = json.loads((recorder.container / DELIVERY_FILE).read_text())
+    assert delivery["rows"] == ROWS and delivery["reference"] == "head"
+    assert delivery["frames"] == {"head": ROWS, "side": ROWS}
+    assert {n: e["consumed"] for n, e in delivery["ledger"].items()} == consumed
+    assert delivery["ledger"]["head"]["selected"] == ROWS
+    assert holder.shard.config["views"] == {
+        "observation.images.main": {"width": WIDTH, "height": HEIGHT},
+        "observation.images.side": {"width": WIDTH, "height": HEIGHT},
+    }
+    assert holder.shard.metadata["episode_id"] == EPISODE_ID
+
+
+def test_missing_evidence_stops_the_take_before_any_writer_or_encoder_exists(tmp_path):
+    recorder, holder = scripted(tmp_path, inputs=Human1MInputs())
+    with pytest.raises(MissingEvidence) as caught:
+        recorder.start()
+    assert "head_camera_extrinsics" in caught.value.what
+    assert "hand_visibility_and_confidence" in caught.value.what
+    assert holder.shard is None and CountingEncoder.instances == []
+    assert not (recorder.container / SHARD_DIR).exists()
+    assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+def test_a_blocked_writer_is_retried_until_it_accepts_the_row(tmp_path):
+    recorder, holder = scripted(tmp_path, blocked_attempts=3)
+    recorder.start()
+    feed(recorder, rows=1)
+    recorder.seal()
+    assert holder.shard.episode.attempts == 4
+    assert len(holder.shard.episode.frames) == 1
+
+
+def test_a_writer_that_never_has_capacity_times_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(rec, "FRAME_WAIT_S", 0.05)
+    recorder, holder = scripted(tmp_path, blocked_attempts=None)
+    recorder.start()
+    feed(recorder, rows=1)
+    with pytest.raises(Human1MError, match="accepted no row 0"):
+        recorder.seal()
+    assert holder.shard.episode.attempts > 1
+    assert holder.shard.episode.frames == []
+
+
+def test_a_publication_blocking_finding_fails_the_seal(tmp_path):
+    blocking = SimpleNamespace(code="video.bad", effect="publication_blocked", message="frames disagree")
+    advisory = SimpleNamespace(code="x.note", effect="advisory", message="fine")
+    recorder, _ = scripted(tmp_path, findings=(advisory, blocking))
+    recorder.start()
+    feed(recorder, rows=2)
+    with pytest.raises(Human1MError, match="video.bad: frames disagree"):
+        recorder.seal()
+    assert not (recorder.container / DELIVERY_FILE).exists()
+    assert [f.code for f in recorder.findings] == ["x.note", "video.bad"]
+
+
+def test_abort_releases_the_encoders_and_discards_the_staging_without_a_record(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder, rows=3)
+    assert recorder.abort() is True
+    assert holder.shard.discarded
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+    assert not [p for p in recorder.container.iterdir() if p.name != IDENTITY_FILE]
+
+
+def test_abandon_stops_encoders_and_discards_the_staging(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    assert recorder.abandon() is True
+    assert holder.shard.discarded
+    assert [e.abandoned for e in CountingEncoder.instances] == [1, 1]
+    assert [e.released for e in CountingEncoder.instances] == [0, 0]
+
+
+# -- (2) the real writer --
+@pytest.fixture
+def real_take(tmp_path, request):
+    """A started take on the real writer; its encoders are always released, so a failure cannot hang the run."""
+    fmt = Human1MFormat(lambda m: full_inputs())
+    recorder = fmt.open_recorder(context(tmp_path))
+    recorder.start()
+    request.addfinalizer(recorder.abandon)
+    return fmt, recorder
+
+
+@real_writer
+def test_full_take_with_the_real_writer_passes_integrity(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    consumed = recorder.seal()
+    container = recorder.container
+    assert (consumed["head"], consumed["side"]) == (ROWS, ROWS)
+    assert consumed[PICO] > 0 and consumed[MANUS] > 0
+    assert (container / SHARD_DIR).is_dir() and not (container / "shard.partial").exists()
+    delivery = json.loads((container / DELIVERY_FILE).read_text())
+    assert delivery["rows"] == ROWS
+    assert {n: e["consumed"] for n, e in delivery["ledger"].items()} == consumed
+    report = fmt.check_integrity(container, (pico_spec(), glove_spec()), video_specs(), (PICO, MANUS), consumed)
+    assert report.outcome is Outcome.PASSED, report.issues
+    # A wrong expected count and an unreached required source are named.
+    bad = fmt.check_integrity(container, (), video_specs(), ("nope",), {"head": ROWS + 1})
+    assert bad.outcome is Outcome.FAILED
+    assert any("head: consumed" in i for i in bad.issues) and any("nope" in i for i in bad.issues)
+
+
+@real_writer
+def test_missing_evidence_with_the_real_writer_publishes_nothing(tmp_path):
+    recorder = Human1MFormat(lambda m: Human1MInputs()).open_recorder(context(tmp_path))
+    with pytest.raises(MissingEvidence):
+        recorder.start()
+    assert not (recorder.container / SHARD_DIR).exists()
+
+
+@real_writer
+def test_finalize_publishes_only_the_shard_after_a_real_take(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    recorder.seal()
+    m = manifest()
+    assert fmt.locate(tmp_path, m) == "pending"
+    final = fmt.finalize(tmp_path, m)
+    assert final == tmp_path / "episode_0"
+    assert (final / "data").is_dir() and not (final / IDENTITY_FILE).exists()
+    assert not (tmp_path / "episode_0.pending").exists()
+    assert fmt.locate(tmp_path, m) == "final"
+
+
+@real_writer
+def test_finalize_repeated_after_it_completed_returns_final(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    recorder.seal()
+    final = fmt.finalize(tmp_path, manifest())
+    assert fmt.finalize(tmp_path, manifest()) == final
+
+
+@real_writer
+def test_locate_and_finalize_recover_after_a_crash_behind_the_rename(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    recorder.seal()
+    m = manifest()
+    container = recorder.container
+    (container / SHARD_DIR).rename(tmp_path / "episode_0")
+    assert container.exists()
+    assert fmt.locate(tmp_path, m) == "final"
+    assert fmt.finalize(tmp_path, m) == tmp_path / "episode_0"
+    assert not container.exists()
+
+
+@real_writer
+def test_a_published_shard_of_another_episode_is_foreign(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    recorder.seal()
+    (recorder.container / SHARD_DIR).rename(tmp_path / "episode_0")
+    shutil.rmtree(recorder.container)
+    other = manifest(episode_id="someone-else")
+    with pytest.raises(FileExistsError, match="not owned"):
+        fmt.locate(tmp_path, other)
+
+
+@real_writer
+def test_remove_refuses_a_published_take_and_a_pending_take_of_another_owner(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    recorder.seal()
+    final = fmt.finalize(tmp_path, manifest())
+    with pytest.raises(PermissionError, match="never deleted"):
+        fmt.remove(tmp_path, manifest())
+    assert final.is_dir()
+    fmt.remove(tmp_path, manifest(storage_phase="DISCARDED"))
+    assert final.is_dir()
+
+
+# -- (3) format operations, without the writer --
+def fmt() -> Human1MFormat:
+    return Human1MFormat(lambda m: full_inputs())
+
+
+def make_container(session: Path, identity: str | None = EPISODE_ID) -> Path:
+    pending = session / "episode_0.pending"
+    pending.mkdir(parents=True)
+    if identity is not None:
+        write_json_atomic(pending / IDENTITY_FILE, {IDENTITY_ATTR: identity})
+    return pending
+
+
+def test_locate_pending_with_matching_identity(tmp_path):
+    make_container(tmp_path)
+    assert fmt().locate(tmp_path, manifest()) == "pending"
+
+
+def test_locate_refuses_a_container_of_another_episode(tmp_path):
+    make_container(tmp_path, identity="other")
+    with pytest.raises(PermissionError, match="not owned"):
+        fmt().locate(tmp_path, manifest())
+
+
+def test_locate_adopts_an_unstamped_container_only_while_writing(tmp_path):
+    make_container(tmp_path, identity=None)
+    assert fmt().locate(tmp_path, manifest(storage_phase="WRITING")) == "pending"
+    with pytest.raises(PermissionError):
+        fmt().locate(tmp_path, manifest(storage_phase="CHECKED"))
+
+
+def test_locate_with_both_directories_refuses_to_choose(tmp_path):
+    pending = make_container(tmp_path)
+    (pending / SHARD_DIR).mkdir()
+    (tmp_path / "episode_0").mkdir()
+    with pytest.raises(FileExistsError, match="refusing to choose"):
+        fmt().locate(tmp_path, manifest())
+
+
+def test_locate_with_neither_directory_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        fmt().locate(tmp_path, manifest())
+
+
+def test_locate_final_without_a_readable_owner_is_foreign(tmp_path):
+    (tmp_path / "episode_0").mkdir()
+    with pytest.raises(FileExistsError, match="not owned"):
+        fmt().locate(tmp_path, manifest())
+
+
+def test_a_non_canonical_manifest_path_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="canonical"):
+        fmt().locate(tmp_path, manifest(pending_path="episode_9.pending"))
+
+
+def test_finalize_without_a_shard_or_final_output_raises(tmp_path):
+    make_container(tmp_path)
+    with pytest.raises(FileNotFoundError, match="not published"):
+        fmt().finalize(tmp_path, manifest())
+
+
+def test_remove_deletes_an_owned_container(tmp_path):
+    pending = make_container(tmp_path)
+    (pending / "shard.partial").mkdir()
+    fmt().remove(tmp_path, manifest())
+    assert not pending.exists()
+
+
+def test_remove_refuses_a_foreign_container(tmp_path):
+    pending = make_container(tmp_path, identity="other")
+    with pytest.raises(PermissionError):
+        fmt().remove(tmp_path, manifest())
+    assert pending.exists()
+
+
+def test_remove_with_nothing_left_is_a_no_op(tmp_path):
+    fmt().remove(tmp_path, manifest())
+
+
+def test_write_attributes_writes_nothing(tmp_path):
+    pending = make_container(tmp_path)
+    fmt().write_attributes(pending, {"a": 1})
+    assert [p.name for p in pending.iterdir()] == [IDENTITY_FILE]
+
+
+def test_unavailable_is_the_missing_inputs_and_defaults_to_empty_inputs(tmp_path):
+    assert fmt().unavailable(manifest()) == []
+    assert Human1MFormat().unavailable(manifest()) == Human1MInputs().missing()
+    assert Human1MFormat(lambda m: Human1MInputs()).unavailable(manifest()) == Human1MInputs().missing()
+
+
+def test_check_capture_is_skipped_for_an_empty_policy(tmp_path):
+    report = fmt().check_capture(tmp_path, CaptureQcConfig())
+    assert report.outcome is Outcome.PASSED
+    assert report.issues == () and all(r.outcome is not Outcome.ERROR for r in report.check_results)
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        CaptureQcConfig(pose_streams=((PICO, "head_pose"),)),
+        CaptureQcConfig(camera_expected_fps=(("head", None),)),
+        CaptureQcConfig(camera_parity=("head", "side")),
+        CaptureQcConfig(tracking_gap_sources=(PICO,)),
+    ],
+)
+def test_check_capture_is_an_error_when_a_raw_stream_check_is_enabled(tmp_path, policy):
+    report = fmt().check_capture(tmp_path, policy)
+    assert report.outcome is Outcome.ERROR
+    assert "cannot be measured" in report.issues[0]
+
+
+def test_check_integrity_names_a_missing_delivery_record_and_shard(tmp_path):
+    pending = make_container(tmp_path)
+    report = fmt().check_integrity(pending, (), (), (), {})
+    assert report.outcome is Outcome.FAILED
+    assert any("delivery record" in i for i in report.issues)
+    assert any("not published" in i for i in report.issues)

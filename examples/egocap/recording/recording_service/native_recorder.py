@@ -89,6 +89,11 @@ class NativeFormat:
     kind = KIND
 
     @staticmethod
+    def unavailable(manifest: EpisodeManifest) -> list[str]:
+        """The native format needs nothing beyond the sources."""
+        return []
+
+    @staticmethod
     def open_recorder(context: TakeContext) -> DataRecorder:
         """Create the pending Zarr directory and its store."""
         return EgoCapDataRecorder(
