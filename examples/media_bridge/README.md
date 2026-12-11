@@ -1062,6 +1062,11 @@ DMA-BUF path is unchanged. Processing currently accepts **NV12** from host memor
 CUDA rows, or Jetson DMA-BUFs. Other pixel formats remain supported by the ordinary
 sender, but must be converted to NV12 before using this processing chain.
 
+The OAK colour stream is NV12, but its stereo monochrome streams are GRAY8 and
+cannot use this sender hook yet. Resolution alone does not determine support.
+On Thor, processed CUDA rows are staged through the GPU encoder's supported
+pinned input buffers; this adds a copy. Orin retains native DMA-BUF submission.
+
 On the **client**, with the camera plugin running and the sender environment from
 above, this S56 example downscales both 2560×1984 eyes to 1280×992:
 
@@ -1073,6 +1078,38 @@ above, this S56 example downscales both 2560×1984 eyes to 1280×992:
   --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
   --token-file "$CLIENT_BUNDLE/video.token"
 ```
+
+For **OAK colour**, run the plugin with `oak-three-streams.yaml`, then use this
+alternative to downscale `face/color` from 1280×720 to 640×360. Explicitly name the
+published track: a single-stream sender otherwise defaults to `cam`.
+
+```bash
+"$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
+  --group face --stream face/color --track face/color \
+  --gpu-step box-downscale=2 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
+```
+
+This alternative applies a visible ripple to OAK colour without resizing it:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
+  --group face --stream face/color --track face/color \
+  --gpu-step sine-warp=12,160,0 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
+```
+
+On the **host**, receive either colour example with this mono command, using the
+connection environment from step 5 in the same terminal:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track face/color --display "$VIEWER_MODE" \
+  --seconds 3600 --profiling on --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+For the LiveKit RTP receive mode, its helper must subscribe to `face/color` too.
+Do not request a stereo pair when the sender publishes only the colour track.
 
 For calibrated rectification, obtain one remap table per eye from your calibration
 workflow. Set `LEFT_REMAP` and `RIGHT_REMAP` to their paths **on the client**. Each

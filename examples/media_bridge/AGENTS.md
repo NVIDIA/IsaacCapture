@@ -119,3 +119,7 @@ SPDX-License-Identifier: Apache-2.0
 
 - When extracting shared components from experimental work, compile their tests
   against the public interface; do not carry test calls to unmerged codec APIs.
+
+- Processing examples must state the camera pixel format and published track name;
+  single-stream publication defaults to `cam`, even when the source ID differs.
+  Validate a hardware-specific memory handoff before claiming processing support.
