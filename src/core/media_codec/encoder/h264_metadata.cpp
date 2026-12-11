@@ -43,6 +43,7 @@ H264Metadata::H264Metadata(bool full_range, bool bt709) : impl(std::make_unique<
     impl->context->par_in->codec_id = AV_CODEC_ID_H264;
     impl->context->time_base_in = AVRational{ 1, 1000000 };
     check(av_opt_set_int(impl->context->priv_data, "video_full_range_flag", full_range, 0));
+    // Conversion selects a YUV matrix, not camera primaries or transfer; leave those unspecified.
     check(av_opt_set_int(impl->context->priv_data, "matrix_coefficients", bt709 ? 1 : 6, 0));
     check(av_bsf_init(impl->context));
     impl->packet = av_packet_alloc();

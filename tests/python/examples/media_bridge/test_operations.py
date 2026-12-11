@@ -323,3 +323,30 @@ def test_recording_survives_restart(sender, supervisor, tmp_path):
             except subprocess.TimeoutExpired:
                 plugin.kill()
                 plugin.wait(timeout=5)
+
+
+def test_continuous_restarts_normal_exit(supervisor, tmp_path):
+    count = tmp_path / "count"
+    executable = fake_sender(
+        tmp_path,
+        f"p=pathlib.Path({str(count)!r})\nn=int(p.read_text()) if p.exists() else 0\np.write_text(str(n+1))\n"
+        "assert sys.argv[-2:] == ['--seconds', '0']\nsys.exit(0)\n",
+    )
+    result = subprocess.run(
+        invocation(
+            supervisor,
+            executable,
+            tmp_path,
+            "--seconds",
+            "0",
+            "--restart-attempts",
+            "1",
+        ),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert count.read_text() == "2"
+    assert "restart budget exhausted" in result.stderr + result.stdout

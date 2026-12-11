@@ -116,3 +116,6 @@ SPDX-License-Identifier: Apache-2.0
   one terminal, and that helper subscriptions must cover every viewer track.
 - Initial-frame and stereo-pair deadlines must allow the same startup window;
   a steady-state pairing timeout must not shorten cold-start tolerance.
+
+- When extracting shared components from experimental work, compile their tests
+  against the public interface; do not carry test calls to unmerged codec APIs.
