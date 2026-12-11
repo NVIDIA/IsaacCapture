@@ -31,31 +31,44 @@ public:
         for (const auto& peer : peers)
             sessions.push_back(plugin.messages(connection, { peer, "isaaccapture.clock-sync", 16 }));
         worker = std::jthread(
-            [this, delivery](std::stop_token stop)
+            [this, delivery, &plugin, connection, peers](std::stop_token stop)
             {
                 try
                 {
                     while (!stop.stop_requested())
                     {
-                        for (const auto& session : sessions)
+                        for (std::size_t i = 0; i < sessions.size(); ++i)
                         {
-                            if (session->finished())
-                                throw std::runtime_error("Sender room ended during recorder clock service");
-                            // Bound work per peer so a busy recorder cannot starve other peers or shutdown.
-                            for (unsigned n = 0; n < 16 && !stop.stop_requested(); ++n)
+                            auto& session = sessions[i];
+                            try
                             {
-                                auto message = session->take();
-                                const auto t2 = now();
-                                if (!message)
-                                    break;
-                                if (message->payload.size() != 13 || message->payload[0] != 'Q')
-                                    continue;
-                                std::vector<std::uint8_t> reply(29);
-                                std::copy(message->payload.begin(), message->payload.end(), reply.begin());
-                                reply[0] = 'R';
-                                put(reply, 13, t2);
-                                put(reply, 21, now());
-                                session->send(reply, delivery);
+                                if (!session)
+                                    session = plugin.messages(connection, { peers[i], "isaaccapture.clock-sync", 16 });
+                                if (session->finished())
+                                    throw std::runtime_error("Sender room ended during recorder clock service");
+                                // Bound work per peer so a busy recorder cannot starve other peers or shutdown.
+                                for (unsigned n = 0; n < 16 && !stop.stop_requested(); ++n)
+                                {
+                                    auto message = session->take();
+                                    const auto t2 = now();
+                                    if (!message)
+                                        break;
+                                    if (message->payload.size() != 13 || message->payload[0] != 'Q')
+                                        continue;
+                                    std::vector<std::uint8_t> reply(29);
+                                    std::copy(message->payload.begin(), message->payload.end(), reply.begin());
+                                    reply[0] = 'R';
+                                    put(reply, 13, t2);
+                                    put(reply, 21, now());
+                                    session->send(reply, delivery);
+                                }
+                            }
+                            catch (const std::exception&)
+                            {
+                                if (!connection.url.starts_with("tcp-listen://"))
+                                    throw;
+                                // Clock peers reconnect independently; losing one must not stop video.
+                                session.reset();
                             }
                         }
                         std::this_thread::sleep_for(std::chrono::milliseconds(1));
