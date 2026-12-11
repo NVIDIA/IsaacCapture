@@ -16,8 +16,13 @@ enum class Delivery
     Reliable,
     Lossy
 };
-// Small control/status messages: a bounded application budget, not a transport MTU.
-// The default queue admits 64 KiB of payload; providers may impose smaller wire limits.
+// Conservative small-control-message budget, not a measured optimum or transport MTU.
+// Example: 64 float32 joint values occupy 256 bytes before application metadata/serialization.
+// Payload storage is bounded by capacity * max_message_bytes, excluding strings/allocator overhead.
+// Raising this cap permits larger schemas but raises worst-case memory/copy/serialization work;
+// lowering it rejects more schemas. Neither pads small messages nor changes the queue depth.
+// This is a shared compile-time contract: update both peers/providers, not just one sender.
+// Provider wire limits still apply; 1 KiB alone does not guarantee fragmentation-free delivery.
 inline constexpr std::size_t max_message_bytes = 1024;
 inline constexpr std::size_t max_peer_bytes = 256;
 inline constexpr std::size_t max_topic_bytes = 128;
