@@ -8,6 +8,7 @@ import (
 	"github.com/livekit/server-sdk-go/v2/pkg/samplebuilder"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4"
 	"testing"
 )
 
@@ -158,5 +159,19 @@ func TestDamagedMultiSliceIDR(t *testing.T) {
 	data, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 5, Timestamp: 6, Marker: true}, Payload: []byte{0x65, 5}})
 	if err != nil || !isIDR(data) {
 		t.Fatal("did not recover at intact IDR")
+	}
+}
+
+func TestRetiredTrackCannotEnqueue(t *testing.T) {
+	old, current := &webrtc.TrackRemote{}, &webrtc.TrackRemote{}
+	s := &sink{queue: make(chan accessUnit, 2)}
+	b := &bridge{sinks: map[string]*sink{"eye": s}, tracks: map[string]*webrtc.TrackRemote{"eye": current}}
+	b.deliver("eye", old, accessUnit{flags: 1})
+	if len(s.queue) != 0 {
+		t.Fatal("retired reader enqueued a frame")
+	}
+	b.deliver("eye", current, accessUnit{flags: 1})
+	if len(s.queue) != 1 {
+		t.Fatal("current reader rejected")
 	}
 }
