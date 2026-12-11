@@ -23,6 +23,7 @@ public:
 private:
     std::unique_ptr<NvVideoEncoder> encoder;
     std::uint32_t width, height;
+    std::uint32_t current_bitrate = 0;
     std::vector<std::uint8_t> sps, pps;
     std::unique_ptr<PixelConverter> converter;
 };

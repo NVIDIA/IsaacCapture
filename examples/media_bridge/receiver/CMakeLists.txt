@@ -5,4 +5,3 @@ find_package(Threads REQUIRED)
 add_executable(media_bridge_receiver main.cpp)
 target_compile_features(media_bridge_receiver PRIVATE cxx_std_20)
 target_link_libraries(media_bridge_receiver PRIVATE media_transport::native SDL2::SDL2 Threads::Threads log_bridge::log_bridge_core)
-
