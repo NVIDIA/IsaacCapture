@@ -434,7 +434,11 @@ int main(int argc, char** argv)
             std::string id;
             std::getline(boot, id);
             if (id.empty())
-                throw std::runtime_error("Cannot identify client clock boot");
+            {
+                latency = false;
+                isaaccapture::Logger::get("isaaccapture.media_bridge.sender")
+                    ->warn("Cannot identify client clock boot; continuing capture without profiling markers");
+            }
             for (unsigned char c : id)
             {
                 boot_id ^= c;

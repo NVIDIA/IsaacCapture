@@ -79,6 +79,7 @@ int main(int, char** argv){
  latency::Report disabled(file, false);disabled.add("eye",f,t,t,t);disabled.update();std::ostringstream silent;disabled.print(silent,false);assert(silent.str().empty());
  latency::Report noClock("");std::ostringstream out;noClock.print(out,false);assert(out.str().find("--clock-file")!=std::string::npos);
  latency::Report noTiming(file);f.timing.reset();noTiming.add("eye",f,t,t,t);noTiming.update();out.str("");noTiming.print(out,false,"provider lacks receive timing");assert(out.str().find("provider lacks")!=std::string::npos);
+ out.str("");noTiming.print(out,false);assert(out.str().find("frames lack sender timing")==std::string::npos);
 }
 """
     )
