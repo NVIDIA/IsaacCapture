@@ -711,10 +711,10 @@ extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport
 
 extern "C" const mt::ProviderCapabilities* isaac_media_transport_capabilities_v1()
 {
-    static const mt::ProviderCapabilities capabilities{ 1, sizeof(mt::ProviderCapabilities),
-                                                        mt::Capability::H264Publish | mt::Capability::HostRgbaReceive |
-                                                            mt::Capability::ReliableMessages |
-                                                            mt::Capability::LossyMessages |
-                                                            mt::Capability::VideoTimingPublish };
+    static const mt::ProviderCapabilities capabilities{
+        1, sizeof(mt::ProviderCapabilities),
+        mt::Capability::H264Publish | mt::Capability::HostRgbaReceive | mt::Capability::ReliableMessages |
+            mt::Capability::LossyMessages | mt::Capability::VideoTimingPublish | mt::Capability::VideoTimingReceive
+    };
     return &capabilities;
 }
