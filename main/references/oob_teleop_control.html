@@ -1304,7 +1304,7 @@ and never claims that Wi-Fi dropped. Wi-Fi restoration resumes recovery.</p>
 </section>
 <section id="web-client-ui-has-no-text-oob-host-client">
 <h3>Web client UI has no text (OOB / <code class="docutils literal notranslate"><span class="pre">--host-client</span></code>)<a class="headerlink" href="#web-client-ui-has-no-text-oob-host-client" title="Link to this heading">#</a></h3>
-<p><strong>Cause:</strong> Production webpack emits <code class="docutils literal notranslate"><span class="pre">bundle.js</span></code> (main app, including UIKit MSDF text)
+<p><strong>Cause:</strong> Production webpack emits <code class="docutils literal notranslate"><span class="pre">bundle.js</span></code> (main app, including the in-VR panel and its font)
 and <code class="docutils literal notranslate"><span class="pre">bundle.emulator.js</span></code> (desktop emulation only). If the static cache under
 <code class="docutils literal notranslate"><span class="pre">TELEOP_</span><wbr><span class="pre">WEB_</span><wbr><span class="pre">CLIENT_</span><wbr><span class="pre">STATIC_</span><wbr><span class="pre">DIR</span></code> is missing or outdated — especially a truncated
 <code class="docutils literal notranslate"><span class="pre">bundle.js</span></code> — in-VR text does not render.</p>
