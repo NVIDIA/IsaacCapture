@@ -76,6 +76,7 @@ int main(int, char** argv){
  DecodedFrame f; f.timing=FrameTiming{{t-11000000,t-10000000,t-9000000,t-8000000,t-7000000,t-6000000},7};
  f.transport_available_ns=t-5000000;f.decode_begin_ns=t-4000000;f.decode_ready_ns=t-3000000;
  for(bool verbose:{false,true}) {latency::Report r(file);r.add("eye",f,t-2000000,t-1000000,t);r.update();std::ostringstream out;auto title=r.print(out,verbose);assert(title.find("11.0 ms")!=std::string::npos);assert((out.str().find("encoder begin")!=std::string::npos)==verbose);}
+ latency::Report processed(file);processed.add("eye",f,t-2000000,t-1000000,t,t-900000,t-400000);processed.update();std::ostringstream detail;auto summary=processed.print(detail,true);assert(summary.find("11.0 ms")!=std::string::npos);assert(detail.str().find("GPU processing")!=std::string::npos);assert(detail.str().find("0.50 ms")!=std::string::npos);
  latency::Report disabled(file, false);disabled.add("eye",f,t,t,t);disabled.update();std::ostringstream silent;disabled.print(silent,false);assert(silent.str().empty());
  latency::Report noClock("");std::ostringstream out;noClock.print(out,false);assert(out.str().find("--clock-file")!=std::string::npos);
  latency::Report noTiming(file);f.timing.reset();noTiming.add("eye",f,t,t,t);noTiming.update();out.str("");noTiming.print(out,false,"provider lacks receive timing");assert(out.str().find("provider lacks")!=std::string::npos);

@@ -1125,6 +1125,73 @@ Block-linear input is copied on the GPU into rows for the kernels; processed
 output is a DMA-BUF handed directly to NVENC. Processing adds work, so measure
 its latency separately from the unprocessed baseline.
 
+## Optional GPU processing after encoding
+
+This optional **host-side** hook runs **after GPU decoding and stereo pairing,
+before display or CUDA IPC export**. Compressed video crosses the network as usual;
+rectification and downsampling then run on decoded NV12 GPU buffers. This moves
+processing work from the camera computer to the host. It does not reduce network
+bandwidth; use pre-encoding processing when that is the goal. Choose either hook,
+or deliberately combine them with calibration appropriate to each input.
+
+On the **host**, enable the shared processing kernels in your existing GPU build.
+This requires the CUDA toolkit including `nvcc`, in addition to the GPU receiver
+prerequisites above:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+cmake -S "$IC_DIR" -B "$IC_DIR/build-media-bridge" \
+  -DMEDIA_BRIDGE_GPU=ON -DMEDIA_BRIDGE_HOST_PROCESSING=ON \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
+cmake --build "$IC_DIR/build-media-bridge" --target media_bridge_receiver --parallel 4
+export MEDIA_BRIDGE_RECEIVER="$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver"
+```
+
+Use the receiver connection environment from step 5 in **this same terminal**.
+TCP GPU receive and the patch-free LiveKit RTP helper both support this hook.
+The stock LiveKit CPU receiver, ordinary CPU window and XR path do not currently
+support it; selecting an incompatible display gives an error rather than silently
+copying images through the CPU.
+
+To try host downsampling without calibration, this complete stereo command applies
+`box-downscale=2` to both eyes and displays them through CUDA IPC:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track head/left --track head/right \
+  --stereo head/left,head/right --display gpu-ipc --seconds 3600 \
+  --gpu-step box-downscale=2 --profiling verbose \
+  --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+For host rectification, set `LEFT_REMAP` and `RIGHT_REMAP` to your calibrated
+`ICRMAP01` files **on the host**, then run this alternative. Each table must match
+the decoded eye's resolution, orientation and lens. The table can incorporate
+crop and resize. Keep the clock probe from step 7 running for qualified PP2P:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track head/left --track head/right \
+  --stereo head/left,head/right --display gpu-ipc --seconds 3600 \
+  --gpu-step "head/left:rectify=$LEFT_REMAP" \
+  --gpu-step "head/right:rectify=$RIGHT_REMAP" \
+  --profiling verbose --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+Use `--display gpu` instead for display in the receiver process. Add
+`--track face/color` to either command for an OAK third view: unprefixed steps
+apply to every selected track; per-eye rectification leaves that third view
+unchanged. Steps run in command-line order. Invalid calibration is rejected when
+the first decoded frame establishes the input dimensions.
+
+This uses the same `GpuStep` framework and rectification kernels credited above;
+no LiveKit SDK patch or transport interface change is required. Frame identity,
+source timestamps and colour metadata are preserved. Output buffers remain on
+the GPU, with bounded leases retained until downstream GPU reads complete.
+Omitting `--gpu-step` bypasses processing. PP2P includes its cost, and `verbose`
+adds a separate GPU-processing contributor; the total still ends at viewer
+submission, not physical display illumination.
+
 ## Recorder compatibility
 
 The sender can answer egocap's `isaaccapture.clock-sync` protocol on the same
