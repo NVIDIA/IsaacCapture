@@ -17,6 +17,9 @@ struct Connection
     std::string url, token;
 };
 /// One fixed-size H.264 track; camera capture, encoding and presentation belong to the application.
+/// Future HEVC/AV1 support needs an explicit codec + bitstream format here, with profile/bit-depth
+/// constraints and initialization data when required. Default to H.264; reject unsupported combinations.
+/// Carry that description to subscribers before frames; layout changes require a plugin ABI revision.
 struct VideoConfig
 {
     std::string track = "cam";
@@ -25,6 +28,10 @@ struct VideoConfig
 struct EncodedFrame
 {
     // Owns one Annex-B H.264 access unit. Nonzero timestamp uses the sender's monotonic clock.
+    // For future codecs, keep owned bytes/IDs/timestamps; define the unit per configured format
+    // (e.g. HEVC access unit or AV1 temporal unit of OBUs), not an assumed H.264 NAL layout.
+    // keyframe must denote a usable random-access point with required initialization available;
+    // reordered output also needs explicit presentation/decode timing, beyond this low-delay contract.
     std::vector<std::uint8_t> data;
     std::uint64_t timestamp_us = 0;
     std::uint32_t frame_id = 0;
