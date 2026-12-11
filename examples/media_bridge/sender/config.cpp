@@ -79,10 +79,10 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
         if (root["latency"] && root["profiling"])
             throw std::invalid_argument("Use profiling or legacy latency in a sender profile, not both");
         const std::set<std::string> sequences = { "group", "stream", "clock-peer", "gpu-step" };
-        const std::set<std::string> scalars = { "url",          "token-file", "transport-plugin", "ca-file",
-                                                "encoder",      "seconds",    "camera-timeout",   "bitrate",
-                                                 "idr-frames", "color-range",      "color-matrix",
-                                                "timestamp",    "track",      "output",           "profiling" };
+        const std::set<std::string> scalars = { "url",        "token-file",  "transport-plugin", "ca-file",
+                                                "encoder",    "seconds",     "camera-timeout",   "bitrate",
+                                                "idr-frames", "color-range", "color-matrix",     "timestamp",
+                                                "track",      "output",      "profiling" };
         const std::set<std::string> paths = { "token-file", "transport-plugin", "ca-file", "output" };
         const auto base = std::filesystem::absolute(file).parent_path();
         auto path = [&](const std::string& text)

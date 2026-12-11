@@ -225,7 +225,8 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (groups.empty() || (output.empty() && url.empty()) || (!url.empty() && !plugin_path.empty() && token_file.empty()))
+        if (groups.empty() || (output.empty() && url.empty()) ||
+            (!url.empty() && !plugin_path.empty() && token_file.empty()))
             throw std::invalid_argument("Supply --group and --output and/or --url with --token-file");
         if (!clock_peers.empty() && url.empty())
             throw std::invalid_argument("--clock-peer requires a transport connection");
