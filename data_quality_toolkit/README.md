@@ -83,6 +83,46 @@ Camera names and configured rates are resolved in this order, and the evidence n
 A camera with neither is unassessed. The sidecar is part of the episode revision, so editing it invalidates cached
 results.
 
+## Benchmark configuration by gate
+
+A benchmark directory holds a small `profile.json` and one file per enabled gate; the SDK registry still defines
+gate ids, members and rule versions. Pass its path (or `profile.json`) wherever a profile is accepted, to
+`open_dataset(source, profile=...)` and to `episode-batch run --profile`.
+
+```text
+benchmark/
+  profile.json          {"schema_version": 2, "profile_id": "capture-benchmark/v1"}
+  gates/timing.json     one file per gate, named by its gate id; presence enables the gate
+  models/...            assets a gate file references, kept inside this directory
+```
+
+A gate file carries `schema_version` (1), the gate's own settings, `minimum_levels` (only that gate's members) and
+an optional `preprocessing` object. `gates/timing.json` takes `streams`, `camera_streams` and
+`minimum_rate_threshold` as in the profile; `benchmarks/default/` reproduces the default profile. A gate the
+benchmark has no file for returns `unavailable` ("not configured by profile ...").
+
+- **File references** resolve against the file that declares them, must stay inside the benchmark directory and
+  must exist, so a directory can be moved intact. Invalid configuration raises `ValidationError` naming the file
+  and field.
+- **Preparation.** Every gate has a preprocessing stage: resolve configuration, prepare the episode once, run the
+  member checks, apply the gate rule. Omitting `preprocessing` selects the pass-through processor, which hands the
+  native episode to the criteria. A gate registers its processors (`sdk.preparation.Processor`: `parse`, `assets`,
+  `episode_dependencies`, `build`, `load`) with `register_gate(descriptor, rule, GateSettings(...))`, and the file
+  selects one with `"preprocessing": {"processor": "<id>", ...}`. The product is built once per episode and
+  identity, published atomically, and shared by a whole-gate run and a direct criterion run. `Processor.assets`
+  returns every file the processor reads, including files its own files name, so nested references are pinned
+  without a generic scanner; `episode_dependencies` covers per-episode inputs outside the episode directory.
+- **Identity.** A gate's configuration digest covers its effective settings, rule and member versions and the
+  contents of every referenced asset. Results and cached products are keyed by it, so editing one gate's file
+  leaves other gates' results reusable. The preparation digest covers only the processor, its settings and the
+  assets it reads: changing a threshold reruns scoring against the same product; changing a processor setting or an
+  asset rebuilds it. A legacy `Profile` still applies to every gate with its whole-profile digest.
+- **Batch.** A transforming gate adds a `<gate>_prepare` process that its criteria require. `run` copies the
+  referenced assets under `<work-dir>/configs/<digest>/` and records the resolved configuration in the run
+  manifest; `resume` uses that frozen copy, never the live files, and reports a missing or changed asset as an
+  error. A criterion has one owning gate (the first registered); reusing it in another gate is refused under a
+  per-gate configuration.
+
 ## Criteria and the timing gate
 
 Both criteria read each stream's capture timestamps in recorded order, or its receive timestamps when it has no capture

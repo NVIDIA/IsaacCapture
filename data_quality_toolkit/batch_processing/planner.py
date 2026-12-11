@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .artifacts import ArtifactStore, job_key
-from .episodes import Episode
-from .registry import ArtifactHandle, Registry
+from .episodes import Episode, source_revision
+from .registry import ArtifactHandle, ProcessDefinition, Registry
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,8 @@ class Job:
     outputs: tuple[str, ...] = ()
     #: A reason fixed at planning time that the job cannot run (missing evidence); None when it can.
     unavailable: str | None = None
+    #: The input fingerprint the key was computed from; the runner re-derives it after the run (``job_source``).
+    source: str = ""
 
     @property
     def ident(self) -> tuple[str, str]:
@@ -53,6 +55,25 @@ class Plan:
     def all_jobs(self) -> list[Job]:
         """Every job, episode by episode, prerequisites first."""
         return [job for jobs in self.jobs.values() for job in jobs]
+
+
+def job_source(definition: ProcessDefinition, episode: Episode, revision: str | None = None) -> str:
+    """The fingerprint of everything a job reads from outside the work directory, as keyed at planning.
+
+    Inputs are hashed when the plan is made and read again when the job runs. The runner calls this a second
+    time with a freshly computed ``revision`` after the process returns and refuses to publish if the two
+    differ, so a product is never filed under a key whose inputs changed while it was being built. This is
+    detection, not a snapshot: the build may have read mixed bytes, and the job fails instead of publishing.
+    """
+    source = episode.revision if revision is None else revision
+    if definition.episode_identity is not None:
+        source = f"{source}+{definition.episode_identity(episode)}"
+    return source
+
+
+def current_job_source(definition: ProcessDefinition, episode: Episode) -> str:
+    """``job_source`` recomputed from the files as they are now."""
+    return job_source(definition, episode, source_revision(episode.path))
 
 
 def build_plan(
@@ -86,9 +107,8 @@ def build_plan(
         for name in order:
             definition = registry.get(name)
             input_keys = {dep: keys[dep] for dep in definition.requires}
-            keys[name] = job_key(
-                name, definition.revision, definition.schema, options[name], episode.revision, input_keys
-            )
+            source = job_source(definition, episode)
+            keys[name] = job_key(name, definition.revision, definition.schema, options[name], source, input_keys)
             reason = definition.criterion_inputs(episode) if definition.criterion_inputs is not None else None
             built.append(
                 Job(
@@ -100,6 +120,7 @@ def build_plan(
                     options[name],
                     definition.outputs,
                     reason,
+                    source,
                 )
             )
         jobs[episode.episode_id] = tuple(built)
