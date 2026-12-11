@@ -458,7 +458,7 @@ any engine works once it has one. The supported engine is <a class="reference ex
 plugin, and this guide uses it.</p>
 <p>Use it for a camera on something that moves, such as a headset, a robot’s head or a hand-held
 rig, when you need to know where that camera was for each frame.</p>
-<p>This page shows how to set it up and try it with an OAK-D. The plugin lives at
+<p>This page shows how to set it up and try it with an OAK-D or a ZED Mini. The plugin lives at
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/pose_provider" rel="noopener noreferrer" target="_blank">src/plugins/pose_provider/</a>; its
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/pose_provider/README.md" rel="noopener noreferrer" target="_blank">README</a> has every option, the run log’s fields,
 the engine interface and how to add another engine.</p>
@@ -488,8 +488,9 @@ exists for those platforms only.</p></li>
 <li><p>The tools and prerequisites for a source build of Isaac Capture, listed in
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>. The plugin is not part of the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>
 wheel.</p></li>
-<li><p>An <strong>OAK-D</strong> stereo camera on USB 3, attached to the machine that runs Pose Provider, and
-DepthAI 3 installed as <a class="reference internal" href="../device/cameras/oak.html#oak-camera-oak"><span class="std std-ref">the OAK camera page</span></a> describes.</p></li>
+<li><p>An <strong>OAK-D</strong> stereo camera on USB 3 with DepthAI 3 installed as
+<a class="reference internal" href="../device/cameras/oak.html#oak-camera-oak"><span class="std std-ref">the OAK camera page</span></a> describes, or a <strong>ZED Mini</strong> with the <a class="reference external" href="https://www.stereolabs.com/developers/release" rel="noopener noreferrer" target="_blank">ZED SDK</a>
+installed, attached to the machine that runs Pose Provider.</p></li>
 <li><p>An <strong>OpenXR runtime</strong> for the poses to go through. This guide uses the
 <a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR service</span></a>. No headset is needed.</p></li>
 </ul>
@@ -524,6 +525,9 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <span class="w">    </span>--target<span class="w"> </span>pose_provider_plugin<span class="w"> </span>camera_oak_plugin<span class="w"> </span>se3_printer
 </pre></div>
 </div>
+<p>For a ZED Mini, use <code class="docutils literal notranslate"><span class="pre">-DBUILD_PLUGIN_CAMERA_ZED=ON</span></code> and the target <code class="docutils literal notranslate"><span class="pre">camera_zed_plugin</span></code> in
+place of the OAK-D’s options and target, or add them to build both; CMake finds the ZED SDK
+under <code class="docutils literal notranslate"><span class="pre">ZED_SDK_ROOT</span></code> or in <code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>, and skips the plugin with a warning without it.</p>
 </li>
 <li><p><strong>The OAK-D udev rule.</strong> Without it, DepthAI cannot open the device. Install it once, then
 unplug and reconnect the camera:</p>
@@ -592,6 +596,37 @@ stops it.</p>
 <p>Its frames are a fixed pattern that the engine cannot track, so every sample shows
 <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code>.</p>
 </section>
+<section id="tracking-a-zed-mini">
+<h2>Tracking a ZED Mini<a class="headerlink" href="#tracking-a-zed-mini" title="Link to this heading">#</a></h2>
+<p>The steps are those of <a class="reference internal" href="#tracking-an-oak-d">Tracking an OAK-D</a>, with the ZED camera plugin in place of the OAK-D’s.</p>
+<p><strong>Terminal 1.</strong> Start the CloudXR service and load its environment as for the OAK-D, then start
+the ZED camera plugin with a camera called <code class="docutils literal notranslate"><span class="pre">head</span></code> at 1280x720 and 60 frames a second:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_zed/app/camera_zed_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera<span class="o">=</span>head:resolution<span class="o">=</span>hd720,fps<span class="o">=</span><span class="m">60</span>
+</pre></div>
+</div>
+<p>The frames stay on the GPU, the plugin’s default, and Pose Provider copies each one to host
+memory, so it must see that GPU: give both plugins the same <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code>, or none.
+Set it on the plugin commands only: the CloudXR service can fail to start with it set.</p>
+<p><strong>Terminal 2.</strong> Track the group <code class="docutils literal notranslate"><span class="pre">head</span></code> of the <code class="docutils literal notranslate"><span class="pre">zed</span></code> camera plugin:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+mkdir<span class="w"> </span>-p<span class="w"> </span><span class="nv">$HOME</span>/pose_runs/zed1
+./build/src/plugins/pose_provider/pose_provider_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera-source<span class="o">=</span>head:instance<span class="o">=</span>zed<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--output-collection<span class="o">=</span>pose_zed1<span class="w"> </span>--episode-dir<span class="o">=</span><span class="nv">$HOME</span>/pose_runs/zed1
+</pre></div>
+</div>
+<p><strong>You should see</strong> both eyes copied from the GPU, and the ZED Mini’s rolling shutter with an
+unknown capture moment:</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>Subscribed to camera group 'head', session ...: left eye 'head/left' (on a GPU, copied to host
+memory for each frame), right eye ...
+Ready: ... left eye 'head/left' (ROLLING shutter, capture moment UNKNOWN) as stream 0:
+BT.601 luma from BGRA8, copied, field of view ...
+Running
+</pre></div>
+</div>
+<p><strong>Terminal 3</strong> and stopping are as for the OAK-D, with the collection <code class="docutils literal notranslate"><span class="pre">pose_zed1</span></code>.</p>
+</section>
 <section id="options">
 <h2>Options<a class="headerlink" href="#options" title="Link to this heading">#</a></h2>
 <div class="pst-scrollable-table-container"><table class="table">
@@ -607,8 +642,9 @@ stops it.</p>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--camera-source=GROUP[:OPTION,...]</span></code></p></td>
 <td><p>Required. The camera group to track, which the camera plugin names after the camera.
-<code class="docutils literal notranslate"><span class="pre">instance=NAME</span></code> reads only from the camera plugin of that instance name, <code class="docutils literal notranslate"><span class="pre">oak</span></code> for an
-OAK-D by default; without it, Pose Provider asks every camera plugin of this user.
+<code class="docutils literal notranslate"><span class="pre">instance=NAME</span></code> reads only from the camera plugin of that instance name, by default
+<code class="docutils literal notranslate"><span class="pre">oak</span></code> for an OAK-D and <code class="docutils literal notranslate"><span class="pre">zed</span></code> for a ZED; without it, Pose Provider asks every camera
+plugin of this user.
 <code class="docutils literal notranslate"><span class="pre">left=STREAM</span></code> and <code class="docutils literal notranslate"><span class="pre">right=STREAM</span></code> name the streams, by default <code class="docutils literal notranslate"><span class="pre">GROUP/left</span></code> and
 <code class="docutils literal notranslate"><span class="pre">GROUP/right</span></code>.</p></td>
 </tr>
@@ -626,8 +662,8 @@ one for each run.</p></td>
 plugin may start first: Pose Provider waits for the camera within <code class="docutils literal notranslate"><span class="pre">--startup-timeout</span></code>, 30 s by
 default, and logs what it is waiting for. Stop Pose Provider before the camera plugin; a camera
 plugin that stops or restarts fails the run.</p>
-<p>Pose Provider takes <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code> and <code class="docutils literal notranslate"><span class="pre">bgra8</span></code> streams in host memory. It does not take
-<code class="docutils literal notranslate"><span class="pre">nv12</span></code>, frames on a GPU, IMU samples, or more than one camera.</p>
+<p>Pose Provider takes <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code> and <code class="docutils literal notranslate"><span class="pre">bgra8</span></code> streams, and copies a stream on a GPU to
+host memory for each frame. It does not take <code class="docutils literal notranslate"><span class="pre">nv12</span></code>, IMU samples, or more than one camera.</p>
 </section>
 <section id="reading-the-poses">
 <h2>Reading the poses<a class="headerlink" href="#reading-the-poses" title="Link to this heading">#</a></h2>
@@ -666,8 +702,11 @@ map frame, in meters. It is not the OpenXR session space.</p></li>
 origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.</p></li>
 <li><p><strong>Validity:</strong> <code class="docutils literal notranslate"><span class="pre">is_valid</span></code> is true only while the engine reports that it tracks. Other samples
 carry an identity pose. A valid pose can still be wrong; see <a class="reference internal" href="#tracking">Tracking</a>.</p></li>
-<li><p><strong>Time:</strong> a recorded sample’s time is its left image’s capture time as the camera gives it, the
-end of exposure for the OAK-D.</p></li>
+<li><p><strong>Time:</strong> a recorded sample’s time is its left image’s capture time as the camera gives it. For
+the OAK-D that is the end of exposure, and the <code class="docutils literal notranslate"><span class="pre">Ready:</span></code> line says capture moment
+<code class="docutils literal notranslate"><span class="pre">EXPOSURE_END</span></code>. For the ZED Mini it is the SDK’s time for the image, which the ZED camera
+plugin does not tie to a moment of the exposure, so the <code class="docutils literal notranslate"><span class="pre">Ready:</span></code> line says capture moment
+<code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code>.</p></li>
 </ul>
 </section>
 <section id="tracking">
@@ -781,6 +820,7 @@ sourced.</p></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#requirements">Requirements</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#setup">Setup</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tracking-an-oak-d">Tracking an OAK-D</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tracking-a-zed-mini">Tracking a ZED Mini</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#options">Options</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reading-the-poses">Reading the poses</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tracking">Tracking</a></li>
