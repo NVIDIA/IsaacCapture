@@ -238,6 +238,11 @@ std::string describe(const camera::GroupDescription& group, const CameraSource& 
             return "has stream '" + found->id + "' in " + format_name(found->pixel_format) +
                    ", which has no exact form here";
         }
+        if (found->memory == camera::MemoryKind::DMABUF && found->dmabuf_layout == camera::DmabufLayout::BLOCKS)
+        {
+            return "has stream '" + found->id +
+                   "' in a dmabuf in blocks, which CUDA has no address for; have the camera publish it in rows";
+        }
         *eyes[eye] = *found;
         out.streams[eye] = static_cast<std::size_t>(found - group.streams.begin());
     }
@@ -331,14 +336,22 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
 }
 
 // One stream's image of a frame set with a capture time. Its bytes run from the first row to the last row's pixels: the
-// camera plugin's, or for an image on a GPU their copy in @p staging, made before this returns.
-StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns, std::vector<std::byte>& staging)
+// camera plugin's, or for an image on a GPU their copy in @p staging, made before this returns. @p device is the CUDA
+// device of an image on a GPU, looked up from the image when unset.
+StreamImage stream_image(const camera::ImageView& view,
+                         int64_t capture_ns,
+                         std::vector<std::byte>& staging,
+                         std::optional<camera::CudaDeviceUuid>& device)
 {
     const camera::StreamDescription& stream = *view.stream;
     std::span<const std::byte> plane;
     if (stream.on_gpu())
     {
-        camera::copy_from_cuda(camera::cuda_device_uuid(view.cuda_device_index), staging, view.cuda_plane(0));
+        if (!device)
+        {
+            device = camera::cuda_device_uuid(view.cuda_device_index);
+        }
+        camera::copy_from_cuda(*device, staging, view.cuda_plane(0));
         plane = staging;
     }
     else
@@ -396,6 +409,8 @@ private:
     std::optional<camera::CameraReader> reader_;
     std::optional<SourceDescription> description_; // Until the group's first frame set, which it comes with.
     std::array<std::size_t, 2> streams_{};
+    // The left and right eyes' CUDA devices, from their first images on a GPU; a reader maps a stream's memory once.
+    std::array<std::optional<camera::CudaDeviceUuid>, 2> devices_;
     std::chrono::milliseconds stall_limit_{};
     bool watching_ = false; // The reader's descriptor is in the epoll set.
     std::optional<CameraEvent> next_; // The frame that follows its loss report.
@@ -622,8 +637,8 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
     }
     skipping_ = false;
     skipping_flagged_ = false;
-    const StreamImage left = stream_image(left_view, capture_ns, window_->staging[0]);
-    const StreamImage right = stream_image(right_view, capture_ns, window_->staging[1]);
+    const StreamImage left = stream_image(left_view, capture_ns, window_->staging[0], devices_[0]);
+    const StreamImage right = stream_image(right_view, capture_ns, window_->staging[1], devices_[1]);
     // Copies leave nothing to read in the frame set, so its slots go back to the camera now; the lease still holds the
     // window, so the copies are not overwritten while the frame is held.
     if (left_view.stream->on_gpu() && right_view.stream->on_gpu())

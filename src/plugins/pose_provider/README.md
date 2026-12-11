@@ -74,6 +74,10 @@ too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
 path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
 stops at configuration.
 
+The `gpu` cases of `pose_provider_tests`, which read a camera in CUDA memory, are skipped in
+a build without the CUDA Toolkit or where no CUDA device is visible, as in CI; run them with
+the toolkit and a GPU before pushing a change to the `CameraReader` input.
+
 ## Run
 
 `pose_provider_plugin` runs the linked engine adapter through one run: Preparing, Ready,
@@ -167,8 +171,9 @@ contains `,`, and the group contains no `:`.
   released. The `Subscribed` log line names each copied eye, and the run log's `setup` record
   gives each stream's memory and whether it was staged to host. Pose Provider must see the GPU
   that the frames are on: a `CUDA_VISIBLE_DEVICES` that hides it, or a build without the CUDA
-  Toolkit, fails the run with `CameraInput` as it subscribes. Tested with CUDA memory on
-  x86_64; dmabuf memory (Jetson) is untested.
+  Toolkit, fails the run with `CameraInput` as it subscribes. So does a stream in a dmabuf in
+  blocks, which CUDA has no address to copy from. Tested with CUDA memory on x86_64; dmabuf
+  memory (Jetson) is untested.
 - **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
   than one camera, and IMU input.
 
