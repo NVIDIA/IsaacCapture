@@ -7,8 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 # Episode batch processing
 
 This application is a client of the [Data Quality SDK](../README.md): each SDK criterion and gate is a process here.
-A gate requires its member criteria, so their products are cached and reused, and the gate scores from them. Run
-it from the repository root with `python -m data_quality_toolkit.batch_processing` (shown below as `episode-batch`).
+A gate requires its member criteria, so their products are cached and reused, and the gate scores from them. Installing the
+toolkit provides the `episode-batch` command; `python -m data_quality_toolkit.batch_processing` from the repository root
+is equivalent.
 
 `episode-batch` scans a tree of recorded episodes, freezes the list, and runs selected processes over every
 episode with caching, resume and progress. Each process publishes named artifacts that later processes, reviewers
