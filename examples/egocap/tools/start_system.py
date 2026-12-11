@@ -1236,8 +1236,8 @@ def check_station_cameras(station_config: Path) -> None:
     """Refuse a station file that lists ``video_sources``, which the backend does not accept."""
     try:
         data = yaml.safe_load(station_config.read_text())
-        # Only the first station is ever read by the backend.
-        station = next(iter(data["stations"].values()))
+        # Match the backend's flat and wrapped station layouts; only the first wrapped station is used.
+        station = next(iter(data["stations"].values())) if "stations" in data else data
         requested = [
             source.get("name", source) if isinstance(source, dict) else source
             for source in station.get("video_sources") or []
