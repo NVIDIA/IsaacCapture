@@ -85,7 +85,8 @@ async def test_native_service_writes_no_marker_and_its_session_reopens(tmp_path,
     session = await first.open_session()
     await record(first)
     assert not _marker(session.session_path).exists()
-    assert (await first.close()).released
+    closed = await first.close()
+    assert closed.released
     again = own(RecordingService(make_config(tmp_path)))
     reopened = await again.open_session(session.session_id)
     assert reopened.session_path == session.session_path
@@ -117,7 +118,8 @@ async def test_new_session_is_claimed_once_and_reopens_with_the_same_format(tmp_
     session = await first.open_session()
     assert json.loads(_marker(session.session_path).read_text()) == {"format": "human1m"}
     before = tree(tmp_path)
-    assert (await first.close()).released
+    closed = await first.close()
+    assert closed.released
     again = _h1m_service(own, tmp_path, full_inputs())
     reopened = await again.open_session(session.session_id)
     assert reopened.session_path == session.session_path
@@ -205,7 +207,8 @@ async def test_missing_inputs_refuse_the_start_and_leave_nothing(tmp_path, own):
     names = {p.name for p in tmp_path.rglob("*")}
     assert not names & {"zarr.json", SHARD_DIR, "delivery.json", "identity.json"}
     assert service.snapshot().phase is RecordingPhase.IDLE and not service.pending_episodes()
-    assert (await service.close()).released
+    closed = await service.close()
+    assert closed.released
 
 
 @real_writer
