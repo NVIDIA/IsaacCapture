@@ -68,6 +68,14 @@ GitHub Actions builds the default targets and runs tests.
 3. Describe motivation, changes, and testing in the PR
 4. Link related issues
 
+### Release branches
+A fix reaches a `release/*` branch only after it is merged to `main`. Build the
+release pull request with `git cherry-pick -x <main-commit-sha>` for each commit;
+for a squash-merged pull request that is the squash commit on `main`. The
+`Backport from main` check fails any commit with no such source or with changes
+that differ from it. Check locally with
+`python3 .github/scripts/backport_check.py --base origin/release/<x.y>.x --head HEAD`.
+
 ## Signing Your Work
 
 * We require that all contributors "sign-off" on their commits. This certifies that the contribution is your original work, or you have rights to submit it under the same license, or a compatible license.

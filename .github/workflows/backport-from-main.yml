@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Every commit a release/** pull request adds must be a `git cherry-pick -x` of a
+# commit already on main, with the same changes.
+#
+# pull_request_target runs this file and the checker from main whatever the PR's
+# base, so release branches cut before this workflow existed are covered and a PR
+# cannot edit the check. PR commits are fetched as git data and never executed.
+# GitHub blocks pull_request_target in public repositories unless an Actions policy
+# allows this workflow file.
+#
+# `edited` covers retargeting to a release branch. Do not skip the job on other
+# edits: a skipped run reports success for a required check.
+
+name: Backport from main
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+    branches: ['release/**']
+
+permissions: {}
+
+concurrency:
+  group: backport-from-main-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  backport-from-main:
+    name: Backport from main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted checker
+        uses: actions/checkout@v6
+        with:
+          # pull_request_target resolves github.sha to main, never the PR head.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check commits against main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Credentials for this step only; the partial clone fetches blobs while diffing.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"
+
+          # Fetch main now, not at github.sha, so a re-run sees fixes merged since.
+          git fetch --no-tags --filter=blob:none origin \
+            '+refs/heads/main:refs/remotes/origin/main' \
+            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --filter=blob:none origin "${HEAD_SHA}"
+          fi
+
+          python3 .github/scripts/backport_check.py \
+            --main refs/remotes/origin/main \
+            --base "refs/remotes/origin/${BASE_REF}" \
+            --head "${HEAD_SHA}"
