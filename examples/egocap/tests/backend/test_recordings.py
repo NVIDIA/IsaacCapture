@@ -311,7 +311,7 @@ def test_default_settings_and_imported_catalogs_are_hidden_from_the_recordings_b
 
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     store = OperatorSettingsStore(operator_settings_path(tmp_path))
-    store.save(OperatorSettings(camera_type="oak_d"))
+    store.save(OperatorSettings(camera_type="sensing_gmsl"))
     import_task_file(store.path.parent / "taskfiles", "Tasks.csv", b"Task Name,Task Description\nfold,Fold\n")
     client = _client(monkeypatch, enabled=True, root=tmp_path)
     assert client.get("/recordings/api/list").json()["entries"] == []

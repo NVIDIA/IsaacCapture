@@ -4,7 +4,7 @@
 
 """Takes built in the test and recorded through the real coordinator and the real recording service.
 
-The frames are real wire values: tracking payloads encoded by the capture protocol and JPEG camera images, so a
+The frames are real values: tracking payloads encoded by the capture protocol and decoded LiveKit video, so a
 take goes through the same conversion, ingress, writer and checks as one from a station. The session's
 configuration comes from the application's own factory, so the checks that run are the ones a backend would run.
 """
@@ -12,17 +12,17 @@ configuration comes from the application's own factory, so the checks that run a
 from __future__ import annotations
 
 import hashlib
-import io
 from pathlib import Path
 from types import SimpleNamespace
 
-from PIL import Image
+import numpy as np
 
 from capture_server import protocol as capture_protocol
-from capture_server.client import CameraImage, CaptureFrame
+from capture_server.client import CaptureFrame
 from egocap.recording.capture_qc_policy import CaptureQcPolicy
 from egocap_web import app as app_module
 from egocap_web.recording_session import RecordingSessionCoordinator
+from recording_service import PixelFormat, VideoSample
 from tests.backend.test_recording_adapter import default_tracking_values
 from tests.backend.test_recording_session import (
     _controller_values,
@@ -31,8 +31,18 @@ from tests.backend.test_recording_session import (
 )
 
 CAMERA_NAME = "head_human_camera"
-#: A CaptureServer camera as the capture monitor describes it once accepted.
-CAMERA = SimpleNamespace(name=CAMERA_NAME, width=64, height=48, fps=30.0)
+#: A LiveKit camera as the accepted session offers it.
+CAMERA = capture_protocol.LiveKitCameraStream(
+    stream_id=1,
+    name=CAMERA_NAME,
+    url="ws://livekit",
+    room="room",
+    publisher="pub",
+    track="trk",
+    width=64,
+    height=48,
+    fps=30.0,
+)
 TRACKING_HZ = 60.0
 #: Takes start here on the capture clock; any value works, since only differences are measured.
 START_NS = 50_000_000_000
@@ -41,6 +51,12 @@ ALWAYS_READY = lambda: (True, None)  # noqa: E731
 
 
 STATION = "Bench A"
+
+
+def monitor_offering(cameras=(CAMERA,)):
+    """A capture monitor whose accepted session offers ``cameras`` (LiveKit streams)."""
+    started = SimpleNamespace(streams=tuple(cameras))
+    return SimpleNamespace(native=SimpleNamespace(started=started))
 
 
 def config_factory(
@@ -53,7 +69,7 @@ def config_factory(
 
     The video is written by OpenCV so that no encoder process is involved.
     """
-    monitor = SimpleNamespace(camera_descriptors=tuple(cameras), native=SimpleNamespace(started=None))
+    monitor = monitor_offering(cameras)
     return app_module._recording_config_factory(
         monitor, station, output_root, video_encoder="opencv_mp4v", qc_policy=policy
     )
@@ -110,20 +126,23 @@ def tracking_frame(at_s: float, *, head_x: float, hand_x: float, finger_spread: 
     )
 
 
-def camera_image(at_s: float, index: int, name: str = CAMERA_NAME) -> CameraImage:
-    """One JPEG camera frame at ``at_s`` seconds into the take."""
-    buffer = io.BytesIO()
-    Image.new("RGB", (CAMERA.width, CAMERA.height), color=(index % 255, 40, 90)).save(buffer, format="JPEG")
+def camera_image(at_s: float, index: int, name: str = CAMERA_NAME) -> VideoSample:
+    """One decoded camera frame at ``at_s`` seconds into the take."""
     at_ns = START_NS + int(round(at_s * 1e9))
-    return CameraImage(
-        session_id="capture-1",
-        stream_id=1,
-        sequence=index,
-        capture_time_ns=at_ns,
-        receive_time_ns=at_ns,
-        name=name,
-        jpeg=buffer.getvalue(),
+    return VideoSample(
+        source=name,
+        image=np.full((CAMERA.height, CAMERA.width, 3), (index % 255, 40, 90), dtype=np.uint8),
+        pixel_format=PixelFormat.RGB8,
+        capture_time=at_ns / 1e9,
+        receive_time=at_ns / 1e9,
+        continuity=("clock_mapping", 1),
+        source_sequence=index,
     )
+
+
+def is_picture(frame) -> bool:
+    """Whether a frame of :func:`take_frames` is a camera picture rather than a tracking frame."""
+    return isinstance(frame, VideoSample)
 
 
 def take_frames(
@@ -153,8 +172,10 @@ def take_frames(
 def offer(coordinator: RecordingSessionCoordinator, frames) -> None:
     """Hand frames to the coordinator the way the capture monitor's callbacks do."""
     for frame in frames:
-        if isinstance(frame, CameraImage):
-            coordinator.on_capture_image(frame)
+        if isinstance(frame, VideoSample):
+            # LiveKit video reaches the ingress from the recording source, not through a capture callback.
+            if coordinator._current_ingress is not None:
+                coordinator._current_ingress.offer(frame)
         else:
             coordinator.on_capture_frame(frame)
 

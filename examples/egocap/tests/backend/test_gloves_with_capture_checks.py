@@ -38,7 +38,8 @@ from egocap_web.setup_service import SetupService
 from egocap_web.station_uptime import DOWN, READY
 from recording_service import CalibrationAsset
 from tests.backend.glove_rig import StationThread, write_pair
-from tests.backend.qc_takes import ALWAYS_READY, CAMERA, STATION, take_frames
+from tests.backend.qc_takes import ALWAYS_READY, STATION, monitor_offering, take_frames
+from tests.backend.real_room import HEAD_STREAM, livekit_room  # noqa: F401
 from tests.backend.test_calibration_service import POSITION
 from tests.backend.test_day_report_with_takes_waiting import (
     _files,
@@ -106,7 +107,7 @@ class _Gloves:
 async def _station(root: Path, gloves: _Gloves) -> RecordingContext:
     """A backend's recorder at a station with gloves: the application's two configurations, the one that opens
     sessions and the one that only looks, over the real coordinator. Like a backend, it has read the output."""
-    monitor = SimpleNamespace(camera_descriptors=(CAMERA,), native=SimpleNamespace(started=None))
+    monitor = monitor_offering()
 
     def factory(opens_sessions: bool):
         return app_module._recording_config_factory(
@@ -282,7 +283,7 @@ async def test_a_required_device_is_not_the_stations_fault_while_capture_is_away
 def test_a_station_that_requires_a_glove_says_one_thing_everywhere_while_the_gloves_are_calibrated(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     try:
         with TestClient(real_app) as client:
@@ -344,7 +345,7 @@ def test_a_station_that_requires_a_glove_says_one_thing_everywhere_while_the_glo
 def test_a_take_left_by_a_session_that_kept_no_pair_is_resolved_once_calibration_is_required(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", PAIR[LEFT], PAIR[RIGHT])
     _station_environment(monkeypatch, tmp_path, station)
     try:
@@ -399,7 +400,7 @@ def test_a_take_left_by_a_session_that_kept_no_pair_is_resolved_once_calibration
 def test_the_headset_tools_take_starts_for_an_operator_without_a_pair_and_changes_nothing_of_the_gloves(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", PAIR[LEFT], PAIR[RIGHT])
     _station_environment(monkeypatch, tmp_path, station)
     # The controller-glove offset tool builds on the head camera's installed calibration.

@@ -71,6 +71,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -78,7 +79,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from capture_server.client import CameraImage, CaptureFrame
+from capture_server.client import CaptureFrame
 from egocap_web.livekit_recording import tracking_event_time
 from egocap_web.recording_adapter import (
     RecordingIngress,
@@ -193,6 +194,8 @@ TAKES_BEING_CHECKED = "takes of this session are still being checked"
 #: Said of a take whose checks ended without an answer: nothing judged it, and it is on disk as it was sealed.
 NO_VERDICT = "the take's checks ended without a verdict; it is on disk as it was sealed"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
+#: How often video frames drive the readiness check; a source goes stale over seconds.
+_VIDEO_READINESS_INTERVAL_S = 0.25
 SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
 #: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
@@ -432,6 +435,7 @@ class RecordingSessionCoordinator:
         # reset whenever a fresh RecordingService instance is opened.
         self._tracking_descriptor_checked = False
         self._tracking_supported = False
+        self._last_video_readiness_check = 0.0
         # The descriptor that was checked last. A recording session can outlive the capture session it began
         # with (capture is restarted for another glove pair check, or after it stopped), and each capture
         # session brings a descriptor of its own.
@@ -864,7 +868,7 @@ class RecordingSessionCoordinator:
         try:
             self._begin_take(ingress)
             if self._livekit_source is not None:
-                self._livekit_source.start(ingress, video_failed)
+                self._livekit_source.start(ingress, video_failed, self._check_ready_after_video_frame)
             return await self._open_take(frozen_context, ingress, episode_of, feed_failures)
         except BaseException:
             # A start that ended before its ingress was given an episode leaves nothing behind: what was held
@@ -1787,11 +1791,9 @@ class RecordingSessionCoordinator:
         not the only check).
 
         Also re-runs the SAME readiness check on every accepted frame
-        while a take is active -- this native-callback stream is already
-        firing continuously whenever tracking is alive, so reusing it
-        here detects a required source (e.g. one camera) going stale or
-        disappearing mid-take with no new timer/poll loop. See
-        ``_check_still_ready_while_recording``."""
+        while a take is active; the LiveKit video feed runs it per video
+        frame too, which is what notices tracking falling silent while
+        video keeps arriving. See ``_check_still_ready_while_recording``."""
         if self._current_ingress is None:
             return
         self._check_still_ready_while_recording()
@@ -1811,16 +1813,14 @@ class RecordingSessionCoordinator:
             return
         self._current_ingress.offer(frame)
 
-    def on_capture_image(self, image: CameraImage) -> None:
-        """Offers one raw camera image to the currently-active take's
-        ingress, if any -- never blocks, never decodes here. Also
-        re-checks readiness, same as ``on_capture_frame`` -- this is what
-        catches tracking going stale/stalling while a camera keeps
-        flowing (the symmetric case)."""
-        if self._current_ingress is None:
+    def _check_ready_after_video_frame(self) -> None:
+        """The readiness check, run from the video feed at most once per ``_VIDEO_READINESS_INTERVAL_S``: video
+        arrives far faster than a source can go stale, and each check reads the whole readiness state."""
+        now = time.monotonic()
+        if now - self._last_video_readiness_check < _VIDEO_READINESS_INTERVAL_S:
             return
+        self._last_video_readiness_check = now
         self._check_still_ready_while_recording()
-        self._current_ingress.offer(image)
 
     def _check_still_ready_while_recording(self) -> None:
         """Forwards a required-source readiness failure discovered WHILE a

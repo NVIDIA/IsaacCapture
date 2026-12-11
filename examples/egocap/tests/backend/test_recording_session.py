@@ -848,7 +848,7 @@ class _MediaSource:
     async def prepare(self):
         pass
 
-    def start(self, ingress, on_failure):
+    def start(self, ingress, on_failure, on_frame=None):
         pass
 
     def joined(self):

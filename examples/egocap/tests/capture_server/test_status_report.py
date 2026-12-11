@@ -78,15 +78,6 @@ def _snapshot() -> p.StatusSnapshot:
                 error="",
             ),
         ),
-        cameras=(
-            p.CameraStatus(
-                name="cam-a",
-                stream_id=16,
-                status=p.DeviceState.DISCONNECTED,
-                reason=p.StatusReason.NONE,
-                error="unplugged",
-            ),
-        ),
     )
 
 
@@ -127,17 +118,11 @@ def test_report_names_mode_session_sources_and_check():
 
 def test_report_lists_each_session_camera_once_from_the_inventory():
     inventory = p.ServerCamera(
-        name="cam-a",
-        transport="capture_server",
-        selected=True,
-        device_id="/dev/video0",
-        state=p.DeviceState.DISCONNECTED,
-        error="unplugged",
+        name="cam-a", selected=True, room="room-a", track="track-a", width=1280, height=720, fps=30.0
     )
     lines = status_report.format_report(_reply(cameras=(inventory,))).splitlines()
     camera_lines = [line for line in lines if line.startswith("camera cam-a")]
-    assert len(camera_lines) == 1
-    assert "in session; disconnected (unplugged)" in camera_lines[0]
+    assert camera_lines == ["camera cam-a: LiveKit room room-a, track track-a, 1280x720 @ 30 fps; in session"]
     assert "provider OpenXR: failed (runtime crashed)" in lines
     assert "device Left glove: connected" in lines
 

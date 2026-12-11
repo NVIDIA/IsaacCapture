@@ -34,7 +34,7 @@ def _reply() -> p.ServerStatusReply:
         session_id=None,
         status=None,
         network_check=None,
-        cameras=(p.ServerCamera(name="head", transport="livekit", selected=False, room="r", track="t"),),
+        cameras=(p.ServerCamera(name="head", selected=False, room="r", track="t"),),
     )
 
 
@@ -112,15 +112,6 @@ def test_a_reply_with_a_status_carries_the_nanosecond_clock_as_a_decimal_string(
                 error="",
             ),
         ),
-        cameras=(
-            p.CameraStatus(
-                name="head",
-                stream_id=1,
-                status=next(iter(p.DeviceState)),
-                reason=next(iter(p.StatusReason)),
-                error="",
-            ),
-        ),
         network_check=p.NetworkCheckStatus(
             state=p.NetworkCheckState.READY,
             session_id="s-1",
@@ -138,7 +129,7 @@ def test_a_reply_with_a_status_carries_the_nanosecond_clock_as_a_decimal_string(
         session_id="s-1",
         status=snapshot,
         network_check=snapshot.network_check,
-        cameras=(p.ServerCamera(name="head", transport="livekit", selected=True, room="r", track="t"),),
+        cameras=(p.ServerCamera(name="head", selected=True, room="r", track="t"),),
     )
 
     async def query_status(self):
@@ -152,9 +143,9 @@ def test_a_reply_with_a_status_carries_the_nanosecond_clock_as_a_decimal_string(
     assert re.fullmatch(r"\d+", status["updated_at_ns"])
     assert status["updated_at_ns"] == str(updated_at_ns)
     expected = snapshot.to_json()
-    for key in ("providers", "devices", "cameras", "network_check"):
+    for key in ("providers", "devices", "network_check"):
         assert status[key] == expected[key]
     assert status["providers"][0]["id"] == "prov"
-    assert status["cameras"][0]["name"] == "head"
+    assert "cameras" not in status
     assert status["network_check"]["generation"] == "gen-1"
     assert [c["name"] for c in response.json()["cameras"]] == ["head"]

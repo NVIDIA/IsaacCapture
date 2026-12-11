@@ -25,7 +25,7 @@ from egocap.recording.capture_qc_policy import CaptureQcPolicy, effective_mappin
 
 from . import recordings
 from .config import CaptureStatusConfig, VisualizationConfig
-from .preview_protocol import CAMERA_SAMPLE_HZ, TRACKING_SAMPLE_HZ
+from .preview_protocol import TRACKING_SAMPLE_HZ
 from .preview_routes import configured_allowed_origins, trusted_hostnames
 from .recording_command import control_token_valid
 from .station_config import ResolvedStation
@@ -134,12 +134,8 @@ class EffectiveSettings:
                 "profile_label": capture.profile_label,
                 "sources": [_enum_name(source) for source in capture.sources],
                 "plugins": [_enum_name(plugin) for plugin in capture.plugins],
-                # CameraSelection is a TypedDict, so keys are read by subscript, not attribute.
-                "cameras": [
-                    {"name": camera["name"], "type": _enum_name(camera["type"])} for camera in capture.cameras
-                ],
             },
-            "preview": {"camera_sample_hz": CAMERA_SAMPLE_HZ, "tracking_sample_hz": TRACKING_SAMPLE_HZ},
+            "preview": {"tracking_sample_hz": TRACKING_SAMPLE_HZ},
             "station": {
                 "path": str(self.station_path) if self.station_path is not None else None,
                 "error": self.station_error,

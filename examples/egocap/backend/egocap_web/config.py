@@ -22,9 +22,9 @@ from capture_server import protocol as p
 @dataclass(frozen=True)
 class CaptureStatusConfig:
     """One fixed CaptureServer attempt's configuration, with defaults that work against a local
-    mock CaptureServer for development. station_label and cameras are overridden by the station
+    mock CaptureServer for development. station_label is overridden by the station
     YAML when configured (see app.py's lifespan); the rest is fixed except for the CaptureServer
-    URL. No cameras are requested until a station YAML configures them."""
+    URL."""
 
     capture_server_url: str = "ws://127.0.0.1:8082"
     station_label: str = "Station 01"
@@ -34,7 +34,6 @@ class CaptureStatusConfig:
         p.SourceType.CONTROLLERS,
         p.SourceType.HANDS,
     )
-    cameras: tuple[p.CameraSelection, ...] = field(default_factory=tuple)
     plugins: tuple[p.PluginType, ...] = field(default_factory=tuple)
     #: The Manus plugin outputs to request. The raw fingertip sensors are sent and recorded only when asked for.
     manus_datasets: tuple[p.ManusDataset, ...] = (p.ManusDataset.HUMAN,)

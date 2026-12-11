@@ -424,11 +424,11 @@ describe("the calibration tools", () => {
   });
 
   it("does not open a tool that is for another camera type than the station's, and says which it is for", async () => {
-    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 3 ? { ...tool, applies_to: "sensing_gmsl" } : tool));
-    await renderTab(SETUP_READY, { stationSetup: withTools(tools, "oak_d") });
+    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 3 ? { ...tool, applies_to: "other_camera" } : tool));
+    await renderTab(SETUP_READY, { stationSetup: withTools(tools, "sensing_gmsl") });
     const buttons = screen.getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
     expect(buttons.map((button) => button.disabled)).toEqual([false, false, false, true]);
-    expect(screen.getByText(`${TOOLS_FIXTURE[3].description} — for SENSING GMSL cameras stations.`)).toBeTruthy();
+    expect(screen.getByText(`${TOOLS_FIXTURE[3].description} — for other_camera stations.`)).toBeTruthy();
   });
 
   it("says why the tools cannot be listed and still shows the checklist", async () => {

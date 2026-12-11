@@ -9,9 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 The capture preview React page. `useCaptureSession` (`src/useCaptureSession.ts`)
 owns one `WS /api/session` connection: a snapshot on bootstrap and every
 lifecycle change, a heartbeat snapshot at least once a second, and sampled
-tracking bytes once capture is running. Camera previews are plain `<img>`
-elements pointed at `GET /stream{id}` (MJPEG), bound to the backend/session
-identity advertised in the snapshot. This page never starts, stops, or
+tracking bytes once capture is running. Camera previews are the page's own LiveKit
+connections to the streams the snapshot advertises; the backend relays no camera
+pictures. This page never starts, stops, or
 reconfigures capture itself -- a browser reconnect repairs delivery only.
 `GET /api/capture-status` is a thin inspection endpoint; the page's live
 updates come over the WebSocket connection instead.
@@ -69,7 +69,7 @@ web presentation metadata.
 | `capture.status` | Latest `CaptureStatus` projection (startup stage/message/`StatusSnapshot`), else `null`. |
 | `capture.stopped` | Reason/diagnostic once the attempt has ended, else `null`. |
 | `capture.binary_generation` | Nonzero once this connection's descriptors are installed; `null` before acceptance and after terminal completion. It counts the capture sessions the backend had accepted, so it changes when the backend starts another one. |
-| `samples.tracking`, `samples.cameras` | Latest sequence (decimal string) and backend-local `age_ms` per advertised stream; `samples.cameras[].url` is the `GET /stream{id}` URL for that camera. |
+| `samples.tracking` | Latest sequence (decimal string) and backend-local `age_ms` of the tracking stream. |
 | `visualization` | Optional web-presentation member, not a capture fact: the 3D view's `status` (`disabled`, `ready`, `unavailable`), the `url` to embed and a short `diagnostic`. Absent from a backend without the 3D view; the page treats absence as no 3D view. |
 
 ### Binary tracking messages
@@ -82,17 +82,12 @@ snapshot's own descriptor (never hardcoded offsets).
 
 ## Camera rate and latency readout
 
-Each camera tile shows a stat line under its name, e.g. `47.9 / 60 Hz · 21 ms`:
-the frame rate measured by the page against the rate the session advertised for
-that stream, then the newest frame's producer-side age. The measured rate is the
-camera's `samples.cameras[].sequence` delta over the receipt times of the last ~4 s
-of snapshots (`src/cameraRates.ts`); it reads `—` until ~1.5 s of history exists
-and is hidden whenever the tile is stale or disconnected, so it never looks current
-when it isn't. Snapshots arrive about once a second, so a per-frame jitter figure
-cannot be derived here and is deliberately not shown; measure jitter on the backend
-or with a direct `/stream{id}` client instead.
+Each camera tile shows a stat line under its name, e.g. `47.9 fps · 21 ms latency`: the page's own count of
+presented frames over one-second windows, then the mean age of the displayed frame since the publisher stamped it.
+Latency needs the publisher's per-frame stamp, a current clock mapping to the publisher and a stream whose timestamp
+basis is on the publisher's monotonic clock; without them the tile reads `– ms latency`.
 
-A camera that arrives over LiveKit has a tile of its own (`src/LiveKitCameraTile.tsx`), fed by the page's own
+Each tile (`src/LiveKitCameraTile.tsx`) is fed by the page's own
 connection to the room. The backend is in that room only while a take records or a calibration check of the
 head camera runs, so with the control token entered and the page in view, the page tells it every two seconds what each such tile sees: frames arriving, a subscribed
 track that sends none, a track its sender has not published, or a room the page could not join
@@ -708,9 +703,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
   view are never pushed off the screen; with the hand view above them a short window has no room for all three, and
-  the side panel scrolls to Details instead). The session details list the capture server's own cameras with
-  their state; cameras that arrive over LiveKit are not in the capture status, so they are counted and named in
-  one line that points at the camera tiles and the Devices checklist for their state.
+  the side panel scrolls to Details instead). The session details count and name the cameras that arrive over LiveKit in
+  one line that points at the camera tiles and the Devices checklist for their state; the capture status carries no camera.
 - **Closing the side panel.** The button at the top of the divider, *Close side panel*, takes the panel and the
   divider out of the page, and the cameras, the status bar and the controls take the full width. The same button
   stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`), and a status
@@ -857,22 +851,17 @@ Fixed defaults the backend starts with, set in `backend/egocap_web/config.py`'s
 | Station label | `Station 01` | the station YAML's label, see below |
 | Profile label | `Headset and hands` | fixed |
 | Sources | head, controllers, hands | fixed |
-| Cameras | none requested | the station YAML's `video_sources`, see below |
 | Plugins | none | `EGOCAP_CAPTURE_PLUGINS`, a comma-separated list of plugin names (case-insensitive); only `manus` exists today, so `manus` requests glove hand tracking. An unknown name stops the backend at startup. |
 | Manus datasets | human | `EGOCAP_MANUS_DATASETS`, a comma-separated list of `human`, `sensors`; `human,sensors` also sends and records each glove's raw fingertip sensors. Used only with the `manus` plugin. |
-| Tracking sources | head, controllers, hands | `EGOCAP_CAPTURE_SOURCES`, a comma-separated list of `head`, `controllers`, `hands`, or `none` for a cameras-only session that needs no headset and no IsaacCapture (it cannot be combined with `EGOCAP_CAPTURE_PLUGINS`). |
-| Preview sample rates | 10 Hz cameras, 10 Hz tracking | `EGOCAP_CAMERA_SAMPLE_HZ`, `EGOCAP_TRACKING_SAMPLE_HZ`: how often the page is sent camera frames / tracking samples (positive Hz). Raise to the capture rate (e.g. `60`) to see the native feed; every viewer pays for each sample. |
+| Tracking sources | head, controllers, hands | `EGOCAP_CAPTURE_SOURCES`, a comma-separated list of `head`, `controllers`, `hands`, or `none` for a session with no tracking, which needs no headset and no IsaacCapture (it cannot be combined with `EGOCAP_CAPTURE_PLUGINS`). |
+| Preview sample rate | 10 Hz tracking | `EGOCAP_TRACKING_SAMPLE_HZ`: how often the page is sent tracking samples (positive Hz). Raise to the capture rate (e.g. `60`) to see the native feed; every viewer pays for each sample. |
 
 Optionally, `EGOCAP_STATION_CONFIG` points at a deployment station YAML (see
 `backend/egocap_web/station_config.py`, and the shipped
 `recording/egocap/stations/ego_stations.example.yaml` template) that seeds the station label, the
-initial task instruction, the configured operator name, the recording output root, and the
-cameras requested from CaptureServer (each `video_sources` entry's `name`/`type` becomes one
-client camera selection) at startup. Each `name` must match one of the names the running
-CaptureServer instance actually knows about (its own `--camera` list, mock or real) -- an unknown
-name rejects the whole capture session, not just that one camera. Unset, the backend keeps today's
-configuration-free development workflow; a configured-but-invalid file blocks new recording AND
-requests no cameras at all (capture preview goes empty too, it is not unaffected), with a reason
+initial task instruction, the configured operator name and the recording output root at startup. Unset,
+the backend keeps today's configuration-free development workflow; a configured-but-invalid file blocks new
+recording, with a reason
 shown in the UI, never a silent fallback.
 
 The configured operator name never auto-commits an active operator -- that always requires the

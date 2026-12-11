@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # LiveKit camera preview and recording
 
-Camera video can reach the PC through a LiveKit room instead of through CaptureServer. CaptureServer only
+Camera video reaches the PC only through a LiveKit room; CaptureServer never carries it. CaptureServer only
 says where the video is; the browser (preview) and the backend (recording) each join the room themselves.
 The publisher is the Orin's sender, or `tools/livekit_orin_emulator.py` when no Orin is available.
 

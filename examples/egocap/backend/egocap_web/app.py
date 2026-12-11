@@ -62,7 +62,6 @@ from .calibration_service import (
     stored_camera_roles,
     stored_camera_type,
 )
-from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor, status_snapshot_to_json
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
@@ -153,20 +152,18 @@ _DEFAULT_TASK_FILE_ROOT = Path(__file__).resolve().parents[2] / "data" / "taskfi
 _RECORDING_QUEUE_MEMORY_BUDGET_BYTES = 256 * 1024 * 1024
 
 # RecordingIngress's own raw-item queue, per take -- items queued here are
-# the UNconverted CaptureFrame/CameraImage values. It is bounded by bytes,
-# not item count: _INGRESS_QUEUE_BYTES of actual compressed JPEG / tracking
-# blob (a typical camera frame is a few hundred KB, so this holds seconds
-# of 60 Hz tracking plus two or three 30 fps cameras, where an 8-slot count
-# held ~50 ms). _INGRESS_QUEUE_CAPACITY is only a safety cap on item count.
+# the UNconverted CaptureFrame values. It is bounded by bytes,
+# not item count: _INGRESS_QUEUE_BYTES of tracking blobs (this holds seconds
+# of 60 Hz tracking, where an 8-slot count held ~50 ms).
+# _INGRESS_QUEUE_CAPACITY is only a safety cap on item count.
 # The reservation adds one raw item held live in the executor during
-# conversion: MAX_CAMERA_JPEG_BYTES (capture_preview.py's own cap), or a
-# LiveKit stream's decoded frame when that is larger.
+# conversion: a LiveKit stream's decoded frame.
 _INGRESS_QUEUE_BYTES = 64 * 1024 * 1024
 _INGRESS_QUEUE_CAPACITY = 4096
 #: How long shutdown waits for queued time alignments before leaving them for the next start.
 _ALIGNER_SHUTDOWN_SECONDS = 30.0
 # LiveKit frames are decoded RGB (megabytes each, ~15 MB at 2560x1984), so
-# the JPEG allowance above holds only a few and a short consumer stall would
+# the tracking allowance above holds none and a short consumer stall would
 # fail the take. Each recordable stream therefore adds this many of its own
 # frames to the ingress queue, and the receiver's queues (see
 # livekit_receiver.RECEIVER_FRAMES_PER_STREAM) are added to the total budget.
@@ -200,7 +197,7 @@ def _livekit_receiver_bytes(started: Any) -> int:
 
 
 def _ingress_queue_bytes(started: Any) -> int:
-    """The raw-ingress byte bound of a take: the JPEG/tracking allowance plus the LiveKit frames' share."""
+    """The raw-ingress byte bound of a take: the tracking allowance plus the LiveKit frames' share."""
     return _INGRESS_QUEUE_BYTES + _livekit_ingress_bytes(started)
 
 
@@ -404,12 +401,10 @@ def _recording_config_factory(
     coordinator actually opens/reopens a session (not once at import time)
     -- so it reflects whichever cameras CaptureServer has ACTUALLY accepted
     by then, not a fixed guess made before the capture attempt connected.
-    Declares ``intrinsics=False`` for every camera -- per-camera
-    intrinsics exist on the accepted descriptor but are not yet threaded
-    through the conversion path into each submitted ``VideoSample``
-    (``recording_adapter.convert_camera_image``'s ``intrinsics`` param is
-    always ``None`` today); declaring a schema that doesn't require them is
-    the honest choice until that plumbing is added, rather than manufacturing
+    Declares ``intrinsics=False`` for every camera -- no per-camera
+    intrinsics are threaded through the conversion path into each submitted
+    ``VideoSample``; declaring a schema that doesn't require them is
+    the honest choice, rather than manufacturing
     calibration values the backend doesn't actually have.
 
     Every camera is written with ``video_encoder`` / ``video_encoder_options`` (the station's recording writer).
@@ -440,17 +435,6 @@ def _recording_config_factory(
             raise ConfigurationError(QC_CONFIG_INVALID)
         livekit_streams = recordable_livekit_streams(monitor.native.started)
         video_sources = tuple(
-            VideoSourceSpec(
-                cam.name,
-                cam.width,
-                cam.height,
-                cam.fps,
-                encoder=video_encoder,
-                intrinsics=False,
-                encoder_options=video_encoder_options,
-            )
-            for cam in monitor.camera_descriptors
-        ) + tuple(
             # LiveKit cameras with a capture-time stamp and a configured size are recorded like any camera.
             VideoSourceSpec(
                 s.name,
@@ -510,8 +494,8 @@ def _recording_config_factory(
             # already dequeued and is actively encoding). Genuinely bounds
             # the combined worst case at _RECORDING_QUEUE_MEMORY_BUDGET_BYTES.
             started = monitor.native.started
-            # The live raw item is a JPEG, or a LiveKit stream's decoded frame when that is larger.
-            live_item_bytes = max([MAX_CAMERA_JPEG_BYTES, *_livekit_frame_bytes(started)])
+            # The live raw item is the largest LiveKit stream's decoded frame.
+            live_item_bytes = max(_livekit_frame_bytes(started), default=0)
             # Owned storage, each counted once: the raw ingress queue, the LiveKit receivers' own frame queues, and
             # the one live item. The budget is the base plus the LiveKit ingress allowance plus the receiver
             # allowance, so the receiver queues are taken out of it here and what remains is the decoded queue.
@@ -598,15 +582,10 @@ def _recording_readiness_check(
         blocked = unrecordable_reason(monitor.native.started, capture_server_url)
         if blocked is not None:
             return False, blocked
-        cameras = monitor.camera_descriptors
-        # A recordable LiveKit stream is a camera too; its liveness is checked when the take prepares and
+        # A recordable LiveKit stream is a camera; its liveness is checked when the take prepares and
         # while it records, not by a preview sample here.
-        if not cameras and not recordable_livekit_streams(monitor.native.started):
+        if not recordable_livekit_streams(monitor.native.started):
             return False, readiness_text.NO_CAMERA_SELECTED
-        for cam in cameras:
-            slot = monitor.preview.camera(cam.name)
-            if slot is None or (now - slot.received_monotonic) > _READINESS_STALE_SECONDS:
-                return False, readiness_text.camera_stale(cam.name)
         return True, None
 
     return check
@@ -835,15 +814,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station YAML's label wins when configured, else the fixed development default.
     if resolved_station is not None and resolved_station.station_label:
         config = replace(config, station_label=resolved_station.station_label)
-    # The station YAML's video_sources become the cameras requested from CaptureServer -- an
-    # explicit empty video_sources list is respected as "no cameras", same as the unconfigured
-    # default and the configured-but-invalid-file case above (resolved_station stays None, so
-    # config.cameras keeps its empty default -- capture preview then shows no camera tiles,
-    # it is not unaffected). Each requested name must already be known to the CaptureServer
-    # instance actually running (its own --camera list, mock or real) -- an unknown name rejects
-    # the WHOLE Begin, not just that one camera, which also takes tracking preview down with it.
-    if resolved_station is not None:
-        config = replace(config, cameras=resolved_station.cameras)
     # task_text seeds the committed next-task instruction. operator seeds ONLY a prefill
     # default for the frontend's entry field (via recording_command.py's snapshot
     # "default_operator") -- start_episode's own operator parameter always replaces

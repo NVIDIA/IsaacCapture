@@ -13,7 +13,6 @@ import {
   StatusReason,
   deviceStateLabel,
   statusReasonLabel,
-  type CameraStatus,
   type CaptureStatusResponse,
   type DeviceStatus,
 } from "./captureStatus";
@@ -34,7 +33,7 @@ const DEVICE_TONE: Partial<Record<number, Tone>> = {
 };
 
 /** The semantic tone for a tracking device or camera's DeviceState. */
-export function deviceTone(status: DeviceStatus["status"] | CameraStatus["status"]): Tone {
+export function deviceTone(status: DeviceStatus["status"]): Tone {
   return DEVICE_TONE[status] ?? "neutral";
 }
 
@@ -119,11 +118,10 @@ function detailOf(tone: Tone, error: string, reason: DeviceStatus["reason"]): st
   return label === "None" ? null : label;
 }
 
-/** Every tracking device then every camera, in the order the capture status reports them. ``live`` is false for a
+/** Every tracking device, in the order the capture status reports them. ``live`` is false for a
  * retained (stale or final) response, which never keeps the healthy look. */
 export function deriveHealthChips(response: CaptureStatusResponse | null, live: boolean): HealthChip[] {
   const devices = response?.status?.devices ?? [];
-  const cameras = response?.status?.cameras ?? [];
   const chips: HealthChip[] = [];
   for (const d of devices) {
     const tone = retainedTone(deviceTone(d.status), live);
@@ -133,16 +131,6 @@ export function deriveHealthChips(response: CaptureStatusResponse | null, live: 
       tone,
       state: deviceStateLabel(d.status),
       detail: detailOf(tone, d.error, d.reason),
-    });
-  }
-  for (const c of cameras) {
-    const tone = retainedTone(deviceTone(c.status), live);
-    chips.push({
-      key: `camera:${c.stream_id}`,
-      label: c.name,
-      tone,
-      state: deviceStateLabel(c.status),
-      detail: detailOf(tone, c.error, c.reason),
     });
   }
   return chips;

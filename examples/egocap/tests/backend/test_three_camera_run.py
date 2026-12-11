@@ -383,11 +383,11 @@ def test_takes_of_three_bridged_cameras_are_aligned_when_the_index_source_is_the
 # --- the station file ------------------------------------------------------------------------------------------
 
 
-def test_the_example_station_for_bridged_cameras_loads_with_no_capture_server_camera_and_the_head_as_index():
+def test_the_example_station_for_bridged_cameras_loads_with_the_head_as_index():
     resolved = load_station_config(
         EGOCAP / "recording" / "egocap" / "stations" / "ego_stations.bridged.example.yaml"
     )
-    assert resolved.cameras == () and resolved.alignment_index == "head"
+    assert resolved.alignment_index == "head"
     assert resolved.data_check is None and resolved.operator_name in (None, "")
     # The index source is a camera the launcher's three-camera example bridges, by its stream id.
     assert resolved.alignment_index in NAMES

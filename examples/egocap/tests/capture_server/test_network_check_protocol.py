@@ -244,10 +244,15 @@ def test_status_snapshot_round_trips_a_network_check():
 
 
 def test_status_snapshot_network_check_is_optional_and_absent_means_no_check():
-    old = {"updated_at_ns": 5, "providers": [], "devices": [], "cameras": []}
-    parsed = p.StatusSnapshot.from_json(old)
+    without_check = {"updated_at_ns": 5, "providers": [], "devices": []}
+    parsed = p.StatusSnapshot.from_json(without_check)
     assert parsed.network_check is None
     assert parsed == p.StatusSnapshot(updated_at_ns=5)
+
+
+def test_status_snapshot_rejects_a_cameras_key():
+    with pytest.raises(p.ProtocolError, match="unknown key"):
+        p.StatusSnapshot.from_json({"updated_at_ns": 5, "providers": [], "devices": [], "cameras": []})
 
 
 def test_status_snapshot_with_a_bad_network_check_is_rejected():
@@ -444,7 +449,7 @@ def test_camera_expected_fps_rejects_a_non_positive_or_non_finite_rate(bad):
 
 
 def _server_camera_wire(fps) -> dict:
-    wire = json.loads(json.dumps(p.ServerCamera(name="c", transport="livekit", selected=False).to_json()))
+    wire = json.loads(json.dumps(p.ServerCamera(name="c", selected=False).to_json()))
     wire["fps"] = fps
     return wire
 

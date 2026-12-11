@@ -2,11 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercises the `__enter__`/`__exit__` pairing guard in the two
-acquisition adapters directly: an object whose own `__enter__()` raised
+"""Exercises the `__enter__`/`__exit__` pairing guard in the tracking
+acquisition adapter directly: an object whose own `__enter__()` raised
 must never see a matching `__exit__()` call, while an object that *did*
-enter must still be released. See isaac_capture.py's `close()` and
-depthai.py's `close()` for the guard these tests cover."""
+enter must still be released. See isaac_capture.py's `close()`."""
 
 from __future__ import annotations
 
@@ -19,11 +18,9 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from capture_server import protocol as p
-from capture_server.acquisition.depthai import DepthAIAdapter
-from capture_server.acquisition.errors import CameraSourceError, SourceError
+from capture_server.acquisition.errors import SourceError
 from capture_server.acquisition.isaac_capture import IsaacCaptureAdapter, TrackingSelection
-from capture_server.mock import mock_depthai, mock_isaac_capture
+from capture_server.mock import mock_isaac_capture
 
 
 async def test_isaac_capture_skips_session_exit_when_session_enter_raised():
@@ -54,36 +51,6 @@ async def test_isaac_capture_skips_session_exit_when_session_enter_raised():
 
         launcher_exit.assert_called_once()
         session_exit.assert_not_called()
-
-
-async def test_depthai_skips_pipeline_exit_when_pipeline_enter_raised():
-    """`camera_required_failure` fails Pipeline.__enter__() itself -- close()
-    must not call __exit__ on a pipeline that never successfully entered."""
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="cam-1",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=1280,
-        height=720,
-        fps=30.0,
-        jpeg_quality=80,
-    )
-    adapter = DepthAIAdapter(
-        sdk=mock_depthai,
-        pipeline_factory=partial(
-            mock_depthai.Pipeline, device_id="mock-oakd-1", faults={"camera_required_failure"}
-        ),
-        camera=camera,
-    )
-
-    with patch.object(mock_depthai.Pipeline, "__exit__") as pipeline_exit:
-        with pytest.raises(CameraSourceError):
-            await adapter.enter()
-
-        await adapter.close()
-
-        pipeline_exit.assert_not_called()
 
 
 def _raw_tip(index: int) -> SimpleNamespace:

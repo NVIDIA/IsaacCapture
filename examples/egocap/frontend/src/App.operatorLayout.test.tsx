@@ -68,7 +68,6 @@ function snapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot {
     error_message: null,
     binary_generation: 1,
     tracking: null,
-    cameras: [],
     visualization: null,
     ...overrides,
   };
@@ -880,7 +879,7 @@ describe("start-of-day rail", () => {
   });
 
   it("gives Settings the flow, so the station in use shows where its headset connects", async () => {
-    const station = { id: "st_1", name: "Bench A", camera_type: "oak_d", camera_roles: { ego: null, wrist_left: null, wrist_right: null }, problems: [] };
+    const station = { id: "st_1", name: "Bench A", camera_type: "sensing_gmsl", camera_roles: { ego: null, wrist_left: null, wrist_right: null }, problems: [] };
     stubRoutes({
       "/api/setup": { ...SETUP_READY, headset: { address: "10.0.0.42", saved: "10.0.0.7", changed: true } },
       "/api/stations": { ...STATIONS_FIXTURE, stations: [station], selected: "st_1", label: "Bench A" },

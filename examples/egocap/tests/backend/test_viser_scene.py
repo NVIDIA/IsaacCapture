@@ -750,7 +750,7 @@ async def test_the_lifespan_stops_capture_even_when_the_3d_view_fails_to_stop_or
     assert events == ["scene stop"] and created[0].stopped  # capture is still stopped
 
 
-_HEAD_VIDEO = "video_sources:\n  - type: oak_camera\n    name: head\n"
+_HEAD_VIDEO = "video_sources: []\n"
 _HEAD_ALIGNED = _HEAD_VIDEO + "alignment:\n  index_source: head\n"
 
 

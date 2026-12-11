@@ -356,7 +356,7 @@ describe("Set up", () => {
   });
 
   it("says no camera is assigned to the head camera role when it has none, whatever the wrists have, and holds the start", async () => {
-    await renderDialog({}, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? { ...camera, camera: null, live: false } : camera)) }));
+    await renderDialog({}, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? { ...camera, camera: null } : camera)) }));
     expect(screen.getByText("No camera is assigned to the head camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Camera" })).toBeNull();
     expect([held(button("Continue to recording")), problem()]).toEqual([true, "No camera is assigned to this role."]);
@@ -2080,7 +2080,7 @@ describe("the two names the tool is opened under", () => {
   });
 
   it("says no camera is assigned to a wrist role when neither has one, whatever the head has, and holds the start", async () => {
-    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? camera : { ...camera, camera: null, live: false })) }));
+    await renderDialog({ subject: "wrist" }, fakeHeadsetBackend({ cameras: OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? camera : { ...camera, camera: null })) }));
     expect(screen.getByText("No camera is assigned to a wrist camera role on this station. Assign one in Settings, on the Station tab, then open this tool again.")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Camera" })).toBeNull();
     expect([held(button("Continue to recording")), problem()]).toEqual([true, "No camera is assigned to this role."]);

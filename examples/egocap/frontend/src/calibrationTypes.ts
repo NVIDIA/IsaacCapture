@@ -297,9 +297,6 @@ export interface CalibrationCamera {
   role: CameraRole;
   /** The camera the station assigns to the role; null when unassigned. */
   camera: string | null;
-  /** Whether the backend holds a live picture of the camera now. A camera that reaches the page over LiveKit has
-   * none until a take feeds the backend its picture, so this says nothing of the guidance during a take. */
-  live: boolean;
   /** Whether the camera reaches the backend through the LiveKit video room, which a live check of it joins while it
    * runs; absent from a backend that does not say. */
   video_room?: boolean;
@@ -597,8 +594,8 @@ export interface RectificationStream {
   published_size_wh?: [number, number];
 }
 
-/** Where a preview's picture comes from: the live camera, or a frame of a recorded take. */
-export type RectificationPreviewSource = "live" | "take";
+/** Where a preview's picture comes from: a frame of a recorded take. */
+export type RectificationPreviewSource = "take";
 
 /** One camera role in `GET /api/calibration/rectification`. */
 export interface RectificationCamera {
@@ -621,8 +618,8 @@ export interface RectificationCamera {
   /** The stream facts the launcher reported; null when it reported none for this camera. The camera bridge corrects
    * only a stream the launcher reported. */
   stream: RectificationStream | null;
-  /** Where a preview's picture would come from; null when the backend has no picture of this camera to preview
-   * with. Never the live camera for one whose video is corrected in this run. */
+  /** Where a preview's picture would come from; null when no recorded take holds a picture of this camera to
+   * preview with. */
   preview_source: RectificationPreviewSource | null;
   /** Whether starting the capture stack again would change what is applied to this camera. False for a camera the
    * launcher does not bridge, and for a switched-on choice the capture stack will not start with. */

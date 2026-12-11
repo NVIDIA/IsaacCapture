@@ -4,11 +4,9 @@
 
 # Per-station recording configuration for a station whose cameras all arrive through the camera bridge that
 # tools/start_system.py starts, as LiveKit streams, and none through CaptureServer. It is ego_stations.example.yaml
-# with two differences, and every remark of that file holds here too: only the first station entry is read, and this
+# with one difference, and every remark of that file holds here too: only the first station entry is read, and this
 # is a template to copy to a path outside the repository or to a gitignored name before filling it in.
 #
-# - video_sources is empty. CaptureServer is asked for no camera of its own, so the launcher needs no
-#   --capture-camera and does not refuse the start for cameras it was not given.
 # - Whatever names a camera names a bridged stream by its id in the sender profile. The ids here are those of
 #   configs/three-camera-settings.example.yaml (head, left_wrist, right_wrist); use your profile's.
 #

@@ -61,9 +61,6 @@ livekit = [
     # The browser preview uses livekit-client and does not need this.
     "livekit==1.1.20",
 ]
-oak = [
-    "depthai==3.6.1",
-]
 
 [project.scripts]
 capture-server = "capture_server.__main__:main"
@@ -137,8 +134,7 @@ include = [
 # The one data file installed-package code loads: the documented capture-QC
 # defaults, read beside the module by egocap/recording/capture_qc_policy.py.
 # The other recording/egocap/*.json and *.yaml files
-# (egocap_stations.example.json, stations/ego_stations.example.yaml,
-# config/data_recording/*.yaml) are checkout-local example station configs
+# (stations/ego_stations.example.yaml, config/data_recording/*.yaml) are checkout-local example station configs
 # that no installed code loads, and stay out of the wheel: a deployed
 # station supplies its own. `uv build --wheel && unzip -l` shows which
 # files ship.

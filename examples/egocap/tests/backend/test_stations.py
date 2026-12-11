@@ -23,7 +23,11 @@ from egocap_web.stations import (
     station_store_path,
 )
 
-BENCH = {"name": "Bench A", "camera_type": "oak_d", "camera_roles": {"ego": "cam_head", "wrist_left": "cam_left"}}
+BENCH = {
+    "name": "Bench A",
+    "camera_type": "sensing_gmsl",
+    "camera_roles": {"ego": "cam_head", "wrist_left": "cam_left"},
+}
 CART = {"name": "Cart B", "camera_roles": {"ego": "cam_top", "wrist_right": "cam_grip"}}
 
 
@@ -88,6 +92,7 @@ def test_a_camera_in_two_roles_is_refused_naming_the_camera_and_both_roles():
         ({"name": "x" * (MAX_STATION_NAME_CHARS + 1)}, f"limited to {MAX_STATION_NAME_CHARS} characters"),
         ({"name": "Bay\x071"}, "control characters"),
         ({"name": "New", "camera_type": "webcam"}, "camera_type must be one of"),
+        ({"name": "New", "camera_type": "oak_d"}, "camera_type must be one of"),
         ({"name": "New", "camera_roles": {"overhead": "cam"}}, "unknown camera role(s): overhead"),
         ({"name": "New", "camera_roles": {"ego": ""}}, "camera_roles.ego must be a camera name or null"),
         ({"name": "New", "camera_roles": ["cam"]}, "camera_roles must be an object"),
@@ -126,6 +131,25 @@ def test_the_registry_is_bounded():
     for index in range(MAX_STATIONS):
         registry = registry.added({"name": f"Station {index}"}, new_id)
     assert f"at most {MAX_STATIONS} stations" in _refusal(lambda: registry.added({"name": "One more"}, new_id))
+
+
+def test_a_stored_station_of_a_retired_camera_type_reads_as_none_and_the_others_and_its_fields_are_kept():
+    stored = {
+        "stations": [
+            {"id": "st_a", "name": "Old", "camera_type": "oak_d", "camera_roles": {"ego": "cam_head"}},
+            {"id": "st_b", "name": "Kept", "camera_type": "sensing_gmsl", "headset_address": "192.168.4.20"},
+        ],
+    }
+    registry = parse_registry(stored)
+    old, kept = registry.find("st_a"), registry.find("st_b")
+    assert (old.name, old.camera_type, old.camera_roles["ego"]) == ("Old", None, "cam_head")
+    assert (kept.camera_type, kept.headset_address) == ("sensing_gmsl", "192.168.4.20")
+
+
+def test_an_update_of_a_station_to_a_retired_camera_type_is_refused_and_changes_nothing():
+    registry = _two_stations()
+    assert "camera_type must be one of" in _refusal(lambda: registry.updated("st_0", {"camera_type": "oak_d"}))
+    assert registry.find("st_0").camera_type == "sensing_gmsl"
 
 
 def test_an_update_changes_only_the_fields_it_names():

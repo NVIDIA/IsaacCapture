@@ -403,10 +403,6 @@ class World:
         self.offered: frozenset[str] | None = frozenset({HEAD, LEFT, REMOTE})
         self.monitor = SimpleNamespace(
             preview=self.preview,
-            camera_descriptors=(
-                SimpleNamespace(name=HEAD, width=640, height=480),
-                SimpleNamespace(name=LEFT, width=640, height=480),
-            ),
             offered_camera_names=lambda: self.offered,
             camera_size=lambda name: self.sizes.get(name),
             livekit_stream=lambda name: SimpleNamespace(name=name) if name in self.over_livekit else None,
@@ -453,16 +449,10 @@ class World:
             watch_seconds=watch_seconds,
         )
 
-    def show(self, camera: str, image: np.ndarray | None = None, raw: bytes | None = None) -> None:
-        """Deliver a new live picture of a camera."""
-        self.sequence += 1
-        self.preview.set_camera(
-            camera,
-            sequence=self.sequence,
-            capture_time_ns=self.sequence,
-            receive_time_ns=self.sequence,
-            jpeg=jpeg_of(image) if raw is None else raw,
-        )
+    def show(self, camera: str, image: np.ndarray) -> None:
+        """Deliver a new live picture of a camera that arrives over LiveKit."""
+        self.over_livekit.add(camera)
+        self.feed(camera, image)
 
     def feed(self, camera: str, image: np.ndarray) -> None:
         """Hand the take a decoded frame of a camera that arrives over LiveKit, as the recorder's feed does:
@@ -1521,7 +1511,7 @@ async def test_the_live_picture_is_drawn_and_encoded_in_a_worker_thread_never_on
 
         return noted
 
-    for name in ("jpeg_text", "annotate", "live_preview", "decoded_jpeg"):
+    for name in ("jpeg_text", "annotate", "live_preview"):
         monkeypatch.setattr(calibration_service, name, noting(name, getattr(calibration_service, name)))
     world.show(HEAD, station_picture())
     world.track()
@@ -1529,7 +1519,7 @@ async def test_the_live_picture_is_drawn_and_encoded_in_a_worker_thread_never_on
     world.now += 0.2
     world.show(HEAD, station_picture(0.3))
     await world.service.poll_recording()
-    assert sorted(threads) == ["annotate", "decoded_jpeg", "jpeg_text", "live_preview"]
+    assert sorted(threads) == ["annotate", "jpeg_text", "live_preview"]
     assert all(thread is not loop_thread for thread in threads.values())
     await world.service.cancel_recording()
 
@@ -1683,20 +1673,6 @@ async def test_a_camera_that_arrives_over_livekit_is_guided_by_the_frames_the_ta
     world.feed(LEFT, board_picture())
     assert (await world.service.poll_recording())["guide"]["unavailable_reason"] == NO_LIVE_PICTURE
     await world.service.cancel_recording()
-
-
-async def test_a_delivered_picture_is_looked_at_before_a_frame_the_take_is_fed(world):
-    world.track()
-    # A camera the capture server delivers and the recorder is also fed: the delivered picture is the live one.
-    world.show(HEAD, board_picture())
-    world.feed(HEAD, np.zeros((480, 640, 3), np.uint8))
-    status = await world.service.start_recording(CAMERA_TAKE)
-    assert status["guide"]["board_visible"] is True
-    # Once the delivered pictures stopped, the frames the take is fed are what there is to look at.
-    world.now += 2.5
-    world.track()
-    world.feed(HEAD, board_picture(0.3))
-    assert (await world.service.poll_recording())["guide"]["views"] == 2
 
 
 async def test_whatever_the_librarys_guide_says_of_a_picture_reaches_the_page_as_it_said_it(world, monkeypatch):
@@ -2047,13 +2023,10 @@ async def test_a_take_that_solves_no_position_and_the_glove_tools_take_are_guide
     assert glove_looks == [(4, {}), (4, {})] and len(handed) == 2
 
 
-async def test_a_picture_that_does_not_decode_or_breaks_the_guide_never_fails_the_poll(world, monkeypatch, caplog):
-    world.show(HEAD, raw=b"not a jpeg")
+async def test_a_picture_that_breaks_the_guide_never_fails_the_poll(world, monkeypatch, caplog):
+    world.show(HEAD, board_picture())
     world.track()
-    status = await world.service.start_recording(CAMERA_TAKE)
-    assert status["guide"]["unavailable_reason"] == "the live picture could not be decoded"
-    world.show(HEAD, raw=b"")
-    assert (await world.service.poll_recording())["guide"]["available"] is False
+    await world.service.start_recording(CAMERA_TAKE)
 
     def broken(self, frame, head_pose, now_seconds, **options):
         raise RuntimeError("detector fell over at /opt/models")
@@ -4479,7 +4452,6 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         "wrist_calibration_offsets.json", {"n_samples": 40, "calibrated_at": "2026-03-04T11:00:00+00:00"}
     )
     world.install("left_wrist_camera_intrinsics.json", ["not", "an", "object"])
-    world.show(HEAD, board_picture())
     overview = await world.service.overview({"take": "session/episode_4", "installed": False})
     files = {row["name"]: row for row in overview["files"]}
     assert list(files) == list(station_store.CALIBRATION_FILES)
@@ -4527,8 +4499,6 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         {
             "role": "ego",
             "camera": HEAD,
-            "live": True,
-            # The capture server delivers it: nothing joins a video room to see it.
             "video_room": False,
             "intrinsics_file": "head_camera_intrinsics.json",
             **said_of_every_camera,
@@ -4536,7 +4506,6 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         {
             "role": "wrist_left",
             "camera": LEFT,
-            "live": False,
             "video_room": False,
             "intrinsics_file": "left_wrist_camera_intrinsics.json",
             **said_of_every_camera,
@@ -4544,7 +4513,6 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         {
             "role": "wrist_right",
             "camera": None,
-            "live": False,
             "video_room": False,
             "intrinsics_file": "right_wrist_camera_intrinsics.json",
             **said_of_every_camera,
@@ -4777,9 +4745,7 @@ async def test_with_no_station_in_use_the_stored_operator_settings_say_which_cam
 # --- the lens model ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("camera_type", "default"), [("sensing_gmsl", "fisheye"), ("oak_d", "pinhole"), (None, "pinhole")]
-)
+@pytest.mark.parametrize(("camera_type", "default"), [("sensing_gmsl", "fisheye"), (None, "pinhole")])
 async def test_a_request_that_names_no_lens_model_gets_the_one_the_stations_camera_type_needs(
     world, monkeypatch, camera_type, default
 ):
@@ -4802,7 +4768,7 @@ async def test_a_request_that_names_no_lens_model_gets_the_one_the_stations_came
 async def test_a_lens_model_that_is_named_is_the_one_recorded_for_and_solved(world, monkeypatch, named):
     pipeline = Pipeline(monkeypatch)
     # Whatever the camera type would have chosen.
-    world.station.camera_type = "sensing_gmsl" if named == "pinhole" else "oak_d"
+    world.station.camera_type = "sensing_gmsl" if named == "pinhole" else None
     started = await world.service.start_recording({**CAMERA_TAKE, "model": named})
     assert started["model"] == named
     world.episode(f"{SESSION}/episode_1")
@@ -4841,7 +4807,8 @@ async def test_with_no_station_in_use_the_stored_operator_settings_name_the_came
     store = OperatorSettingsStore(tmp_path / "operator_settings.json")
     assert calibration_service.stored_camera_type(store) is None
     store.path.write_text(json.dumps({"camera_type": "oak_d"}))
-    assert calibration_service.stored_camera_type(store) == "oak_d"
+    # A type an earlier version could save is read as none chosen.
+    assert calibration_service.stored_camera_type(store) is None
     store.path.write_text("{broken")
     assert calibration_service.stored_camera_type(store) is None
 

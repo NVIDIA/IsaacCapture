@@ -37,27 +37,16 @@ function nameOf(table: Record<string, number>, value: number): string {
 type Row = { key: string; label: string; state: string; error: string };
 
 function cameraRow(camera: ServerCamera): Row {
-  const source =
-    camera.transport === "livekit"
-      ? `LiveKit room ${camera.room}, track ${camera.track}`
-      : camera.device_id !== null
-        ? `CaptureServer camera ${camera.device_id}`
-        : "CaptureServer camera";
+  const source = `LiveKit room ${camera.room}, track ${camera.track}`;
   const size = camera.width !== null && camera.height !== null ? `, ${camera.width}x${camera.height}` : "";
   const rate = camera.fps !== null ? ` @ ${camera.fps} fps` : "";
-  // A configured camera is not a detected one: only a session's observation gives it a state, and a LiveKit camera
-  // is never opened by the server, so its delivery is the network check's to report.
-  const state =
-    camera.state !== null
-      ? nameOf(DeviceState, camera.state)
-      : camera.transport === "livekit"
-        ? "offered (delivery: see the network check)"
-        : "configured, not observed";
+  // A LiveKit camera is never opened by the server, so its delivery is the network check's to report.
+  const state = "offered (delivery: see the network check)";
   return {
     key: camera.name,
     label: `${camera.name} (${source}${size}${rate}${camera.selected ? "; in session" : ""})`,
     state,
-    error: camera.error ?? "",
+    error: "",
   };
 }
 

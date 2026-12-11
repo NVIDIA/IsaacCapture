@@ -53,7 +53,7 @@ from egocap_web.rectified_copy import (
 )
 from egocap_web.take_inspection import TakeInspection
 from tests.backend.kept_takes import freeze, write_kept_take
-from tests.backend.qc_takes import CAMERA, CAMERA_NAME, make_coordinator, offer, take_frames, tree
+from tests.backend.qc_takes import CAMERA, CAMERA_NAME, is_picture, make_coordinator, offer, take_frames, tree
 from tests.backend.test_calibration_service import CAMERA_TAKE, World
 from tests.backend.test_day_report_with_takes_waiting import AUTH, _new_batch, _page, _studio, _task
 from tests.backend.test_rectified_copy import Held, finished, until
@@ -314,7 +314,7 @@ async def test_a_take_rejected_with_its_data_kept_is_no_take(station):
     kept = await _recorded(station)
     session = kept.split("/")[0]
     # No tracking at all: the integrity check rejects the take and keeps its data for whoever resolves it.
-    pictures = [frame for frame in take_frames() if hasattr(frame, "jpeg")]
+    pictures = [frame for frame in take_frames() if is_picture(frame)]
     rejected = (await _take(station.context, pictures))["last_result"]
     assert rejected["outcome"] == "rejected_data_kept" and rejected["location"] == f"{session}/episode_1.pending"
     assert read_manifest(manifest_path(station.root / session, 1)).storage_phase == "REJECTED"

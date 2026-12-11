@@ -27,7 +27,7 @@ out, for a station whose tracking does not come through CloudXR.
 
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (the installed isaaccapture and tracking hardware)
-unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
+unless ``--mock`` gives it synthetic tracking. ``--mock`` also replaces the Orin sender with a local
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
 A profile holds one mono stream for each station camera. They share one sender on the Orin, one receiver and
@@ -1232,22 +1232,22 @@ def glove_plugin_requested(environ: Mapping[str, str]) -> bool:
     return "manus" in names
 
 
-def check_station_cameras(station_config: Path, capture_cameras: Sequence[str]) -> None:
-    """Refuse a station file that requests CaptureServer cameras which were not given with ``--capture-camera``."""
+def check_station_cameras(station_config: Path) -> None:
+    """Refuse a station file that lists ``video_sources``, which the backend does not accept."""
     try:
         data = yaml.safe_load(station_config.read_text())
-        # Only the first station is ever read by the backend.
-        station = next(iter(data["stations"].values()))
-        requested = [source["name"] for source in station.get("video_sources") or []]
+        # Match the backend's flat and wrapped station layouts; only the first wrapped station is used.
+        station = next(iter(data["stations"].values())) if "stations" in data else data
+        requested = [
+            source.get("name", source) if isinstance(source, dict) else source
+            for source in station.get("video_sources") or []
+        ]
     except (OSError, yaml.YAMLError, KeyError, StopIteration, TypeError, AttributeError) as error:
         raise StartupError(f"cannot read the station file {station_config}: {error}") from error
-    given = {camera.split("=", 1)[0] for camera in capture_cameras}
-    missing = [name for name in requested if name not in given]
-    if missing:
+    if requested:
         raise StartupError(
-            f"the station file {station_config} requests cameras {missing} that CaptureServer was not given; pass "
-            "--capture-camera NAME=DEVICE_ID for each, or use a station file whose video_sources name none "
-            "(the stream from the Orin comes through LiveKit)"
+            f"the station file {station_config} lists video_sources {requested}; a station's cameras are the "
+            "LiveKit streams from the Orin, so leave video_sources out"
         )
 
 
@@ -2178,7 +2178,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--mock",
         action="store_true",
-        help="no hardware: synthetic tracking and cameras from CaptureServer, and a local mock sender instead of "
+        help="no hardware: synthetic tracking from CaptureServer, and a local mock sender instead of "
         "the Orin (with --bridge and --livekit-server the mock video also reaches the page)",
     )
     parser.add_argument(
@@ -2186,13 +2186,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=MOCK_SENDER,
         help="camera_streamer's mock_sender.py, used with --mock (needs ffmpeg with libx265)",
-    )
-    parser.add_argument(
-        "--capture-camera",
-        action="append",
-        default=[],
-        metavar="NAME=DEVICE_ID",
-        help="a camera for CaptureServer to open (repeatable); the station file may only name cameras given here",
     )
     parser.add_argument(
         "--glove-calibration-dir",
@@ -2215,7 +2208,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="have CaptureServer test camera delivery before recording is allowed (starting limits, unvalidated)",
     )
     parser.add_argument("--open", action="store_true", help="open the page in a browser once it is up")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    return args
 
 
 def deploy_orin(
@@ -2312,10 +2306,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--mock with --bridge and --livekit-server needs the mock sender; "
                 f"{args.mock_sender} is not a file"
             )
-        # Real acquisition opens only the cameras it is given, and a station file naming any other one is rejected
-        # for the whole session, so catch it here instead of at the first Begin.
-        if not (args.mock or args.mock_tracking):
-            check_station_cameras(args.station_config, args.capture_camera)
+        # The backend rejects a station file that lists video_sources for the whole session, so catch it here
+        # instead of at the first Begin.
+        check_station_cameras(args.station_config)
         basis = MOCK_TIMESTAMP_BASIS if args.mock else TIMESTAMP_BASIS
         sender_path = args.sender_config
         if args.detect:
@@ -2505,7 +2498,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "-m",
                 "capture_server",
                 *(["--mock"] if args.mock or args.mock_tracking else []),
-                *(arg for camera in args.capture_camera for arg in ("--camera", camera)),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
                 *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
@@ -2605,7 +2597,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"\nEgo Capture is up at {url}\nrecording control token: {token}\nlogs: {workdir}")
         if args.mock:
             # Everything the page shows and records in this mode is synthetic.
-            print("--mock: tracking, the CaptureServer cameras and the camera stream are synthetic.")
+            print("--mock: tracking and the camera stream are synthetic.")
         print("Ctrl-C stops everything.")
         if args.open:
             webbrowser.open(url)

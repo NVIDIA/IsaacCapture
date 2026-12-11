@@ -10,24 +10,14 @@ the same way regardless of which concrete adapter raised them."""
 
 from __future__ import annotations
 
-__all__ = ["CameraSourceError", "SourceError", "SourceExited"]
+__all__ = ["SourceError", "SourceExited"]
 
 
 class SourceError(Exception):
     """A startup/operation failure from an acquisition adapter, mapped to
-    ``StopReason.IC_ERROR`` (or ``CAMERA_ERROR`` for :class:`CameraSourceError`)."""
+    ``StopReason.IC_ERROR``."""
 
 
 class SourceExited(SourceError):
     """The underlying acquisition process/runtime exited on its own mid
     capture, mapped to ``StopReason.IC_EXITED``."""
-
-
-class CameraSourceError(SourceError):
-    """A specific camera failed to start or deliver a frame, mapped to
-    ``StopReason.CAMERA_ERROR``. ``camera_name`` identifies which
-    configured camera failed."""
-
-    def __init__(self, message: str, *, camera_name: str) -> None:
-        super().__init__(message)
-        self.camera_name = camera_name

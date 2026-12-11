@@ -2,17 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the two mock SDK approximation files
-(capture_server.mock.mock_isaac_capture, capture_server.mock.mock_depthai)
-and the production adapters that consume them -- retargeted from an
-earlier generator-based mock design that exercised five separate
-generator files (operator/tracking/status/camera/faults.py), since
-removed in favor of the two SDK-shaped mock files this suite exercises.
+"""Tests for the mock SDK approximation file
+(capture_server.mock.mock_isaac_capture) and the production adapter that
+consumes it.
 
 Deliberately NOT protocol-shaped-generator tests: most assertions here
 either call the mock SDK classes directly in their own native shape
-(TeleopSession.step()/get_status(), Pipeline/MessageQueue), or go through
-the real IsaacCaptureAdapter/DepthAIAdapter/Acquisition path via
+(TeleopSession.step()/get_status()), or go through
+the real IsaacCaptureAdapter/Acquisition path via
 capture_server.launch.build_mock_source_factory -- the same adapter path
 production code uses, not a protocol-shaped generator called directly.
 """
@@ -23,7 +20,7 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as p
-from capture_server.acquisition import Acquisition, CameraSourceError, DepthAIAdapter, SourceError, isaac_capture
+from capture_server.acquisition import Acquisition, SourceError, isaac_capture
 from capture_server.acquisition.tensor_indices import (
     ControllerInputIndex,
     HandInputIndex,
@@ -31,7 +28,6 @@ from capture_server.acquisition.tensor_indices import (
     HeadInputIndex,
 )
 from capture_server.launch import build_mock_source_factory
-from capture_server.mock import mock_depthai as dai
 from capture_server.mock import mock_isaac_capture as mic
 
 # ---------------------------------------------------------------------------
@@ -410,23 +406,6 @@ def test_sample_freeze_fault_repeats_head_position():
     assert all(np.array_equal(positions[0], pos) for pos in positions[1:])
 
 
-# ---------------------------------------------------------------------------
-# mock_depthai: Pipeline/MessageQueue, faults, pacing, calibration.
-# ---------------------------------------------------------------------------
-
-
-def test_pipeline_rejects_unknown_device():
-    pipeline = dai.Pipeline(device_id="not-a-real-device", available_device_ids=("mock-oakd-0",))
-    with pytest.raises(RuntimeError, match="not found"):
-        pipeline.__enter__()
-
-
-def test_camera_required_failure_fault_raises_on_enter():
-    pipeline = dai.Pipeline(device_id="mock-oakd-0", faults={"camera_required_failure"})
-    with pytest.raises(RuntimeError, match="camera_required_failure"):
-        pipeline.__enter__()
-
-
 class _FakeClock:
     """A fully controllable clock -- no real-time wall-clock race:
     ``advance()`` is the only thing that ever moves time forward."""
@@ -441,200 +420,8 @@ class _FakeClock:
         self.t += dt
 
 
-def _build_pipeline(**kwargs) -> tuple[dai.Pipeline, "dai.MessageQueue", _FakeClock]:
-    clock = _FakeClock()
-    pipeline = dai.Pipeline(device_id="mock-oakd-0", seed=1, clock=clock, **kwargs)
-    pipeline.__enter__()
-    camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    output = camera.requestOutput((64, 48))
-    encoder = pipeline.create(dai.node.VideoEncoder).build(
-        output, frameRate=10.0, profile=dai.VideoEncoderProperties.Profile.MJPEG
-    )
-    queue = encoder.out.createOutputQueue()
-    pipeline.start()
-    return pipeline, queue, clock
-
-
-def test_pipeline_produces_a_decodable_jpeg_once_running():
-    pipeline, queue, clock = _build_pipeline()
-    try:
-        # The first poll always fires immediately (pacing starts counting
-        # from the first tryGet()/has() call, not from start()).
-        frame = queue.tryGet()
-        assert frame is not None
-        assert queue.tryGet() is None  # nothing new due yet
-        clock.advance(0.1)  # exactly one interval at frameRate=10.0
-        frame = queue.tryGet()
-        assert frame is not None
-        data = frame.getData()
-        assert data[:2] == b"\xff\xd8"
-        assert data[-2:] == b"\xff\xd9"
-        assert frame.getWidth() == 64
-        assert frame.getHeight() == 48
-    finally:
-        pipeline.stop()
-
-
-def test_queue_returns_none_before_pipeline_is_running():
-    clock = _FakeClock()
-    pipeline = dai.Pipeline(device_id="mock-oakd-0", seed=1, clock=clock)
-    pipeline.__enter__()
-    camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    output = camera.requestOutput((64, 48))
-    encoder = pipeline.create(dai.node.VideoEncoder).build(
-        output, frameRate=10.0, profile=dai.VideoEncoderProperties.Profile.MJPEG
-    )
-    queue = encoder.out.createOutputQueue()
-    # Deliberately never call pipeline.start().
-    clock.advance(1.0)
-    assert queue.tryGet() is None
-
-
-def test_queue_skips_overdue_slots_without_catch_up_bursting():
-    pipeline, queue, clock = _build_pipeline()
-    try:
-        clock.advance(0.1)
-        first = queue.tryGet()
-        assert first is not None
-        clock.advance(0.5)  # several intervals at frameRate=10.0
-        second = queue.tryGet()
-        assert second is not None
-        # Only one new frame should be available per poll, never a
-        # backlog -- immediately polling again (before the next interval)
-        # must be empty, not another queued catch-up frame.
-        assert queue.tryGet() is None
-    finally:
-        pipeline.stop()
-
-
-def test_queue_honors_max_size_by_dropping_the_oldest_buffered_frame():
-    pipeline, queue, clock = _build_pipeline()
-    try:
-        queue.setMaxSize(2)
-        # Advance past three intervals before ever draining -- only the
-        # two most recent buffered frames should survive.
-        clock.advance(0.1)
-        queue.has()  # drive _advance() without consuming, to buffer a frame
-        clock.advance(0.1)
-        queue.has()
-        clock.advance(0.1)
-        queue.has()
-        sequence_nums = []
-        while True:
-            frame = queue.tryGet()
-            if frame is None:
-                break
-            sequence_nums.append(frame.getSequenceNum())
-        assert len(sequence_nums) == 2
-        assert sequence_nums == sorted(sequence_nums)  # oldest-first, newest two retained
-    finally:
-        pipeline.stop()
-
-
-def test_camera_optional_failure_fault_raises_from_fill():
-    pipeline, queue, clock = _build_pipeline(faults={"camera_optional_failure"})
-    try:
-        clock.advance(0.1)
-        with pytest.raises(RuntimeError, match="camera_optional_failure"):
-            queue.tryGet()
-    finally:
-        pipeline.stop()
-
-
-def _poll_at(queue, clock, start: float, offsets) -> list[bool]:
-    """Poll at ``start`` plus each offset; True where a frame came."""
-    got = []
-    for offset in offsets:
-        clock.t = start + offset
-        got.append(queue.tryGet() is not None)
-    return got
-
-
-def _after_each_frame(count: int, later: float = 0.0) -> list[float]:
-    """Poll offsets one frame interval apart at 10 fps, each 0.03 s after a frame becomes due.
-
-    ``later`` moves every poll but the first a little further. A stall cycle starts at the first frame asked for
-    with the fault on, so that keeps the later polls clear of the instants at which a stall begins or ends: no
-    result then hangs on the last bit of a float.
-    """
-    return [0.13 + 0.1 * k + (later if k else 0.0) for k in range(count)]
-
-
-def test_camera_stall_fault_delivers_for_a_second_then_withholds_for_a_second_and_a_half_and_repeats():
-    pipeline, queue, clock = _build_pipeline(faults={"camera_stall"})
-    try:
-        assert queue.tryGet() is not None  # the cycle starts with this first frame, at time zero
-        got = _poll_at(queue, clock, 0.0, _after_each_frame(59))
-        # A second with frames, a second and a half without, and again: no stall reaches the two seconds after
-        # which the backend calls a camera stale.
-        assert got == [True] * 9 + [False] * 15 + [True] * 10 + [False] * 15 + [True] * 10
-        # The rate a take spanning the first two cycles would record is under half the declared 10 fps.
-        frames, span = 1 + got[:49].count(True), 0.13 + 0.1 * 48
-        assert (frames - 1) / span < 0.4 * 10.0
-    finally:
-        pipeline.stop()
-
-
-def test_camera_stall_fault_never_raises_and_keeps_the_frame_numbers_unbroken():
-    pipeline, queue, clock = _build_pipeline(faults={"camera_stall"})
-    try:
-        numbers = []
-        for offset in [0.0, *_after_each_frame(39)]:
-            clock.t = offset
-            frame = queue.tryGet()
-            if frame is not None:
-                numbers.append(frame.getSequenceNum())
-        assert numbers == list(range(1, 21))
-    finally:
-        pipeline.stop()
-
-
-def test_camera_stall_fault_switched_on_live_starts_with_a_delivering_second_and_off_delivers_at_once():
-    pipeline, queue, clock = _build_pipeline()
-    try:
-        assert queue.tryGet() is not None
-        assert _poll_at(queue, clock, 0.0, _after_each_frame(30)) == [True] * 30
-        pipeline.set_faults({"camera_stall"})
-        # The cycle begins at the first frame asked for with the fault on, not when the pipeline started.
-        assert _poll_at(queue, clock, 3.0, _after_each_frame(20, later=0.02)) == [True] * 10 + [False] * 10
-        pipeline.set_faults(None)
-        assert _poll_at(queue, clock, 5.0, _after_each_frame(5)) == [True] * 5
-        # Switched on again, the cycle starts over with its delivering second.
-        pipeline.set_faults({"camera_stall"})
-        assert _poll_at(queue, clock, 5.5, _after_each_frame(12, later=0.02)) == [True] * 10 + [False] * 2
-    finally:
-        pipeline.stop()
-
-
-def test_camera_stall_is_a_known_camera_fault():
-    assert dai.KNOWN_FAULTS == {"camera_required_failure", "camera_optional_failure", "camera_stall"}
-
-
-def test_queue_closes_and_stops_producing_after_pipeline_stop():
-    pipeline, queue, clock = _build_pipeline()
-    pipeline.stop()
-    clock.advance(1.0)
-    assert queue.tryGet() is None
-
-
-def test_get_camera_intrinsics_for_bound_socket():
-    pipeline = dai.Pipeline(device_id="mock-oakd-0")
-    pipeline.__enter__()
-    pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    intrinsics = pipeline.getCameraIntrinsics(dai.CameraBoardSocket.CAM_A, 640, 480)
-    assert len(intrinsics) == 3
-    assert intrinsics[0][0] == 640.0  # focal length == max(width, height)
-
-
-def test_get_camera_intrinsics_rejects_unbound_socket():
-    pipeline = dai.Pipeline(device_id="mock-oakd-0")
-    pipeline.__enter__()
-    with pytest.raises(RuntimeError, match="unbound socket"):
-        pipeline.getCameraIntrinsics(dai.CameraBoardSocket.CAM_B, 640, 480)
-
-
 # ---------------------------------------------------------------------------
-# Same-adapter path: through IsaacCaptureAdapter/DepthAIAdapter/Acquisition,
+# Same-adapter path: through IsaacCaptureAdapter/Acquisition,
 # not a protocol-shaped generator called directly.
 # ---------------------------------------------------------------------------
 
@@ -645,7 +432,7 @@ async def test_adapter_path_produces_a_valid_tracking_payload():
         tracking=p.TrackingConfig(sources=(p.SourceType.HEAD, p.SourceType.CONTROLLERS, p.SourceType.HANDS)),
         plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True),),
     )
-    acq: Acquisition = factory(begin, ())
+    acq: Acquisition = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -666,7 +453,7 @@ async def test_adapter_path_capture_time_ns_is_frozen_at_the_real_sample_point()
     the real sample point and never re-read later."""
     factory = build_mock_source_factory(scenario="demo", seed=1)
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
-    acq: Acquisition = factory(begin, ())
+    acq: Acquisition = factory(begin)
     await acq.enter()
     try:
         adapter = acq.tracking
@@ -698,143 +485,10 @@ async def test_adapter_path_capture_time_ns_is_frozen_at_the_real_sample_point()
         await acq.close()
 
 
-async def test_adapter_path_camera_capture_time_ns_is_frozen_at_the_real_sample_point():
-    """Same invariant as the tracking case above, for the camera path:
-    capture_time_ns must reflect the real tryGet() poll, not whatever
-    time validation/copying finished at."""
-    factory = build_mock_source_factory(scenario="demo", seed=1)
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    cameras = (
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="cam0",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=64,
-            height=48,
-            fps=120.0,
-            jpeg_quality=80,
-        ),
-    )
-    acq = factory(begin, cameras)
-    await acq.enter()
-    try:
-        camera_adapter = acq.cameras[0]
-        # The mock pipeline's OWN frame pacing uses its own clock (real
-        # wall-clock, unaffected by this swap) -- only the adapter's own
-        # capture_time_ns stamping (taken after a successful tryGet())
-        # reads camera_adapter._clock, so swapping it here doesn't change
-        # whether/when tryGet() actually returns a frame.
-        fake_clock = _FakeClock(t=100.0)
-        camera_adapter._clock = fake_clock
-        real_validate_dimensions = camera_adapter._validate_dimensions
-
-        def slow_validate_dimensions(frame):
-            fake_clock.advance(5.0)
-            return real_validate_dimensions(frame)
-
-        camera_adapter._validate_dimensions = slow_validate_dimensions
-        result = None
-        for _ in range(50):
-            before_ns = int(fake_clock.monotonic() * 1_000_000_000)
-            result = camera_adapter._poll_sync()
-            if result is not None:
-                break
-        assert result is not None
-        sample_time_ns, _ = result
-        # The returned timestamp must equal the real tryGet() moment, not
-        # the 5s-later time _validate_dimensions (called after the real
-        # sample point) advanced the clock to.
-        assert sample_time_ns == before_ns
-    finally:
-        camera_adapter._validate_dimensions = real_validate_dimensions
-        await acq.close()
-
-
-def test_depthai_adapter_encoded_frame_ceiling_matches_the_client_s_2mib_limit():
-    """The wire protocol's JPEG payload ceiling is a fixed 2 MiB -- the
-    complete binary image message is at most 2 MiB plus the 32-byte
-    header -- and CaptureClient enforces exactly that as its own
-    websockets max_size. A frame just at the 2 MiB boundary must be
-    accepted; one byte over must be rejected. Construct the adapter
-    directly (sdk/pipeline_factory are unused by these pure validation
-    methods) rather than routing an actual oversized frame through the
-    full mock pipeline."""
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="cam0",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=1280,
-        height=720,
-        fps=30.0,
-        jpeg_quality=80,
-    )
-    adapter = DepthAIAdapter(sdk=None, pipeline_factory=lambda: None, camera=camera)
-    max_bytes = adapter._max_encoded_bytes()
-    assert max_bytes == 2 * 1024 * 1024
-    assert adapter._validate_size(max_bytes) is None
-    assert adapter._validate_size(max_bytes + 1) is not None
-
-
-def test_depthai_adapter_small_frame_ceiling_keeps_its_header_overhead_margin():
-    """The 2 MiB spec clamp must only ever bind at larger resolutions --
-    a small frame's ceiling still gets the raw-pixel-plus-64KiB margin
-    the original design intended (a tiny valid JPEG's header/metadata
-    overhead can exceed its own raw-pixel count), not a flat 2 MiB for
-    everything regardless of resolution."""
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="cam0",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=64,
-        height=48,
-        fps=30.0,
-        jpeg_quality=80,
-    )
-    adapter = DepthAIAdapter(sdk=None, pipeline_factory=lambda: None, camera=camera)
-    expected_margin_based = 64 * 48 * 3 + 65536
-    assert expected_margin_based < 2 * 1024 * 1024
-    assert adapter._max_encoded_bytes() == expected_margin_based
-
-
-async def test_adapter_path_produces_a_valid_camera_jpeg():
-    factory = build_mock_source_factory(scenario="demo", seed=1)
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    cameras = (
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="cam0",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=64,
-            height=48,
-            fps=120.0,
-            jpeg_quality=80,
-        ),
-    )
-    acq = factory(begin, cameras)
-    await acq.enter()
-    try:
-        result = None
-        for _ in range(50):
-            result = await acq.next_camera_jpeg(1)
-            if result is not None:
-                break
-        assert result is not None
-        capture_time_ns, jpeg = result
-        assert capture_time_ns > 0
-        assert jpeg[:2] == b"\xff\xd8"
-        assert jpeg[-2:] == b"\xff\xd9"
-    finally:
-        await acq.close()
-
-
 async def test_adapter_path_startup_error_raises_source_error():
     factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"startup_error"})
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
-    acq = factory(begin, ())
+    acq = factory(begin)
     with pytest.raises(SourceError):
         await acq.enter()
 
@@ -850,7 +504,7 @@ async def test_adapter_path_required_manus_plugin_load_failure_raises_source_err
         tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)),
         plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True, required=True),),
     )
-    acq = factory(begin, ())
+    acq = factory(begin)
     with pytest.raises(SourceError):
         await acq.enter()
 
@@ -870,7 +524,7 @@ async def test_adapter_path_optional_manus_plugin_undiscovered_omits_inventory_w
         tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)),
         plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True, required=False),),
     )
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -898,7 +552,7 @@ async def test_adapter_path_undiscovered_vs_launched_then_failed_manus_are_disti
     undiscovered_factory = build_mock_source_factory(
         scenario="demo", seed=1, ic_faults={"manus_plugin_load_failed"}
     )
-    acq = undiscovered_factory(begin, ())
+    acq = undiscovered_factory(begin)
     await acq.enter()
     try:
         status = await acq.status(1)
@@ -907,7 +561,7 @@ async def test_adapter_path_undiscovered_vs_launched_then_failed_manus_are_disti
         await acq.close()
 
     failed_factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"provider_failed"})
-    acq = failed_factory(begin, ())
+    acq = failed_factory(begin)
     await acq.enter()
     try:
         status = await acq.status(1)
@@ -916,26 +570,6 @@ async def test_adapter_path_undiscovered_vs_launched_then_failed_manus_are_disti
         assert "device-hand-left" in {d.id for d in status.devices}
     finally:
         await acq.close()
-
-
-async def test_adapter_path_required_camera_failure_raises_camera_source_error():
-    factory = build_mock_source_factory(scenario="demo", seed=1, camera_faults={"camera_required_failure"})
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    cameras = (
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="cam0",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=64,
-            height=48,
-            fps=30.0,
-            jpeg_quality=80,
-        ),
-    )
-    acq = factory(begin, cameras)
-    with pytest.raises(CameraSourceError):
-        await acq.enter()
 
 
 async def test_adapter_path_manus_requested_but_unavailable_with_head_and_controllers():
@@ -947,7 +581,7 @@ async def test_adapter_path_manus_requested_but_unavailable_with_head_and_contro
         tracking=p.TrackingConfig(sources=(p.SourceType.HEAD, p.SourceType.CONTROLLERS)),
         plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True),),
     )
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -976,7 +610,7 @@ async def test_adapter_path_one_controller_side_absent_independently(absent_side
     factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={f"controller_{absent_side}_absent"})
     present_side = "right" if absent_side == "left" else "left"
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.CONTROLLERS,)))
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -1004,7 +638,7 @@ async def test_adapter_path_one_hand_absent_independently(absent_side):
         tracking=p.TrackingConfig(sources=(p.SourceType.HEAD, p.SourceType.CONTROLLERS, p.SourceType.HANDS)),
         plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True),),
     )
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -1026,7 +660,7 @@ async def test_adapter_path_present_controller_with_invalid_pose():
     unusable this sample."""
     factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"controller_pose_invalid"})
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.CONTROLLERS,)))
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -1042,7 +676,7 @@ async def test_adapter_path_present_hand_with_invalid_joints():
     hand untracked, not absent."""
     factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"hand_pose_invalid"})
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HANDS,)))
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()
@@ -1061,7 +695,7 @@ async def test_adapter_path_present_hand_with_mixed_joint_validity():
     output."""
     factory = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"hand_pose_partially_invalid"})
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HANDS,)))
-    acq = factory(begin, ())
+    acq = factory(begin)
     await acq.enter()
     try:
         _, fields = await acq.next_tracking_sample()

@@ -386,8 +386,7 @@ function figureRows(preview: RectificationPreview): Array<[string, string | null
 
 /** Where a preview's picture came from, as a sentence; null for a source this page has no words for. */
 function sourceWords(source: unknown): string | null {
-  if (source === "live") return "The picture is from the live camera.";
-  if (source === "take") return "The picture is a frame of the newest recorded take that holds this camera's picture uncorrected: the backend has no live picture of it.";
+  if (source === "take") return "The picture is a frame of the newest recorded take that holds this camera's picture uncorrected.";
   return null;
 }
 

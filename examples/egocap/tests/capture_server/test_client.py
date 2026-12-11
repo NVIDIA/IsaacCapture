@@ -19,8 +19,7 @@ from capture_server.client import (
     RequestRejectedError,
     StoppedBeforeAcceptedError,
 )
-from capture_server.server import ServerConfig
-from tests.support.capture_server import poll_until, start_capture_server, stop_capture_server
+from tests.support.capture_server import poll_until
 
 # ---------------------------------------------------------------------------
 # End-to-end happy path and basic validation, against the real mock
@@ -242,26 +241,12 @@ async def test_second_connection_closes_1013_while_owner_active(real_mock_server
 
 
 @pytest.mark.asyncio
-async def test_start_raises_request_rejected_error_for_unknown_camera(unused_tcp_port):
-    """RequestRejectedError is CaptureClient's own public-API path for a
-    RequestRejected arriving during the pre-acceptance handshake -- an
-    unknown camera name is INVALID_CONFIG on the very first Begin, real
-    behavior the server itself produces, not a fabricated rejection. Needs
-    its own server (not the shared real_mock_server fixture) because this
-    particular rejection only fires when the server is configured with a
-    concrete known_cameras allowlist."""
-    server = await start_capture_server(unused_tcp_port, config=ServerConfig(known_cameras=()))
-    try:
-        client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
-        with pytest.raises(RequestRejectedError) as excinfo:
-            await client.start(
-                sources=(p.SourceType.HEAD,),
-                cameras=({"name": "no_such_camera", "type": p.CameraType.OAK_D_COLOR},),
-            )
-        assert excinfo.value.reason == p.RejectionReason.INVALID_CONFIG
-        assert "unknown camera" in excinfo.value.error_message
-    finally:
-        await stop_capture_server(server)
+async def test_start_raises_request_rejected_error_for_an_invalid_config(real_mock_server):
+    client = CaptureClient(real_mock_server)
+    with pytest.raises(RequestRejectedError) as excinfo:
+        await client.start(sources=(), plugins=(p.PluginType.MANUS,))
+    assert excinfo.value.reason == p.RejectionReason.INVALID_CONFIG
+    assert "at least one tracking.sources" in excinfo.value.error_message
 
 
 def test_constructor_rejects_invalid_url():
@@ -309,31 +294,17 @@ def test_from_json_text_rejects_invalid_json():
         c._from_json_text("not json")
 
 
-def test_stream_registry_registers_camera_streams():
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
-    camera_stream = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
+def test_stream_registry_registers_the_tracking_stream_and_ignores_livekit_cameras():
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
+    tracking_stream = _tracking_stream()
     init_event = p.session_init_event(
         session_id="session-1",
         mode=p.CaptureMode.MOCK,
         begin=begin,
-        streams=[camera_stream],
+        streams=[tracking_stream, _livekit_stream()],
     )
     registry = c._StreamRegistry.from_session_init(init_event)
-    assert registry.cameras[1] is camera_stream
+    assert registry.tracking is tracking_stream
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +317,20 @@ def _tracking_stream() -> p.TrackingStream:
     return p.tracking_stream_descriptor((p.SourceType.HEAD,), 60.0)
 
 
+def _livekit_stream(stream_id: int = 1, name: str = "camera_left") -> p.LiveKitCameraStream:
+    return p.LiveKitCameraStream(
+        stream_id=stream_id,
+        name=name,
+        url="wss://livekit.example",
+        room="room",
+        publisher="orin",
+        track=name,
+        width=1920,
+        height=1080,
+        fps=60.0,
+    )
+
+
 def _begun_attempt(**extra) -> c._Attempt:
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     attempt = c._Attempt(session_id="session-1", begin=begin, callbacks={})
@@ -356,156 +341,12 @@ def _begun_attempt(**extra) -> c._Attempt:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_binary_rejects_unregistered_camera():
-    client = CaptureClient("ws://127.0.0.1:1")
-    attempt = _begun_attempt(callbacks={"on_capture_image": lambda img: None})
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 100, 200)
-
-    with pytest.raises(p.ProtocolError, match="unregistered camera"):
-        await client._dispatch_binary(attempt, header, b"fake-jpeg-bytes")
-
-
-@pytest.mark.asyncio
-async def test_dispatch_binary_dispatches_a_registered_camera():
-    seen = []
-    stream = p.CameraStream(
-        stream_id=1,
-        kind=p.StreamKind.IMAGE,
-        name="camera_left",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=4,
-        height=3,
-        fps=30.0,
-        codec=p.ImageCodec.JPEG,
-        jpeg_quality=90,
-        orientation=p.ImageOrientation(),
-    )
-    client = CaptureClient("ws://127.0.0.1:1")
-    attempt = _begun_attempt(
-        callbacks={"on_capture_image": lambda img: seen.append(img)},
-        streams=c._StreamRegistry(cameras={1: stream}),
-    )
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 100, 200)
-
-    await client._dispatch_binary(attempt, header, b"fake-jpeg-bytes")
-
-    assert len(seen) == 1
-    assert seen[0].jpeg == b"fake-jpeg-bytes"
-    assert seen[0].name == "camera_left"
-    assert seen[0].expected_size == (4, 3)
-
-
-# ---------------------------------------------------------------------------
-# CameraImage.decode().
-# ---------------------------------------------------------------------------
-
-
-def test_camera_image_decode_round_trips_a_solid_color():
-    from PIL import Image
-
-    buf = __import__("io").BytesIO()
-    Image.new("RGB", (4, 3), color=(10, 20, 30)).save(buf, format="JPEG", quality=100)
-    jpeg_bytes = buf.getvalue()
-
-    image = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=jpeg_bytes,
-    )
-    decoded = image.decode()
-    assert decoded.shape == (3, 4, 3)
-    assert decoded.dtype == np.uint8
-    np.testing.assert_allclose(decoded[0, 0], [10, 20, 30], atol=5)
-    decoded[0, 0, 0] = 255  # the returned array is writable
-
-    sized = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=jpeg_bytes,
-        expected_size=(4, 3),
-    )
-    assert sized.decode() is not None
-    mismatched = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=jpeg_bytes,
-        expected_size=(99, 99),
-    )
-    with pytest.raises(p.ProtocolError, match="expected"):
-        mismatched.decode()
-
-
-def test_camera_image_decode_rejects_invalid_jpeg():
-    image = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=b"not a jpeg",
-    )
-    with pytest.raises(p.ProtocolError, match="not a valid JPEG"):
-        image.decode()
-
-
-def test_camera_image_decode_rejects_truncated_jpeg():
-    from PIL import Image
-
-    buf = __import__("io").BytesIO()
-    Image.new("RGB", (4, 3), color=(10, 20, 30)).save(buf, format="JPEG", quality=100)
-    truncated = buf.getvalue()[:-20]
-    image = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=truncated,
-    )
-    with pytest.raises(p.ProtocolError):
-        image.decode()
-
-
-def test_camera_image_decode_rejects_non_jpeg_format():
-    from PIL import Image
-
-    buf = __import__("io").BytesIO()
-    Image.new("RGB", (4, 3), color=(10, 20, 30)).save(buf, format="PNG")
-    image = c.CameraImage(
-        session_id="session-1",
-        stream_id=1,
-        sequence=0,
-        capture_time_ns=100,
-        receive_time_ns=200,
-        name="camera_left",
-        jpeg=buf.getvalue(),
-    )
-    with pytest.raises(p.ProtocolError, match="expected JPEG"):
-        image.decode()
-
-
-@pytest.mark.asyncio
 async def test_process_message_rejects_binary_data_before_session_begun():
     client = CaptureClient("ws://127.0.0.1:1")
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     attempt = c._Attempt(session_id="session-1", begin=begin, callbacks={})
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 100, 200)
-    raw = p.encode_header(header, b"fake-jpeg-bytes")
+    header = p.FrameMetadata(p.BinaryKind.CAPTURE_FRAME, 0, 0, 100, 200)
+    raw = p.encode_header(header, b"payload")
 
     with pytest.raises(p.ProtocolError, match="before SessionBegun"):
         await client._process_message(attempt, raw, stopping=False)
@@ -643,76 +484,6 @@ def test_validate_layout_rejects_unrequested_tracking_stream():
         client._validate_layout(begin, init_event)
 
 
-def test_validate_layout_rejects_missing_requested_camera():
-    client = CaptureClient("ws://127.0.0.1:1")
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
-    init_event = p.session_init_event(
-        session_id="session-1",
-        mode=p.CaptureMode.MOCK,
-        begin=begin,
-        streams=[],
-    )
-    with pytest.raises(p.ProtocolError, match="camera streams do not match"):
-        client._validate_layout(begin, init_event)
-
-
-def test_validate_layout_rejects_unexpected_camera():
-    client = CaptureClient("ws://127.0.0.1:1")
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    camera_stream = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    init_event = p.session_init_event(
-        session_id="session-1",
-        mode=p.CaptureMode.MOCK,
-        begin=begin,
-        streams=[camera_stream],
-    )
-    with pytest.raises(p.ProtocolError, match="camera streams do not match"):
-        client._validate_layout(begin, init_event)
-
-
-def test_validate_layout_rejects_mismatched_camera_type():
-    client = CaptureClient("ws://127.0.0.1:1")
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
-    camera_stream = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    forged = dataclasses.replace(camera_stream, type=None)
-    init_event = p.session_init_event(
-        session_id="session-1",
-        mode=p.CaptureMode.MOCK,
-        begin=begin,
-        streams=[forged],
-    )
-    with pytest.raises(p.ProtocolError, match="type does not match"):
-        client._validate_layout(begin, init_event)
-
-
 def test_validate_layout_rejects_mismatched_effective_config():
     client = CaptureClient("ws://127.0.0.1:1")
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,), rate_hz=60.0))
@@ -727,89 +498,6 @@ def test_validate_layout_rejects_mismatched_effective_config():
     forged_init = dataclasses.replace(init_event, effective_config=forged_config)
     with pytest.raises(p.ProtocolError, match="effective_config does not match"):
         client._validate_layout(begin, forged_init)
-
-
-def test_validate_layout_rejects_duplicate_camera_stream_names():
-    client = CaptureClient("ws://127.0.0.1:1")
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
-    stream_a = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    stream_b = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=2,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    init_event = p.session_init_event(
-        session_id="session-1",
-        mode=p.CaptureMode.MOCK,
-        begin=begin,
-        streams=[stream_a, stream_b],
-    )
-    with pytest.raises(p.ProtocolError, match="duplicate camera stream names"):
-        client._validate_layout(begin, init_event)
-
-
-def test_validate_layout_rejects_duplicate_camera_stream_ids():
-    client = CaptureClient("ws://127.0.0.1:1")
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(
-            p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),
-            p.CameraRequest(name="camera_right", type=p.CameraType.OAK_D_COLOR),
-        ),
-    )
-    stream_left = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    stream_right = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_right",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    init_event = p.session_init_event(
-        session_id="session-1",
-        mode=p.CaptureMode.MOCK,
-        begin=begin,
-        streams=[stream_left, stream_right],
-    )
-    with pytest.raises(p.ProtocolError, match="duplicate camera stream_id"):
-        client._validate_layout(begin, init_event)
 
 
 def test_validate_layout_rejects_more_than_one_tracking_stream():
@@ -2006,26 +1694,9 @@ def test_to_client_session_init_field_descriptor_table_matches_guide_examples():
         assert by_name[name].offset == offset
 
 
-def test_to_client_session_init_passes_camera_streams_through_unchanged():
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=()),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-        session_id="s-1",
-    )
-    camera_stream = p.CameraStream(
-        stream_id=1,
-        kind=p.StreamKind.IMAGE,
-        name="camera_left",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=1920,
-        height=1080,
-        fps=60.0,
-        codec=p.ImageCodec.JPEG,
-        jpeg_quality=90,
-        orientation=p.ImageOrientation(rotation_degrees=0, mirrored=False),
-        intrinsics=None,
-    )
+def test_to_client_session_init_passes_livekit_camera_streams_through_unchanged():
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()), session_id="s-1")
+    camera_stream = _livekit_stream()
     wire = p.session_init_event(session_id="s-1", mode=p.CaptureMode.MOCK, begin=begin, streams=[camera_stream])
     client_init = c._to_client_started(wire)
     assert client_init.streams == (camera_stream,)

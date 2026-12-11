@@ -237,7 +237,7 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   the size of every stream that states none; a stream that states its size keeps it.
 - **The station's roles on the page** (Settings, Station) name cameras by their stream ids; the launcher, the
   calibration tools, the Devices checklist and the camera grid all go by them.
-- **The station file** names no CaptureServer camera in `video_sources` when all the video comes from the Orin,
+- **The station file** lists no `video_sources` (a station file that does is refused),
   and what it says about a camera says it by the stream's id: `alignment.index_source` is the head stream's id
   (with another name no take is time-aligned, and only the backend's log says so), and a
   `data_check.guardrails.camera_expected_fps` entry is keyed by a stream's id. The template named above is laid
