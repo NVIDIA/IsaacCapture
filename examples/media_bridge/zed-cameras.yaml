@@ -3,6 +3,7 @@
 cameras:
   head:
     backend: zed
+    # Set serial to the device serial number when multiple ZED cameras are attached.
     resolution: hd720
     fps: 30
     memory: gpu
