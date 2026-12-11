@@ -298,7 +298,9 @@ int main(int argc, char** argv)
                 else if (ended)
                     channel.ended = true;
                 if (Clock::now() - channel.last_frame > std::chrono::seconds(channel.received ? 15 : 60))
-                    throw std::runtime_error("No video frame for 15 seconds: " + tracks[i]);
+                    throw std::runtime_error((channel.received ? "No video frame for 15 seconds: " :
+                                                                 "No initial video frame for 60 seconds: ") +
+                                             tracks[i]);
                 finished = finished || channel.ended;
             }
             if (eyes)
@@ -338,9 +340,9 @@ int main(int argc, char** argv)
                         ++right.pairing_dropped;
                     }
                 }
-                if (Clock::now() - last_pair > std::chrono::seconds(15))
+                if (Clock::now() - last_pair > std::chrono::seconds(pairs ? 15 : 60))
                     throw std::runtime_error(
-                        "No matching stereo pair for 15 seconds; select eyes from the same camera group");
+                        "Timed out waiting for a matching stereo pair; select eyes from the same camera group");
             }
             if (changed)
                 display.present();
