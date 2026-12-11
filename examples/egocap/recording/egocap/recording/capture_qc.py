@@ -206,7 +206,7 @@ class CaptureQcConfig:
     """Thresholds and the streams each check reads.
 
     The defaults are the built-in values that ``data_check_config.yaml`` documents: a camera must
-    average at least 0.86 of its record rate (51.6 Hz at 60 Hz, the value tuned for the ego OAK), a pose may be
+    average at least 0.86 of its record rate (51.6 Hz at 60 Hz), a pose may be
     still for at most 1.0 s (``1e-6`` tolerance), and 2.0 s at ``1e-3`` is a flat-motion advisory. A failed camera
     gate deletes the take, so a different ratio is a deliberate choice, not a default.
     """
@@ -217,8 +217,8 @@ class CaptureQcConfig:
     camera_min_fps_enabled: bool = True
     camera_min_fps_ratio: float = 0.86
     # Cameras whose frame counts must agree (opt-in; at least two). Off by default for the same reason it is off in
-    # the native configuration: a camera with a hardware ceiling (the ego OAK, about 57-58 Hz against 60) fails
-    # every take longer than about 20 s, and this gate rejects (removes) the take.
+    # the native configuration: a camera with a hardware ceiling a little under its nominal rate (about 57-58 Hz
+    # against 60) fails every take longer than about 20 s, and this gate rejects (removes) the take.
     camera_parity: tuple[str, ...] = ()
     camera_parity_max_diff: int = 50
     # (numeric source, float field) read by the freeze gate and by the flat-motion, dead-stream and zero-pose

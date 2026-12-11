@@ -37,7 +37,7 @@ def _stream(stream_id: int, basis, width=6) -> p.LiveKitCameraStream:
 
 
 def _monitor(streams):
-    return SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=SimpleNamespace(streams=streams)))
+    return SimpleNamespace(native=SimpleNamespace(started=SimpleNamespace(streams=streams)))
 
 
 def test_config_factory_declares_and_requires_each_recordable_livekit_stream(tmp_path):
@@ -68,19 +68,19 @@ def test_config_factory_reports_recorded_and_sensor_captured_names_each_time_it_
 
 
 def test_config_factory_reports_no_names_when_nothing_is_recordable(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     reported = []
     app_module._recording_config_factory(monitor, None, tmp_path, lambda *names: reported.append(names))()
     assert reported == [(frozenset(), frozenset())]
 
 
 def test_config_factory_without_a_started_session_has_no_livekit_sources(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     assert app_module._recording_config_factory(monitor, None, tmp_path)().video_sources == ()
 
 
 def test_config_factory_does_not_carry_a_latency(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     assert app_module._recording_config_factory(monitor, None, tmp_path)().latency is None
 
 
@@ -89,7 +89,7 @@ def test_config_factory_does_not_carry_a_latency(tmp_path):
 def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity(
     tmp_path, sensors, opens_sessions
 ):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     config = app_module._recording_config_factory(
         monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
     )()
@@ -119,16 +119,12 @@ def test_recorder_token_names_the_missing_variables(monkeypatch, missing):
 # --- recording readiness -------------------------------------------------------
 
 
-def _ready_monitor(streams, cameras=()):
+def _ready_monitor(streams):
     now = time.monotonic()
     return SimpleNamespace(
         tracking_descriptor=object(),
-        camera_descriptors=tuple(cameras),
         native=SimpleNamespace(status=SimpleNamespace(running=True), started=SimpleNamespace(streams=streams)),
-        preview=SimpleNamespace(
-            tracking=lambda: SimpleNamespace(received_monotonic=now),
-            camera=lambda name: SimpleNamespace(received_monotonic=now),
-        ),
+        preview=SimpleNamespace(tracking=lambda: SimpleNamespace(received_monotonic=now)),
     )
 
 
@@ -137,7 +133,7 @@ def accepted_tracking(monkeypatch):
     monkeypatch.setattr(app_module, "validate_tracking_descriptor", lambda descriptor: None)
 
 
-def test_readiness_accepts_recordable_livekit_streams_without_a_jpeg_camera(accepted_tracking):
+def test_readiness_accepts_recordable_livekit_streams(accepted_tracking):
     capture = p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US
     check = app_module._recording_readiness_check(_ready_monitor([_stream(16, capture)]), None)
     assert check() == (True, None)
@@ -211,7 +207,7 @@ def test_full_size_livekit_frames_fit_ordinary_back_pressure_in_the_ingress():
 
 def test_config_factory_with_two_full_size_streams_fits_its_total_budget(tmp_path):
     started = SimpleNamespace(streams=_full_size_streams(2))
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=started))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=started))
     config = app_module._recording_config_factory(monitor, None, tmp_path)()
     frame_bytes = FULL_WIDTH * FULL_HEIGHT * 3
     total = (
@@ -222,7 +218,7 @@ def test_config_factory_with_two_full_size_streams_fits_its_total_budget(tmp_pat
     held = (
         app_module._ingress_queue_bytes(started)
         + app_module._livekit_receiver_bytes(started)
-        + max(app_module.MAX_CAMERA_JPEG_BYTES, frame_bytes)
+        + frame_bytes
         + (config.queue_capacity + 2) * frame_bytes
     )
     assert config.queue_capacity >= 1
@@ -231,13 +227,13 @@ def test_config_factory_with_two_full_size_streams_fits_its_total_budget(tmp_pat
 
 def test_owned_bytes_of_two_full_size_streams_never_exceed_the_allowances(tmp_path):
     started = SimpleNamespace(streams=_full_size_streams(2))
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=started))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=started))
     config = app_module._recording_config_factory(monitor, None, tmp_path)()
     frame_bytes = FULL_WIDTH * FULL_HEIGHT * 3
     owned = (
         app_module._ingress_queue_bytes(started)
         + app_module._livekit_receiver_bytes(started)
-        + max(app_module.MAX_CAMERA_JPEG_BYTES, frame_bytes)
+        + frame_bytes
         + 2 * frame_bytes
         + config.queue_capacity * frame_bytes
     )
@@ -257,8 +253,24 @@ def test_receiver_queues_are_part_of_the_livekit_budget():
     assert app_module._livekit_receiver_bytes(started) == 2 * frame_bytes * RECEIVER_FRAMES_PER_STREAM
 
 
-def test_without_livekit_streams_the_ingress_budget_is_the_jpeg_allowance():
+def test_without_livekit_streams_the_ingress_budget_is_the_tracking_allowance():
     assert app_module._ingress_queue_bytes(None) == app_module._INGRESS_QUEUE_BYTES
+
+
+def test_config_factory_without_livekit_streams_still_sizes_a_queue(tmp_path):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=SimpleNamespace(streams=[])))
+    config = app_module._recording_config_factory(monitor, None, tmp_path)()
+    assert config.queue_capacity >= 1
+
+
+def test_live_item_bytes_follow_the_largest_livekit_frame(tmp_path):
+    small = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
+    sizes = {}
+    for label, streams in (("small", [small]), ("full", _full_size_streams(1))):
+        monitor = SimpleNamespace(native=SimpleNamespace(started=SimpleNamespace(streams=streams)))
+        sizes[label] = app_module._recording_config_factory(monitor, None, tmp_path)().queue_capacity
+    # The larger frame is charged to the budget, so fewer of them fit in the decoded queue.
+    assert sizes["full"] < sizes["small"]
 
 
 # --- recording needs CaptureServer on this machine -----------------------------
@@ -282,7 +294,7 @@ def test_readiness_accepts_livekit_recording_with_a_loopback_capture_server(acce
 
 
 def test_config_factory_numeric_sources_carry_their_frame_types(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     config = app_module._recording_config_factory(monitor, None, tmp_path)()
     assert {s.name: s.frame_type for s in config.numeric_sources} == {
         "pico_controller": "PicoTrackingFrame",
@@ -291,25 +303,19 @@ def test_config_factory_numeric_sources_carry_their_frame_types(tmp_path):
 
 
 def test_config_factory_writes_every_camera_with_the_default_encoder_unless_told_otherwise(tmp_path):
-    camera = SimpleNamespace(name="head", width=8, height=6, fps=15.0)
     monitor = _monitor([_stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)])
-    monitor.camera_descriptors = (camera,)
     config = app_module._recording_config_factory(monitor, None, tmp_path)()
     assert [(v.name, v.encoder, v.encoder_options) for v in config.video_sources] == [
-        ("head", "ffmpeg_h264", None),
         ("cam16", "ffmpeg_h264", None),
     ]
 
 
-def test_config_factory_passes_the_station_encoder_to_native_cameras_and_livekit_streams(tmp_path):
-    camera = SimpleNamespace(name="head", width=8, height=6, fps=15.0)
+def test_config_factory_passes_the_station_encoder_to_livekit_streams(tmp_path):
     monitor = _monitor([_stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)])
-    monitor.camera_descriptors = (camera,)
     config = app_module._recording_config_factory(
         monitor, None, tmp_path, video_encoder="ffmpeg_h264_nvenc", video_encoder_options={"crf": 12}
     )()
     assert [(v.name, v.encoder, v.encoder_options) for v in config.video_sources] == [
-        ("head", "ffmpeg_h264_nvenc", {"crf": 12}),
         ("cam16", "ffmpeg_h264_nvenc", {"crf": 12}),
     ]
 
@@ -325,57 +331,51 @@ def test_config_factory_declares_capture_qc_fps_for_each_recordable_livekit_stre
     ]
 
 
-def _camera(name="head"):
-    return SimpleNamespace(name=name, width=8, height=6, fps=15.0)
-
-
 POSES = (("pico_controller", "head_pose"), ("pico_controller", "left_pose"), ("pico_controller", "right_pose"))
 GLOVES = (("manus_glove", "left_hand_pose"), ("manus_glove", "right_hand_pose"))
 
 
 @pytest.mark.parametrize("started", [None, SimpleNamespace(streams=[])])
-def test_config_factory_judges_a_capture_server_camera_and_the_pose_streams_without_any_livekit_stream(
-    tmp_path, started
-):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=started))
+def test_config_factory_judges_only_the_pose_streams_without_any_livekit_stream(tmp_path, started):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=started))
     config = app_module._recording_config_factory(monitor, None, tmp_path)()
     capture = config.qc.capture
-    assert capture is not None and capture.camera_expected_fps == (("head", None),)
-    assert capture.camera_expected_size == (("head", None),)
+    assert capture is not None and capture.camera_expected_fps == ()
+    assert capture.camera_expected_size == ()
     assert capture.pose_streams == POSES and capture.tracking_gap_sources == ("pico_controller",)
     assert capture.duration_limits_s == (1.0, 600.0)
-    assert config.qc.required_sources == ("pico_controller", "head")
+    assert config.qc.required_sources == ("pico_controller",)
 
 
-def test_config_factory_judges_every_camera_of_both_kinds_the_same_way(tmp_path):
+def test_config_factory_judges_a_livekit_camera_by_its_own_rate_and_size(tmp_path):
     stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
-    monitor = SimpleNamespace(
-        camera_descriptors=(_camera(),), native=SimpleNamespace(started=_monitor([stream]).native.started)
-    )
-    capture = app_module._recording_config_factory(monitor, None, tmp_path)().qc.capture
-    assert capture.camera_expected_fps == (("head", None), ("cam16", None))
-    assert capture.camera_expected_size == (("head", None), ("cam16", None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=_monitor([stream]).native.started))
+    config = app_module._recording_config_factory(monitor, None, tmp_path)()
+    capture = config.qc.capture
+    assert capture.camera_expected_fps == (("cam16", None),)
+    assert capture.camera_expected_size == (("cam16", None),)
     assert capture.pose_streams == POSES
+    assert config.qc.required_sources == ("pico_controller", "cam16")
 
 
 def test_config_factory_with_no_camera_at_all_still_judges_the_pose_streams(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     capture = app_module._recording_config_factory(monitor, None, tmp_path)().qc.capture
     assert capture.camera_expected_fps == () and capture.pose_streams == POSES
 
 
 def test_config_factory_quarantines_by_default_and_follows_the_station_switch(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     assert app_module._recording_config_factory(monitor, None, tmp_path)().quarantine is True
     kept = resolve_policy({}, {"guardrails": {"quarantine": False}})
     assert app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=kept)().quarantine is False
 
 
 def test_config_factory_requires_and_judges_the_gloves_only_where_the_station_expects_them(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     expected = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
     config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=expected)()
-    assert config.qc.required_sources == ("pico_controller", "manus_glove", "head")
+    assert config.qc.required_sources == ("pico_controller", "manus_glove")
     assert config.qc.capture.pose_streams == POSES + GLOVES
     assert config.qc.capture.tracking_gap_sources == ("pico_controller", "manus_glove")
     default = app_module._recording_config_factory(monitor, None, tmp_path)()
@@ -384,28 +384,29 @@ def test_config_factory_requires_and_judges_the_gloves_only_where_the_station_ex
 
 
 def test_config_factory_takes_its_thresholds_and_camera_rates_from_the_policy(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
+    monitor = SimpleNamespace(native=SimpleNamespace(started=_monitor([stream]).native.started))
     policy = resolve_policy(
         {"guardrails": {"freeze_seconds": 3.0}},
-        {"guardrails": {"camera_min_fps_ratio": 0.5, "camera_expected_fps": {"head": 30}}},
+        {"guardrails": {"camera_min_fps_ratio": 0.5, "camera_expected_fps": {"cam16": 30}}},
         defaults_file="site.yaml",
         defaults_sha256="digest",
     )
     capture = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=policy)().qc.capture
     assert (capture.freeze_seconds, capture.camera_min_fps_ratio) == (3.0, 0.5)
-    assert capture.camera_expected_fps == (("head", 30.0),)
+    assert capture.camera_expected_fps == (("cam16", 30.0),)
     assert (capture.source.defaults_file, capture.source.defaults_sha256) == ("site.yaml", "digest")
 
 
 def test_config_factory_runs_no_capture_check_when_the_policy_switches_them_off(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     off = resolve_policy({"guardrails": {"enabled": False}})
     config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=off)()
-    assert config.qc.capture is None and config.qc.required_sources == ("pico_controller", "head")
+    assert config.qc.capture is None and config.qc.required_sources == ("pico_controller",)
 
 
 def test_config_factory_builds_nothing_while_the_policy_could_not_be_read(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(_camera(),), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     factory = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=None)
     with pytest.raises(ConfigurationError, match="quality-check configuration is invalid"):
         factory()
@@ -413,9 +414,7 @@ def test_config_factory_builds_nothing_while_the_policy_could_not_be_read(tmp_pa
 
 def test_the_built_configuration_is_one_the_recording_service_accepts(tmp_path):
     stream = _stream(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US, width=8)
-    monitor = SimpleNamespace(
-        camera_descriptors=(_camera(),), native=SimpleNamespace(started=_monitor([stream]).native.started)
-    )
+    monitor = SimpleNamespace(native=SimpleNamespace(started=_monitor([stream]).native.started))
     for policy in (CaptureQcPolicy(), resolve_policy({}, {"guardrails": {"gloves_expected": True}})):
         config = app_module._recording_config_factory(monitor, None, tmp_path, qc_policy=policy)()
         RecordingService(config)._validate_config()

@@ -43,16 +43,15 @@ from tests.support.capture_server import poll_until
 def _begin(session_id: str = "cap-1") -> dict:
     return {
         "type": int(p.MessageType.BEGIN),
-        "version": 1,
+        "version": 2,
         "session_id": session_id,
         "tracking": {"sources": [1], "rate_hz": 60, "headset": {"device_index": 0}},
         "plugins": [],
-        "cameras": [],
     }
 
 
 def _capture_stop(session_id: str) -> dict:
-    return {"type": int(p.MessageType.STOP), "version": 1, "session_id": session_id}
+    return {"type": int(p.MessageType.STOP), "version": 2, "session_id": session_id}
 
 
 async def _stop_calibration_and_wait(ws, session_id: str = "cal-1") -> p.CalibrationStopped:
@@ -676,7 +675,7 @@ async def test_calibration_messages_are_json_text_only_and_carry_no_capture_fram
             raw = await asyncio.wait_for(ws.recv(), timeout=15)
             assert isinstance(raw, str)
             message = json.loads(raw)
-            assert message["type"] not in (int(p.MessageType.CAPTURE_FRAME), int(p.MessageType.CAPTURE_IMAGE))
+            assert message["type"] != int(p.MessageType.CAPTURE_FRAME)
             if message["type"] == int(p.MessageType.CALIBRATION_STOPPED):
                 break
     finally:

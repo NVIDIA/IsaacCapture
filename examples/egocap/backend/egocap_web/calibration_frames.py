@@ -152,9 +152,14 @@ class WatchedLiveKitSource:
             await self._before_join()
         await self._source.prepare()
 
-    def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:
+    def start(
+        self,
+        ingress: Any,
+        on_failure: Callable[[str], None],
+        on_frame: Callable[[], None] | None = None,
+    ) -> None:
         """Begin feeding the take, through an ingress that notes each frame."""
-        self._source.start(_WatchedIngress(ingress, self._frames), on_failure)
+        self._source.start(_WatchedIngress(ingress, self._frames), on_failure, on_frame)
 
     def timing_evidence(self) -> dict[str, Any] | None:
         """The clock mappings the take's video was placed with, as the source reports them."""

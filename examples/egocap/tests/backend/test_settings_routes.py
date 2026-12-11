@@ -13,7 +13,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from capture_server import protocol as p
 from egocap.recording.capture_qc_policy import load_policy, resolve_policy
 from egocap_web.app import app as real_app
 from egocap_web.config import CaptureStatusConfig, VisualizationConfig
@@ -74,8 +73,8 @@ def test_defaults_serialise_as_names_and_booleans(monkeypatch):
     body = response.json()
     assert body["capture"]["server_url"] == "ws://127.0.0.1:8082"
     assert body["capture"]["sources"] == ["head", "controllers", "hands"]
-    assert body["capture"]["plugins"] == [] and body["capture"]["cameras"] == []
-    assert body["preview"] == {"camera_sample_hz": 10.0, "tracking_sample_hz": 10.0}
+    assert body["capture"]["plugins"] == [] and "cameras" not in body["capture"]
+    assert body["preview"] == {"tracking_sample_hz": 10.0}
     assert body["station"] == {
         "path": None,
         "error": None,
@@ -118,7 +117,7 @@ def test_station_and_view_failures_are_reported_not_hidden(monkeypatch, tmp_path
     assert body["origins"]["trusted_hostnames"] == ["10.0.0.5", "station-pc"]
 
 
-def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
+def test_a_resolved_station_is_reported(monkeypatch, tmp_path):
     _clear_env(monkeypatch)
     station = ResolvedStation(
         station_id="station_01",
@@ -127,7 +126,6 @@ def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
         auto_fill_operator_name=True,
         task_description="Fold the towel",
         data_dir=tmp_path / "data",
-        cameras=(),
         latency={},
         alignment_index=None,
     )
@@ -138,11 +136,10 @@ def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
     assert body["station"]["data_dir"] == str(tmp_path / "data")
 
 
-def test_configured_cameras_are_reported_by_name_and_type(monkeypatch):
+def test_the_capture_section_names_no_cameras(monkeypatch):
     _clear_env(monkeypatch)
-    cameras = (p.CameraSelection(name="head", type=p.CameraType.OAK_D_COLOR),)
-    body = _client(_snapshot(capture=CaptureStatusConfig(cameras=cameras))).get("/api/settings").json()
-    assert body["capture"]["cameras"] == [{"name": "head", "type": "oak_d_color"}]
+    body = _client(_snapshot(capture=CaptureStatusConfig())).get("/api/settings").json()
+    assert "cameras" not in body["capture"]
 
 
 def test_the_real_application_reports_what_it_started_with(monkeypatch, unused_tcp_port):

@@ -7,8 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 # Ego Capture UI
 
 Ego Capture UI is an IsaacCapture example for recording egocentric camera video and headset/
-controller/hand tracking: a headset and cameras (SENSING cameras on a Jetson Orin through LiveKit, or OAK-D cameras
-directly) stream through **CaptureServer** to a Python **backend**, which previews the feed, records episodes to
+controller/hand tracking: a headset streams tracking through **CaptureServer**, and cameras (SENSING cameras on a Jetson Orin) stream
+through LiveKit, to a Python **backend**, which previews the feed, records episodes to
 disk, and serves two small browser pages — a live capture/recording view (React) and an optional recordings browser
 (TypeScript). Camera and tracking timestamps mark each source's own host-sampling step, not a
 hardware exposure time, and are not frame-exact synchronized across sensors. Commands below run
@@ -51,8 +51,7 @@ uv sync --extra dev
 ```
 
 This resolves every Python dependency from PyPI, including the 3D tracking view (Viser); no
-external checkout is needed to install or import the Python side. One optional extra adds real
-hardware support: `--extra oak` (DepthAI, for real OAK-D cameras).
+external checkout is needed to install or import the Python side.
 
 **System prerequisites beyond `uv sync`:** a real `ffmpeg` binary on `PATH` (the default video
 encoder shells out to it — recording, and `tests/recording`, need it; capture preview alone does
@@ -65,17 +64,15 @@ pytest fixture; the rest of `tests/backend` needs no Node/npm.
 Three processes, each in its own terminal, from `egocap/`:
 
 ```bash
-# 1. A standalone mock CaptureServer -- synthetic tracking and camera frames, no hardware.
+# 1. A standalone mock CaptureServer -- synthetic tracking, no hardware. Camera video reaches the
+#    backend only through LiveKit (see LIVEKIT_PREVIEW.md).
 #    This starts with no synthetic delay (--controller-delay-ms/--glove-delay-ms/--delay-jitter-ms add
-#    one), and its cameras are plain CaptureServer JPEG streams, which carry no camera clock evidence:
-#    a recorded take is kept but automatic time alignment refuses it. Aligned output needs the cameras
-#    published through LiveKit (see LIVEKIT_PREVIEW.md).
+#    one).
 uv run capture-server --mock
 
 # 2. The backend, connecting to CaptureServer and serving both frontends -- note the
 #    "Recording control token for this run: ..." line it prints to stderr at startup.
-#    EGOCAP_STATION_CONFIG points at the shipped example station file, which requests
-#    the mock head/wrist cameras. The template ships with an empty operator name.
+#    EGOCAP_STATION_CONFIG points at the shipped example station file. The template ships with an empty operator name.
 EGOCAP_STATION_CONFIG=recording/egocap/stations/ego_stations.example.yaml \
   uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 
@@ -334,8 +331,7 @@ in such a session later is not listed until then.
 
 Everything in this section has been exercised against the mock capture server and synthetic takes only.
 
-**The camera rate rule has not met a real camera**, on either camera path, read by CaptureServer or published
-through LiveKit: not its rate, not its first frames after Record, not its last ones before Stop. The mock camera
+**The camera rate rule has not met a real camera** published through LiveKit: not its rate, not its first frames after Record, not its last ones before Stop. The mock camera
 records at its declared rate. Until a station's cameras have been measured, the rule can remove a take whose camera
 was healthy. A camera that loses no frame and runs at its expected rate is rejected by the count once it misses, at
 the two ends of the take together, more than 14 % of the take plus 2.6 frame intervals:
@@ -368,8 +364,8 @@ says at its top when a station runs with the rule off or weakened.
   machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
   another's marker, and a machine that goes to sleep while it holds a session.
 - **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
-- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the mock
-  CaptureServer only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
+- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the synthetic
+  cameras only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
   seconds, ten takes): the take's first picture was received 9 ms after the press at the median and 17 ms at
   worst, the page said so 1 ms after the press, and Record was offered again 0.35 s after the press that stopped
   the take at the median (0.43 s at worst), once the take was safe on disk; with takes of sixteen seconds, 0.51 s.
@@ -511,10 +507,7 @@ It prints the page URL and the recording control token, and writes what it and i
 file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
 end of the pipe ends first. CaptureServer runs real acquisition, which needs the `isaaccapture` wheel installed in this environment (see the
 CaptureServer README), tracking hardware and a running CloudXR service (the launcher says whether one is running;
-[`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
-`--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
-requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
-`video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
+[`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens no camera: the video comes from the Orin through LiveKit.
 
 At a station with gloves, set `EGOCAP_CAPTURE_PLUGINS=manus` for the launcher. The backend inherits it and asks
 capture for the glove plugin, and the launcher then gives CaptureServer and the backend the folder of the operators'
@@ -524,7 +517,7 @@ glove calibration files (`--glove-calibration-dir`, by default `gloves/` under t
 EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
 ```
 
-`--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
+`--mock` runs without hardware: CaptureServer gives synthetic tracking, and a local mock sender replaces
 the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`
 (`--mock-sender` overrides the path); it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
@@ -611,9 +604,9 @@ uv run python tools/start_system.py --orin user@orin --deploy-script PATH --live
   --sender-config YOUR_COPY_OF_THE_EXAMPLE --station-config YOUR_STATION_FILE
 ```
 
-The station file is part of the command: the default one requests CaptureServer cameras, which the launcher
-refuses to start without. `recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a
-station whose cameras all arrive through the bridge.
+The station file is part of the command; the launcher refuses one that lists `video_sources`.
+`recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a station whose cameras all arrive
+through the bridge.
 
 `configs/three-camera-settings.example.yaml` shows such a profile for an Orin with the SIPL API, and
 `configs/three-camera-settings.argus.example.yaml` for one without it, which captures through Argus
@@ -667,7 +660,7 @@ recording admission, recovery and shutdown); until then it is the supported way 
 ## Real hardware
 
 CaptureServer's real mode needs the built `isaaccapture` wheel from this repository installed in its
-environment for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. See
+environment for tracking. See
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
@@ -772,7 +765,7 @@ Every limit has a default (see `capture_server/network_check.py`); they are star
 ## Configuration
 
 A station's identity, initial operator/task, recording output location, recording writer
-(`recording.video_encoder` / `recording.video_encoder_options`, applied to every camera) and requested cameras come
+(`recording.video_encoder` / `recording.video_encoder_options`, applied to every camera) come
 from a deployment station file (`EGOCAP_STATION_CONFIG`), never something the browser supplies —
 see [`backend/README.md`](backend/README.md) and the shipped
 [`recording/egocap/stations/ego_stations.example.yaml`](recording/egocap/stations/ego_stations.example.yaml)
@@ -824,9 +817,8 @@ is mocked throughout. `tests/recording`'s default video encoder needs a real `ff
 
 ## Troubleshooting
 
-- **No camera preview** — `EGOCAP_STATION_CONFIG` is unset, its station file requests no cameras,
-  or its station file is invalid (an invalid file also requests no cameras, never a silent
-  fallback); see [`backend/README.md`](backend/README.md).
+- **No camera preview** — the LiveKit streams are not offered (`--livekit-streams`), or the receiver
+  extra (`--extra livekit`) is not installed; see [`backend/README.md`](backend/README.md).
 - **Backend can't reach CaptureServer** — confirm a CaptureServer (mock or real) is already
   listening at `EGOCAP_CAPTURE_SERVER_URL` *before* starting the backend; the backend makes one
   connection attempt at startup and does not retry a server that wasn't there yet.

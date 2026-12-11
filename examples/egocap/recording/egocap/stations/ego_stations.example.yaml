@@ -7,14 +7,10 @@
 # consumes meta.egocap_station_name, meta.operator_name, meta.auto_fill_operator_name,
 # meta.task_description, recording.data_dir, recording.video_encoder and recording.video_encoder_options (the
 # writer every camera is recorded with; they share names with keys of the recorder CLI's data_recording/config.yaml
-# but are consumed here), and each video_sources entry's name/type (as the
-# cameras requested from CaptureServer), the alignment section and the data_check section. numeric_sources and
-# the rest of each video_sources entry (frame_type, latency, params) are reference data for other tooling, not
-# consumed here --
-# CaptureServer owns actually opening the selected cameras/devices. Each video_sources name MUST
-# match one of the names the running CaptureServer instance actually knows about (its own
-# --camera list, mock or real) -- an unknown name rejects the whole capture session, not just
-# that one camera.
+# but are consumed here), the alignment section and the data_check section. video_sources must be empty or absent: a
+# station's cameras are the LiveKit streams it records, not CaptureServer devices, and a non-empty list is refused.
+# numeric_sources is reference data for other tooling, not consumed here -- CaptureServer owns actually
+# opening the selected devices.
 # The loader's "stations" schema can hold more than one entry (see
 # backend/egocap_web/station_config.py's own tests), but only the first is ever read -- there is
 # no selector. This template ships exactly one, deliberately: a second entry here would silently
@@ -69,40 +65,7 @@ stations:
     #     gloves_expected: true                           # gloves are recorded here: judged and required
     #     quarantine: false                               # keep a take marked bad with its session, flagged
     #     camera_expected_fps: {head_human_camera: 60}    # a camera's rate, where the declared one is wrong
-    video_sources:
-    - type: oak_camera
-      name: head_human_camera
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
-    - type: oak_camera
-      name: wrist_human_camera_left
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
-    - type: oak_camera
-      name: wrist_human_camera_right
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
+    video_sources: []
     numeric_sources:
     - type: pico
       name: pico_controller

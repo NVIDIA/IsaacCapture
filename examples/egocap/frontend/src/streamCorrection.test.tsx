@@ -72,7 +72,7 @@ function marks(container: HTMLElement): Record<string, string | null> {
 }
 
 function grid(offered: LiveKitStreamDescriptor[], controlToken: string | null, roles: Record<string, string | null> | null = null, backend = "b1") {
-  return <CameraGrid snapshot={snapshot(offered, backend)} live={false} receivedAtMonotonic={null} controlToken={controlToken} cameraRoles={roles} />;
+  return <CameraGrid snapshot={snapshot(offered, backend)} controlToken={controlToken} cameraRoles={roles} />;
 }
 
 beforeEach(() => FakeRoom.reset());

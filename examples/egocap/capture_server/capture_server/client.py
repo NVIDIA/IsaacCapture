@@ -12,7 +12,7 @@ SessionStatus`` union into one consistent shape distinguished by its
 
 This module owns the WebSocket transport (``websockets``); it is the only
 place in this package that imports it. Scope note: this is a client-side
-state machine only -- it has no IsaacCapture/OAK-D adapter and no
+state machine only -- it has no IsaacCapture adapter and no
 production-grade backpressure/drop-oldest queueing; those remain later,
 separate work.
 
@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import io
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -53,7 +52,6 @@ from enum import IntEnum
 from typing import Any, ClassVar, TypeVar
 from urllib.parse import urlsplit
 
-import numpy as np
 import websockets
 from websockets.exceptions import ConnectionClosed
 
@@ -79,7 +77,6 @@ __all__ = [
     "CaptureStatus",
     "CaptureStatusType",
     "CaptureStopped",
-    "CameraImage",
     "FieldDescriptor",
     "FrameDescription",
     "RequestRejectedError",
@@ -95,16 +92,14 @@ _STOP_TIMEOUT_S = 10.0
 # A device query is one short exchange; the server bounds its own scan well inside this.
 _QUERY_TIMEOUT_S = 20.0
 _CLOSE_TIMEOUT_S = 2.0
-# The documented transport ceiling is a complete JPEG (2 MiB) plus the
-# 32-byte binary header; websockets' own default max_size (~1 MiB) would
-# silently reject a legal camera message.
+# The transport ceiling is 2 MiB plus the 32-byte binary header, so a legal tracking frame is never
+# rejected by websockets' own smaller default max_size (~1 MiB).
 _MAX_MESSAGE_BYTES = 2 * 1024 * 1024 + p.HEADER_SIZE
 
 _CALLBACK_NAMES = (
     "on_started",
     "on_status",
     "on_capture_frame",
-    "on_capture_image",
     "on_stopped",
 )
 
@@ -125,7 +120,7 @@ class CaptureStarted:
     """The value delivered to ``on_started``. Same shape as ``protocol.SessionInit`` plus
     ``running`` (always False: IC startup has been initiated, the capture
     session has not begun). ``streams`` entries are the exact ``FrameDescription``/
-    ``CameraStream`` objects the wire SessionInit carried -- no copy or
+    ``LiveKitCameraStream`` objects the wire SessionInit carried -- no copy or
     conversion, since ``protocol.TrackingStream`` already describes decoded
     field names/wire dtypes/shapes/offsets with no further client-facing
     shape needed."""
@@ -135,7 +130,7 @@ class CaptureStarted:
     mode: p.CaptureMode
     effective_config: p.CaptureConfiguration
     clock: p.CaptureClock
-    streams: tuple[FrameDescription | p.CameraStream | p.LiveKitCameraStream, ...]
+    streams: tuple[FrameDescription | p.LiveKitCameraStream, ...]
 
 
 def _to_client_started(wire: p.SessionInit) -> CaptureStarted:
@@ -215,44 +210,6 @@ class CaptureFrame:
     capture_time_ns: int
     receive_time_ns: int
     payload: bytes
-
-
-@dataclass(frozen=True)
-class CameraImage:
-    """The value delivered to ``on_capture_image``. Stream/sequence/timestamp fields are direct attributes,
-    not a nested metadata/header object. ``decode()`` is documented as
-    taking no arguments; ``expected_size`` is bound internally from the
-    image's registered CameraStream at dispatch time, not part of the
-    public member list."""
-
-    session_id: str
-    stream_id: int
-    sequence: int
-    capture_time_ns: int
-    receive_time_ns: int
-    name: str
-    jpeg: bytes
-    expected_size: tuple[int, int] | None = dataclass_field(default=None, repr=False)
-
-    def decode(self) -> np.ndarray:
-        """Decode ``jpeg`` into a new, writable RGB uint8 array of shape
-        [height, width, 3], validated against the registered camera's
-        dimensions when known."""
-        from PIL import Image, UnidentifiedImageError  # lazy: only needed to decode images.
-
-        try:
-            with Image.open(io.BytesIO(self.jpeg)) as img:
-                if img.format != "JPEG":
-                    raise p.ProtocolError(f"camera {self.name!r} image is {img.format}, expected JPEG")
-                if self.expected_size is not None and img.size != self.expected_size:
-                    raise p.ProtocolError(
-                        f"camera {self.name!r} image is {img.size}, expected {self.expected_size}"
-                    )
-                return np.array(img.convert("RGB"), dtype=np.uint8)
-        except UnidentifiedImageError as exc:
-            raise p.ProtocolError(f"camera {self.name!r} image is not a valid JPEG") from exc
-        except OSError as exc:
-            raise p.ProtocolError(f"camera {self.name!r} image could not be decoded: {exc}") from exc
 
 
 class RequestRejectedError(Exception):
@@ -390,10 +347,9 @@ async def _invoke(callback: Callback[T] | None, value: T) -> None:
 @dataclass
 class _StreamRegistry:
     """Caches SessionInit's stream descriptors for decoding binary
-    messages -- a tracking stream (ID 0) and up to three camera streams."""
+    messages -- the tracking stream (ID 0)."""
 
     tracking: p.TrackingStream | None = None
-    cameras: dict[int, p.CameraStream] = dataclass_field(default_factory=dict)
 
     @classmethod
     def from_session_init(cls, event: p.SessionInit) -> _StreamRegistry:
@@ -401,8 +357,6 @@ class _StreamRegistry:
         for stream in event.streams:
             if isinstance(stream, p.TrackingStream):
                 registry.tracking = stream
-            elif isinstance(stream, p.CameraStream):
-                registry.cameras[stream.stream_id] = stream
             # A LiveKit camera is only located here, never decoded from a binary message: nothing to register.
         return registry
 
@@ -456,12 +410,10 @@ class CaptureClient:
         self,
         *,
         sources: Sequence[p.SourceType],
-        cameras: Sequence[p.CameraSelection] = (),
         plugins: Sequence[p.PluginType | ManusPluginConfig] = (),
         on_started: Callback[CaptureStarted] | None = None,
         on_status: Callback[CaptureStatus] | None = None,
         on_capture_frame: Callback[CaptureFrame] | None = None,
-        on_capture_image: Callback[CameraImage] | None = None,
         on_stopped: Callback[CaptureStopped] | None = None,
     ) -> None:
         if self._attempt is not None or self._calibration is not None:
@@ -472,14 +424,13 @@ class CaptureClient:
             "on_started": on_started,
             "on_status": on_status,
             "on_capture_frame": on_capture_frame,
-            "on_capture_image": on_capture_image,
             "on_stopped": on_stopped,
         }
         for name in _CALLBACK_NAMES:
             value = callbacks[name]
             if value is not None and not callable(value):
                 raise ValueError(f"CaptureClient.start {name} must be callable or None")
-        begin = self._build_begin_request(sources=sources, cameras=cameras, plugins=plugins)
+        begin = self._build_begin_request(sources=sources, plugins=plugins)
 
         attempt = _Attempt(session_id=begin.session_id, begin=begin, callbacks=callbacks)
         self._attempt = attempt
@@ -978,7 +929,7 @@ class CaptureClient:
     async def _process_message(self, attempt: _Attempt, raw: bytes | str, stopping: bool) -> CaptureStopped | None:
         """Handle one received message. Returns a ``CaptureStopped`` only
         for a confirmed terminal ``SessionStopped``; otherwise None. Binary
-        data (tracking frames/camera images) is suppressed once Stop is
+        data (tracking frames) is suppressed once Stop is
         requested, but JSON lifecycle messages (SessionStarting/SessionBegun/SessionStatus)
         are still dispatched and validated normally; a legitimate
         SessionBegun that happens to arrive after Stop was requested still
@@ -1149,7 +1100,6 @@ class CaptureClient:
         self,
         *,
         sources: Sequence[p.SourceType],
-        cameras: Sequence[p.CameraSelection],
         plugins: Sequence[p.PluginType | ManusPluginConfig],
     ) -> p.BeginRequest:
         try:
@@ -1165,11 +1115,9 @@ class CaptureClient:
                 else p.PluginRequest(plugin=plugin)
                 for plugin in plugins
             )
-            camera_requests = tuple(p.CameraRequest(name=c["name"], type=c["type"]) for c in cameras)
             return p.BeginRequest(
                 tracking=tracking,
                 plugins=plugin_requests,
-                cameras=camera_requests,
                 session_id=str(uuid.uuid4()),
             )
         except (ValueError, KeyError, TypeError) as exc:
@@ -1202,7 +1150,6 @@ class CaptureClient:
             raise p.ProtocolError("SessionInit's effective_config does not match what Begin requested")
 
         tracking_streams = [s for s in init_event.streams if isinstance(s, p.TrackingStream)]
-        camera_streams = [s for s in init_event.streams if isinstance(s, p.CameraStream)]
 
         tracking_requested = len(begin.tracking.sources) > 0
         if tracking_requested and not tracking_streams:
@@ -1235,25 +1182,6 @@ class CaptureClient:
                     "SessionInit's tracking stream rate_hz does not match effective_config.tracking"
                 )
 
-        advertised_names = [s.name for s in camera_streams]
-        if len(advertised_names) != len(set(advertised_names)):
-            # Checked before building a name-keyed dict below: two
-            # descriptors sharing a name but different stream_ids would
-            # otherwise silently collapse into one entry and the
-            # duplicate would escape every check that follows.
-            raise p.ProtocolError("SessionInit has duplicate camera stream names")
-
-        requested_cameras = {c.name: c.type for c in begin.cameras}
-        advertised_cameras = {s.name: s.type for s in camera_streams}
-        if advertised_cameras.keys() != requested_cameras.keys():
-            raise p.ProtocolError("SessionInit's camera streams do not match the requested camera selections")
-        for name, requested_type in requested_cameras.items():
-            if advertised_cameras[name] != requested_type:
-                raise p.ProtocolError(f"SessionInit's camera {name!r} type does not match the requested type")
-        stream_ids = [s.stream_id for s in camera_streams]
-        if len(stream_ids) != len(set(stream_ids)):
-            raise p.ProtocolError("SessionInit has duplicate camera stream_id values")
-
     def _check_duplicate_init(self, attempt: _Attempt, event: p.SessionInit) -> None:
         """A replayed Begin on the same session re-sends SessionInit; the
         client re-validates it against the cached descriptor (cached as
@@ -1261,9 +1189,7 @@ class CaptureClient:
         or resetting sequences: identical replayed metadata is validated
         without repeating on_started or on_begun or resetting sequences.
         Compared via to_json() rather
-        than dataclass equality: CameraStream.intrinsics can hold a NumPy
-        array, whose ``==`` is elementwise and not directly usable as a
-        bool."""
+        than dataclass equality, which is not defined for every descriptor field."""
         if event.to_json() != attempt.init_json:
             raise p.ProtocolError("duplicate SessionInit does not match the active session's configuration")
 
@@ -1312,41 +1238,26 @@ class CaptureClient:
         attempt.sequences[header.stream_id] = header.sequence + 1
 
     async def _dispatch_binary(self, attempt: _Attempt, header: p.FrameMetadata, payload: bytes) -> None:
-        if header.kind == p.BinaryKind.CAPTURE_FRAME:
-            if header.stream_id != 0:
-                raise p.ProtocolError(f"CaptureFrame stream_id must be 0, got {header.stream_id}")
-            description = attempt.streams.tracking
-            if description is None:
-                raise p.ProtocolError("received CaptureFrame but no tracking stream was registered")
-            if len(payload) != description.payload_size:
-                raise p.ProtocolError(
-                    f"CaptureFrame payload is {len(payload)} bytes, expected {description.payload_size}"
-                )
-            frame = CaptureFrame(
-                session_id=attempt.session_id,
-                description=description,  # the exact object from CaptureStarted.streams
-                stream_id=header.stream_id,
-                sequence=header.sequence,
-                capture_time_ns=header.capture_time_ns,
-                receive_time_ns=header.receive_time_ns,
-                payload=payload,
+        """Deliver one binary message; tracking frames on stream 0 are the only binary kind."""
+        if header.stream_id != 0:
+            raise p.ProtocolError(f"CaptureFrame stream_id must be 0, got {header.stream_id}")
+        description = attempt.streams.tracking
+        if description is None:
+            raise p.ProtocolError("received CaptureFrame but no tracking stream was registered")
+        if len(payload) != description.payload_size:
+            raise p.ProtocolError(
+                f"CaptureFrame payload is {len(payload)} bytes, expected {description.payload_size}"
             )
-            await _invoke(attempt.callbacks["on_capture_frame"], frame)
-        else:
-            stream = attempt.streams.cameras.get(header.stream_id)
-            if stream is None:
-                raise p.ProtocolError(f"CaptureImage for unregistered camera stream_id {header.stream_id}")
-            image = CameraImage(
-                session_id=attempt.session_id,
-                stream_id=header.stream_id,
-                sequence=header.sequence,
-                capture_time_ns=header.capture_time_ns,
-                receive_time_ns=header.receive_time_ns,
-                name=stream.name,
-                jpeg=payload,
-                expected_size=(stream.width, stream.height),
-            )
-            await _invoke(attempt.callbacks["on_capture_image"], image)
+        frame = CaptureFrame(
+            session_id=attempt.session_id,
+            description=description,  # the exact object from CaptureStarted.streams
+            stream_id=header.stream_id,
+            sequence=header.sequence,
+            capture_time_ns=header.capture_time_ns,
+            receive_time_ns=header.receive_time_ns,
+            payload=payload,
+        )
+        await _invoke(attempt.callbacks["on_capture_frame"], frame)
 
     async def _close_ws(self, attempt: _Attempt) -> None:
         ws, attempt.ws = attempt.ws, None

@@ -80,8 +80,8 @@ describe("task catalog calls", () => {
   });
 
   const SAVED = {
-    camera_type: "oak_d",
-    camera_types: ["sensing_gmsl", "oak_d"],
+    camera_type: "sensing_gmsl",
+    camera_types: ["sensing_gmsl"],
     camera_roles: { ego: null, wrist_left: null, wrist_right: null },
     roles: ["ego", "wrist_left", "wrist_right"],
     task_file: "Kitchen.csv",
@@ -113,10 +113,10 @@ describe("task catalog calls", () => {
 
   it("saves the camera setup and the calibration requirement as operator settings", async () => {
     const fn = stubFetch(200, { ...SAVED, require_calibration: true });
-    const saved = await saveOperatorSettings("tok", { camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
+    const saved = await saveOperatorSettings("tok", { camera_type: "sensing_gmsl", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
     expect(saved.require_calibration).toBe(true);
     const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toEqual({ camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
+    expect(JSON.parse(init.body as string)).toEqual({ camera_type: "sensing_gmsl", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
   });
 
   it("marks a failed save as a move left half-done only when the answer's body says so", async () => {

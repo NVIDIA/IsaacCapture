@@ -21,7 +21,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from capture_server.client import CameraImage
 from egocap.recording.episode_layout import MANIFEST_SCHEMA_VERSION, read_manifest
 from egocap_web.recording_adapter import (
     MANUS_GLOVE_SPEC,
@@ -34,10 +33,12 @@ from egocap_web.recording_session import RecordingSessionCoordinator
 from recording_service import (
     Disposition,
     NumericSample,
+    PixelFormat,
     RecordingPhase,
     RecordingService,
     SubmissionResult,
     SubmissionStatus,
+    VideoSample,
 )
 
 from .test_hand_joint_validity import WRIST, _frame_with, _valid_mask
@@ -47,9 +48,15 @@ ACCEPTED = SubmissionResult(SubmissionStatus.ACCEPTED, "x", 0)
 FULL = SubmissionResult(SubmissionStatus.FULL, "x", 0)
 
 
-def _camera(name: str, size: int = 4) -> CameraImage:
-    """A real raw camera item named ``name`` whose queued size is ``size`` bytes."""
-    return CameraImage("s", 1, 0, 0, 0, name, b"x" * size)
+def _camera(name: str, size: int = 4) -> VideoSample:
+    """A decoded camera frame of source ``name`` whose queued size is ``size`` bytes."""
+    return VideoSample(
+        source=name,
+        image=np.zeros(size, dtype=np.uint8),
+        pixel_format=PixelFormat.RGB8,
+        capture_time=0.0,
+        receive_time=0.0,
+    )
 
 
 def _row(raw) -> list[NumericSample]:
@@ -201,7 +208,7 @@ class _Source:
     async def prepare(self) -> None:
         pass
 
-    def start(self, ingress, on_failure) -> None:
+    def start(self, ingress, on_failure, on_frame=None) -> None:
         pass
 
     async def stop(self) -> None:

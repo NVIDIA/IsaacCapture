@@ -120,9 +120,6 @@ async def test_on_stopped_forwards_capture_lost_to_the_recording_consumer(unused
         def on_capture_frame(self, frame) -> None:
             pass
 
-        def on_capture_image(self, image) -> None:
-            pass
-
         def on_capture_lost(self, reason: str) -> None:
             self.lost_reasons.append(reason)
 
@@ -248,9 +245,6 @@ class _Recorder:
         self.lost: list[str] = []
 
     def on_capture_frame(self, frame) -> None:
-        pass
-
-    def on_capture_image(self, image) -> None:
         pass
 
     def on_capture_lost(self, reason: str) -> None:
@@ -528,9 +522,8 @@ async def test_callbacks_of_a_session_that_was_replaced_change_nothing_that_is_s
         await _stop_server(server)
 
 
-async def test_a_late_picture_of_a_session_that_was_replaced_is_not_shown(unused_tcp_port, monkeypatch):
-    from capture_server.client import CameraImage, CaptureClient
-    from capture_server.server import ServerConfig
+async def test_a_late_tracking_frame_of_a_session_that_was_replaced_is_not_shown(unused_tcp_port, monkeypatch):
+    from capture_server.client import CaptureClient, CaptureFrame
 
     handed: list[dict] = []
     real_start = CaptureClient.start
@@ -540,31 +533,29 @@ async def test_a_late_picture_of_a_session_that_was_replaced_is_not_shown(unused
         await real_start(self, **kwargs)
 
     monkeypatch.setattr(CaptureClient, "start", noted_start)
-    server = await _start_server(unused_tcp_port, config=ServerConfig(known_cameras=("ego",)))
+    server = await _start_server(unused_tcp_port)
     try:
-        cameras = (p.CameraSelection(name="ego", type=p.CameraType.OAK_D_COLOR),)
-        monitor = CaptureStatusMonitor(_config(unused_tcp_port, cameras=cameras), backend_instance_id="b1")
+        monitor = CaptureStatusMonitor(_config(unused_tcp_port), backend_instance_id="b1")
         await monitor.start()
         await _poll_until(lambda: monitor.snapshot().running)
         await monitor.restart("capture is restarting")
         await _poll_until(lambda: monitor.snapshot().running)
-        camera = monitor.camera_descriptors[0]
-        # The picture names the session now running and a camera it has, so only where it came from tells it apart.
-        late = CameraImage(
+        # The frame names the session now running, so only where it came from tells it apart.
+        late = CaptureFrame(
             session_id=monitor.native.started.session_id,
-            stream_id=camera.stream_id,
+            description=None,
+            stream_id=0,
             sequence=10**9,
             capture_time_ns=1,
             receive_time_ns=1,
-            name=camera.name,
-            jpeg=b"a late picture",
+            payload=b"a late frame",
         )
-        handed[0]["on_capture_image"](late)
-        shown = monitor.preview.camera(camera.name)
-        assert shown is None or shown.jpeg != b"a late picture"
-        # The same picture from the session that is running is shown, so it was dropped for where it came from.
-        handed[-1]["on_capture_image"](late)
-        assert monitor.preview.camera(camera.name).jpeg == b"a late picture"
+        handed[0]["on_capture_frame"](late)
+        shown = monitor.preview.tracking()
+        assert shown is None or shown.payload != b"a late frame"
+        # The same frame from the session that is running is shown, so it was dropped for where it came from.
+        handed[-1]["on_capture_frame"](late)
+        assert monitor.preview.tracking().payload == b"a late frame"
         await monitor.stop()
     finally:
         await _stop_server(server)
@@ -698,9 +689,9 @@ class _ComesUpOrNot:
         self._good = build_mock_source_factory(scenario="demo", seed=1)
         self._bad = build_mock_source_factory(scenario="demo", seed=1, ic_faults={"startup_error"})
 
-    def __call__(self, begin, cameras):
+    def __call__(self, begin):
         self.started += 1
-        return (self._bad if self.failing else self._good)(begin, cameras)
+        return (self._bad if self.failing else self._good)(begin)
 
 
 @pytest.mark.parametrize("asked_by", ["restart", "resume"])
@@ -717,9 +708,7 @@ async def test_capture_the_backend_asked_for_is_asked_for_again_when_the_session
         lost: list[str] = []
         monitor = CaptureStatusMonitor(_config(unused_tcp_port), backend_instance_id="b1")
         ignore = lambda sample: None  # noqa: E731 -- a stand-in recorder that takes no samples
-        monitor.set_recording(
-            SimpleNamespace(on_capture_frame=ignore, on_capture_image=ignore, on_capture_lost=lost.append)
-        )
+        monitor.set_recording(SimpleNamespace(on_capture_frame=ignore, on_capture_lost=lost.append))
         await monitor.start()
         await _poll_until(lambda: monitor.snapshot().running)
         source.failing = True
@@ -951,9 +940,9 @@ class _Ailing:
             for fault in ("startup_error", "fatal_acquisition_error")
         }
 
-    def __call__(self, begin, cameras):
+    def __call__(self, begin):
         self.asked.append(time.monotonic())
-        return self._ailing.get(self.fault, self._healthy)(begin, cameras)
+        return self._ailing.get(self.fault, self._healthy)(begin)
 
 
 def _noting_losses(monitor: CaptureStatusMonitor) -> list[float]:
@@ -963,7 +952,6 @@ def _noting_losses(monitor: CaptureStatusMonitor) -> list[float]:
     monitor.set_recording(
         SimpleNamespace(
             on_capture_frame=ignore,
-            on_capture_image=ignore,
             on_capture_lost=lambda reason: lost.append(time.monotonic()),
         )
     )

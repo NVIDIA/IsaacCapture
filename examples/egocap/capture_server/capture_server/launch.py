@@ -8,18 +8,17 @@ faults) into them: ``ServerConfig.mock`` selects dependencies once, here --
 adapters themselves do not branch on mock/real, import mock scenarios, test
 mock classes or silently fall back to generated values. Real setup never
 falls back to the mock, and each side's SDK imports happen only on its own
-path: the mock SDK files are imported inside :func:`build_mock_source_factory`,
-so real setup never loads them, and mock setup never loads a hardware SDK
+path: the mock SDK file is imported inside :func:`build_mock_source_factory`,
+so real setup never loads it, and mock setup never loads a hardware SDK
 or imports it.
 
 Everything downstream of :func:`build_mock_source_factory` -- the
 :class:`~capture_server.acquisition.acquisition.Acquisition` it returns,
-the two concrete adapters it composes, and all of ``server.py`` -- is
-mode-agnostic; this module is the only one (outside the two mock SDK
-files themselves) that imports
-:mod:`capture_server.mock.mock_isaac_capture`/
-:mod:`capture_server.mock.mock_depthai` directly, and the only one that
-knows what "scenario", "seed" and fault names mean.
+the tracking adapter it composes, and all of ``server.py`` -- is
+mode-agnostic; this module is the only one (outside the mock SDK file
+itself) that imports :mod:`capture_server.mock.mock_isaac_capture`
+directly, and the only one that knows what "scenario", "seed" and fault
+names mean.
 """
 
 from __future__ import annotations
@@ -31,8 +30,8 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import mcal_catalog
 from . import protocol as p
-from .acquisition import Acquisition, DepthAIAdapter, IsaacCaptureAdapter, TrackingSelection
-from .server import ServerConfig, StationCamera
+from .acquisition import Acquisition, IsaacCaptureAdapter, TrackingSelection
+from .server import ServerConfig
 
 if TYPE_CHECKING:
     from .replay.episode import Episode
@@ -42,14 +41,9 @@ __all__ = [
     "build_real_source_factory",
     "build_replay_source_factory",
     "build_source_factory",
-    "replay_station_cameras",
 ]
 
-SourceFactory = Callable[[p.BeginRequest, "tuple[p.CameraStreamConfig, ...]"], Acquisition]
-
-# Replayed frames are re-encoded from the recording at the stream's JPEG quality; this is the station
-# default the mock also uses, since a recording carries no JPEG quality of its own.
-_REPLAY_JPEG_QUALITY = 80
+SourceFactory = Callable[[p.BeginRequest], Acquisition]
 
 
 def _group_selected(begin: p.BeginRequest, source_type: p.SourceType) -> bool:
@@ -121,20 +115,19 @@ def build_mock_source_factory(
     scenario: str,
     seed: int,
     ic_faults: set[str] | frozenset[str] = frozenset(),
-    camera_faults: set[str] | frozenset[str] = frozenset(),
     delays: dict[str, float] | None = None,
 ) -> SourceFactory:
-    """The default ``CaptureServer`` source factory, wired to the two mock
-    SDK files. ``ic_faults``/``camera_faults`` are captured here, once,
-    from CLI/test configuration -- "[e]xisting documented local CLI
-    controls may delegate to the two mocks without becoming protocol
-    fields" -- and baked into each new mock session/pipeline this
-    composition builds; they are never read or stored by ``ServerConfig``
-    or either adapter."""
-    # Imported here, not at module level, so choosing real acquisition never loads the mocks.
-    from .mock import mock_depthai, mock_isaac_capture
+    """The default ``CaptureServer`` source factory, wired to the mock
+    SDK file. ``ic_faults`` is captured here, once, from CLI/test
+    configuration -- "[e]xisting documented local CLI controls may delegate
+    to the mock without becoming protocol fields" -- and baked into each new
+    mock session this composition builds; it is never read or stored by
+    ``ServerConfig`` or the adapter."""
+    # Imported here, not at module level, so choosing real acquisition never loads the mock.
+    from .mock import mock_isaac_capture
 
-    def source_factory(begin: p.BeginRequest, cameras: tuple[p.CameraStreamConfig, ...]) -> Acquisition:
+    def source_factory(begin: p.BeginRequest) -> Acquisition:
+        """Build this session's mock acquisition: tracking only if requested."""
         tracking = _tracking_adapter(
             begin,
             sdk=mock_isaac_capture,
@@ -146,21 +139,7 @@ def build_mock_source_factory(
                 **(delays or {}),
             ),
         )
-
-        camera_adapters = tuple(
-            DepthAIAdapter(
-                sdk=mock_depthai,
-                pipeline_factory=partial(
-                    mock_depthai.Pipeline,
-                    device_id=f"mock-oakd-{camera.stream_id}",
-                    seed=seed + camera.stream_id,
-                    faults=set(camera_faults),
-                ),
-                camera=camera,
-            )
-            for camera in cameras
-        )
-        return Acquisition(tracking=tracking, cameras=camera_adapters)
+        return Acquisition(tracking=tracking)
 
     # Lets CaptureServer reject a launch-built factory that disagrees with ServerConfig.mock;
     # untagged custom factories are not checked.
@@ -168,53 +147,15 @@ def build_mock_source_factory(
     return source_factory
 
 
-def _real_camera_adapters(
-    config: ServerConfig, cameras: tuple[p.CameraStreamConfig, ...]
-) -> tuple[DepthAIAdapter, ...]:
-    """One real OAK-D adapter per requested camera, each bound to its station-configured physical device."""
-    if not cameras:
-        return ()
-    # Every camera needs a station device: report that configuration error before importing the optional SDK.
-    stations = {}
-    for camera in cameras:
-        station = (config.cameras or {}).get(camera.name)
-        if station is None:
-            raise ValueError(
-                f"camera {camera.name!r} has no station device; configure it with --camera NAME=DEVICE_ID"
-            )
-        stations[camera.name] = station
-    import depthai as dai
-
-    return tuple(
-        DepthAIAdapter(
-            sdk=dai,
-            pipeline_factory=partial(
-                _open_pipeline, dai, stations[camera.name].device_id, stations[camera.name].max_usb_speed
-            ),
-            camera=camera,
-        )
-        for camera in cameras
-    )
-
-
-def _open_pipeline(dai: ModuleType, device_id: str, max_usb_speed: str | None) -> Any:
-    """A pipeline bound to exactly the OAK-D with this device ID (never the first one found)."""
-    info = dai.DeviceInfo(device_id)
-    if max_usb_speed is None:
-        return dai.Pipeline(dai.Device(info))
-    return dai.Pipeline(dai.Device(info, maxUsbSpeed=dai.UsbSpeed.__members__[max_usb_speed]))
-
-
 def build_real_source_factory(config: ServerConfig) -> SourceFactory:
     """The real-acquisition source factory: IsaacCapture tracking from the installed ``isaaccapture`` package.
 
-    The SDK is resolved when a session first asks for tracking, so a camera-only session needs no
-    IsaacCapture; a resolution failure rejects that Begin with the reason. Each requested camera is a real
-    OAK-D selected by the station's device ID (``ServerConfig.cameras``); nothing is ever synthesized.
+    The SDK is resolved when a session first asks for tracking; a resolution failure rejects that Begin with
+    the reason. Nothing is ever synthesized.
     """
 
-    def source_factory(begin: p.BeginRequest, cameras: tuple[p.CameraStreamConfig, ...]) -> Acquisition:
-        """Build this session's real acquisition: tracking only if requested, one OAK-D per camera."""
+    def source_factory(begin: p.BeginRequest) -> Acquisition:
+        """Build this session's real acquisition: tracking only if requested."""
         from .acquisition.isaac_sdk import load_isaac_capture
 
         sdk = load_isaac_capture() if begin.tracking.sources else None
@@ -229,58 +170,32 @@ def build_real_source_factory(config: ServerConfig) -> SourceFactory:
             if sdk
             else None
         )
-        return Acquisition(tracking=tracking, cameras=_real_camera_adapters(config, cameras))
+        return Acquisition(tracking=tracking)
 
     source_factory.mock = False  # type: ignore[attr-defined]
     return source_factory
 
 
-def replay_station_cameras(episode: Episode) -> dict[str, StationCamera]:
-    """One station entry per recorded camera, so the server resolves each requested stream to the recording's
-    own size and rate (the adapter rejects a frame whose size differs from the accepted stream's) and rejects
-    any camera name the episode does not have. The device ID is the MP4 path: stable and unique per camera."""
-    return {
-        name: StationCamera(str(track.path), track.width, track.height, track.fps, _REPLAY_JPEG_QUALITY)
-        for name, track in episode.cameras.items()
-    }
-
-
 def build_replay_source_factory(episode: Episode) -> SourceFactory:
-    """The replay source factory: recorded tracking rows and camera frames from *episode*, through the same
-    two adapters the mock and real sources use.
+    """The replay source factory: recorded tracking rows from *episode*, through the same tracking adapter
+    the mock and real sources use.
 
-    Every session gets one shared playback timeline, so its tracking and camera streams start, align and
-    loop together. A requested camera the episode lacks fails construction naming the recorded ones; the
-    server normally rejects such a name earlier through :func:`replay_station_cameras`.
+    Every session gets one new playback timeline. Recorded video is not replayed: cameras reach the PC
+    through LiveKit, so this server carries tracking only.
     """
-    # Imported here, like the mock SDK files, so choosing mock or real acquisition never loads replay.
-    from .replay import replay_depthai, replay_isaac_capture
+    # Imported here, like the mock SDK file, so choosing mock or real acquisition never loads replay.
+    from .replay import replay_isaac_capture
     from .replay.playback import PlaybackClock
 
-    def source_factory(begin: p.BeginRequest, cameras: tuple[p.CameraStreamConfig, ...]) -> Acquisition:
-        """Build this session's replay acquisition on one new shared timeline."""
+    def source_factory(begin: p.BeginRequest) -> Acquisition:
+        """Build this session's replay acquisition on one new timeline."""
         playback = PlaybackClock(episode.period)
         tracking = _tracking_adapter(
             begin,
             sdk=replay_isaac_capture,
             session_factory=partial(replay_isaac_capture.TeleopSession, episode=episode, playback=playback),
         )
-        camera_adapters = []
-        for camera in cameras:
-            track = episode.cameras.get(camera.name)
-            if track is None:
-                raise ValueError(
-                    f"camera {camera.name!r} is not in the recorded episode; "
-                    f"recorded cameras: {sorted(episode.cameras)}"
-                )
-            camera_adapters.append(
-                DepthAIAdapter(
-                    sdk=replay_depthai,
-                    pipeline_factory=partial(replay_depthai.Pipeline, track=track, playback=playback),
-                    camera=camera,
-                )
-            )
-        return Acquisition(tracking=tracking, cameras=tuple(camera_adapters))
+        return Acquisition(tracking=tracking)
 
     # Replay is recorded data, not live hardware: it is served under ServerConfig.mock=True and reported as
     # CaptureMode.MOCK, so the server's mock/real consistency check treats it as a mock-side factory.
@@ -307,6 +222,4 @@ def build_source_factory(
 
     if scenario not in SCENARIOS:
         raise ValueError(f"unknown mock scenario {scenario!r}; choose one of {', '.join(SCENARIOS)}")
-    return build_mock_source_factory(
-        scenario=scenario, seed=seed, ic_faults=set(faults), camera_faults=set(faults), delays=delays
-    )
+    return build_mock_source_factory(scenario=scenario, seed=seed, ic_faults=set(faults), delays=delays)

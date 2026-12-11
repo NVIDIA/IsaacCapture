@@ -40,12 +40,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from capture_server import protocol as capture_protocol
-from capture_server.client import CameraImage, CaptureFrame, FrameDescription
+from capture_server.client import CaptureFrame, FrameDescription
 from recording_service import (
     FieldSpec,
     NumericSample,
     NumericSourceSpec,
-    PixelFormat,
     SubmissionStatus,
     VideoSample,
 )
@@ -409,28 +408,6 @@ def build_manus_glove_fields(
     return build_manus_glove_row(tracking, sensors)[0]
 
 
-# --- camera conversion --------------------------------------------------------
-
-
-def convert_camera_image(
-    image: CameraImage, source_name: str, intrinsics: np.ndarray | None = None
-) -> VideoSample:
-    """Decodes ``image`` (already-validated RGB per ``CameraImage.decode()``)
-    into a ``VideoSample`` -- no local color conversion; the service
-    converts RGB8 to BGR at write time (``recording_service.py:686-688``)."""
-    return VideoSample(
-        source=source_name,
-        image=image.decode(),
-        pixel_format=PixelFormat.RGB8,
-        capture_time=image.capture_time_ns / 1e9,
-        receive_time=image.receive_time_ns / 1e9,
-        intrinsics=intrinsics,
-        # The transport session says the connection was unbroken; it says nothing about the camera behind it.
-        continuity=("capture_session", image.session_id),
-        source_sequence=image.sequence,
-    )
-
-
 class TrackingSkipLog:
     """Ticks on which a hand produced no ``manus_glove`` row, as runs of consecutive tracking sequences.
 
@@ -529,16 +506,16 @@ def convert_capture_frame(
 
 # --- bounded ingress queue/consumer -------------------------------------------
 
-RawItem = CaptureFrame | CameraImage | VideoSample
+RawItem = CaptureFrame | VideoSample
 
 
 def _raw_item_bytes(raw_item: RawItem) -> int:
-    """The memory one queued raw item pins: the compressed JPEG, the raw tracking blob or a decoded frame."""
+    """The memory one queued raw item pins: the raw tracking blob or a decoded frame."""
     image = getattr(raw_item, "image", None)
     if image is not None:
         # A decoded frame (a VideoSample from LiveKit) pins its pixels, not a compressed payload.
         return image.nbytes
-    return len(raw_item.jpeg) if isinstance(raw_item, CameraImage) else len(raw_item.payload)
+    return len(raw_item.payload)
 
 
 def _raw_item_stage(raw_item: RawItem) -> tuple[str, str]:
@@ -546,12 +523,7 @@ def _raw_item_stage(raw_item: RawItem) -> tuple[str, str]:
     if isinstance(raw_item, CaptureFrame):
         return "tracking", "tracking_frames"
     # Anything else is a decoded frame; ``offer`` must never raise, so an unknown shape is named by its type.
-    label = (
-        raw_item.name
-        if isinstance(raw_item, CameraImage)
-        else getattr(raw_item, "source", type(raw_item).__name__)
-    )
-    return label, "camera_frames"
+    return getattr(raw_item, "source", type(raw_item).__name__), "camera_frames"
 
 
 def convert_raw_item(
@@ -560,14 +532,11 @@ def convert_raw_item(
     skips: TrackingSkipLog | None = None,
     manus_sensors: bool = False,
 ) -> list[NumericSample | VideoSample]:
-    """The default, real conversion dispatch -- CPU-bound (JPEG decode,
-    pose math), so ``RecordingIngress`` always runs this inside its
-    bounded consumer (off the synchronous capture-callback path that
+    """The default, real conversion dispatch -- CPU-bound (pose math), so ``RecordingIngress`` always runs this
+    inside its bounded consumer (off the synchronous capture-callback path that
     calls ``offer()``), via a worker executor, never before the queue."""
     if isinstance(raw_item, CaptureFrame):
         return list(convert_capture_frame(raw_item, latency, skips, manus_sensors))
-    if isinstance(raw_item, CameraImage):
-        return [convert_camera_image(raw_item, raw_item.name)]
     if isinstance(raw_item, VideoSample):
         # Already a decoded frame with its capture time (LiveKit video): nothing to convert.
         return [raw_item]
@@ -577,7 +546,7 @@ def convert_raw_item(
 class RecordingIngress:
     """One bounded queue plus one owned consumer task, scoped to exactly
     ONE take: ``offer()`` queues a raw capture callback value (a
-    ``CaptureFrame``/``CameraImage``) without blocking or doing any
+    ``CaptureFrame`` or decoded video frame) without blocking or doing any
     conversion itself; the consumer decodes/converts off the event loop
     thread (via an executor) and submits the result to the real service,
     retrying a FULL result within a bounded deadline (the same sample

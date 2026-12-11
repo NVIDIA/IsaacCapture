@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for WS /api/session and GET /stream{stream_id} against the real
-mock CaptureServer transport. Covers: bootstrap-before-data ordering,
-BEGUN-before-tracking, binary header correctness, and MJPEG identity
-binding/error codes.
+"""Tests for WS /api/session against the real mock CaptureServer transport. Covers:
+bootstrap-before-data ordering, BEGUN-before-tracking and binary header correctness.
 
 Uses the app's own lifespan (via TestClient(app) as a context manager,
 exactly like production) to create CaptureStatusMonitor, rather than
@@ -28,7 +26,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import URL
-from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from capture_server import protocol as p
@@ -46,7 +43,7 @@ from egocap_web.app import app
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import CaptureStatusConfig
 from egocap_web.preview_protocol import BINARY_HEADER_SIZE, BINARY_KIND_TRACKING, NativeFacts, build_snapshot
-from egocap_web.preview_routes import _BoundedMjpegResponse, capture_session, trusted_hostnames
+from egocap_web.preview_routes import capture_session, trusted_hostnames
 from egocap_web.recording_command import RecordingContext
 from egocap_web.recording_session import RecordingSessionCoordinator
 from tests.support.capture_server import RunningServer, start_capture_server, stop_capture_server
@@ -112,11 +109,10 @@ class _ServerThread:
         self._loop.close()
 
 
-def _request_one_camera(monkeypatch, tmp_path):
-    """Configure a station YAML requesting one camera."""
-    path = tmp_path / "station.yaml"
-    path.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
-    monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(path))
+def _recording_ready(client) -> None:
+    """Let the app's recording coordinator treat the session as ready: the mock CaptureServer offers no
+    LiveKit camera, which a real station's readiness requires."""
+    client.app.state.recording_context.coordinator._readiness_check = lambda: (True, None)
 
 
 def test_server_thread_stops_its_background_thread_after_startup_failure(unused_tcp_port):
@@ -334,10 +330,23 @@ def _told(native: NativeFacts, error_message: str | None = None) -> dict:
         binary_generation=None,
         tracking_slot=None,
         tracking_diagnostic=None,
-        camera_slots_by_name={},
-        camera_diagnostics={},
         now_monotonic=0.0,
     )
+
+
+def test_a_snapshot_offers_tracking_samples_and_no_camera_pictures():
+    told = _told(NativeFacts(started=_started_with()))
+    assert set(told["samples"]) == {"tracking"}
+
+
+def test_the_camera_picture_route_is_gone(unused_tcp_port, monkeypatch):
+    server = _ServerThread(unused_tcp_port)
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    try:
+        with TestClient(app) as client:
+            assert client.get("/stream1?backend_instance_id=b1&session_id=x").status_code == 404
+    finally:
+        server.stop()
 
 
 def _glove_plugin(told: dict) -> dict:
@@ -507,9 +516,9 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
     that already changed state from its point of view."""
     server = _ServerThread(unused_tcp_port)
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
     try:
         with TestClient(app) as client:
+            _recording_ready(client)
             monitor = client.app.state.monitor
             client.app.state.recording_context.coordinator.set_task("Pour water.")
             batch_id = client.app.state.recording_context.batch_id
@@ -519,16 +528,8 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
             ):
                 _recv_recording_snapshot(ws1)  # bootstrap push on each connection
                 _recv_recording_snapshot(ws2)
-                # start_episode requires real, fresh readiness -- a camera
-                # descriptor accepted and an actual preview sample for both
-                # tracking and the configured camera.
-                _poll_until_sync(
-                    lambda: (
-                        monitor.preview.tracking() is not None
-                        and monitor.camera_descriptors
-                        and monitor.preview.camera("head_human_camera") is not None
-                    )
-                )
+                # start_episode requires a fresh preview sample of tracking.
+                _poll_until_sync(lambda: monitor.preview.tracking() is not None)
 
                 ws1.send_text(
                     json.dumps(
@@ -628,9 +629,9 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
     owned once for the whole app lifetime (see its own docstring)."""
     server = _ServerThread(unused_tcp_port)
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
     try:
         with TestClient(app) as client:
+            _recording_ready(client)
             monitor = client.app.state.monitor
             # The real backend-assigned batch id -- never a fixed string.
             batch_id = client.app.state.recording_context.batch_id
@@ -652,16 +653,8 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws, "r1")
                 assert reply["outcome"] == "ok"
 
-                # start_episode requires real, fresh readiness -- a camera
-                # descriptor accepted and an actual preview sample for both
-                # tracking and the configured camera.
-                _poll_until_sync(
-                    lambda: (
-                        monitor.preview.tracking() is not None
-                        and monitor.camera_descriptors
-                        and monitor.preview.camera("head_human_camera") is not None
-                    )
-                )
+                # start_episode requires a fresh preview sample of tracking.
+                _poll_until_sync(lambda: monitor.preview.tracking() is not None)
 
                 ws.send_text(
                     json.dumps(
@@ -680,7 +673,7 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 episode_id = reply["snapshot"]["current_episode_id"]
                 # Let real tracking/camera frames actually flow into the
                 # take before stopping it -- an empty take fails QC
-                # (pico_controller/camera are required sources) and would
+                # (pico_controller is a required source) and would
                 # never report KEPT regardless of this test's own concern.
                 time.sleep(0.3)
                 assert episode_id is not None
@@ -929,45 +922,6 @@ def test_a_malformed_binary_or_oversized_recording_command_closes_the_socket_wit
         server.stop()
 
 
-def test_mjpeg_unknown_stream_returns_404(unused_tcp_port, monkeypatch):
-    server = _ServerThread(unused_tcp_port)
-    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/stream1?backend_instance_id=b1&session_id=x")
-            assert resp.status_code == 404
-    finally:
-        server.stop()
-
-
-def test_mjpeg_superseded_backend_identity_returns_409(unused_tcp_port, monkeypatch, tmp_path):
-    server = _ServerThread(unused_tcp_port)
-    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
-    try:
-        with TestClient(app) as client:
-            monitor = client.app.state.monitor
-            _poll_until_sync(lambda: monitor.native.started is not None)
-            resp = client.get(
-                f"/stream{monitor.camera_descriptors[0].stream_id}?backend_instance_id=WRONG&session_id=x"
-            )
-            assert resp.status_code == 409
-    finally:
-        server.stop()
-
-
-# A happy-path MJPEG test (GET /stream{id} returning a real multipart
-# response body) is deliberately not automated here: driving an infinite
-# multipart/x-mixed-replace StreamingResponse through starlette's sync
-# TestClient hung in this environment even before headers were returned,
-# for reasons unrelated to the route's own logic (the 404/409 error-path
-# tests above, which return an ordinary JSONResponse from the same route
-# function, work fine). This is verified instead by the real end-to-end
-# smoke test against a live uvicorn process documented in the
-# implementation report, which confirms actual JPEG bytes arriving over
-# the wire via curl.
-
-
 class _FakeApp:
     def __init__(self, monitor: CaptureStatusMonitor) -> None:
         # Never opened in this test -- only recording_context.snapshot_message()
@@ -1032,44 +986,3 @@ async def test_ws_route_completes_and_releases_slot_when_send_and_close_both_han
     # (an actually-unbounded close) hanging the whole test suite.
     await asyncio.wait_for(capture_session(fake_ws), timeout=10.0)
     assert monitor._ws_viewer_count == 0
-
-
-@pytest.mark.asyncio
-async def test_mjpeg_response_releases_admission_when_initial_send_hangs():
-    """A peer that never reads the response (http.response.start itself
-    blocks) must still release the per-camera viewer admission -- this is
-    the failure-before-the-body-generator-starts case a release placed
-    only in the generator's own finally would miss."""
-    released = []
-
-    async def never_finishes_body():
-        yield b"unused"
-
-    async def hanging_send(_message) -> None:
-        await asyncio.sleep(3600)
-
-    response = _BoundedMjpegResponse(
-        never_finishes_body(),
-        media_type="multipart/x-mixed-replace; boundary=frame",
-        release=lambda: released.append(True),
-    )
-
-    async def no_receive():
-        await asyncio.sleep(3600)
-
-    # scope["asgi"]["spec_version"] >= 2.4 (what real uvicorn negotiates)
-    # sends the response body directly rather than racing it against
-    # listen_for_disconnect -- the race would otherwise let a `receive`
-    # that returns immediately short-circuit this test before the send
-    # ever actually blocks.
-    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
-
-    # _BoundedMjpegResponse's own per-send timeout (SEND_TIMEOUT_S=2.0) is
-    # what should actually fire here, not this outer guard -- the guard is
-    # only a generous safety net against a true regression hanging the
-    # whole test suite. TimeoutError is a stdlib OSError subclass, so
-    # starlette's own spec_version>=2.4 path converts it to ClientDisconnect
-    # before it reaches this caller -- either is proof the send didn't hang.
-    with pytest.raises((TimeoutError, ClientDisconnect)):
-        await asyncio.wait_for(response(scope, no_receive, hanging_send), timeout=8.0)
-    assert released == [True]

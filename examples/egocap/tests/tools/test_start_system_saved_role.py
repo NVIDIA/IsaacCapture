@@ -21,7 +21,7 @@ recorded_main = one_camera.recorded_main
 station_calibration = one_camera.station_calibration
 
 ON_THE_PAGE = "the page's Settings, Station tab"
-START = [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]
+START = [*one_camera.ORIN_ARGV]
 
 
 def _stream() -> str:
@@ -72,7 +72,7 @@ def test_the_stream_is_no_head_camera_when_the_station_names_another_camera_as_i
 ):
     one_camera._calibrate(station_calibration)
     one_camera._save_plan(station_calibration, {"ego": one_camera._entry()})
-    _station_in_use(saved_roles_file, {"ego": "oak"})
+    _station_in_use(saved_roles_file, {"ego": "cam"})
     assert ss.main(START) == 0
     (camera,) = _state(recorded_main).cameras.values()
     assert camera.role is None and not camera.rectified

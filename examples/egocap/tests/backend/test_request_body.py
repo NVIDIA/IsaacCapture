@@ -69,7 +69,7 @@ def test_invalid_json_returns_a_public_client_error(raw):
 
 @pytest.mark.parametrize("legacy", [True, False])
 def test_exact_limit_accepts_header_and_legacy_body_credentials(legacy):
-    expected = {"camera_type": "oak_d"}
+    expected = {"camera_type": "sensing_gmsl"}
     if legacy:
         expected["control_token"] = TOKEN
     raw = json.dumps(expected).encode()

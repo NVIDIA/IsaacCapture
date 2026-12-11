@@ -795,10 +795,9 @@ describe("previewing a correction", () => {
     expect(within(head).getByRole("group", { name: "Ego (head) preview" })).toBeTruthy();
   });
 
-  it("shows the planner's figures, its warnings, and that the picture came from the live camera", async () => {
-    // A camera that is not corrected in this run: its live picture is the picture as it is received.
+  it("shows the planner's figures, its warnings, and that the picture came from a recorded take", async () => {
     const backend = fakeRectificationBackend(listingOf(UNCORRECTED_HEAD_FIXTURE));
-    backend.preview.mockResolvedValueOnce({ ...RECTIFICATION_PREVIEW_FIXTURE, figures: { ...RECTIFICATION_PREVIEW_FIXTURE.figures, outside_share: 0.125 }, source: "live" });
+    backend.preview.mockResolvedValueOnce({ ...RECTIFICATION_PREVIEW_FIXTURE, figures: { ...RECTIFICATION_PREVIEW_FIXTURE.figures, outside_share: 0.125 }, source: "take" });
     renderDialog({}, backend);
     const head = await card("Ego (head)");
     fireEvent.click(within(head).getByRole("checkbox", { name: "Allow borders" }));
@@ -814,7 +813,7 @@ describe("previewing a correction", () => {
     expect(within(within(head).getByRole("list", { name: "Ego (head): what the planner warns of" })).getAllByRole("listitem").map((warning) => warning.textContent)).toEqual([
       "One pass of the correction covers up to 2.4 source pixels a pixel: it skips detail there, so fine texture will shimmer; an oversample of 2 avoids it",
     ]);
-    expect(within(head).getByText("The picture is from the live camera.")).toBeTruthy();
+    expect(within(head).getByText("The picture is a frame of the newest recorded take that holds this camera's picture uncorrected.")).toBeTruthy();
   });
 
   it("says when the picture is a frame of a recorded take, and leaves out figures and warnings that did not come", async () => {
@@ -824,7 +823,7 @@ describe("previewing a correction", () => {
     const head = await card("Ego (head)");
     fireEvent.click(previewButton(head));
     await waitFor(() => expect(tilesOf(head)).toHaveLength(2));
-    expect(within(head).getByText("The picture is a frame of the newest recorded take that holds this camera's picture uncorrected: the backend has no live picture of it.")).toBeTruthy();
+    expect(within(head).getByText("The picture is a frame of the newest recorded take that holds this camera's picture uncorrected.")).toBeTruthy();
     expect(figuresOf(head)).toEqual({ "Without a source pixel": "0% of the corrected picture" });
     expect(within(head).queryByRole("list", { name: /what the planner warns of$/ })).toBeNull();
     // A picture with no size stated is captioned without one.

@@ -11,7 +11,6 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 
 from egocap.calibration.rectification_files import CameraStream, StreamsState
 from egocap_web import app as app_module
@@ -107,7 +106,7 @@ def test_a_record_that_cannot_be_written_is_recorded_absent_and_an_earlier_sessi
 
 
 def _monitor():
-    return SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
+    return qc_takes.monitor_offering()
 
 
 def _configuration(root: Path, record: SessionRoles | None, opens_sessions: bool = True):

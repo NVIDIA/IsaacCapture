@@ -32,11 +32,12 @@ from egocap_web.app import app as real_app
 from egocap_web.glove_routes import router
 from egocap_web.glove_service import GloveRefusal
 from egocap_web.recording_command import parse_recording_command
-from egocap_web.setup_checks import CameraFact, CaptureFacts, DeviceFact
+from egocap_web.setup_checks import CaptureFacts, DeviceFact
 from egocap_web.setup_service import SetupService
 from egocap_web.station_uptime import DOWN, READY, RECORDING
 from recording_service import RecordingPhase
 from tests.backend.glove_rig import StationThread, write_pair
+from tests.backend.real_room import HEAD_STREAM, feed_the_room, livekit_room  # noqa: F401
 
 TOKEN = "the-control-token"
 AUTH = {"X-Control-Token": TOKEN}
@@ -212,7 +213,7 @@ def _poll(predicate, *, timeout_s: float = 20.0) -> None:
 def _station_environment(monkeypatch, tmp_path, station: StationThread) -> None:
     """A deployment with gloves and one camera, told where the capture server keeps the calibration files."""
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", station.url)
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
@@ -248,7 +249,8 @@ def _command(client: TestClient, operator: str, action: str, **payload: Any) -> 
 
 def _capturing(client: TestClient) -> None:
     monitor = client.app.state.monitor
-    _poll(lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None)
+    _poll(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
+    feed_the_room(client)
 
 
 def _ready(client: TestClient) -> None:
@@ -353,7 +355,7 @@ class _HeldStarts:
 def test_the_application_loads_the_pair_of_the_operator_whose_take_is_asked_for_and_names_nobody_without_the_token(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", b"alex left calibration", b"alex right calibration")
     _station_environment(monkeypatch, tmp_path, station)
     starts = _HeldStarts(monkeypatch)
@@ -466,7 +468,7 @@ def test_the_application_loads_the_pair_of_the_operator_whose_take_is_asked_for_
 def test_what_a_page_under_another_name_does_restarts_nothing_ends_no_batch_and_changes_nobody(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", b"alex left calibration", b"alex right calibration")
     # Sam has a pair too, so making Sam the operator in use would restart capture.
     write_pair(station.directory, "Sam", b"sam left calibration", b"sam right calibration")
@@ -536,7 +538,7 @@ def test_what_a_page_under_another_name_does_restarts_nothing_ends_no_batch_and_
 def test_capture_that_has_only_just_come_back_for_one_operator_is_not_taken_away_by_another_operators_record(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", b"alex left calibration", b"alex right calibration")
     write_pair(station.directory, "Sam", b"sam left calibration", b"sam right calibration")
     _station_environment(monkeypatch, tmp_path, station)
@@ -580,7 +582,7 @@ def test_capture_that_has_only_just_come_back_for_one_operator_is_not_taken_away
 def test_where_nobody_has_calibration_files_the_first_record_after_each_change_of_name_is_admitted(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     try:
         with TestClient(real_app) as client:
@@ -604,7 +606,7 @@ def test_where_nobody_has_calibration_files_the_first_record_after_each_change_o
 def test_a_station_in_use_that_requires_calibration_never_admits_an_operator_without_a_pair_and_leaves_no_dead_end(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", b"alex left calibration", b"alex right calibration")
     _station_environment(monkeypatch, tmp_path, station)
     try:
@@ -673,7 +675,7 @@ def test_a_station_in_use_that_requires_calibration_never_admits_an_operator_wit
 def test_where_calibration_is_required_a_record_right_after_a_loaded_file_vanished_is_refused_without_a_path(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     write_pair(station.directory, "Alex", b"alex left calibration", b"alex right calibration")
     _station_environment(monkeypatch, tmp_path, station)
     try:
@@ -719,7 +721,7 @@ def test_where_calibration_is_required_a_record_right_after_a_loaded_file_vanish
 def test_at_a_station_without_gloves_a_record_and_a_calibration_start_in_the_same_turn_never_cross(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     try:
@@ -777,7 +779,7 @@ def test_at_a_station_without_gloves_a_record_and_a_calibration_start_in_the_sam
 def test_the_application_runs_a_guided_calibration_holds_takes_meanwhile_and_never_starts_one_under_a_take(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     try:
         with TestClient(real_app) as client:
@@ -865,7 +867,7 @@ def test_the_application_runs_a_guided_calibration_holds_takes_meanwhile_and_nev
 def test_a_disk_that_fills_while_the_gloves_are_calibrated_is_logged_though_capture_is_away_for_the_gloves(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     try:
         with TestClient(real_app) as client:
@@ -909,7 +911,7 @@ def test_a_disk_that_fills_while_the_gloves_are_calibrated_is_logged_though_capt
 def test_closing_the_application_during_a_calibration_cancels_it_on_the_capture_server(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port, livekit_streams=(HEAD_STREAM,))
     _station_environment(monkeypatch, tmp_path, station)
     try:
         with TestClient(real_app) as client:
@@ -1053,16 +1055,20 @@ async def test_while_capture_is_away_for_the_gloves_the_uptime_log_still_hears_w
     # Capture is only just back: the first samples and frames take a moment, which is no fault either.
     headset = DeviceFact("Headset", True, headset=True)
     world.facts = CaptureFacts(
-        running=True, tracking_fresh=False, devices=(headset,), cameras={"cam_head": CameraFact(True, False)}
+        running=True, tracking_fresh=False, devices=(headset,), livekit_cameras=frozenset({"cam_head"})
     )
     assert await logged() == ("Bench A", READY, None)
     # A camera that is missing is seen again once capture runs, and logged once the moment has passed.
     world.pausing = False
     assert await logged() == ("Bench A", DOWN, "Tracking data: no recent sample")
     world.facts = CaptureFacts(
-        running=True, tracking_fresh=True, devices=(headset,), cameras={"cam_head": CameraFact(False, False)}
+        running=True,
+        tracking_fresh=True,
+        devices=(headset,),
+        livekit_cameras=frozenset({"cam_head"}),
+        livekit_blocked="no capture time",
     )
     world.pausing = True
     assert await logged() == ("Bench A", READY, None)
     world.pausing = False
-    assert await logged() == ("Bench A", DOWN, "Ego (head): cam_head: not connected")
+    assert await logged() == ("Bench A", DOWN, "Ego (head): cam_head: no capture time")

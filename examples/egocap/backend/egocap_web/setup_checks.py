@@ -131,15 +131,6 @@ class DeviceFact:
 
 
 @dataclass(frozen=True)
-class CameraFact:
-    """One CaptureServer camera: whether it is connected and whether a frame arrived recently."""
-
-    connected: bool
-    fresh: bool
-    detail: str | None = None
-
-
-@dataclass(frozen=True)
 class GloveFact:
     """How the glove calibration of the operator in use stands, at a station with gloves."""
 
@@ -161,7 +152,6 @@ class CaptureFacts:
     mock: bool = False
     tracking_fresh: bool = False
     devices: tuple[DeviceFact, ...] = ()
-    cameras: Mapping[str, CameraFact] | None = None
     #: Names of the camera streams offered over LiveKit.
     livekit_cameras: frozenset[str] = frozenset()
     #: Why an offered LiveKit stream cannot be recorded, or None.
@@ -279,28 +269,18 @@ def _livekit_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> C
 
 
 def _camera_item(item_id: str, label: str, name: str, facts: CaptureFacts) -> CheckItem:
-    """How one named camera stands: a CaptureServer camera must be delivering frames, a LiveKit camera must be
-    recordable and is passed only while its frames are seen arriving. A camera that delivers frames while
-    reporting another state than connected warns: its frames are what recording readiness judges."""
+    """How one named camera stands: a LiveKit camera must be recordable and is passed only while its frames
+    are seen arriving; any other name is not offered by the capture session."""
     if name in facts.livekit_cameras:
         return _livekit_item(item_id, label, name, facts)
-    camera = (facts.cameras or {}).get(name)
-    if camera is None:
-        return CheckItem(item_id, CAMERAS, label, FAIL, f"camera {name!r} is not offered by the capture session")
-    if not camera.fresh:
-        # The camera's own reason, when it has one, says more than the missing frame it caused.
-        detail = "no recent frame" if camera.connected else (camera.detail or "not connected")
-        return CheckItem(item_id, CAMERAS, label, FAIL, detail)
-    if not camera.connected:
-        return CheckItem(item_id, CAMERAS, label, WARN, camera.detail or "not connected")
-    return CheckItem(item_id, CAMERAS, label, PASS)
+    return CheckItem(item_id, CAMERAS, label, FAIL, f"camera {name!r} is not offered by the capture session")
 
 
 def _camera_items(facts: CaptureFacts, roles: Mapping[str, str | None] | None) -> list[CheckItem]:
     """The station's cameras by role, then every bridged camera no role names; with no station in use, every
     camera the session offers by name."""
     if roles is None:
-        names = sorted({*(facts.cameras or {}), *facts.livekit_cameras})
+        names = sorted(facts.livekit_cameras)
         return [_camera_item(f"camera:{name}", name, name, facts) for name in names]
     items = []
     for role, camera in roles.items():

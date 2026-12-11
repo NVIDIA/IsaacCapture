@@ -21,7 +21,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -219,7 +218,6 @@ class Host:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.roles: dict[str, str | None] = dict(ROLES)
-        self.live: dict[str, bytes] = {}
         self.refreshed = 0
 
     def calibration_dir(self) -> Path:
@@ -230,9 +228,6 @@ class Host:
 
     async def refresh_roles(self) -> None:
         self.refreshed += 1
-
-    def live_picture(self, camera: str | None):
-        return SimpleNamespace(jpeg=self.live[camera]) if camera in self.live else None
 
 
 @pytest.fixture
@@ -518,15 +513,15 @@ async def test_the_tool_previews_and_saves_for_the_camera_the_launcher_bridges_a
     other = CameraStream("cam_b", "head", "ego", SOURCE, 2, FISHEYE_SIZE, None)
     install(station, HEAD_FILE, head_record(camera="cam_b"))
     service, host = tool(station, output, streams(other))
-    host.live["cam_b"] = jpeg_of(smooth_image(FISHEYE_SIZE))
+    write_take(output / "session_a" / "episode_0", "cam_b", smooth_image(FISHEYE_SIZE))
     listing = await service.listing()
-    assert (listing["cameras"][0]["camera"], listing["cameras"][0]["preview_source"]) == ("cam_b", "live")
-    assert (await service.preview({"role": "ego", **HEAD_CHOICE}))["source"] == "live"
+    assert (listing["cameras"][0]["camera"], listing["cameras"][0]["preview_source"]) == ("cam_b", "take")
+    assert (await service.preview({"role": "ego", **HEAD_CHOICE}))["source"] == "take"
     saved = await service.save_plan({"cameras": {"ego": {"enabled": True, **HEAD_CHOICE}}})
     assert saved["cameras"][0]["plan"] == {"enabled": True, **HEAD_CHOICE} and saved["restart_needed"] is True
     # The station gives the role no camera at all: the launcher's is still the one previewed.
     host.roles["ego"] = None
-    assert (await service.preview({"role": "ego", **HEAD_CHOICE}))["source"] == "live"
+    assert (await service.preview({"role": "ego", **HEAD_CHOICE}))["source"] == "take"
 
 
 # --- planning as the launcher plans ---------------------------------------------------------------------------
@@ -554,13 +549,13 @@ async def test_a_stamp_that_declares_no_whole_divisor_is_refused_as_the_launcher
     record = head_record(stream={"divisor": declared, "source_size_wh": list(SOURCE)})
     install(station, HEAD_FILE, record)
     assert declared_divisor(intrinsics_from_record(record, HEAD_FILE)) is declared
+    write_take(output / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
     for state in (StreamsState(), streams(head_stream())):
         head = standing(station, ROLES, state)["cameras"][0]
         assert head["problems"] == [
             "the calibration's stream stamp must declare a divisor that is a whole number of at least 1"
         ]
         service, host = tool(station, output, state)
-        host.live[HEAD] = jpeg_of(smooth_image(FISHEYE_SIZE))
         planners = "the calibration divisor must be a whole number of at least 1"
         await refused(service.preview({"role": "ego", **HEAD_CHOICE}), 409, planners)
         refusal = await refused(service.save_plan({"cameras": {"ego": {"enabled": True, **HEAD_CHOICE}}}), 409)
@@ -677,13 +672,11 @@ def test_a_report_that_could_not_be_read_is_said_first_and_alone_and_nothing_is_
     assert station_notes(ROLES, UnreadStreams(no_rectify=True)) == [STREAMS_UNREAD_NOTE]
 
 
-async def test_a_run_that_cannot_say_whether_it_corrects_a_camera_previews_on_no_live_picture(
+async def test_a_run_that_cannot_say_whether_it_corrects_a_camera_previews_only_from_a_take_recorded_as_received(
     station, output, tmp_path
 ):
     install(station, HEAD_FILE, head_record())
     service, host = tool(station, output, UnreadStreams(path=tmp_path / "streams_state.json"))
-    # The live picture may be the corrected one: corrected again, it would be shown as what the camera sends.
-    host.live[HEAD] = jpeg_of(smooth_image(FISHEYE_SIZE))
     assert (await service.listing())["cameras"][0]["preview_source"] is None
     await refused(service.preview({"role": "ego", **HEAD_CHOICE}), 409, NO_PICTURE)
     # A take that says of itself that it was recorded as received serves.
@@ -1061,27 +1054,6 @@ def test_a_calibration_that_is_not_for_the_picture_the_bridge_receives_says_both
 # --- a picture to preview on ----------------------------------------------------------------------------------
 
 
-async def test_a_listing_with_a_live_picture_of_every_camera_does_not_walk_the_recording_output(
-    station, output, monkeypatch
-):
-    """The listing is read whenever the tool is open. With nothing to look for, the output, which grows by a
-    directory with every take, is left alone."""
-    write_take(output / "session_a" / "episode_0", HEAD, smooth_image((64, 48)))
-    walked = []
-    walk = rectification_service._episodes
-    monkeypatch.setattr(rectification_service, "_episodes", lambda root: walked.append(root) or walk(root))
-    service, host = tool(station, output)
-    host.live = {camera: b"jpeg" for _role, camera in ROLES if camera is not None}
-    listing = await service.listing()
-    assert {row["preview_source"] for row in listing["cameras"] if row["camera"] is not None} == {"live"}
-    assert walked == []
-    assert newest_uncorrected_takes(output, {}) == {} and walked == []
-    # One camera without a live picture is looked for, as before.
-    del host.live[HEAD]
-    assert (await service.listing())["cameras"][0]["preview_source"] == "take"
-    assert walked == [output]
-
-
 def test_the_newest_take_that_holds_a_cameras_video_as_received_is_found_however_sessions_are_grouped(output):
     picture = smooth_image((64, 48))
     assert newest_uncorrected_takes(output, any_size(HEAD, WRIST)) == {}
@@ -1195,7 +1167,7 @@ async def test_the_listing_promises_the_take_the_preview_uses(station, output):
 async def test_file_work_and_planning_run_one_at_a_time_on_a_worker_of_their_own(station, output):
     install(station, HEAD_FILE, head_record())
     service, host = tool(station, output, streams(head_stream()))
-    host.live[HEAD] = jpeg_of(smooth_image(FISHEYE_SIZE))
+    write_take(output / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
     shared_work = []
 
     class Shared(ThreadPoolExecutor):
@@ -1257,7 +1229,7 @@ async def test_the_planning_worker_let_go_drops_what_waits_and_a_later_plan_gets
 async def test_an_oversample_is_checked_by_the_planner_saved_listed_and_used_by_the_preview(station, output):
     install(station, HEAD_FILE, head_record())
     service, host = tool(station, output, streams(head_stream()))
-    host.live[HEAD] = jpeg_of(smooth_image(FISHEYE_SIZE))
+    write_take(output / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
     choice = {**HEAD_CHOICE, "output_size_wh": [320, 240], "oversample": 2}
     plan = launcher_plan(head_record(), SOURCE, choice)
     preview = await service.preview({"role": "ego", **choice})
@@ -1316,15 +1288,14 @@ def test_an_oversample_the_run_applied_is_listed_and_held_against_the_one_saved(
 
 async def test_the_listing_says_where_each_roles_preview_picture_would_come_from(station, output):
     service, host = tool(station, output)
-    host.live[WRIST] = jpeg_of(smooth_image())
     listing = await service.listing()
     assert host.refreshed == 1
-    assert [row["preview_source"] for row in listing["cameras"]] == [None, "live", None]
+    assert [row["preview_source"] for row in listing["cameras"]] == [None, None, None]
     write_take(output / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
-    # A live picture is preferred to a take; a role no camera fills has neither.
+    # A role no camera fills has no take either.
     write_take(output / "session_a" / "episode_1", WRIST, smooth_image())
     listing = await service.listing()
-    assert [row["preview_source"] for row in listing["cameras"]] == ["take", "live", None]
+    assert [row["preview_source"] for row in listing["cameras"]] == ["take", "take", None]
     assert sorted(listing) == [
         "cameras",
         "notes",
@@ -1352,16 +1323,14 @@ async def test_the_listing_says_where_each_roles_preview_picture_would_come_from
     json.dumps(listing, allow_nan=False)
 
 
-async def test_a_camera_corrected_in_this_run_is_never_previewed_from_its_live_picture(station, output):
+async def test_a_camera_corrected_in_this_run_is_previewed_only_from_a_take_recorded_as_received(station, output):
     install(station, HEAD_FILE, head_record())
     write_plan(station, {"ego": {"enabled": True, **HEAD_CHOICE}})
     applied = launcher_applied(head_record(), SOURCE, HEAD_CHOICE)
     service, host = tool(station, output, streams(head_stream(applied)))
-    # The live picture of a corrected camera is the corrected one: corrected again, it would be shown as received.
-    host.live[HEAD] = jpeg_of(smooth_image((960, 720)))
     assert (await service.listing())["cameras"][0]["preview_source"] is None
     await refused(service.preview({"role": "ego", **HEAD_CHOICE}), 409, NO_PICTURE)
-    # A take that holds the camera as received serves, as for a camera with no live picture at all.
+    # A take that holds the camera as received serves.
     write_take(output / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
     assert (await service.listing())["cameras"][0]["preview_source"] == "take"
     assert (await service.preview({"role": "ego", **HEAD_CHOICE}))["source"] == "take"
@@ -1405,17 +1374,15 @@ async def test_the_listing_carries_the_planners_warnings_for_a_choice_that_is_sa
     assert warnings(await service.listing()) == [[], [], []]
 
 
-async def test_a_preview_on_a_live_picture_shows_it_as_received_and_corrected_with_the_plans_figures(
-    station, output
-):
+async def test_a_preview_on_a_take_shows_it_as_received_and_corrected_with_the_plans_figures(station, output):
     install(station, WRIST_FILE, good_record(camera=WRIST))
     service, host = tool(station, output)
     picture = smooth_image()
-    host.live[WRIST] = jpeg_of(picture)
+    write_take(output / "session_a" / "episode_0", WRIST, picture)
     preview = await service.preview({"role": "wrist_left", **SMALL_CHOICE, "output_size_wh": [320, 240]})
     assert sorted(preview) == ["corrected_size_wh", "figures", "received_size_wh", "source", "tiles", "warnings"]
     assert (preview["source"], preview["received_size_wh"], preview["corrected_size_wh"]) == (
-        "live",
+        "take",
         [640, 480],
         [320, 240],
     )
@@ -1445,7 +1412,7 @@ async def test_the_planners_warnings_reach_the_page_as_the_planner_words_them(st
     record = good_record(camera=WRIST, max_field_angle_deg=12.0)
     install(station, WRIST_FILE, record)
     service, host = tool(station, output)
-    host.live[WRIST] = jpeg_of(smooth_image())
+    write_take(output / "session_a" / "episode_0", WRIST, smooth_image())
     preview = await service.preview({"role": "wrist_left", **SMALL_CHOICE})
     planned = launcher_plan(record, (640, 480), SMALL_CHOICE, WRIST_FILE)
     assert planned.warnings and preview["warnings"] == list(planned.warnings)
@@ -1513,21 +1480,13 @@ async def test_a_preview_is_refused_with_what_is_missing_or_wrong(station, outpu
     assert said.startswith("left_wrist_camera_intrinsics.json was solved for camera 'cam_a'")
     install(station, WRIST_FILE, good_record(camera=WRIST))
     await refused(service.preview(ask), 409, NO_PICTURE)
-    host.live[WRIST] = b"not a jpeg"
-    await refused(service.preview(ask), 409, "the live picture could not be decoded")
-    # A picture of another size than the calibration's is another picture: how the two relate would be a guess.
-    host.live[WRIST] = jpeg_of(smooth_image((320, 240)))
-    await refused(
-        service.preview(ask), 409, "the live picture is 320x240, and the calibration was solved at 640x480"
-    )
-    del host.live[WRIST]
     # A take of another size is not the camera's picture as its calibration saw it: it is passed over, here
     # and in the listing alike.
     write_take(output / "session_a" / "episode_0", WRIST, smooth_image((320, 240)))
     await refused(service.preview(ask), 409, NO_PICTURE)
     assert (await service.listing())["cameras"][1]["preview_source"] is None
     # The planner's refusals come as it words them, alone.
-    host.live[WRIST] = jpeg_of(smooth_image())
+    write_take(output / "session_a" / "episode_1", WRIST, smooth_image())
     wrist, wide = good_record(camera=WRIST), {**SMALL_CHOICE, "balance": 1.0}
     no_source = planners_refusal(wrist, (640, 480), wide, WRIST_FILE)
     # This one names the share of the picture left empty, as the planner words a share.
@@ -1591,9 +1550,8 @@ async def test_a_take_whose_video_cannot_be_opened_is_not_a_picture_of_the_camer
     await refused(service.preview({"role": "ego", **HEAD_CHOICE}), 409, NO_PICTURE)
     assert (await service.listing())["cameras"][0]["preview_source"] is None
     assert NO_PICTURE == (
-        "there is no live picture of this camera as it is received, and no recorded take holds its picture "
-        "uncorrected at the size its calibration was solved at; record a take with the capture stack started "
-        "without rectification"
+        "no recorded take holds this camera's picture uncorrected at the size its calibration was solved at; "
+        "record a take with the capture stack started without rectification"
     )
 
 

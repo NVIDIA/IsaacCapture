@@ -56,7 +56,7 @@ class _Switch:
 def test_the_setting_is_on_by_default_and_a_file_that_never_switched_it_off_stores_nothing_of_it(tmp_path):
     store = OperatorSettingsStore(tmp_path / "operator_settings.json")
     assert OperatorSettings().auto_align is True and store.auto_align_on() is True
-    store.save(OperatorSettings(camera_type="oak_d"))
+    store.save(OperatorSettings(camera_type="sensing_gmsl"))
     assert "auto_align" not in json.loads(store.path.read_text())
     # A file saved before the switch existed, and one that cannot be read, leave alignment on.
     store.path.write_text('{"require_calibration": true}')
@@ -75,9 +75,9 @@ def test_switching_it_off_and_on_is_kept_in_the_settings_file_and_changes_nothin
     assert store.update({"auto_align": False}, None, None).auto_align is False
     assert json.loads(store.path.read_text())["auto_align"] is False and store.auto_align_on() is False
     # Another change leaves it off.
-    assert store.update({"camera_type": "oak_d"}, None, None).auto_align is False
+    assert store.update({"camera_type": "sensing_gmsl"}, None, None).auto_align is False
     on = store.update({"auto_align": True}, None, None)
-    assert on.auto_align is True and on.require_calibration is True and on.camera_type == "oak_d"
+    assert on.auto_align is True and on.require_calibration is True and on.camera_type == "sensing_gmsl"
     assert "auto_align" not in json.loads(store.path.read_text())
 
 

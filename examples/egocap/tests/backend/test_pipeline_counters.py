@@ -146,7 +146,7 @@ class _LossSource:
     async def prepare(self) -> None:
         pass
 
-    def start(self, ingress, on_failure) -> None:
+    def start(self, ingress, on_failure, on_frame=None) -> None:
         pass
 
     def joined(self) -> bool:

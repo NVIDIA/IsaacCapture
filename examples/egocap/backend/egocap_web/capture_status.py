@@ -34,7 +34,6 @@ from websockets.exceptions import WebSocketException
 
 from capture_server import protocol as p
 from capture_server.client import (
-    CameraImage,
     CaptureClient,
     CaptureFrame,
     CaptureStarted,
@@ -48,7 +47,7 @@ from capture_server.client import (
 
 from .capture_preview import LatestPreviewCache
 from .config import CaptureStatusConfig
-from .preview_protocol import MAX_MJPEG_VIEWERS_PER_CAMERA, MAX_WS_VIEWERS, NativeFacts, without_file_names
+from .preview_protocol import MAX_WS_VIEWERS, NativeFacts, without_file_names
 from .reasons import quoted
 
 _logger = logging.getLogger(__name__)
@@ -60,18 +59,17 @@ class RecordingCallbacks(Protocol):
     """The synchronous hooks a recording consumer needs from accepted
     native capture lifecycle events -- duck-typed (``RecordingSessionCoordinator``
     satisfies this without either module importing the other's concrete
-    type) so this module stays decoupled from recording specifics; the two
-    frame/image hooks only ever forward the SAME already-validated
-    callback values preview already consumes, never a second capture
+    type) so this module stays decoupled from recording specifics; the
+    frame hook only ever forwards the SAME already-validated
+    callback value preview already consumes, never a second capture
     connection. ``on_capture_lost`` forwards the one terminal signal
     (see ``_on_stopped``) a recording consumer needs to know the
-    attempt itself ended, independent of any frame/image ever arriving
+    attempt itself ended, independent of any frame ever arriving
     again -- an active take must never silently admit a normal Stop once
     its real capture source is gone."""
 
     # Protocol method declarations: `...` is the standard stub body, not a no-op mistake.
     def on_capture_frame(self, frame: CaptureFrame) -> None: ...
-    def on_capture_image(self, image: CameraImage) -> None: ...
     def on_capture_lost(self, reason: str) -> None: ...
 
 
@@ -370,7 +368,6 @@ class CaptureStatusMonitor:
         self.generation: int = 0
         self.preview = LatestPreviewCache()
         self._ws_viewer_count = 0
-        self._mjpeg_viewer_counts: dict[str, int] = {}
         # Set synchronously by stop(), checked before any attempt connects
         # -- closes the race where stop() runs before the startup task has
         # had a chance to run at all (so CaptureClient.stop() would find no
@@ -404,19 +401,6 @@ class CaptureStatusMonitor:
         """Releases one previously-admitted WS viewer slot."""
         self._ws_viewer_count = max(0, self._ws_viewer_count - 1)
 
-    def try_admit_mjpeg_viewer(self, camera_name: str) -> bool:
-        """Reserves an MJPEG viewer slot for one camera if under the per-camera cap."""
-        count = self._mjpeg_viewer_counts.get(camera_name, 0)
-        if count >= MAX_MJPEG_VIEWERS_PER_CAMERA:
-            return False
-        self._mjpeg_viewer_counts[camera_name] = count + 1
-        return True
-
-    def release_mjpeg_viewer(self, camera_name: str) -> None:
-        """Releases one previously-admitted MJPEG viewer slot for one camera."""
-        count = self._mjpeg_viewer_counts.get(camera_name, 0)
-        self._mjpeg_viewer_counts[camera_name] = max(0, count - 1)
-
     def snapshot(self) -> CaptureStatusResponse:
         """Returns the current immutable value, derived fresh from
         ``self.native``/``self._local``. Never awaits, never touches the
@@ -440,29 +424,20 @@ class CaptureStatusMonitor:
                 return stream
         return None
 
-    @property
-    def camera_descriptors(self) -> tuple[p.CameraStream, ...]:
-        """The accepted camera stream descriptors, if any."""
-        if self.native.started is None:
-            return ()
-        return tuple(s for s in self.native.started.streams if isinstance(s, p.CameraStream))
-
     def offered_camera_names(self) -> frozenset[str] | None:
-        """Names of every camera the accepted session offers, CaptureServer's own and LiveKit streams alike;
-        None before a session has been accepted, when what it offers is not known yet."""
+        """Names of every LiveKit camera the accepted session offers; None before a session has been accepted,
+        when what it offers is not known yet."""
         if self.native.started is None:
             return None
-        return frozenset(
-            s.name for s in self.native.started.streams if isinstance(s, (p.CameraStream, p.LiveKitCameraStream))
-        )
+        return frozenset(s.name for s in self.native.started.streams if isinstance(s, p.LiveKitCameraStream))
 
     def camera_size(self, name: str | None) -> tuple[int, int] | None:
         """The size of the picture the accepted session says the camera ``name`` sends, which is the size
-        recorded: a CaptureServer camera's or a LiveKit stream's. None before a session has been accepted,
+        recorded: the LiveKit stream's. None before a session has been accepted,
         for a camera it does not offer, and for a stream that states no size."""
         started = self.native.started
         for stream in started.streams if started is not None else ():
-            offered = isinstance(stream, (p.CameraStream, p.LiveKitCameraStream)) and stream.name == name
+            offered = isinstance(stream, p.LiveKitCameraStream) and stream.name == name
             if offered and stream.width is not None and stream.height is not None:
                 return (stream.width, stream.height)
         return None
@@ -491,17 +466,10 @@ class CaptureStatusMonitor:
         self._station_label = label
         self.revision += 1
 
-    def camera_descriptor_by_stream_id(self, stream_id: int) -> p.CameraStream | None:
-        """The accepted camera descriptor advertising this stream ID, if any."""
-        for cam in self.camera_descriptors:
-            if cam.stream_id == stream_id:
-                return cam
-        return None
-
     def set_recording(self, recording: RecordingCallbacks) -> None:
         """Attaches the recording consumer after construction -- used when
         that consumer itself needs a reference to this monitor to build
-        (e.g. its config/readiness closures read ``camera_descriptors``),
+        (e.g. its config/readiness closures read this monitor's native facts),
         so it cannot exist yet when this monitor is constructed."""
         self._recording = recording
 
@@ -607,12 +575,10 @@ class CaptureStatusMonitor:
             try:
                 await attempt.client.start(
                     sources=self._config.sources,
-                    cameras=self._config.cameras,
                     plugins=self._plugins,
                     on_started=lambda started: self._on_started(attempt, started),
                     on_status=lambda status: self._on_status(attempt, status),
                     on_capture_frame=lambda frame: self._on_capture_frame(attempt, frame),
-                    on_capture_image=lambda image: self._on_capture_image(attempt, image),
                     on_stopped=lambda stopped: self._on_stopped(attempt, stopped),
                 )
             except (
@@ -789,29 +755,6 @@ class CaptureStatusMonitor:
                 self._recording.on_capture_frame(frame)
             except Exception:  # noqa: BLE001 -- a recording-side bug must never disrupt capture/preview itself
                 _logger.exception("recording on_capture_frame raised")
-
-    def _on_capture_image(self, attempt: _Attempt, image: CameraImage) -> None:
-        """Retains one accepted camera image in the latest-sample preview
-        cache, and (if a recording consumer exists) also offers it to
-        recording."""
-        if attempt is not self._attempt:
-            return
-        if self.native.started is None or image.session_id != self.native.started.session_id:
-            return
-        if image.name not in {c.name for c in self.camera_descriptors}:
-            return
-        self.preview.set_camera(
-            image.name,
-            sequence=image.sequence,
-            capture_time_ns=image.capture_time_ns,
-            receive_time_ns=image.receive_time_ns,
-            jpeg=image.jpeg,
-        )
-        if self._recording is not None:
-            try:
-                self._recording.on_capture_image(image)
-            except Exception:  # noqa: BLE001 -- a recording-side bug must never disrupt capture/preview itself
-                _logger.exception("recording on_capture_image raised")
 
     def _on_stopped(self, attempt: _Attempt, stopped: CaptureStopped) -> None:
         """The accepted attempt ended, confirmed by the server or not: mark

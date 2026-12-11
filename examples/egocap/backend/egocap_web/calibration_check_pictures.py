@@ -112,39 +112,6 @@ class Pictures(Protocol):
         """Give up the pictures and whatever was held for them."""
 
 
-class DeliveredPictures:
-    """The pictures the capture server delivers of a camera: in the backend whenever the camera sends."""
-
-    leased = False
-    in_room = False
-
-    def __init__(self, preview: Any, camera: str) -> None:
-        """``preview`` is the capture monitor's cache of the newest picture of each camera."""
-        self._preview = preview
-        self._camera = camera
-
-    def open(self) -> None:
-        """Nothing to begin: the capture session already delivers them."""
-
-    def newest(self) -> Picture | None:
-        """The newest JPEG delivered, stamped with the capture server's own time for it."""
-        slot = self._preview.camera(self._camera)
-        if slot is None:
-            return None
-        return Picture(("delivered", slot.sequence), slot.capture_time_ns, slot.received_monotonic, slot.jpeg)
-
-    def waiting(self) -> str | None:
-        """Never: nothing is joined for these pictures."""
-        return None
-
-    def failure(self) -> str | None:
-        """Never: a camera that stops sending only has no live picture."""
-        return None
-
-    async def close(self) -> None:
-        """Nothing was held."""
-
-
 class RoomPictures:
     """One LiveKit camera's pictures for the length of a check: the backend is in the video room from
     ``open()`` until ``close()``, or until its video fails, and at no other time."""

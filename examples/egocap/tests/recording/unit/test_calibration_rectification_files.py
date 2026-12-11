@@ -336,7 +336,7 @@ def test_a_fact_that_is_not_of_its_shape_is_left_out_and_the_camera_stays_known(
 
 def test_a_camera_the_launcher_did_not_report_and_a_role_no_camera_fills_have_no_stream():
     state = StreamsState(cameras={HEAD: head_stream()})
-    for unknown in ("oak_camera", None):
+    for unknown in ("unlisted_camera", None):
         assert state.camera(unknown) is None and not state.rectified(unknown)
         assert state.stamp(unknown) is None and state.corrected_camera(unknown) is None
     assert StreamsState() == StreamsState(cameras={}, path=None, no_rectify=False)

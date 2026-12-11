@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The preview cache: the newest tracking sample and camera picture as every reader has them, and the short,
+"""The preview cache: the newest tracking sample as every reader has them, and the short,
 bounded run of tracking samples kept for a reader that takes each one in order."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import pytest
 
 from egocap_web import capture_preview
 from egocap_web.capture_preview import (
-    MAX_CAMERA_JPEG_BYTES,
     MAX_TRACKING_HISTORY_BYTES,
     MAX_TRACKING_HISTORY_SAMPLES,
     MAX_TRACKING_PAYLOAD_BYTES,
@@ -66,8 +65,7 @@ def test_without_a_clock_of_its_own_a_cache_stamps_receipts_on_the_monotonic_clo
     cache = LatestPreviewCache()
     monkeypatch.setattr(capture_preview.time, "monotonic", lambda: 42.0)
     track(cache, 1)
-    cache.set_camera("head", sequence=1, capture_time_ns=1, receive_time_ns=1, jpeg=b"jpeg")
-    assert cache.tracking().received_monotonic == 42.0 and cache.camera("head").received_monotonic == 42.0
+    assert cache.tracking().received_monotonic == 42.0
 
 
 def test_a_reader_that_takes_every_sample_gets_those_that_arrived_after_the_last_one_it_was_given(clock):
@@ -170,35 +168,10 @@ def test_clearing_the_cache_drops_the_history_with_the_slots(clock):
     cache = LatestPreviewCache(clock)
     for sequence in (1, 2):
         track(cache, sequence, b"x" * MAX_TRACKING_PAYLOAD_BYTES)
-    cache.set_camera("head", sequence=1, capture_time_ns=1, receive_time_ns=1, jpeg=b"jpeg")
     cache.clear()
-    assert cache.tracking_after(None) == () and cache.tracking() is None and cache.camera("head") is None
+    assert cache.tracking_after(None) == () and cache.tracking() is None
     # Nothing of what was dropped still counts against the bounds.
     fit = MAX_TRACKING_HISTORY_BYTES // MAX_TRACKING_PAYLOAD_BYTES
     for sequence in range(10, 10 + fit):
         track(cache, sequence, b"x" * MAX_TRACKING_PAYLOAD_BYTES)
     assert len(cache.tracking_after(None)) == fit
-
-
-def test_a_camera_picture_replaces_the_one_before_and_an_oversized_one_clears_its_slot(clock):
-    cache = LatestPreviewCache(clock)
-    assert cache.camera("head") is None and cache.camera_diagnostic("head") is None
-    jpeg = b"jpeg"
-    cache.set_camera("head", sequence=3, capture_time_ns=30, receive_time_ns=31, jpeg=jpeg)
-    slot = cache.camera("head")
-    assert (slot.sequence, slot.capture_time_ns, slot.receive_time_ns, slot.received_monotonic) == (
-        3,
-        30,
-        31,
-        100.0,
-    )
-    assert slot.jpeg is jpeg and cache.camera("wrist") is None
-    cache.set_camera(
-        "head", sequence=4, capture_time_ns=40, receive_time_ns=41, jpeg=b"x" * (MAX_CAMERA_JPEG_BYTES + 1)
-    )
-    assert cache.camera("head") is None
-    assert cache.camera_diagnostic("head") == "camera image exceeded the preview size limit and was dropped"
-    cache.set_camera("head", sequence=5, capture_time_ns=50, receive_time_ns=51, jpeg=jpeg)
-    assert cache.camera("head").sequence == 5 and cache.camera_diagnostic("head") is None
-    # Camera pictures have no history: the newest is all there is.
-    assert cache.tracking_after(None) == ()

@@ -15,7 +15,7 @@ from capture_server import server as server_module
 from capture_server import status_report
 from capture_server.client import CaptureClient, ServerStatusQueryError
 from capture_server.network_check import NetworkCheckPolicy, NetworkCheckService
-from capture_server.server import ServerConfig, StationCamera
+from capture_server.server import ServerConfig
 from tests.support.capture_server import start_capture_server, stop_capture_server
 
 HEAD = p.LiveKitCameraStream(
@@ -58,24 +58,11 @@ def factory(monkeypatch) -> _Factory:
 
 
 def _config(**overrides) -> ServerConfig:
-    fields = dict(
-        cameras={"wrist": StationCamera(device_id="MX1", width=640, height=480, fps=15.0)},
-        known_cameras=("spare",),
-        livekit_streams=(HEAD,),
-    )
-    fields.update(overrides)
-    return ServerConfig(**fields)
+    return ServerConfig(**{"livekit_streams": (HEAD,), **overrides})
 
 
-def _mock_config() -> ServerConfig:
-    return ServerConfig(known_cameras=("wrist", "spare"), livekit_streams=(HEAD,))
-
-
-def _begin(session_id: str = "s1", *cameras: str) -> dict:
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)),
-        cameras=tuple(p.CameraRequest(name=n, type=p.CameraType.OAK_D_COLOR) for n in cameras),
-    )
+def _begin(session_id: str = "s1") -> dict:
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     return {
         "type": int(p.MessageType.BEGIN),
         "version": p.PROTOCOL_VERSION,
@@ -106,108 +93,48 @@ def _by_name(reply: p.ServerStatusReply) -> dict[str, p.ServerCamera]:
     return {c.name: c for c in reply.cameras}
 
 
-def _session_status(*cameras: p.CameraStatus) -> p.StatusSnapshot:
-    return p.StatusSnapshot(updated_at_ns=1, cameras=cameras)
-
-
-def _observed(name: str, state: p.DeviceState, error: str = "", stream_id: int = 3) -> p.CameraStatus:
-    return p.CameraStatus(name=name, stream_id=stream_id, status=state, reason=p.StatusReason(0), error=error)
-
-
 # -- inventory ----------------------------------------------------------------------------------------------
 
 
-async def test_an_idle_server_lists_every_configured_camera_without_a_session(unused_tcp_port):
+async def test_an_idle_server_lists_every_livekit_camera_without_a_session(unused_tcp_port):
     running = await start_capture_server(unused_tcp_port, config=_config())
     try:
         reply = await _query(unused_tcp_port)
         assert (reply.session_id, reply.status) == (None, None)
-        cameras = _by_name(reply)
-        assert set(cameras) == {"wrist", "spare", "head"}
-        assert len(reply.cameras) == 3
-        wrist = cameras["wrist"]
-        assert (wrist.transport, wrist.device_id, wrist.selected, wrist.state) == (
-            "capture_server",
-            "MX1",
-            False,
-            None,
-        )
-        assert (wrist.width, wrist.height, wrist.fps) == (640, 480, 15.0)
-        spare = cameras["spare"]
-        assert (spare.transport, spare.device_id, spare.width, spare.selected) == (
-            "capture_server",
-            None,
-            None,
-            False,
-        )
-        head = cameras["head"]
-        assert (head.transport, head.room, head.track, head.publisher, head.stream_id) == (
-            "livekit",
-            "room-a",
-            "head-track",
-            "orin",
-            16,
-        )
-        assert (head.width, head.height, head.fps, head.selected, head.state) == (1280, 720, 30.0, False, None)
+        assert [c.name for c in reply.cameras] == ["head"]
+        head = reply.cameras[0]
+        assert (head.room, head.track, head.publisher, head.stream_id) == ("room-a", "head-track", "orin", 16)
+        assert (head.width, head.height, head.fps, head.selected) == (1280, 720, 30.0, False)
     finally:
         await stop_capture_server(running)
 
 
-async def test_an_active_session_enriches_by_name_without_duplicates(unused_tcp_port, monkeypatch):
-    status = _session_status(_observed("wrist", p.DeviceState.FAILED, error="usb reset", stream_id=2))
-    monkeypatch.setattr(server_module._Session, "last_status", property(lambda self: status))
-    running = await start_capture_server(unused_tcp_port, config=_mock_config())
+async def test_an_active_session_marks_the_livekit_cameras_selected_without_duplicates(unused_tcp_port):
+    running = await start_capture_server(unused_tcp_port, config=_config())
     try:
         async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
-            await ws.send(json.dumps(_begin("s1", "wrist")))
+            await ws.send(json.dumps(_begin("s1")))
             await _recv_until(ws, p.SessionBegun)
             reply = await _query(unused_tcp_port)
         assert reply.session_id == "s1"
-        assert len(reply.cameras) == len({c.name for c in reply.cameras}) == 3
-        cameras = _by_name(reply)
-        wrist = cameras["wrist"]
-        assert (wrist.selected, wrist.state, wrist.error, wrist.stream_id) == (
-            True,
-            p.DeviceState.FAILED,
-            "usb reset",
-            2,
-        )
-        assert cameras["head"].selected is True and cameras["head"].state is None
-        assert cameras["head"].stream_id == 16
-        assert cameras["spare"].selected is False and cameras["spare"].state is None
+        assert [(c.name, c.selected, c.stream_id) for c in reply.cameras] == [("head", True, 16)]
     finally:
         await stop_capture_server(running)
 
 
-@pytest.mark.parametrize(
-    "state, expected",
-    [(p.DeviceState.UNKNOWN, p.DeviceState.UNKNOWN), (p.DeviceState.CONNECTED, p.DeviceState.CONNECTED)],
-)
-async def test_unknown_and_connected_are_distinct_observed_states(unused_tcp_port, monkeypatch, state, expected):
-    status = _session_status(_observed("wrist", state))
-    monkeypatch.setattr(server_module._Session, "last_status", property(lambda self: status))
-    running = await start_capture_server(unused_tcp_port, config=_mock_config())
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
-            await ws.send(json.dumps(_begin("s1", "wrist")))
-            await _recv_until(ws, p.SessionBegun)
-            wrist = _by_name(await _query(unused_tcp_port))["wrist"]
-        assert wrist.state is expected and wrist.error is None
-    finally:
-        await stop_capture_server(running)
-
-
-async def test_a_session_camera_not_yet_observed_has_no_state(unused_tcp_port, monkeypatch):
-    monkeypatch.setattr(server_module._Session, "last_status", property(lambda self: _session_status()))
-    running = await start_capture_server(unused_tcp_port, config=_mock_config())
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
-            await ws.send(json.dumps(_begin("s1", "wrist")))
-            await _recv_until(ws, p.SessionBegun)
-            wrist = _by_name(await _query(unused_tcp_port))["wrist"]
-        assert (wrist.selected, wrist.state) == (True, None)
-    finally:
-        await stop_capture_server(running)
+def test_the_inventory_has_no_capture_server_camera_fields():
+    camera = server_module.CaptureServer(_config())._server_status("q-1").cameras[0]
+    assert set(camera.to_json()) == {
+        "name",
+        "selected",
+        "room",
+        "publisher",
+        "track",
+        "width",
+        "height",
+        "fps",
+        "stream_id",
+    }
 
 
 @pytest.mark.parametrize("check_state", [State.NOT_TESTED, State.STALE, State.UNSUITABLE])
@@ -227,13 +154,13 @@ def test_the_network_check_state_never_erases_the_inventory(factory, monkeypatch
     monkeypatch.setattr(service, "snapshot", lambda: check)
     reply = server._server_status("q-1")
     assert reply.network_check.state is check_state
-    assert {c.name for c in reply.cameras} == {"wrist", "spare", "head"}
+    assert {c.name for c in reply.cameras} == {"head"}
 
 
-def test_a_server_with_the_check_disabled_still_lists_its_cameras():
+def test_a_server_with_the_check_disabled_still_lists_its_livekit_cameras():
     reply = server_module.CaptureServer(_config())._server_status("q-1")
     assert reply.network_check is None
-    assert {c.name for c in reply.cameras} == {"wrist", "spare", "head"}
+    assert {c.name for c in reply.cameras} == {"head"}
 
 
 def test_a_server_with_no_cameras_lists_none():
@@ -267,19 +194,8 @@ async def test_a_status_socket_query_starts_neither_a_session_nor_a_check(unused
 
 
 def _reply(*, session: bool, check: p.NetworkCheckStatus | None = None, cameras=None) -> p.ServerStatusReply:
-    wrist = p.ServerCamera(
-        name="wrist",
-        transport="capture_server",
-        selected=session,
-        device_id="MX1",
-        width=640,
-        height=480,
-        fps=15.0,
-        state=p.DeviceState.CONNECTED if session else None,
-    )
     head = p.ServerCamera(
         name="head",
-        transport="livekit",
         selected=session,
         room="room-a",
         track="head-track",
@@ -291,27 +207,23 @@ def _reply(*, session: bool, check: p.NetworkCheckStatus | None = None, cameras=
         request_id="r-1",
         mode=p.CaptureMode.MOCK,
         session_id="s1" if session else None,
-        status=_session_status(_observed("wrist", p.DeviceState.CONNECTED)) if session else None,
+        status=p.StatusSnapshot(updated_at_ns=1) if session else None,
         network_check=check,
-        cameras=(wrist, head) if cameras is None else cameras,
+        cameras=(head,) if cameras is None else cameras,
     )
 
 
 def test_format_report_with_no_session_and_check_off():
     text = status_report.format_report(_reply(session=False))
     assert "session: none running" in text
-    assert "camera wrist: CaptureServer camera MX1, 640x480 @ 15 fps; configured; not observed" in text
-    assert (
-        "camera head: LiveKit room room-a, track head-track, 1280x720 @ 30 fps; configured; not observed" in text
-    )
+    assert "camera head: LiveKit room room-a, track head-track, 1280x720 @ 30 fps; configured" in text
     assert "network check: not configured" in text
 
 
 def test_format_report_with_an_active_session():
     text = status_report.format_report(_reply(session=True))
     assert "session: s1" in text
-    assert "camera wrist: CaptureServer camera MX1, 640x480 @ 15 fps; in session; connected" in text
-    assert "camera head: LiveKit room room-a" in text and "; in session; not observed" in text
+    assert "camera head: LiveKit room room-a, track head-track, 1280x720 @ 30 fps; in session" in text
 
 
 def test_format_report_includes_the_check_when_present():
@@ -329,15 +241,6 @@ def test_format_report_includes_the_check_when_present():
     assert "network check: passed" in text and "network check: not configured" not in text
 
 
-def test_format_report_for_a_camera_error():
-    camera = p.ServerCamera(
-        name="wrist", transport="capture_server", selected=True, state=p.DeviceState.FAILED, error="usb reset"
-    )
-    assert "camera wrist: CaptureServer camera; in session; failed (usb reset)" in status_report.format_report(
-        _reply(session=True, cameras=(camera,))
-    )
-
-
 def _patch_query(monkeypatch, outcome) -> None:
     async def query_status(self):
         if isinstance(outcome, Exception):
@@ -352,7 +255,7 @@ def test_main_prints_text_and_exits_zero(monkeypatch, capsys, session):
     _patch_query(monkeypatch, _reply(session=session))
     assert status_report.main(["--url", "ws://x:1"]) == 0
     out = capsys.readouterr().out
-    assert "capture server: mock mode" in out and "camera wrist" in out
+    assert "capture server: mock mode" in out and "camera head" in out
 
 
 @pytest.mark.parametrize("session", [False, True])

@@ -134,15 +134,6 @@ export interface DeviceStatus {
   error: string;
 }
 
-export interface CameraStatus {
-  name: string;
-  stream_id: number;
-  status: DeviceStateValue;
-  reason: StatusReasonValue;
-  error: string;
-  intrinsics: number[][] | null;
-}
-
 /** What the check measured for one camera. A null measurement is unknown, never zero. */
 export interface NetworkCheckCamera {
   stream_id: number;
@@ -187,7 +178,6 @@ export interface StatusSnapshot {
   updated_at_ns: string;
   providers: ProviderStatus[];
   devices: DeviceStatus[];
-  cameras: CameraStatus[];
   /** null when the server runs no network check. */
   network_check: NetworkCheckStatus | null;
 }
@@ -295,22 +285,6 @@ function parseDeviceStatus(value: unknown, field: string): DeviceStatus {
   };
 }
 
-function parseCameraStatus(value: unknown, field: string): CameraStatus {
-  if (!isObject(value)) throw new CaptureStatusParseError(`${field} must be an object`);
-  return {
-    name: expectString(value.name, `${field}.name`),
-    stream_id: expectNumber(value.stream_id, `${field}.stream_id`),
-    status: expectEnum(DeviceState, value.status, `${field}.status`),
-    reason: expectEnum(StatusReason, value.reason, `${field}.reason`),
-    error: expectString(value.error, `${field}.error`),
-    // Not rendered by this page and not validated -- an unchecked cast,
-    // left explicitly unvalidated rather than claimed-safe. Only the
-    // null-vs-present distinction is real; the shape inside a present
-    // value is never checked. Validate it for real before ever reading it.
-    intrinsics: value.intrinsics === null ? null : (value.intrinsics as number[][]),
-  };
-}
-
 function expectStringArray(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) throw new CaptureStatusParseError(`${field} must be an array`);
   return value.map((v, i) => expectString(v, `${field}[${i}]`));
@@ -361,13 +335,10 @@ function parseNetworkCheck(value: unknown, field: string): NetworkCheckStatus {
   };
 }
 
-/** One camera CaptureServer is configured with, merged with what a running session has observed of it. A null
- * `state` means no session has observed it; a LiveKit camera is offered, never opened, by the server. */
+/** One LiveKit camera CaptureServer offers; the server never opens it. */
 export interface ServerCamera {
   name: string;
-  transport: "capture_server" | "livekit";
   selected: boolean;
-  device_id: string | null;
   room: string | null;
   publisher: string | null;
   track: string | null;
@@ -375,8 +346,6 @@ export interface ServerCamera {
   height: number | null;
   fps: number | null;
   stream_id: number | null;
-  state: DeviceStateValue | null;
-  error: string | null;
 }
 
 /** CaptureServer's own general status (its read-only status query), not the recording page's view of it. */
@@ -390,17 +359,11 @@ export interface ServerStatus {
 
 function parseServerCamera(value: unknown, field: string): ServerCamera {
   if (!isObject(value)) throw new CaptureStatusParseError(`${field} must be an object`);
-  const transport = value.transport;
-  if (transport !== "capture_server" && transport !== "livekit") {
-    throw new CaptureStatusParseError(`${field}.transport must be capture_server or livekit`);
-  }
   const num = (key: string) => expectNullableNumber(value[key], `${field}.${key}`);
   const text = (key: string) => expectNullableString(value[key], `${field}.${key}`);
   return {
     name: expectString(value.name, `${field}.name`),
-    transport,
     selected: expectBoolean(value.selected, `${field}.selected`),
-    device_id: text("device_id"),
     room: text("room"),
     publisher: text("publisher"),
     track: text("track"),
@@ -408,8 +371,6 @@ function parseServerCamera(value: unknown, field: string): ServerCamera {
     height: num("height"),
     fps: num("fps"),
     stream_id: num("stream_id"),
-    state: expectNullableEnum(DeviceState, value.state, `${field}.state`),
-    error: text("error"),
   };
 }
 
@@ -433,15 +394,13 @@ export function parseStatusSnapshot(value: unknown): StatusSnapshot {
   }
   const providers = value.providers;
   const devices = value.devices;
-  const cameras = value.cameras;
-  if (!Array.isArray(providers) || !Array.isArray(devices) || !Array.isArray(cameras)) {
-    throw new CaptureStatusParseError("status.providers/devices/cameras must be arrays");
+  if (!Array.isArray(providers) || !Array.isArray(devices)) {
+    throw new CaptureStatusParseError("status.providers/devices must be arrays");
   }
   return {
     updated_at_ns: updated,
     providers: providers.map((v, i) => parseProviderStatus(v, `status.providers[${i}]`)),
     devices: devices.map((v, i) => parseDeviceStatus(v, `status.devices[${i}]`)),
-    cameras: cameras.map((v, i) => parseCameraStatus(v, `status.cameras[${i}]`)),
     // Absent from a server that runs no check, which is not the same as a check that has not run.
     network_check:
       value.network_check === undefined || value.network_check === null

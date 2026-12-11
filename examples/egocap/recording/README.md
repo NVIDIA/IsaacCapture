@@ -12,8 +12,8 @@ application — nothing here is launched, it's imported, by the recording servic
 (`recording_service/`) and the backend. See the root [`README.md`](../README.md) for install, and
 [`../DESIGN.md`](../DESIGN.md) for how this fits into the overall architecture.
 
-This package never opens a physical camera or reads a device SDK directly — a camera is a JPEG
-byte stream and tracking is a sample, both arriving over CaptureServer's own WebSocket protocol
+This package never opens a physical camera or reads a device SDK directly — a camera is a video
+stream and tracking is a sample, arriving over LiveKit and CaptureServer's own WebSocket protocol
 (not implemented here). CaptureServer, device SDKs, and any UI toolkit are all out of
 scope for this package.
 

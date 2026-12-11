@@ -2,18 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read one recorded episode -- Zarr tracking tables plus MP4 camera files --
-into the in-memory, time-aligned form the replay sources play back from.
+"""Read the tracking of one recorded episode -- Zarr tables -- into the
+in-memory, time-aligned form the replay source plays back from. The
+episode's camera video is not read: cameras reach the PC through LiveKit.
 
 A recorded episode directory holds one Zarr group per source. Tracking
 sources (``pico_controller``: head/controller poses and inputs;
 ``manus_glove``: 25-node hand skeletons) are small tables indexed by
-``capture_time``. A camera source is ``<name>.mp4`` plus a Zarr group
-``<name>`` carrying one ``capture_time`` per frame and, when recorded, one
-3x3 ``intrinsics`` matrix per frame. Every stream has its own
-``capture_time`` base and row count, so playback aligns streams on one
-shared timeline (seconds since the earliest recorded sample of any
-stream), never by row index.
+``capture_time``. Every stream has its own ``capture_time`` base and row
+count, so playback aligns streams on one shared timeline (seconds since
+the earliest recorded sample of any stream), never by row index.
 
 This module only knows the on-disk layout; it imports neither gr00t nor
 the recording library nor the server protocol.
@@ -25,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 import zarr
 
@@ -34,7 +31,6 @@ __all__ = [
     "CONTROLLER_GROUP",
     "HAND_ARRAYS",
     "HAND_GROUP",
-    "CameraTrack",
     "Episode",
     "EpisodeFormatError",
     "TrackingTable",
@@ -60,7 +56,6 @@ HAND_ARRAYS: tuple[str, ...] = ("left_hand_pose", "right_hand_pose")
 #: Per-row arrays a hand table has only when the raw fingertip sensors were recorded.
 SENSOR_ARRAYS: tuple[str, ...] = ("left_sensor_pose", "right_sensor_pose")
 _TIME_ARRAY = "capture_time"
-_INTRINSICS_ARRAY = "intrinsics"
 
 
 class EpisodeFormatError(ValueError):
@@ -85,28 +80,9 @@ class TrackingTable:
 
 
 @dataclass(frozen=True)
-class CameraTrack:
-    """One recorded camera: its MP4 file, per-frame timeline and the stream geometry probed from the file."""
-
-    name: str
-    path: Path
-    times: np.ndarray
-    width: int
-    height: int
-    fps: float
-    frame_count: int
-    intrinsics: np.ndarray | None
-
-    def latest_frame(self, position: float) -> int:
-        """Frame shown at playback *position*: the last one captured by then (clamped to the frames the file
-        actually holds, which can be fewer than the recorded timestamps), or -1 before the first frame."""
-        return min(_latest_index(self.times, position), self.frame_count - 1)
-
-
-@dataclass(frozen=True)
 class Episode:
     """A loaded episode: its streams rebased onto one timeline starting at ``start_time`` and looping every
-    ``period`` seconds (the last recorded sample of the longest stream plus one of its sample intervals, so the
+    ``period`` seconds (the last recorded sample of the longest table plus one of its sample intervals, so the
     final sample is shown for a full interval before playback wraps)."""
 
     path: Path
@@ -114,7 +90,6 @@ class Episode:
     period: float
     controllers: TrackingTable | None
     hands: TrackingTable | None
-    cameras: dict[str, CameraTrack]
 
 
 def _read_times(group: Any, name: str) -> np.ndarray:
@@ -157,37 +132,6 @@ def _read_table(
     return times, arrays
 
 
-def _probe_video(path: Path) -> tuple[int, int, float, int]:
-    """Width, height, fps and frame count read from the container header -- no frame is decoded or seeked."""
-    capture = cv2.VideoCapture(str(path))
-    try:
-        if not capture.isOpened():
-            raise EpisodeFormatError(f"{path.name}: could not open the video")
-        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        fps = float(capture.get(cv2.CAP_PROP_FPS))
-        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-    finally:
-        capture.release()
-    if width <= 0 or height <= 0 or not 0 < fps < float("inf") or frame_count <= 0:
-        raise EpisodeFormatError(
-            f"{path.name}: unusable video geometry {width}x{height}@{fps}, {frame_count} frames"
-        )
-    return width, height, fps, frame_count
-
-
-def _read_intrinsics(group: Any, name: str, rows: int) -> np.ndarray | None:
-    """Per-frame 3x3 intrinsics when the recorder wrote them, else None -- never a synthesized matrix."""
-    if _INTRINSICS_ARRAY not in group:
-        return None
-    values = np.asarray(group[_INTRINSICS_ARRAY][:], dtype=np.float64)
-    if values.shape != (rows, 3, 3):
-        raise EpisodeFormatError(
-            f"{name}: '{_INTRINSICS_ARRAY}' has shape {values.shape}, expected ({rows}, 3, 3)"
-        )
-    return values
-
-
 def _sample_interval(times: np.ndarray, fallback: float) -> float:
     """The stream's typical sample spacing (median of its own gaps), or *fallback* for a single-sample stream."""
     if times.size < 2:
@@ -199,7 +143,7 @@ def load_episode(path: str | Path) -> Episode:
     """Load the episode directory at *path* and rebase all of its streams onto one shared timeline.
 
     Raises :class:`EpisodeFormatError` for a directory that is not a replayable episode, including one with no
-    streams at all; a missing directory raises ``FileNotFoundError``.
+    tracking groups; a missing directory raises ``FileNotFoundError``.
     """
     path = Path(path)
     if not path.is_dir():
@@ -208,28 +152,16 @@ def load_episode(path: str | Path) -> Episode:
 
     def group(name: str) -> Any | None:
         """The named child group, or None. Looked up by name rather than by listing the directory: an episode
-        also holds the MP4s and the recorder's marker files, which a listing would warn about one by one."""
+        also holds the videos and the recorder's marker files, which a listing would warn about one by one."""
         return root[name] if name in root else None
 
     controllers_raw = _read_table(group(CONTROLLER_GROUP), CONTROLLER_GROUP, CONTROLLER_ARRAYS)
     hands_raw = _read_table(group(HAND_GROUP), HAND_GROUP, HAND_ARRAYS, SENSOR_ARRAYS)
 
-    # Cameras are discovered from the MP4 files; each needs its Zarr group for frame times, since the
-    # container's own timestamps are relative to the file, not to the other streams.
-    cameras_raw: dict[str, tuple[np.ndarray, Path, tuple[int, int, float, int], np.ndarray | None]] = {}
-    for mp4 in sorted(path.glob("*.mp4")):
-        name = mp4.stem
-        camera_group = group(name)
-        if camera_group is None:
-            raise EpisodeFormatError(f"{mp4.name}: no '{name}' Zarr group with its frame times")
-        times = _read_times(camera_group, name)
-        cameras_raw[name] = (times, mp4, _probe_video(mp4), _read_intrinsics(camera_group, name, times.size))
-
     all_times = [raw[0] for raw in (controllers_raw, hands_raw) if raw is not None]
-    all_times += [raw[0] for raw in cameras_raw.values()]
     if not all_times:
-        raise EpisodeFormatError(f"{path}: no replayable streams (no tracking groups and no *.mp4 files)")
-    # One shared origin for every stream, so cross-stream alignment uses the recorded clock, not row indices.
+        raise EpisodeFormatError(f"{path}: no replayable tracking (no tracking groups)")
+    # One shared origin for every table, so cross-stream alignment uses the recorded clock, not row indices.
     start_time = float(min(times[0] for times in all_times))
 
     controllers = None
@@ -238,28 +170,11 @@ def load_episode(path: str | Path) -> Episode:
     hands = None
     if hands_raw is not None:
         hands = TrackingTable(hands_raw[0] - start_time, hands_raw[1])
-    cameras = {
-        name: CameraTrack(
-            name=name,
-            path=mp4,
-            times=times - start_time,
-            width=geometry[0],
-            height=geometry[1],
-            fps=geometry[2],
-            frame_count=geometry[3],
-            intrinsics=intrinsics,
-        )
-        for name, (times, mp4, geometry, intrinsics) in cameras_raw.items()
-    }
-
-    # The loop period covers the longest stream plus one of its own intervals, so its last sample is displayed
+    # The loop period covers the longest table plus one of its own intervals, so its last sample is displayed
     # for a full interval before everything wraps together.
     ends = [table.times[-1] + _sample_interval(table.times, 0.0) for table in (controllers, hands) if table]
-    ends += [track.times[-1] + _sample_interval(track.times, 1.0 / track.fps) for track in cameras.values()]
     period = float(max(ends))
     if period <= 0.0:
         # A single-sample, zero-length episode still needs a positive period for the modulo-based timeline.
         period = 1.0
-    return Episode(
-        path=path, start_time=start_time, period=period, controllers=controllers, hands=hands, cameras=cameras
-    )
+    return Episode(path=path, start_time=start_time, period=period, controllers=controllers, hands=hands)

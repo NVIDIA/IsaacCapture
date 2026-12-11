@@ -18,9 +18,8 @@ the operator fills in themselves.
 
 Only the fields in :class:`ResolvedStation` are consumed; everything else in the YAML (hardware,
 visualization, or any other section) is read by nobody here and never passed downstream. The
-``cameras`` field is itself a small ``name``/``type`` projection of ``video_sources`` -- the
-fuller per-source declaration (``frame_type``, ``params``) is reference data for other tooling, not consumed
-here; the exceptions are the ``alignment`` and ``data_check`` sections.
+``video_sources`` list must be empty or absent: a station's cameras are the LiveKit tracks it
+records, not CaptureServer devices. The ``alignment`` and ``data_check`` sections are consumed here too.
 """
 
 from __future__ import annotations
@@ -32,15 +31,11 @@ from typing import Any, get_args
 
 import yaml
 
-from capture_server import protocol as p
 from egocap.recording.capture_qc_policy import CaptureQcPolicyError, validate_section
 from egocap.recording.video_writer_backends import VideoEncoderKind, resolve_video_encoder_options
 
 STATION_CONFIG_ENV = "EGOCAP_STATION_CONFIG"
 _DEFAULT_FLAT_STATION_ID = "station_01"
-#: Matches capture_server.protocol's own BeginRequest.cameras limit -- checked here too so an
-#: over-limit YAML is a configuration error, not a later capture-startup failure.
-_MAX_CAMERAS = 3
 #: The tracking sources the recorder takes a latency for.
 _TRACKING_SOURCES = ("pico_controller", "manus_glove")
 
@@ -75,7 +70,6 @@ class ResolvedStation:
     auto_fill_operator_name: bool
     task_description: str | None
     data_dir: Path | None
-    cameras: tuple[p.CameraSelection, ...]
     #: Estimated seconds of device-to-host delay per tracking source, from ``alignment.tracking_latency_s``. Only
     #: a source named there is recorded as a qualified estimate; the others cannot be time-aligned.
     latency: dict[str, float]
@@ -135,32 +129,14 @@ def _bool_field(meta: dict, key: str, default: bool) -> bool:
     return value
 
 
-def _resolve_cameras(station_id: str, entry: dict) -> tuple[p.CameraSelection, ...]:
-    """The ``name``/``type`` client selection requested from CaptureServer, from ``video_sources``.
-    An absent ``video_sources`` key is an explicit empty selection."""
-    video_sources = entry.get("video_sources", [])
-    if not isinstance(video_sources, list):
-        raise StationConfigError(f"station {station_id!r}: 'video_sources' must be a list")
-    if len(video_sources) > _MAX_CAMERAS:
-        raise StationConfigError(f"station {station_id!r}: video_sources supports at most {_MAX_CAMERAS} entries")
-    cameras: list[p.CameraSelection] = []
-    seen_names: set[str] = set()
-    for i, source in enumerate(video_sources):
-        if not isinstance(source, dict):
-            raise StationConfigError(f"station {station_id!r}: video_sources[{i}] must be a mapping")
-        name = source.get("name")
-        if not isinstance(name, str) or not name:
-            raise StationConfigError(f"station {station_id!r}: video_sources[{i}].name must be a nonempty string")
-        if name in seen_names:
-            raise StationConfigError(f"station {station_id!r}: duplicate video source name {name!r}")
-        seen_names.add(name)
-        source_type = source.get("type")
-        if source_type != "oak_camera":
-            raise StationConfigError(
-                f"station {station_id!r}: video_sources[{i}].type {source_type!r} is not 'oak_camera'"
-            )
-        cameras.append(p.CameraSelection(name=name, type=p.CameraType.OAK_D_COLOR))
-    return tuple(cameras)
+def _require_no_video_sources(station_id: str, entry: dict) -> None:
+    """Refuse a station that lists ``video_sources``: its cameras are the LiveKit tracks it records, assigned
+    to roles in the operator settings."""
+    if entry.get("video_sources"):
+        raise StationConfigError(
+            f"station {station_id!r}: video_sources is not supported; the station's cameras are its LiveKit "
+            "streams, assigned to roles in the settings"
+        )
 
 
 def _mapping_or_empty(station_id: str, container: dict, key: str, label: str) -> dict:
@@ -315,6 +291,7 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
         data_dir = candidate if candidate.is_absolute() else (config_dir / candidate)
 
     operator_name = _str_field(meta, "operator_name") or ""
+    _require_no_video_sources(station_id, entry)
     video_encoder, video_encoder_options = _resolve_video_encoder(station_id, recording)
 
     return ResolvedStation(
@@ -326,7 +303,6 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
         auto_fill_operator_name=_bool_field(meta, "auto_fill_operator_name", default=False),
         task_description=_str_field(meta, "task_description"),
         data_dir=data_dir,
-        cameras=_resolve_cameras(station_id, entry),
         latency=_resolve_latency(station_id, entry),
         alignment_index=_resolve_alignment_index(station_id, entry),
         video_encoder=video_encoder,

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from egocap.calibration.files import CAMERA_LATENCY
 from egocap_web import app as app_module
@@ -21,9 +20,12 @@ BEFORE = tuple(name for name in app_module._STATION_CALIBRATION_FILES if name !=
 
 
 def _configuration(root: Path, opens_sessions: bool = True):
-    monitor = SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
     return app_module._recording_config_factory(
-        monitor, qc_takes.STATION, root, video_encoder="opencv_mp4v", opens_sessions=opens_sessions
+        qc_takes.monitor_offering(),
+        qc_takes.STATION,
+        root,
+        video_encoder="opencv_mp4v",
+        opens_sessions=opens_sessions,
     )
 
 

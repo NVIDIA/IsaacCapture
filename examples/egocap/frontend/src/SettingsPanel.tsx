@@ -703,8 +703,6 @@ function AdvancedTab({ deployment }: { deployment: Loaded<EffectiveSettings> }) 
           <Row label="Profile" value={capture.profile_label} />
           <Row label="Tracking sources" value={list(capture.sources)} />
           <Row label="Plugins" value={list(capture.plugins)} />
-          <Row label="Cameras requested" value={list(capture.cameras.map((camera) => `${camera.name} (${camera.type})`))} />
-          <Row label="Preview rate, cameras" value={`${preview.camera_sample_hz} Hz`} />
           <Row label="Preview rate, tracking" value={`${preview.tracking_sample_hz} Hz`} />
         </dl>
       </Card>
