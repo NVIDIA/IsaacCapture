@@ -45,6 +45,9 @@ router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
 
 OPERATOR_SETTINGS_FILE_ENV = "EGOCAP_OPERATOR_SETTINGS_FILE"
+#: Set by the launcher for the backend it starts: which episode format the recorder writes for the whole run.
+EPISODE_WRITER_ENV = "EGOCAP_EPISODE_WRITER"
+EPISODE_WRITERS = ("egocap", "human1m")
 
 #: The camera types a station can be built with: GMSL cameras, or USB
 #: OAK-D cameras read by CaptureServer. The value is a label for the operator and for tools; it does not itself

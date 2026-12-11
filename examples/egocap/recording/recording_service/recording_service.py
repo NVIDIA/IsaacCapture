@@ -297,19 +297,17 @@ def _digest(config: ServiceConfig) -> str:
 
 
 _NATIVE_FORMAT = NativeFormat()
+#: The marker file, in the session's record directory, of a session written in a non-native format.
+FORMAT_MARKER = "format.json"
 
 
 class _Take:
     """One episode's mutable bookkeeping: its manifest, recorder, queue and work ownership."""
 
-    def __init__(
-        self, manifest: EpisodeManifest, sources: list[str], recorder: DataRecorder | None, fmt: EpisodeFormat
-    ) -> None:
+    def __init__(self, manifest: EpisodeManifest, sources: list[str], recorder: DataRecorder | None) -> None:
         """Create the bookkeeping for a take; ``recorder`` is None for an episode recovered from disk."""
         self.manifest = manifest
         self.recorder = recorder
-        #: How the take is checked, published and removed: chosen when it starts, or recovered with the take.
-        self.format = fmt
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"episode-{manifest.episode_index}")
         self.queue: deque[NumericSample | VideoSample] = deque()
         self.wake = asyncio.Event()
@@ -404,8 +402,13 @@ class _Take:
 class RecordingService:
     """Sample-to-files recorder; see the module docstring for the ownership rules."""
 
-    def __init__(self, config: ServiceConfig) -> None:
-        """Hold the configuration; nothing is opened and no task is started until ``open_session``."""
+    def __init__(self, config: ServiceConfig, *, episode_format: EpisodeFormat | None = None) -> None:
+        """Hold the configuration; nothing is opened and no task is started until ``open_session``.
+
+        ``episode_format`` is the one format this service writes and recovers (native when omitted); a session is
+        claimed for it when opened.
+        """
+        self._format = episode_format or _NATIVE_FORMAT
         # One detached snapshot: the caller may keep and mutate its own config (including nested dicts) freely.
         self._config = copy.deepcopy(config)
         # Which revision this software is takes a question to git: asked now, on a thread of its own, so that
@@ -1079,6 +1082,7 @@ class RecordingService:
             ) from exc
         self._session = SessionInfo(session_id, root, path)
         try:
+            self._claim_format(path, is_new)
             self._prepare_session_assets(path, is_new)
         except Exception:
             try:
@@ -1102,6 +1106,28 @@ class RecordingService:
                     manifest, path / manifest.pending_path
                 )
         return self._session
+
+    def _claim_format(self, path: Path, is_new: bool) -> None:
+        """Bind the session to this service's one format, or refuse it before anything is changed.
+
+        A non-native session carries a marker; a session without one is native. A new session is claimed by the
+        first non-native service that opens it, and an existing one is never claimed.
+        """
+        marker = path / MANIFEST_DIR / FORMAT_MARKER
+        kind = self._format.kind
+        if marker.exists():
+            try:
+                found = json.loads(marker.read_text()).get("format")
+            except (OSError, ValueError, AttributeError) as exc:
+                raise StateError(f"the format marker of session {path.name!r} cannot be read") from exc
+        else:
+            found = _NATIVE_FORMAT.kind
+        if is_new and found == _NATIVE_FORMAT.kind and kind != found:
+            marker.parent.mkdir(exist_ok=True)
+            write_json_atomic(marker, {"format": kind})
+            fsync_dir(marker.parent)
+        elif found != kind:
+            raise StateError(f"session {path.name!r} is in the {found!r} format; this service writes {kind!r}")
 
     def _require_quarantine_location(self, session_id: str | None) -> None:
         """Refuse to record where a take marked bad could not be set aside, in a sentence that names no path."""
@@ -1383,10 +1409,6 @@ class RecordingService:
         assert self._session is not None
         return self._session.session_path / relative
 
-    def _format_for(self, manifest: EpisodeManifest) -> EpisodeFormat:
-        """The format a take was written in. Every take is native until another format can be selected."""
-        return _NATIVE_FORMAT
-
     def _source_declarations(self) -> list[dict[str, Any]]:
         """Ordered source declarations recorded in each manifest."""
         cfg = self._config
@@ -1442,7 +1464,11 @@ class RecordingService:
             synthetic_capture=synthetic,
             practice=practice,
         )
-        take = _Take(manifest, list(self._source_kinds), None, self._format_for(manifest))
+        missing = self._format.unavailable(manifest)
+        if missing:
+            # Refused before anything is written, so the service stays idle and nothing is left to discard.
+            raise StateError(f"the {self._format.kind} format cannot record: missing {', '.join(missing)}")
+        take = _Take(manifest, list(self._source_kinds), None)
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         self._phase = RecordingPhase.STARTING
         self._take = take
@@ -1452,7 +1478,7 @@ class RecordingService:
             take.released = False
             take.recorder = await self._call(
                 take,
-                take.format.open_recorder,
+                self._format.open_recorder,
                 TakeContext(
                     session.session_path / pending_name,
                     manifest,
@@ -1690,7 +1716,7 @@ class RecordingService:
                 await self._earlier_checks()
             # Establish where the episode really is (and that it is ours) before any check, write or rename.
             try:
-                where = await self._call(take, take.format.locate, session_path, m)
+                where = await self._call(take, self._format.locate, session_path, m)
             except FileNotFoundError:
                 # Only a take whose removal was already decided can have no data left: just its record remains.
                 if not (m.storage_phase == "CHECKED" and m.finalization == FINALIZATION_REMOVE):
@@ -1702,7 +1728,7 @@ class RecordingService:
                 with take.clock.stage("integrity check"):
                     report = await self._call(
                         take,
-                        take.format.check_integrity,
+                        self._format.check_integrity,
                         session_path / m.pending_path,
                         self._config.numeric_sources,
                         self._config.video_sources,
@@ -1722,7 +1748,10 @@ class RecordingService:
                             # Not begun beside a take; once begun they are short and run to their end.
                             await self._call(take, self._stand_aside)
                         capture = await self._call(
-                            take, take.format.check_capture, session_path / m.pending_path, self._config.qc.capture
+                            take,
+                            self._format.check_capture,
+                            session_path / m.pending_path,
+                            self._config.qc.capture,
                         )
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
@@ -1755,11 +1784,11 @@ class RecordingService:
                     if where == "pending":
                         await self._call(
                             take,
-                            take.format.write_attributes,
+                            self._format.write_attributes,
                             session_path / m.pending_path,
                             self._attributes(m, take.timing, take.capture_session),
                         )
-                    final = await self._call(take, take.format.finalize, session_path, m)
+                    final = await self._call(take, self._format.finalize, session_path, m)
                     # Before the checkpoint, so that a recovery after an interruption repeats them.
                     if m.assignment is not None:
                         await self._refresh_totals(take, final.parent)
@@ -1772,11 +1801,11 @@ class RecordingService:
                         await self._call(take, self._prepare_quarantine, session_path, m.session_id)
                         await self._call(
                             take,
-                            take.format.write_attributes,
+                            self._format.write_attributes,
                             session_path / m.pending_path,
                             self._attributes(m, take.timing, take.capture_session),
                         )
-                    final = await self._call(take, take.format.finalize, session_path, m)
+                    final = await self._call(take, self._format.finalize, session_path, m)
                     # The folder's totals are what lists this take as not valid. They are rewritten before the
                     # checkpoint: interrupted in between, the take is still pending and a recovery repeats them.
                     await self._refresh_totals(take, final.parent)
@@ -1784,7 +1813,7 @@ class RecordingService:
                 elif m.finalization == FINALIZATION_REMOVE:
                     # Remove only this take's owned data; a failed removal retains the take (visible, recoverable).
                     if where == "pending":
-                        await self._call(take, take.format.remove, session_path, m)
+                        await self._call(take, self._format.remove, session_path, m)
                     await self._checkpoint(take, storage_phase="REJECTED")
                 elif m.finalization == FINALIZATION_RETAIN:
                     await self._checkpoint(take, storage_phase="REJECTED")  # the data stays for resolution
@@ -1964,7 +1993,7 @@ class RecordingService:
             # can be repeated.
             if not m.discard_requested:
                 await self._checkpoint(take, discard_requested=True)
-            await self._call(take, take.format.remove, session_path, m)
+            await self._call(take, self._format.remove, session_path, m)
             if m.finalization == FINALIZATION_QUARANTINE:
                 # A claim of the quarantine folder that was interrupted for this take is never repeated now.
                 # Nothing else can be claiming: a take waiting with this intent keeps the session from recording.
@@ -2172,7 +2201,7 @@ class RecordingService:
         manifest = next((m for m in scan_manifests(self._root(""))[0] if m.episode_id == episode_id), None)
         if manifest is None:
             raise StateError(f"episode {episode_id!r} has no readable manifest")
-        take = _Take(manifest, list(self._source_kinds), None, self._format_for(manifest))
+        take = _Take(manifest, list(self._source_kinds), None)
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         for source, counts in manifest.counts.items():
             take.accepted[source] = counts["accepted"]

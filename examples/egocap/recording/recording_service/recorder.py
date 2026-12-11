@@ -66,6 +66,9 @@ class EpisodeFormat(Protocol):
 
     kind: str
 
+    def unavailable(self, manifest: EpisodeManifest) -> list[str]:
+        """What the format cannot record this take without; empty when it can."""
+
     def open_recorder(self, context: TakeContext) -> DataRecorder:
         """Create the pending directory and the recorder that fills it (encoders are started separately)."""
 
