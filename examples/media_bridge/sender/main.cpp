@@ -218,7 +218,8 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (groups.empty() || (output.empty() && url.empty()) || (!url.empty() && !plugin_path.empty() && token_file.empty()))
+        if (groups.empty() || (output.empty() && url.empty()) ||
+            (!url.empty() && !plugin_path.empty() && token_file.empty()))
             throw std::invalid_argument("Supply --group and --output and/or --url with --token-file");
         if (!clock_peers.empty() && url.empty())
             throw std::invalid_argument("--clock-peer requires a transport connection");
@@ -271,7 +272,7 @@ int main(int argc, char** argv)
             std::string name;
             std::unique_ptr<Encoder> encoder;
             std::shared_ptr<mt::Publisher> source;
-            std::uint64_t bytes = 0, previous_bytes = 0;
+            std::uint64_t bytes = 0, previous_bytes = 0, rejected_since = 0;
             std::uint32_t target_bitrate = 0;
 #ifdef MEDIA_BRIDGE_V4L2
             std::unique_ptr<FrameProcessor> processor;
@@ -527,7 +528,7 @@ int main(int argc, char** argv)
                 }
                 for (auto& track : input->tracks)
                 {
-                    bool key = force ||
+                    bool key = force || track.rejected_since ||
                                input->count % (encoder_options.idr_frames ? encoder_options.idr_frames : track.fps) == 0;
                     if (track.source)
                     {
@@ -563,8 +564,16 @@ int main(int argc, char** argv)
                                                             boot_id };
                         bool accepted = false;
                         timed("publish", track.name, [&] { accepted = track.source->publish(std::move(frame)); });
-                        if (!accepted)
-                            throw std::runtime_error("Transport rejected encoded frame: " + track.name);
+                        if (accepted)
+                            track.rejected_since = 0;
+                        else
+                        {
+                            if (!track.rejected_since)
+                                track.rejected_since = now_ns();
+                            if (now_ns() - track.rejected_since > 5000000000ULL)
+                                throw std::runtime_error("Transport rejected encoded frames for five seconds: " +
+                                                         track.name);
+                        }
                     }
                 }
                 timed("release", input->reader.group().id, [&] { frames->release(); });

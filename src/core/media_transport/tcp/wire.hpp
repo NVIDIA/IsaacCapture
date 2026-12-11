@@ -18,7 +18,8 @@ enum Type : std::uint32_t
     Hello = 1,
     Video = 2,
     Message = 3,
-    Ack = 4
+    Ack = 4,
+    EndVideo = 255
 };
 inline void put(Bytes& b, std::uint64_t n, unsigned width = 4)
 {
@@ -73,23 +74,33 @@ inline bool send(core::TcpSocket& s, Type type, const Bytes& data)
 inline std::optional<Bytes> receive(core::TcpSocket& s,
                                     Type expected,
                                     std::size_t limit,
-                                    std::chrono::milliseconds idle = 100ms)
+                                    std::chrono::milliseconds idle = 100ms,
+                                    bool* ended = nullptr,
+                                    std::optional<std::chrono::steady_clock::time_point> deadline = {})
 {
     std::array<std::uint8_t, 12> h{};
-    const auto status = s.recv_all(h.data(), h.size(), idle);
+    const auto status = deadline ? s.recv_until(h.data(), h.size(), *deadline) : s.recv_all(h.data(), h.size(), idle);
     if (status == core::RecvResult::Timeout)
         return {};
     if (status != core::RecvResult::Ok)
         throw std::runtime_error("TCP peer disconnected or stalled");
     Reader r{ h };
-    if (r.get() != 0x4d425443 || r.get(2) != 1 || r.get(2) != expected)
+    if (r.get() != 0x4d425443 || r.get(2) != 1)
         throw std::runtime_error("Unsupported TCP media record");
+    const auto type = r.get(2);
     const auto n = r.get();
+    if (ended && expected == Video && type == EndVideo && n == 0)
+    {
+        *ended = true;
+        return {};
+    }
+    if (type != expected)
+        throw std::runtime_error("Unexpected TCP media record type");
     if (n > limit)
         throw std::runtime_error("TCP media record exceeds limit");
     Bytes data(n);
-    if (s.recv_until(data.data(), data.size(), std::chrono::steady_clock::now() + core::kMidReadStall) !=
-        core::RecvResult::Ok)
+    if (s.recv_until(data.data(), data.size(),
+                     deadline.value_or(std::chrono::steady_clock::now() + core::kMidReadStall)) != core::RecvResult::Ok)
         throw std::runtime_error("Incomplete TCP media record");
     return data;
 }

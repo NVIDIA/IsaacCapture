@@ -41,7 +41,7 @@ and SDL2 development packages. CPU decoding is the default. To build CUDA decodi
 and the GPU/IPC viewers, set `MEDIA_BRIDGE_GPU=ON` with a working CUDA Toolkit.
 
 ```bash
-sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev libswscale-dev libsdl2-dev
+sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev libswscale-dev libsdl2-dev libglew-dev
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
   -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
@@ -233,7 +233,7 @@ Install Docker Engine with Compose separately. This build needs SDL2 and OpenSSL
 the native setup tool generates certificates and tokens without downloading Python packages.
 
 ```bash
-sudo apt-get install -y libsdl2-dev libssl-dev curl
+sudo apt-get install -y libsdl2-dev libssl-dev curl pkg-config libavcodec-dev libavutil-dev libswscale-dev
 export LIVEKIT_CPP_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1"
 cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
@@ -251,11 +251,11 @@ cmake --build build-media-bridge --parallel 4 --target \
 
 For Jetson Orin/Thor install Jetson Multimedia API and CUDA matching JetPack.
 The `v4l2` backend uses NVIDIA's MMAPI encoder, not an arbitrary Linux V4L2 device.
-Install `pkg-config libavcodec-dev libavutil-dev` as well: FFmpeg's `h264_metadata`
+Install `pkg-config libavcodec-dev libavutil-dev libswscale-dev` as well: FFmpeg's `h264_metadata`
 bitstream filter normalizes encoded colour signalling without decoding video.
 
 ```bash
-sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev
+sudo apt-get install -y pkg-config libavcodec-dev libavutil-dev libswscale-dev
 ```
 
 ```bash
