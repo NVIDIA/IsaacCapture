@@ -106,6 +106,48 @@ any preceding resize. For the documented S56 stereo input, use 2560×1984 and
 select its `head` streams instead of OAK's `face/color`. Real calibrated stereo
 rectification needs an appropriate map for each eye.
 
+## One colour map or two stereo maps?
+
+The OAK colour example above uses **one** map, `COLOR_REMAP`, for `face/color`.
+Do not supply `LEFT_REMAP` or `RIGHT_REMAP` to this command. Those variables select
+separate per-eye calibration maps for stereo processing; they are not required
+by the table format itself.
+
+With `oak-three-streams.yaml`, colour is 1280×720 NV12, while `head/left` and
+`head/right` are 1280×800 GRAY8. The client GPU hook currently accepts only NV12:
+generating 1280×800 maps alone will not enable OAK monochrome processing here.
+Use the colour example to test client remapping, or the [host processing
+sample](HOST_RECTIFICATION_SAMPLE.md) for processing after decoding.
+
+## Check a dimension mismatch — client
+
+Run these commands in the sender terminal, after generating the map above:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --list
+python3 - <<'PY'
+import os
+import struct
+from pathlib import Path
+
+path = Path(os.environ["COLOR_REMAP"])
+with path.open("rb") as stream:
+    header = stream.read(48)
+magic, size, sw, sh, ow, oh, flags, checksum, reserved = struct.unpack("<8s6I2Q", header)
+if magic != b"ICRMAP01" or size != 48:
+    raise ValueError("Not an ICRMAP01 table")
+print(f"{path}: source {sw}x{sh}, output {ow}x{oh}")
+PY
+```
+
+The table's **source** dimensions must match `face/color` from `--list` when
+rectification is the first step. If a downscale precedes rectification, they must
+instead match that step's output. For this sample, use only the `rectify` step
+below, regenerate the map with the listed colour dimensions, and ensure
+`COLOR_REMAP` points to that newly generated file. Changing a shell variable
+alone does not resize an existing table. A host or S56 table may have different
+source dimensions and cannot be reused unchanged.
+
 ## Start the transformed sender — client
 
 In the **same client terminal**, run:

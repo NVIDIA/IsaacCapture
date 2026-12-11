@@ -1108,10 +1108,15 @@ connection environment from step 5 in the same terminal:
 For the LiveKit RTP receive mode, its helper must subscribe to `face/color` too.
 Do not request a stereo pair when the sender publishes only the colour track.
 
-For calibrated rectification, obtain one remap table per eye from your calibration
+The following stereo example requires NV12 input, such as S56/Argus. It does
+not support the OAK GRAY8 left/right streams at this client processing hook.
+For an OAK remap-table demonstration, use the single NV12 colour stream in the
+[client rectification sample](CLIENT_RECTIFICATION_SAMPLE.md).
+
+For calibrated stereo rectification, obtain one remap table per eye from your calibration
 workflow. Set `LEFT_REMAP` and `RIGHT_REMAP` to their paths **on the client**. Each
 must match the resolution and orientation delivered by CameraReader, which may
-be different from Gareth's receiver-oriented pipeline. A size check cannot detect
+be different from the IC Capture receiver-oriented pipeline. A size check cannot detect
 the wrong lens or eye. The table may already include crop and resize; omit the
 extra downscale if it does.
 
@@ -1151,7 +1156,7 @@ provided CUDA stream without allocation or synchronization. The sender waits for
 completion before releasing camera leases. No transport interface or LiveKit
 patch is needed. `sine-warp` is an example effect, not lens rectification.
 
-This reuses Gareth Morgan's processing framework and Shawn Hwang's remap kernels
+This reuses the IC Capture processing framework and remap kernels
 from [the rectification change](https://github.com/NVIDIA/IsaacCapture/commit/c99d2aac6701bf09127674650c3d0c55ffd7d212).
 The [table format and calibration-tool documentation](https://github.com/NVIDIA/IsaacCapture/blob/c99d2aac6701bf09127674650c3d0c55ffd7d212/examples/camera_livekit_bridge/GPU_PROCESSING.md#lens-rectification-the-rectify-step)
 describe the `ICRMAP01` tables; the bridge itself does not estimate calibration.

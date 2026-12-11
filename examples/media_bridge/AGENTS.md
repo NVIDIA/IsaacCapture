@@ -129,3 +129,7 @@ SPDX-License-Identifier: Apache-2.0
   include its own generator and site-specific commands; cross-link alternatives.
 - When generating Markdown containing shell examples, use an outer heredoc
   delimiter that cannot occur in any embedded example.
+
+- Public operator documentation identifies related pipelines by project name, not
+  individual contributors. Remap examples must distinguish colour from stereo
+  and state input-format limitations alongside the applicable command.
