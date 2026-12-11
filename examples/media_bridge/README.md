@@ -1068,11 +1068,11 @@ On Thor, processed CUDA rows are staged through the GPU encoder's supported
 pinned input buffers; this adds a copy. Orin retains native DMA-BUF submission.
 
 On the **client**, with the camera plugin running and the sender environment from
-above, this S56 example downscales both 2560×1984 eyes to 1280×992:
+above, this S56 example adds a visible ripple to both eyes without resizing:
 
 ```bash
 "$MEDIA_BRIDGE_SENDER" --group head --all-streams \
-  --gpu-step box-downscale=2 \
+  --gpu-step sine-warp=12,160,0 \
   --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
   --color-range limited --color-matrix bt601 --timestamp sdk-ready \
   --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
@@ -1080,17 +1080,8 @@ above, this S56 example downscales both 2560×1984 eyes to 1280×992:
 ```
 
 For **OAK colour**, run the plugin with `oak-three-streams.yaml`, then use this
-alternative to downscale `face/color` from 1280×720 to 640×360. Explicitly name the
-published track: a single-stream sender otherwise defaults to `cam`.
-
-```bash
-"$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
-  --group face --stream face/color --track face/color \
-  --gpu-step box-downscale=2 \
-  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
-```
-
-This alternative applies a visible ripple to OAK colour without resizing it:
+ripple example. Explicitly name the published track: a single-stream sender
+otherwise defaults to `cam`.
 
 ```bash
 "$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
@@ -1099,7 +1090,13 @@ This alternative applies a visible ripple to OAK colour without resizing it:
   --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
 ```
 
-On the **host**, receive either colour example with this mono command, using the
+The ripple arguments are amplitude in pixels, wavelength in pixels and phase in
+radians. For downsampling instead, replace the step with `box-downscale=2`:
+S56 becomes 1280×992 and OAK colour becomes 640×360. For a center-magnifying
+fisheye-style effect using the same remap kernel, see the
+[fisheye sample](HOST_RECTIFICATION_SAMPLE.md#fisheye-style-center-magnification).
+
+On the **host**, receive the colour example with this mono command, using the
 connection environment from step 5 in the same terminal:
 
 ```bash
@@ -1159,7 +1156,8 @@ from [the rectification change](https://github.com/NVIDIA/IsaacCapture/commit/c9
 The [table format and calibration-tool documentation](https://github.com/NVIDIA/IsaacCapture/blob/c99d2aac6701bf09127674650c3d0c55ffd7d212/examples/camera_livekit_bridge/GPU_PROCESSING.md#lens-rectification-the-rectify-step)
 describe the `ICRMAP01` tables; the bridge itself does not estimate calibration.
 Block-linear input is copied on the GPU into rows for the kernels; processed
-output is a DMA-BUF handed directly to NVENC. Processing adds work, so measure
+output is a DMA-BUF handed directly to NVENC on Orin; Thor uses the pinned-input
+staging path described above. Processing adds work, so measure
 its latency separately from the unprocessed baseline.
 
 ## Optional GPU processing after encoding

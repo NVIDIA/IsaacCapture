@@ -43,10 +43,14 @@ out_w, out_h = 1280, 720
 mirror = True
 flip = True
 crop_to_aspect = False
+fisheye_strength = 0.0  # 0 disables the effect; try 0.6 for center magnification.
 
 for size in (src_w, src_h, out_w, out_h):
     if not isinstance(size, int) or size < 2 or size > 8192 or size % 2:
         raise ValueError("Dimensions must be even integers from 2 through 8192")
+
+if not 0 <= fisheye_strength <= 0.9:
+    raise ValueError("fisheye_strength must be between 0 and 0.9")
 
 crop_w, crop_h = float(src_w), float(src_h)
 if crop_to_aspect:
@@ -69,7 +73,12 @@ for y in range(out_h):
         if mirror:
             u = 1 - u
         sx = left + u * (crop_w - 1)
-        payload.extend(struct.pack("<ff", sx, sy))
+        cx, cy = (src_w - 1) / 2, (src_h - 1) / 2
+        radius = (min(crop_w, crop_h) - 1) / 2
+        dx, dy = sx - cx, sy - cy
+        r2 = (dx * dx + dy * dy) / (radius * radius)
+        scale = 1 - fisheye_strength * max(0.0, 1 - r2) ** 2
+        payload.extend(struct.pack("<ff", cx + dx * scale, cy + dy * scale))
 
 checksum = 0xCBF29CE484222325
 for byte in payload:
@@ -141,3 +150,66 @@ desktop demonstration, not a calibrated XR viewing configuration.
 
 To return to the ordinary view, restart the receiver with both `--gpu-step`
 arguments omitted. The sender and its transmitted video remain unchanged.
+
+## Fisheye-style center magnification
+
+The same generator can make a smooth circular bulge: the center is magnified,
+with the deformation fading to zero at the circle's boundary. It preserves the
+outer region and does not add a black border. This is an artistic effect, not a
+physical fisheye lens model or lens correction. With strength `0.6`, the local
+magnification near the center is approximately 2.5× when input and output sizes
+match.
+
+For the **OAK colour stream**, change these settings in the generator above and
+run it again. Use a separate output filename by setting `LEFT_REMAP` to
+`$HOME/media-bridge-remaps/oak-fisheye.icrmap` before running it:
+
+```python
+src_w, src_h = 1280, 720
+out_w, out_h = src_w, src_h
+mirror = False
+flip = False
+crop_to_aspect = False
+fisheye_strength = 0.6
+```
+
+A strength of `0` leaves the geometry unchanged; higher values give a stronger
+bulge. Keep it at or below `0.9`. For OAK stereo use 1280×800; for the documented
+S56 stereo input use 2560×1984. Always match the actual input at the processing
+step, including any preceding resize.
+
+To apply this on the **client before encoding**, generate the file on the client
+in your prepared sender terminal, then launch this alternative to sine-warp:
+
+```bash
+export COLOR_REMAP="$HOME/media-bridge-remaps/oak-fisheye.icrmap"
+"$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
+  --group face --stream face/color --track face/color \
+  --gpu-step "rectify=$COLOR_REMAP" \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
+```
+
+On the **host**, receive this already-transformed colour stream without applying
+the map again. The RTP helper, if used, must also select `face/color`:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track face/color --display "$VIEWER_MODE" \
+  --seconds 3600 --profiling on --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+Alternatively, keep the sender unprocessed, generate the file on the host and
+apply it after decoding with this host command:
+
+```bash
+export COLOR_REMAP="$HOME/media-bridge-remaps/oak-fisheye.icrmap"
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track face/color --display gpu-ipc \
+  --gpu-step "rectify=$COLOR_REMAP" --seconds 3600 \
+  --profiling verbose --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+Choose one processing location for this comparison. Client-side processing still
+requires NV12 input: OAK colour and S56 work; OAK GRAY8 stereo must use the
+host-side hook. Regenerating a map requires restarting only the process that
+loads it, not the camera plugin. No new kernel or rebuild is needed.
