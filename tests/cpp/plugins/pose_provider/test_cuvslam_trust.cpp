@@ -164,16 +164,17 @@ TEST_CASE("The cuVSLAM adapter rejects settings it cannot use and keeps the prev
     }
 }
 
-TEST_CASE("The cuVSLAM adapter reports its mode, the default too, with SLAM's fixed values and without capacities",
+TEST_CASE("The cuVSLAM adapter reports its mode and capacities, defaults too, with SLAM's fixed values in SLAM mode",
           "[unit][pose_provider]")
 {
-    const std::string slam = "mode=slam;slam_execution=async;max_map_size=40;throttling_time_ms=1000";
+    const std::string slam_fixed = ";slam_execution=async;max_map_size=40;throttling_time_ms=1000";
     const std::vector<std::pair<std::string, std::string>> reported{
-        { "", "mode=odometry" },
-        { "mode=odometry", "mode=odometry" },
-        { "mode=slam", slam },
-        { "image_capacity=8;pose_capacity=32", "mode=odometry" },
-        { " pose_capacity = 32 ;\nmode=slam;image_capacity=8", slam },
+        { "", "mode=odometry;image_capacity=2;pose_capacity=16" },
+        { "mode=odometry", "mode=odometry;image_capacity=2;pose_capacity=16" },
+        { "mode=slam", "mode=slam;image_capacity=2;pose_capacity=16" + slam_fixed },
+        { "image_capacity=8;pose_capacity=32", "mode=odometry;image_capacity=8;pose_capacity=32" },
+        { " pose_capacity = 32 ;\nmode=slam;image_capacity=8",
+          "mode=slam;image_capacity=8;pose_capacity=32" + slam_fixed },
     };
     for (const auto& [text, report] : reported)
     {

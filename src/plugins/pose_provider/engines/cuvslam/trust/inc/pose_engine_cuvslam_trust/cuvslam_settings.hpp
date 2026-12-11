@@ -127,18 +127,21 @@ inline std::string parse_cuvslam_settings(const std::string& text, CuvslamSettin
 }
 
 /**
- * @brief The run log's account of @p settings, as `key=value` entries separated by `;`: the mode, the default too,
- * and in SLAM mode the values CuvslamSettings fixes for SLAM.
+ * @brief The run log's account of @p settings, as `key=value` entries separated by `;`: the mode and the queue
+ * capacities, defaults included, and in SLAM mode the values CuvslamSettings fixes for SLAM.
  */
 inline std::string format_cuvslam_settings(const CuvslamSettings& settings)
 {
-    if (settings.mode == CuvslamMode::Odometry)
+    std::string text = std::string("mode=") + (settings.mode == CuvslamMode::Slam ? "slam" : "odometry") +
+                       ";image_capacity=" + std::to_string(settings.image_capacity) +
+                       ";pose_capacity=" + std::to_string(settings.pose_capacity);
+    if (settings.mode == CuvslamMode::Slam)
     {
-        return "mode=odometry";
+        text += std::string(";slam_execution=") + (CuvslamSettings::kSlamSyncMode ? "sync" : "async") +
+                ";max_map_size=" + std::to_string(CuvslamSettings::kSlamMaxMapSize) +
+                ";throttling_time_ms=" + std::to_string(CuvslamSettings::kSlamThrottlingTimeMs);
     }
-    return std::string("mode=slam;slam_execution=") + (CuvslamSettings::kSlamSyncMode ? "sync" : "async") +
-           ";max_map_size=" + std::to_string(CuvslamSettings::kSlamMaxMapSize) +
-           ";throttling_time_ms=" + std::to_string(CuvslamSettings::kSlamThrottlingTimeMs);
+    return text;
 }
 
 } // namespace pose_provider

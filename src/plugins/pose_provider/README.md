@@ -267,7 +267,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, memory, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, whether it was staged to host memory (`staged_to_host`, true for a stream on a GPU), gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The settings the engine reports running with once initialized, `engine_resolved_settings`: each value that changes how it runs, defaults included, but no queue capacity, seed, environment or build identity, in the adapter's own text, or the engine settings unchanged from an adapter that reports none. The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, memory, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, whether it was staged to host memory (`staged_to_host`, true for a stream on a GPU), gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The settings the engine reports running with once initialized, `engine_resolved_settings`: each value that changes how it runs, defaults and queue capacities included, but no seed, environment or build identity, in the adapter's own text, or the engine settings unchanged from an adapter that reports none. The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
@@ -335,7 +335,7 @@ no records if the run was killed before its first chunk of records was written.
    [`pose_engine.hpp`](engine_api/inc/pose_engine_api/pose_engine.hpp).
    Geometry and calibration come from `ResolvedPoseSetup`; engine-specific settings come
    from its opaque `engine_settings`, and `resolved_settings()` can state for the run log
-   the defaults and fixed values that change how the engine runs, but no queue capacities,
+   the defaults, queue capacities and fixed values that change how the engine runs, but no
    seeds, environment or build identity. Prepared image storage is a fixed set
    (`ProviderStatus::prepared_image_groups`): release each hold after the image's last
    read, and copy any image kept longer. While the engine holds every group, the provider
@@ -432,6 +432,8 @@ selects the GPU cases.
 - **`engine_settings`:** `mode=odometry` (default) or `mode=slam`, `image_capacity=<n>` (default 2:
   one group in flight, one waiting) and `pose_capacity=<n>` (default 16), separated by `;` or
   newlines, set with `--engine-settings`, for example `--engine-settings='mode=slam'`; without it
-  the defaults apply. The run log's `engine_resolved_settings` gives the mode that runs,
-  `mode=odometry` when none is set, and with `mode=slam` also SLAM's fixed configuration:
-  `mode=slam;slam_execution=async;max_map_size=40;throttling_time_ms=1000`.
+  the defaults apply. The run log's `engine_resolved_settings` gives the mode and the queue
+  capacities in effect, defaults included, and with `mode=slam` also SLAM's fixed configuration:
+  `mode=odometry;image_capacity=2;pose_capacity=16` by default, and
+  `mode=slam;image_capacity=2;pose_capacity=16;slam_execution=async;max_map_size=40;throttling_time_ms=1000`
+  with `--engine-settings='mode=slam'`.

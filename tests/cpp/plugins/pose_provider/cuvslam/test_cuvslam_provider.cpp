@@ -410,8 +410,10 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     CHECK(run.stops == 1);
     CHECK(run.camera->input_destroyed());
     CHECK(run.camera->frames_released() == kFrames);
-    const std::string slam = "mode=slam;slam_execution=async;max_map_size=40;throttling_time_ms=1000";
-    CHECK(run.resolved_settings == (settings.empty() ? "mode=odometry" : slam));
+    const std::string slam =
+        "mode=slam;image_capacity=2;pose_capacity=16;slam_execution=async;max_map_size=40;"
+        "throttling_time_ms=1000";
+    CHECK(run.resolved_settings == (settings.empty() ? "mode=odometry;image_capacity=2;pose_capacity=16" : slam));
     // Odometry never sets map_correction. Whether SLAM corrects these frames is cuVSLAM's behavior, not checked here.
     if (settings.empty())
     {
