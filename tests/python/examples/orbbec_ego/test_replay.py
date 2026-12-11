@@ -18,7 +18,6 @@ TOPICS = {
     "orbbec_ego_metadata_colorright/FrameMetadata",
     "orbbec_ego_imu_accel/Imu",
     "orbbec_ego_imu_gyro/Imu",
-    "orbbec_ego_calibration/Calibration",
     "orbbec_ego_device/DeviceState",
 }
 
@@ -36,7 +35,7 @@ def write_recording(path, summary, topics=TOPICS):
             use_summary_offsets=summary,
         )
         writer.start()
-        for topic in topics | {"orbbec_ego_calibration/Calibration_tracked"}:
+        for topic in topics | {"orbbec_ego_metadata_colorleft/FrameMetadata_tracked"}:
             channel = writer.register_channel(topic, "test", 0)
             for sequence in range(1, 4 if topic in topics else 10):
                 writer.add_message(channel, sequence, b"sample", sequence)
@@ -61,6 +60,9 @@ class Replay:
 class Tracker:
     def __init__(self, *_):
         pass
+
+    def get_metadata(self, session):
+        return SimpleNamespace(color_left=None, color_right=None)
 
     def get_data(self, session):
         if session.updates == 2:
@@ -87,7 +89,6 @@ def mock_trackers(monkeypatch):
     for name in (
         "OrbbecEgoFrameMetadataTracker",
         "OrbbecEgoImuTracker",
-        "OrbbecEgoCalibrationTracker",
         "OrbbecEgoDeviceStateTracker",
     ):
         monkeypatch.setattr(replay, name, Tracker)
@@ -120,13 +121,17 @@ def test_explicit_update_limit_includes_gaps(tmp_path, monkeypatch):
     assert set(counts.values()) == {1}
 
 
-def test_recording_without_raw_topics_finishes_immediately(tmp_path, monkeypatch):
-    recording = tmp_path / "other.mcap"
-    write_recording(recording, True, {"head/head"})
+def test_missing_camera_metadata_names_the_channel(tmp_path, monkeypatch):
+    recording = tmp_path / "missing_calibration.mcap"
+    write_recording(recording, True)
     session = mock_trackers(monkeypatch)
-    counts = replay.replay(recording, 0)
+    monkeypatch.setattr(Tracker, "get_metadata", lambda self, session: None)
+    with pytest.raises(
+        ValueError, match="orbbec_ego_metadata_colorleft/orbbec_ego_camera_metadata"
+    ):
+        replay.replay(recording, 0)
+    assert session.closed
     assert session.updates == 0
-    assert set(counts.values()) == {0}
 
 
 @pytest.mark.parametrize("summary", [True, False])
@@ -138,7 +143,7 @@ def test_host_recording_without_device_state_replays_without_diagnostics(
     mock_trackers(monkeypatch)
     counts = replay.replay(path, 0)
     assert "DeviceState" not in counts
-    assert len(counts) == 5
+    assert len(counts) == 4
     assert set(counts.values()) == {2}
 
 
@@ -151,7 +156,6 @@ def test_recording_without_imu_replays_stereo(tmp_path, monkeypatch):
     assert replay.replay(path, 0) == {
         "ColorLeft": 2,
         "ColorRight": 2,
-        "Calibration": 2,
         "DeviceState": 2,
     }
 

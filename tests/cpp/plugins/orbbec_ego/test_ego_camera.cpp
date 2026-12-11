@@ -347,6 +347,31 @@ TEST_CASE("EGO stereo YAML fills only missing SDK fields", "[ego][calibration]")
     CHECK_FALSE(calibration.left_to_right);
 }
 
+TEST_CASE("EGO reconnect verifies the geometry published at startup", "[ego][calibration]")
+{
+    core::OrbbecEgoCalibrationT saved, observed;
+    std::string yaml = "cameras:\n";
+    yaml.append(left_yaml).append(right_yaml);
+    plugins::ego::populate_stereo_calibration_from_yaml(yaml, saved);
+    plugins::ego::populate_stereo_calibration_from_yaml(yaml, observed);
+    saved.color_right.reset();
+    observed.color_left->source = core::OrbbecEgoCalibrationSource_Sdk;
+    const auto pose = *observed.left_to_right->pose;
+    const auto& q = pose.orientation();
+    observed.left_to_right->pose =
+        std::make_shared<core::Pose>(pose.position(), core::Quaternion(-q.x(), -q.y(), -q.z(), -q.w()));
+    CHECK_NOTHROW(plugins::ego::verify_reconnected_calibration(saved, observed));
+    observed.color_left->fx += 1;
+    CHECK_THROWS_WITH(
+        plugins::ego::verify_reconnected_calibration(saved, observed), "camera calibration changed: color_left");
+    observed.color_left.reset();
+    CHECK_THROWS_WITH(plugins::ego::verify_reconnected_calibration(saved, observed),
+                      "cannot verify missing calibration field color_left");
+    observed.left_to_right->pose = std::make_shared<core::Pose>(core::Point(1, 0, 0), q);
+    CHECK_THROWS_WITH(
+        plugins::ego::verify_reconnected_calibration(saved, observed), "camera calibration changed: left_to_right");
+}
+
 TEST_CASE("EGO stereo YAML identifies invalid fields without partially updating calibration", "[ego][calibration]")
 {
     std::string yaml = "cameras:\n";

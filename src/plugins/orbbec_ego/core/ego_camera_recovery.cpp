@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "calibration.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
 
 #include <oxr_utils/os_time.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 namespace plugins::ego
@@ -29,7 +32,53 @@ namespace
 constexpr auto kReconnectPollInterval = std::chrono::milliseconds(20);
 constexpr auto kReconnectImuObservationWindow = std::chrono::seconds(5);
 constexpr auto kReconnectImuMaxSampleAge = std::chrono::milliseconds(500);
+
+auto intrinsics_geometry(const core::OrbbecEgoCameraIntrinsicsT& eye)
+{
+    const auto& c = *eye.coefficients;
+    return std::tuple{ eye.width, eye.height, eye.fx, eye.fy, eye.cx, eye.cy, eye.model, c.k1(),
+                       c.k2(),    c.k3(),     c.k4(), c.k5(), c.k6(), c.p1(), c.p2() };
+}
+
+bool same_geometry(const core::OrbbecEgoCameraIntrinsicsT& a, const core::OrbbecEgoCameraIntrinsicsT& b)
+{
+    return intrinsics_geometry(a) == intrinsics_geometry(b);
+}
+
+bool same_geometry(const core::OrbbecEgoExtrinsicsT& a, const core::OrbbecEgoExtrinsicsT& b)
+{
+    const auto position = [](const core::Point& p) { return std::array{ p.x(), p.y(), p.z() }; };
+    const auto rotation = [](const core::Quaternion& q, float sign) {
+        return std::array{ sign * q.x(), sign * q.y(), sign * q.z(), sign * q.w() };
+    };
+    const auto& qa = a.pose->orientation();
+    const auto& qb = b.pose->orientation();
+    return position(a.pose->position()) == position(b.pose->position()) &&
+           (rotation(qa, 1) == rotation(qb, 1) || rotation(qa, 1) == rotation(qb, -1));
+}
 } // namespace
+
+void verify_reconnected_calibration(const core::OrbbecEgoCalibrationT& initial, const core::OrbbecEgoCalibrationT& current)
+{
+    // The published table describes only the geometry available at startup, including its original source.
+    const char* missing = nullptr;
+    const auto check = [&missing](const char* name, const auto& saved, const auto& observed)
+    {
+        if (!saved)
+            return;
+        if (!observed)
+            missing = name;
+        else if (!same_geometry(*saved, *observed))
+            throw FatalReconnectError(std::string("camera calibration changed: ") + name);
+    };
+    check("color_left", initial.color_left, current.color_left);
+    check("color_right", initial.color_right, current.color_right);
+    check("left_to_right", initial.left_to_right, current.left_to_right);
+    check("accel_to_left", initial.accel_to_left, current.accel_to_left);
+    check("gyro_to_left", initial.gyro_to_left, current.gyro_to_left);
+    if (missing)
+        throw RecoverableCaptureError(std::string("cannot verify missing calibration field ") + missing);
+}
 
 bool EgoCamera::Impl::device_list_contains_uid(const std::shared_ptr<ob::DeviceList>& devices, const std::string& uid)
 {
@@ -148,6 +197,39 @@ void EgoCamera::Impl::validate_reconnect_imu() const
     }
 }
 
+void EgoCamera::Impl::check_reconnect_deadline(std::chrono::steady_clock::time_point now)
+{
+    if (now < recovery_deadline_)
+        return;
+    std::string reason = "Ego device serial=" + selected_device_serial_ + " did not recover within " +
+                         std::to_string(config_.reconnect_timeout_seconds) + " seconds";
+    if (!recovery_last_error_.empty())
+        reason += "; last restart error: " + recovery_last_error_;
+    fail_reconnect(std::move(reason));
+}
+
+void EgoCamera::Impl::fail_reconnect(std::string reason)
+{
+    try
+    {
+        // Report the failure before teardown so a polling host can record it.
+        publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, device_context() + ": " + reason);
+    }
+    catch (const std::exception& report_error)
+    {
+        reason += "; failed to publish recovery event: " + std::string(report_error.what());
+    }
+    try
+    {
+        stop_capture_for_reconnect();
+    }
+    catch (const std::exception& cleanup_error)
+    {
+        reason += "; cleanup failed: " + std::string(cleanup_error.what());
+    }
+    throw std::runtime_error(reason);
+}
+
 void EgoCamera::Impl::attempt_reconnect()
 {
     check_cancelled();
@@ -155,15 +237,7 @@ void EgoCamera::Impl::attempt_reconnect()
     // The search timeout limits finding the device. The restarted streams have their own readiness deadlines.
     if (!reconnect_imu_deadline_)
     {
-        if (now >= recovery_deadline_)
-        {
-            std::string reason = "Ego device serial=" + selected_device_serial_ + " did not recover within " +
-                                 std::to_string(config_.reconnect_timeout_seconds) + " seconds";
-            if (!recovery_last_error_.empty())
-                reason += "; last restart error: " + recovery_last_error_;
-            publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, device_context() + ": " + reason);
-            throw std::runtime_error(reason);
-        }
+        check_reconnect_deadline(now);
         if (now < next_reconnect_attempt_)
         {
             std::this_thread::sleep_until(std::min(now + kReconnectPollInterval, next_reconnect_attempt_));
@@ -207,17 +281,7 @@ void EgoCamera::Impl::attempt_reconnect()
     }
     catch (const FatalReconnectError& error)
     {
-        recovery_last_error_ = error.what();
-        try
-        {
-            stop_capture_for_reconnect();
-            publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, device_context() + ": " + recovery_last_error_);
-        }
-        catch (const std::exception& cleanup_error)
-        {
-            recovery_last_error_ += "; cleanup failed: " + std::string(cleanup_error.what());
-        }
-        throw std::runtime_error("Ego reconnect cannot safely continue: " + recovery_last_error_);
+        fail_reconnect("Ego reconnect cannot safely continue: " + std::string(error.what()));
     }
     catch (...)
     {
@@ -227,6 +291,8 @@ void EgoCamera::Impl::attempt_reconnect()
             recovery_device_present_ = false;
         detail::log_error() << "Ego reconnect attempt " << auxiliary_stats_.reconnect_attempts << " failed for "
                             << device_context() << ": " << recovery_last_error_ << std::endl;
+        if (sink_failure.empty())
+            check_reconnect_deadline(std::chrono::steady_clock::now());
         try
         {
             stop_capture_for_reconnect();
@@ -306,6 +372,8 @@ void EgoCamera::Impl::finish_reconnect()
     }
     verify_active_controls();
 
+    verify_reconnected_calibration(initial_calibration_, read_calibration());
+
     // A failed attempt may leave published records in this epoch.
     ++capture_epoch_;
     auxiliary_stats_.capture_epoch = capture_epoch_;
@@ -313,7 +381,6 @@ void EgoCamera::Impl::finish_reconnect()
     for (auto& [_, stats] : stats_)
         stats.epoch_frame_count = 0;
     sink_->begin_capture_epoch();
-    publish_calibration();
     capture_epoch_started_ns_ = core::os_monotonic_now_ns();
     capture_active_.store(true, std::memory_order_release);
     wait_for_active_auxiliary_readiness();

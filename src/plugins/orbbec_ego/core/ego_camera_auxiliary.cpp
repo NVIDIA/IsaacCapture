@@ -251,8 +251,6 @@ void EgoCamera::Impl::drain_events()
                         auxiliary_stats_.gyro_samples += value.batch.samples.size();
                     metadata.on_imu_batch(value.batch, value.local_ns, value.device_ns);
                 }
-                else if constexpr (std::is_same_v<Event, CalibrationEvent>)
-                    metadata.on_calibration(value.calibration, value.local_ns, std::nullopt);
                 else if constexpr (std::is_same_v<Event, DeviceStateEvent>)
                     metadata.on_device_state(value.state, value.local_ns, std::nullopt);
             },
@@ -403,11 +401,9 @@ void EgoCamera::Impl::wait_for_active_auxiliary_readiness()
     throw std::runtime_error("Timed out waiting for auxiliary streams after video became active:" + missing);
 }
 
-void EgoCamera::Impl::publish_calibration()
+core::OrbbecEgoCalibrationT EgoCamera::Impl::read_calibration() const
 {
     core::OrbbecEgoCalibrationT value;
-    value.device_uid = device_->getDeviceInfo()->getUid();
-    value.capture_epoch = capture_epoch_;
     std::string sdk_calibration_error;
     try
     {
@@ -435,7 +431,6 @@ void EgoCamera::Impl::publish_calibration()
     {
         sdk_calibration_error = error.what();
     }
-    // Device YAML can exceed the calibration tensor's capacity. Keep it local to parsing.
     std::string alignment_error;
     const bool missing_intrinsics = !value.color_left || !value.color_right;
     if (missing_intrinsics || !value.left_to_right)
@@ -483,8 +478,7 @@ void EgoCamera::Impl::publish_calibration()
         reasons += "; IMU YAML: " + imu_error;
     if (!missing.empty())
         detail::log_warning() << "Ego calibration incomplete; missing " << missing << reasons;
-    const auto now = core::os_monotonic_now_ns();
-    enqueue(CalibrationEvent{ std::move(value), now });
+    return value;
 }
 
 void EgoCamera::Impl::start_device_state()

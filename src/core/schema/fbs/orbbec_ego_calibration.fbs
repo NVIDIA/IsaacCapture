@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 include "pose.fbs";
-include "timestamp.fbs";
 
 namespace core;
 
@@ -24,35 +23,23 @@ table OrbbecEgoCameraIntrinsics {
   fy: float (id: 3);
   cx: float (id: 4);
   cy: float (id: 5);
-  distortion_model: int32 (deprecated, id: 6);
-  distortion: [float] (deprecated, id: 7);
-  model: OrbbecEgoDistortionModel = Unknown (id: 8);
-  coefficients: OrbbecEgoDistortionCoefficients (id: 9);
-  source: OrbbecEgoCalibrationSource = Unknown (id: 10);
+  model: OrbbecEgoDistortionModel = Unknown (id: 6);
+  coefficients: OrbbecEgoDistortionCoefficients (id: 7);
+  source: OrbbecEgoCalibrationSource = Unknown (id: 8);
 }
 
 table OrbbecEgoExtrinsics {
-  rotation: [float] (deprecated, id: 0);
-  translation_mm: [float] (deprecated, id: 1);
-  pose: Pose (id: 2);
-  source: OrbbecEgoCalibrationSource = Unknown (id: 3);
+  pose: Pose (id: 0);
+  source: OrbbecEgoCalibrationSource = Unknown (id: 1);
 }
 
+// Both eye trackers expose the geometry of the same stereo rig.
 table OrbbecEgoCalibration {
-  device_uid: string (id: 0);
-  color_left: OrbbecEgoCameraIntrinsics (id: 1);
-  color_right: OrbbecEgoCameraIntrinsics (id: 2);
-  left_to_right: OrbbecEgoExtrinsics (id: 3);
-  accel_to_left: OrbbecEgoExtrinsics (id: 4);
-  gyro_to_left: OrbbecEgoExtrinsics (id: 5);
-  raw_alignment_yaml: string (id: 6);
-  raw_imu_yaml: string (id: 7);
-  capture_epoch: uint32 (id: 8);
+  color_left: OrbbecEgoCameraIntrinsics (id: 0);
+  color_right: OrbbecEgoCameraIntrinsics (id: 1);
+  left_to_right: OrbbecEgoExtrinsics (id: 2);
+  accel_to_left: OrbbecEgoExtrinsics (id: 3);
+  gyro_to_left: OrbbecEgoExtrinsics (id: 4);
 }
 
-table OrbbecEgoCalibrationRecord {
-  data: OrbbecEgoCalibration (id: 0);
-  timestamp: DeviceDataTimestamp (id: 1);
-}
-
-root_type OrbbecEgoCalibrationRecord;
+root_type OrbbecEgoCalibration;

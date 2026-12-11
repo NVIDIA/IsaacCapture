@@ -101,17 +101,12 @@ private:
         int64_t local_ns = 0;
         int64_t device_ns = 0;
     };
-    struct CalibrationEvent
-    {
-        core::OrbbecEgoCalibrationT calibration;
-        int64_t local_ns = 0;
-    };
     struct DeviceStateEvent
     {
         core::OrbbecEgoDeviceStateT state;
         int64_t local_ns = 0;
     };
-    using PublishEvent = std::variant<ImuEvent, CalibrationEvent, DeviceStateEvent>;
+    using PublishEvent = std::variant<ImuEvent, DeviceStateEvent>;
 
     struct AsyncError
     {
@@ -238,6 +233,8 @@ private:
     void reset_stream_readiness();
     void stop_capture_for_reconnect();
     void begin_recovery(const std::string& reason);
+    void check_reconnect_deadline(std::chrono::steady_clock::time_point now);
+    [[noreturn]] void fail_reconnect(std::string reason);
     void attempt_reconnect();
     bool start_reconnect_pipelines();
     void validate_reconnect_imu() const;
@@ -292,7 +289,7 @@ private:
     DiagnosticOrigin diagnostic_origin() const;
     void publish_recovery_event(core::OrbbecEgoRecoveryStage stage, const std::string& reason);
     void capture_device_snapshot();
-    void publish_calibration();
+    core::OrbbecEgoCalibrationT read_calibration() const;
     void start_device_state();
     void publish_periodic_device_state(const std::string& final_error = {}, bool direct = false);
 
@@ -336,6 +333,7 @@ private:
     uint16_t selected_device_pid_ = 0;
     std::string selected_firmware_;
     detail::VideoProfiles initial_video_profiles_;
+    core::OrbbecEgoCalibrationT initial_calibration_;
     std::string recovery_reason_;
     std::string recovery_last_error_;
     std::chrono::steady_clock::time_point last_device_poll_{};

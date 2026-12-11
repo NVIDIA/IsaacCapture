@@ -38,11 +38,9 @@ public:
         for_each([&](auto& sink) { sink.on_imu_batch(batch, local_ns, device_ns); });
     }
 
-    void on_calibration(const core::OrbbecEgoCalibrationT& calibration,
-                        int64_t local_ns,
-                        std::optional<int64_t> device_ns) override
+    void set_calibration(const core::OrbbecEgoCalibrationT& calibration) override
     {
-        for_each([&](auto& sink) { sink.on_calibration(calibration, local_ns, device_ns); });
+        for_each([&](auto& sink) { sink.set_calibration(calibration); });
     }
 
     void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, std::optional<int64_t> device_ns) override
@@ -117,7 +115,6 @@ std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& st
     auto session =
         std::make_shared<core::OpenXRSession>("OrbbecEgoCameraPlugin", core::SchemaPusher::get_required_extensions(),
                                               true, [&stop_requested] { check_capture_cancelled(stop_requested); });
-    // Create all requested publishers before FrameSink opens the video files.
     auto metadata_sink = make_schema_metadata_sink(session, streams, collection_prefix, enable_imu);
     if (!plugin_root_id.empty())
     {

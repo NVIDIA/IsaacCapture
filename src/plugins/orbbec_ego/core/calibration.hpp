@@ -27,5 +27,8 @@ void populate_stereo_calibration_from_yaml(const std::string& yaml, core::Orbbec
 // Throws std::runtime_error on invalid input before applying any fields.
 void populate_imu_calibration_from_yaml(const std::string& yaml, core::OrbbecEgoCalibrationT& calibration);
 
+void verify_reconnected_calibration(const core::OrbbecEgoCalibrationT& initial,
+                                    const core::OrbbecEgoCalibrationT& current);
+
 std::string raw_data(const std::shared_ptr<ob::Device>& device, OBPropertyID id);
 } // namespace plugins::ego

@@ -10,7 +10,6 @@ from isaaccapture.schema import (
     OrbbecEgoFrameMetadata,
     OrbbecEgoFrameMetadataRecord,
     OrbbecEgoCalibration,
-    OrbbecEgoCalibrationRecord,
     OrbbecEgoCameraIntrinsics,
     OrbbecEgoDistortionCoefficients,
     OrbbecEgoDistortionModel,
@@ -103,13 +102,11 @@ def test_auxiliary_payloads_and_nested_calibration():
         source=OrbbecEgoCalibrationSource.AlignmentYaml,
     )
     calibration = OrbbecEgoCalibration(
-        device_uid="ego",
         color_left=intrinsics,
         left_to_right=OrbbecEgoExtrinsics(
             pose=Pose(Point(0.060, 0, 0), Quaternion(0, 0, 0, 1)),
             source=OrbbecEgoCalibrationSource.Sdk,
         ),
-        capture_epoch=2,
     )
     left, transform = calibration.color_left, calibration.left_to_right
     del calibration, intrinsics
@@ -148,7 +145,6 @@ def test_no_tracked_wrapper_compatibility_layer():
     [
         (OrbbecEgoFrameMetadata, OrbbecEgoFrameMetadataRecord),
         (OrbbecEgoImuBatch, OrbbecEgoImuBatchRecord),
-        (OrbbecEgoCalibration, OrbbecEgoCalibrationRecord),
         (OrbbecEgoDeviceState, OrbbecEgoDeviceStateRecord),
     ],
 )

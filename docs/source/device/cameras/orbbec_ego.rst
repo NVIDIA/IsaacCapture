@@ -64,26 +64,22 @@ With ``--collection-prefix=ego``, the collections and Python read APIs are:
      - Read method
    * - ``ego/ColorLeft``, ``ego/ColorRight``
      - ``OrbbecEgoFrameMetadataTracker``
-     - ``get_data``
+     - ``get_data`` (frame), ``get_metadata`` (stereo calibration)
    * - ``ego/Accel``, ``ego/Gyro``
      - ``OrbbecEgoImuTracker``
-     - ``get_data``
-   * - ``ego/Calibration``
-     - ``OrbbecEgoCalibrationTracker``
      - ``get_data``
    * - ``ego/DeviceState``
      - ``OrbbecEgoDeviceStateTracker``
      - ``get_data``
 
-The plugin publishes frame metadata for both eyes.
+Each eye exposes the same calibration for the stereo camera and IMU. The host records it once per camera tracker.
 The plugin creates the ``Accel`` and ``Gyro`` collections only with ``--enable-imu``. All reads return the schema payload
 directly or ``None`` when unavailable.
 Create one tracker per collection, for example
 ``OrbbecEgoImuTracker("ego/Accel")``. To record a tracker, name it
 ``orbbec_ego_metadata_<stream>`` or ``orbbec_ego_imu_<stream>`` in lowercase, such as
-``orbbec_ego_metadata_colorleft``, and name the calibration and device-state trackers
-``orbbec_ego_calibration`` and ``orbbec_ego_device``; the replay example expects these
-names. See the :code-file:`plugin README <src/plugins/orbbec_ego/README.md>` for
+``orbbec_ego_metadata_colorleft``. Name the device-state tracker ``orbbec_ego_device``.
+The replay example uses these names. See the :code-file:`plugin README <src/plugins/orbbec_ego/README.md>` for
 the full tracker configuration example.
 
 Availability and diagnostics
@@ -107,8 +103,7 @@ Multi-device sessions
 Add the EGO trackers to a
 :doc:`TeleopSession <../../teleop/teleop_session>` configuration and its
 ``McapRecordingConfig``, alongside the hand, head, or
-controller trackers; list ``OrbbecEgoCalibrationTracker`` there so the MCAP
-carries calibration. Configure ``orbbec_ego_camera`` through ``PluginConfig`` with
+controller trackers. Configure ``orbbec_ego_camera`` through ``PluginConfig`` with
 ``--collection-prefix=ego``. Its ``plugin.yaml`` gives the plugin 15 seconds to
 close its video files when the session stops. Complete the full source build
 and install its Python wheel before using the EGO tracker bindings.
@@ -119,7 +114,7 @@ The full configuration and clean-stop procedure are documented under
 
 The test script :code-file:`tests/python/xr_runtime/test_orbbec_ego_camera.py` runs the
 live flow with ``PluginManager`` and ``DeviceIOSession`` directly and checks that
-every EGO collection keeps arriving. It loads the plugin from ``install/plugins``,
+both eye trackers carry the same calibration in the recording. It loads the plugin from ``install/plugins``,
 so it needs a full build and install with the EGO plugin enabled; for another
 install prefix, pass ``--plugin-root <prefix>/plugins``. With
 ``isaaccapture`` installed in the active environment and the CloudXR environment
@@ -137,8 +132,8 @@ Replay and visualization
 
 With the built Python package installed, inspect structured EGO records using
 the replay example. Pass the MCAP path from your host session, such as the
-``ego.mcap`` produced by the test command above. Record both eyes and calibration. The example reads IMU data and device
-diagnostics when their channels are present.
+``ego.mcap`` produced by the test command above. Record both eye trackers. The example reads their
+static calibration and frames, and reads IMU data and device diagnostics when present.
 
 .. code-block:: bash
 

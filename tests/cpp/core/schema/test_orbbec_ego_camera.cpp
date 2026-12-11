@@ -3,7 +3,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <flatbuffers/flatbuffers.h>
-#include <schema/orbbec_ego_calibration_generated.h>
 #include <schema/orbbec_ego_camera_generated.h>
 #include <schema/orbbec_ego_device_state_utils.hpp>
 #include <schema/orbbec_ego_imu_generated.h>
@@ -27,11 +26,6 @@ static_assert(core::OrbbecEgoFrameMetadata::VT_CAPTURE_EPOCH == VT(7));
 static_assert(core::OrbbecEgoPixelFormat_Mjpg == 0);
 static_assert(core::OrbbecEgoImuBatch::VT_CAPTURE_EPOCH == VT(5));
 static_assert(core::OrbbecEgoImuBatch::VT_TEMPERATURE_C == VT(6));
-static_assert(core::OrbbecEgoCalibration::VT_ACCEL_TO_LEFT == VT(4));
-static_assert(core::OrbbecEgoCalibration::VT_GYRO_TO_LEFT == VT(5));
-static_assert(core::OrbbecEgoCalibration::VT_RAW_ALIGNMENT_YAML == VT(6));
-static_assert(core::OrbbecEgoCalibration::VT_RAW_IMU_YAML == VT(7));
-static_assert(core::OrbbecEgoCalibration::VT_CAPTURE_EPOCH == VT(8));
 static_assert(core::OrbbecEgoDeviceState::VT_EVENT_TYPE == VT(3));
 static_assert(core::OrbbecEgoDeviceState::VT_EVENT == VT(4));
 
@@ -62,7 +56,7 @@ TEST_CASE("EGO camera metadata round trips", "[unit][ego][schema]")
     CHECK(restored.capture_epoch == 3);
 }
 
-TEST_CASE("EGO auxiliary schemas round trip", "[unit][ego][schema]")
+TEST_CASE("EGO IMU batch round trips", "[unit][ego][schema]")
 {
     core::OrbbecEgoImuBatchT imu;
     imu.sensor = core::OrbbecEgoImuSensor_Gyro;
@@ -82,17 +76,6 @@ TEST_CASE("EGO auxiliary schemas round trip", "[unit][ego][schema]")
     CHECK(restored_imu.capture_epoch == 2);
     REQUIRE(restored_imu.temperature_c.has_value());
     CHECK(*restored_imu.temperature_c == 24.5f);
-
-    core::OrbbecEgoCalibrationT calibration;
-    calibration.device_uid = "ego";
-    calibration.raw_alignment_yaml = "camera: left";
-    calibration.capture_epoch = 2;
-    flatbuffers::FlatBufferBuilder calibration_builder;
-    calibration_builder.Finish(core::OrbbecEgoCalibration::Pack(calibration_builder, &calibration));
-    core::OrbbecEgoCalibrationT restored_calibration;
-    flatbuffers::GetRoot<core::OrbbecEgoCalibration>(calibration_builder.GetBufferPointer())->UnPackTo(&restored_calibration);
-    CHECK(restored_calibration.device_uid == "ego");
-    CHECK(restored_calibration.capture_epoch == 2);
 }
 
 TEST_CASE("EGO IMU batches distinguish missing temperature from zero Celsius", "[unit][ego][schema]")

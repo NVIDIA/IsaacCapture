@@ -4,14 +4,16 @@
 #include "diagnostics.hpp"
 #include "metadata_sink.hpp"
 
-#include <deviceio_trackers/orbbec_ego_calibration_tracker.hpp>
 #include <deviceio_trackers/orbbec_ego_device_state_tracker.hpp>
 #include <deviceio_trackers/orbbec_ego_frame_metadata_tracker.hpp>
 #include <deviceio_trackers/orbbec_ego_imu_tracker.hpp>
 #include <oxr/oxr_session.hpp>
+#include <oxr_utils/os_time.hpp>
 #include <pusherio/schema_pusher.hpp>
 #include <schema/serialized.hpp>
+#include <schema/tracker_metadata.hpp>
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -29,6 +31,7 @@ namespace plugins::ego
 namespace
 {
 constexpr size_t kMaxQueuedEvents = 4096;
+constexpr auto kCalibrationPublishInterval = std::chrono::seconds(1);
 class SchemaMetadataSink final : public IMetadataSink
 {
 public:
@@ -42,8 +45,11 @@ public:
         for (const auto& stream : streams)
         {
             const std::string name = core::EnumNameOrbbecEgoCameraStream(stream.camera);
+            const auto collection = collection_prefix + "/" + name;
+            if (core::tracker_metadata_collection_id(collection).size() >= XR_MAX_TENSOR_IDENTIFIER_SIZE)
+                throw std::invalid_argument("EGO camera metadata collection name is too long: " + collection);
             pushers_.emplace(
-                stream.camera, make_pusher(collection_prefix + "/" + name, "frame_metadata", "Ego frame metadata",
+                stream.camera, make_pusher(collection, "frame_metadata", "Ego frame metadata",
                                            core::OrbbecEgoFrameMetadataTracker::DEFAULT_MAX_FLATBUFFER_SIZE));
         }
         if (enable_imu)
@@ -54,8 +60,6 @@ public:
             imu_pushers_.emplace(core::OrbbecEgoImuSensor_Gyro,
                                  make_pusher(collection_prefix + "/Gyro", "imu_batch", "Ego gyroscope", imu_size));
         }
-        calibration_pusher_ = make_pusher(collection_prefix + "/Calibration", "calibration", "Ego calibration",
-                                          core::OrbbecEgoCalibrationTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
         device_state_pusher_ = make_pusher(collection_prefix + "/DeviceState", "device_state", "Ego device state",
                                            core::OrbbecEgoDeviceStateTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
         publisher_ = std::thread([this] { publish_loop(); });
@@ -93,12 +97,22 @@ public:
             enqueue<core::OrbbecEgoImuBatch>(*found->second, batch, local_ns, device_ns);
     }
 
-    void on_calibration(const core::OrbbecEgoCalibrationT& calibration,
-                        int64_t local_ns,
-                        std::optional<int64_t> device_ns) override
+    void set_calibration(const core::OrbbecEgoCalibrationT& value) override
     {
-        if (calibration_pusher_)
-            enqueue<core::OrbbecEgoCalibration>(*calibration_pusher_, calibration, local_ns, device_ns);
+        if (!calibration_pushers_.empty())
+            throw std::logic_error("EGO camera tracker calibration is already set");
+        const auto sample = core::pack<core::OrbbecEgoCalibration>(value);
+        for (const auto& [_, frame] : pushers_)
+            calibration_pushers_.push_back(make_pusher(
+                core::tracker_metadata_collection_id(frame->config().collection_id),
+                std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER), "EGO camera calibration", sample.buffer().size()));
+        push_calibration(sample);
+        enqueue_task(
+            [this, sample]
+            {
+                calibration_ = sample;
+                next_calibration_push_ = std::chrono::steady_clock::now() + kCalibrationPublishInterval;
+            });
     }
 
     void on_device_state(const core::OrbbecEgoDeviceStateT& state, int64_t local_ns, std::optional<int64_t> device_ns) override
@@ -118,7 +132,7 @@ public:
             publisher_.join();
         pushers_.clear();
         imu_pushers_.clear();
-        calibration_pusher_.reset();
+        calibration_pushers_.clear();
         device_state_pusher_.reset();
         session_.reset();
         const auto failure = error();
@@ -221,6 +235,14 @@ private:
         publish_wake_.notify_one();
     }
 
+    void push_calibration(const core::Serialized<core::OrbbecEgoCalibration>& sample)
+    {
+        const auto bytes = sample.buffer();
+        const auto now = core::os_monotonic_now_ns();
+        for (const auto& pusher : calibration_pushers_)
+            pusher->push_buffer(bytes.data(), bytes.size(), now, 0);
+    }
+
     void publish_loop()
     {
         while (true)
@@ -228,11 +250,19 @@ private:
             std::function<void()> task;
             {
                 std::unique_lock<std::mutex> lock(publish_mutex_);
-                publish_wake_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
+                publish_wake_.wait_until(lock, next_calibration_push_, [this] { return stopping_ || !tasks_.empty(); });
                 if (stopping_ && tasks_.empty())
                     return;
-                task = std::move(tasks_.front());
-                tasks_.pop_front();
+                if (!stopping_ && std::chrono::steady_clock::now() >= next_calibration_push_)
+                {
+                    task = [this] { push_calibration(calibration_); };
+                    next_calibration_push_ = std::chrono::steady_clock::now() + kCalibrationPublishInterval;
+                }
+                else
+                {
+                    task = std::move(tasks_.front());
+                    tasks_.pop_front();
+                }
             }
             try
             {
@@ -242,6 +272,7 @@ private:
             {
                 std::lock_guard<std::mutex> lock(publish_mutex_);
                 publish_error_ = error.what();
+                next_calibration_push_ = std::chrono::steady_clock::time_point::max();
                 tasks_.clear();
                 detail::log_error() << "Ego SchemaPusher failure: " << publish_error_ << std::endl;
             }
@@ -251,7 +282,9 @@ private:
     std::shared_ptr<core::OpenXRSession> session_;
     std::map<core::OrbbecEgoCameraStream, std::unique_ptr<core::SchemaPusher>> pushers_;
     std::map<core::OrbbecEgoImuSensor, std::unique_ptr<core::SchemaPusher>> imu_pushers_;
-    std::unique_ptr<core::SchemaPusher> calibration_pusher_;
+    std::vector<std::unique_ptr<core::SchemaPusher>> calibration_pushers_;
+    core::Serialized<core::OrbbecEgoCalibration> calibration_;
+    std::chrono::steady_clock::time_point next_calibration_push_ = std::chrono::steady_clock::time_point::max();
     std::unique_ptr<core::SchemaPusher> device_state_pusher_;
     mutable std::mutex publish_mutex_;
     std::condition_variable publish_wake_;

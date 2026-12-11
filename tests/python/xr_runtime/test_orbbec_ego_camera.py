@@ -58,10 +58,12 @@ def main() -> int:
         name: deviceio_trackers.OrbbecEgoImuTracker(f"{prefix}/{name}")
         for name in ("Accel", "Gyro")
     }
-    calibration = deviceio_trackers.OrbbecEgoCalibrationTracker(prefix + "/Calibration")
-    calibration_channel = (calibration, "orbbec_ego_calibration")
+    frame_channels = [
+        (tracker, f"orbbec_ego_metadata_{name.lower()}")
+        for name, tracker in frames.items()
+    ]
     state = deviceio_trackers.OrbbecEgoDeviceStateTracker(prefix + "/DeviceState")
-    trackers = [*frames.values(), *imus.values(), calibration, state]
+    trackers = [*frames.values(), *imus.values(), state]
 
     suffix = {"mjpg": "mjpg", "h264": "h264", "h265": "h265"}[args.format]
     plugin_args = [
@@ -83,15 +85,11 @@ def main() -> int:
         recording = McapRecordingConfig(
             str(mcap),
             [
-                *(
-                    (tracker, f"orbbec_ego_metadata_{name.lower()}")
-                    for name, tracker in frames.items()
-                ),
+                *frame_channels,
                 *(
                     (tracker, f"orbbec_ego_imu_{name.lower()}")
                     for name, tracker in imus.items()
                 ),
-                calibration_channel,
                 (state, "orbbec_ego_device"),
             ],
         )
@@ -101,13 +99,8 @@ def main() -> int:
             ) as session:
 
                 def all_data_received() -> bool:
-                    return (
-                        all(
-                            tracker.get_data(session) is not None
-                            for tracker in (*frames.values(), *imus.values())
-                        )
-                        and calibration.get_data(session) is not None
-                        and state.get_data(session) is not None
+                    return all(
+                        tracker.get_data(session) is not None for tracker in trackers
                     )
 
                 startup_deadline = time.monotonic() + 30.0
@@ -128,18 +121,22 @@ def main() -> int:
 
                 if not all_data_received():
                     raise RuntimeError("lost an EGO data class during recording")
+                live_calibration = frames["ColorLeft"].get_metadata(session).to_bytes()
+                if (
+                    frames["ColorRight"].get_metadata(session).to_bytes()
+                    != live_calibration
+                ):
+                    raise RuntimeError(
+                        "EGO eye trackers disagree on the live stereo calibration"
+                    )
     for path in (mcap, out / f"left.{suffix}", out / f"right.{suffix}"):
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty recording output: {path}")
-    with ReplaySession.run(
-        McapReplayConfig(str(mcap), [calibration_channel])
-    ) as replay:
-        replay.update()
-        sample = calibration.get_data(replay)
-        if sample is None:
-            raise RuntimeError("No EGO calibration in the recorded MCAP")
-        if sample.raw_alignment_yaml or sample.raw_imu_yaml:
-            raise RuntimeError("Recorded EGO calibration contains raw device YAML")
+    with ReplaySession.run(McapReplayConfig(str(mcap), frame_channels)) as replay:
+        for tracker, name in frame_channels:
+            recorded = tracker.get_metadata(replay)
+            if recorded is None or recorded.to_bytes() != live_calibration:
+                raise RuntimeError(f"{name} did not record the live stereo calibration")
     return 0
 
 

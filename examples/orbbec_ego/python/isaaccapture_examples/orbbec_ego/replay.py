@@ -14,7 +14,6 @@ from pathlib import Path
 from isaaccapture.deviceio_session import McapReplayConfig, ReplaySession
 from isaaccapture.deviceio_trackers import (
     OrbbecEgoFrameMetadataTracker,
-    OrbbecEgoCalibrationTracker,
     OrbbecEgoDeviceStateTracker,
     OrbbecEgoImuTracker,
 )
@@ -74,7 +73,6 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
         "orbbec_ego_metadata_colorright/FrameMetadata",
         "orbbec_ego_imu_accel/Imu",
         "orbbec_ego_imu_gyro/Imu",
-        "orbbec_ego_calibration/Calibration",
         DEVICE_STATE_TOPIC,
     }
     topic_counts = _topic_counts(path, topics)
@@ -88,8 +86,7 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
         for name in ("Accel", "Gyro")
         if f"orbbec_ego_imu_{name.lower()}/Imu" in topic_counts
     }
-    calibration_tracker = OrbbecEgoCalibrationTracker("ego_calibration/Calibration")
-    state_tracker = OrbbecEgoDeviceStateTracker("ego_device/DeviceState")
+    state_tracker = OrbbecEgoDeviceStateTracker("ego/DeviceState")
     trackers = [
         *(
             (tracker, f"orbbec_ego_metadata_{name.lower()}")
@@ -99,9 +96,8 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
             (tracker, f"orbbec_ego_imu_{name.lower()}")
             for name, tracker in imu_trackers.items()
         ),
-        (calibration_tracker, "orbbec_ego_calibration"),
     ]
-    counts = dict.fromkeys((*frame_trackers, *imu_trackers, "Calibration"), 0)
+    counts = dict.fromkeys((*frame_trackers, *imu_trackers), 0)
     diagnostics = DEVICE_STATE_TOPIC in topic_counts
     if diagnostics:
         trackers.append((state_tracker, "orbbec_ego_device"))
@@ -112,6 +108,25 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
         updates = min(updates, max_updates)
 
     with ReplaySession.run(McapReplayConfig(str(path), trackers)) as session:
+        for name, tracker in frame_trackers.items():
+            calibration = tracker.get_metadata(session)
+            if calibration is None:
+                raise ValueError(
+                    f"Missing camera calibration for {name}: "
+                    f"orbbec_ego_metadata_{name.lower()}/orbbec_ego_camera_metadata"
+                )
+            eye = (
+                calibration.color_left
+                if name == "ColorLeft"
+                else calibration.color_right
+            )
+            if eye is None:
+                print(f"{name} calibration: intrinsics unavailable")
+            else:
+                print(
+                    f"{name} calibration: {eye.width}x{eye.height} fx={eye.fx} fy={eye.fy} source={eye.source.name}"
+                )
+
         for _ in range(updates):
             session.update()
 
@@ -133,14 +148,6 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
                         f"{name}: epoch={data.capture_epoch} seq={data.sequence_number} "
                         f"rate_hz={data.sample_rate_hz} samples={len(data.samples)}"
                     )
-
-            calibration = calibration_tracker.get_data(session)
-            if calibration is not None:
-                counts["Calibration"] += 1
-                print(
-                    f"Calibration: epoch={calibration.capture_epoch} "
-                    f"device_uid={calibration.device_uid}"
-                )
 
             state = state_tracker.get_data(session) if diagnostics else None
             if state is not None:
@@ -178,7 +185,11 @@ def main() -> int:
     if args.max_updates < 0:
         parser.error("--max-updates must be non-negative")
 
-    counts = replay(args.mcap, args.max_updates)
+    try:
+        counts = replay(args.mcap, args.max_updates)
+    except ValueError as error:
+        logger.error("%s", error)
+        return 1
     print(
         "Replay counts: "
         + ", ".join(f"{name}={count}" for name, count in counts.items())

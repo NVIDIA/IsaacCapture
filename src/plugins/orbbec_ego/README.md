@@ -197,7 +197,6 @@ ego_entries = [
       for stream in ("ColorLeft", "ColorRight")),
     *((dt.OrbbecEgoImuTracker(f"ego/{sensor}"), f"orbbec_ego_imu_{sensor.lower()}")
       for sensor in ("Accel", "Gyro")),
-    (dt.OrbbecEgoCalibrationTracker("ego/Calibration"), "orbbec_ego_calibration"),
     (dt.OrbbecEgoDeviceStateTracker("ego/DeviceState"), "orbbec_ego_device"),
 ]
 existing = config.mcap_config.get_tracker_names() if config.mcap_config else []
@@ -302,12 +301,12 @@ Schema and tracker types use `OrbbecEgo*`; the logical plugin name is
 
 Canonical structured topics are `orbbec_ego_metadata_colorleft/FrameMetadata`,
 `orbbec_ego_metadata_colorright/FrameMetadata`, `orbbec_ego_imu_accel/Imu`,
-`orbbec_ego_imu_gyro/Imu`, `orbbec_ego_calibration/Calibration`, and
+`orbbec_ego_imu_gyro/Imu`, and
 `orbbec_ego_device/DeviceState`. Host recordings carry a `_tracked` channel
 beside each one. The plugin creates the `Accel` and `Gyro` collections only
 with `--enable-imu`. A host can omit the diagnostics tracker from its recording.
 
-For diagnostics and calibration, `record.timestamp.sample_time_local_common_clock`
+For diagnostics, `record.timestamp.sample_time_local_common_clock`
 is the observation time in nanoseconds. These host observations have no raw
 device time. In MCAP the OpenXR transport represents that absence with zero.
 A device snapshot exposes named `OrbbecEgoPropertyId` values in `readings`.
@@ -315,8 +314,11 @@ An unrecognized property carries its numeric ID and the name reported by the SDK
 
 ### Calibration Data
 
-`orbbec_ego_calibration/Calibration` stores each eye's intrinsics, the left-to-right
-transform, and both IMU-to-left-camera transforms in MCAP.
+Both camera trackers expose the same stereo calibration through
+`tracker.get_metadata(session)` during live capture and replay. It contains
+both eyes' intrinsics, the left-to-right transform and both IMU-to-left-camera
+transforms. Each recorded camera tracker stores this table once under its
+`orbbec_ego_camera_metadata` channel. Use `tracker.get_data(session)` for frames.
 
 Each eye's intrinsics include the calibration image dimensions, a named `model`,
 and `coefficients.k1` through `k6`, `p1`, and `p2`. The `pose` in each transform
@@ -329,14 +331,19 @@ Each set of intrinsics and each transform has its own `source`. The plugin uses
 stereo fields (`AlignmentYaml`) and its IMU YAML only for missing IMU transforms
 (`ImuYaml`, `cam0.T_cam_imu`). Only the resulting values and their sources are
 recorded. For YAML intrinsics, use the image dimensions in the calibration
-record. The plugin does not derive new intrinsics for other video resolutions.
+table. The plugin does not derive new intrinsics for other video resolutions.
 
 SDK warnings about unavailable profile calibration can remain when the fallback
 has supplied all fields. Unsupported or invalid calibration remains missing and
 is reported.
 
 Dropped frames and sequence gaps are logged. H.264 and H.265 resume at the
-next IDR. Recovery opens a new `capture_epoch` for the same physical device.
+next IDR. On reconnect, the plugin verifies the geometry published at startup
+before accepting frames in a new `capture_epoch`. A missing value is retried
+within the reconnect timeout. A changed value requires a new session.
+The original sources and any missing fields stay fixed for the recording.
+Frames and IMU batches identify their epoch. To track the connection UID and
+the time recovery completed, record `DeviceState`.
 
 ### Verify a Recording
 
@@ -372,9 +379,8 @@ python -m isaaccapture_examples.orbbec_ego.replay \
   /absolute/path/to/recording/metadata.mcap
 ```
 
-This example expects stereo frame metadata, IMU, and calibration. It reads
-device diagnostics when the recording contains their channel. Replay reads
-structured records, with each update advancing the replay session.
+The example reads each eye's static calibration and frame records. It also reads
+IMU and device diagnostics when their channels are present.
 
 ## Troubleshooting
 

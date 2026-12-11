@@ -199,7 +199,8 @@ void EgoCamera::Impl::start()
         if (config_.preview)
             preview_ = std::make_unique<Preview>();
 #endif
-        publish_calibration();
+        initial_calibration_ = read_calibration();
+        sink_->metadata_sink().set_calibration(initial_calibration_);
         start_device_state();
         if (config_.enable_imu)
             start_imu();

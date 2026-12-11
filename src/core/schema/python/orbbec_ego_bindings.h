@@ -150,17 +150,16 @@ inline void bind_orbbec_ego(py::module& m)
         .def_property_readonly("pose", field(&OrbbecEgoExtrinsics::pose), py::return_value_policy::reference_internal)
         .def_property_readonly("source", field(&OrbbecEgoExtrinsics::source));
 
-    serialized_class<OrbbecEgoCalibration>(m, "OrbbecEgoCalibration", "Encoded EGO payload.")
+    serialized_class<OrbbecEgoCalibration>(
+        m, "OrbbecEgoCalibration", "Static geometry shared by the two EGO camera trackers.")
         .def(py::init(
-                 [](const std::string& device_uid, const Serialized<OrbbecEgoCameraIntrinsics>* color_left,
+                 [](const Serialized<OrbbecEgoCameraIntrinsics>* color_left,
                     const Serialized<OrbbecEgoCameraIntrinsics>* color_right,
                     const Serialized<OrbbecEgoExtrinsics>* left_to_right,
                     const Serialized<OrbbecEgoExtrinsics>* accel_to_left,
-                    const Serialized<OrbbecEgoExtrinsics>* gyro_to_left, const std::string& raw_alignment_yaml,
-                    const std::string& raw_imu_yaml, uint32_t capture_epoch)
+                    const Serialized<OrbbecEgoExtrinsics>* gyro_to_left)
                  {
                      OrbbecEgoCalibrationT native;
-                     native.device_uid = device_uid;
                      if (color_left != nullptr && *color_left)
                      {
                          native.color_left = std::make_shared<OrbbecEgoCameraIntrinsicsT>();
@@ -186,27 +185,15 @@ inline void bind_orbbec_ego(py::module& m)
                          native.gyro_to_left = std::make_shared<OrbbecEgoExtrinsicsT>();
                          (*gyro_to_left)->UnPackTo(native.gyro_to_left.get());
                      }
-                     native.raw_alignment_yaml = raw_alignment_yaml;
-                     native.raw_imu_yaml = raw_imu_yaml;
-                     native.capture_epoch = capture_epoch;
                      return pack<OrbbecEgoCalibration>(native);
                  }),
-             py::arg("device_uid") = std::string{}, py::arg("color_left") = nullptr, py::arg("color_right") = nullptr,
-             py::arg("left_to_right") = nullptr, py::arg("accel_to_left") = nullptr, py::arg("gyro_to_left") = nullptr,
-             py::arg("raw_alignment_yaml") = std::string{}, py::arg("raw_imu_yaml") = std::string{},
-             py::arg("capture_epoch") = 0)
-        .def_property_readonly("device_uid", string_field(&OrbbecEgoCalibration::device_uid))
+             py::arg("color_left") = nullptr, py::arg("color_right") = nullptr, py::arg("left_to_right") = nullptr,
+             py::arg("accel_to_left") = nullptr, py::arg("gyro_to_left") = nullptr)
         .def_property_readonly("color_left", nested_field(&OrbbecEgoCalibration::color_left))
         .def_property_readonly("color_right", nested_field(&OrbbecEgoCalibration::color_right))
         .def_property_readonly("left_to_right", nested_field(&OrbbecEgoCalibration::left_to_right))
         .def_property_readonly("accel_to_left", nested_field(&OrbbecEgoCalibration::accel_to_left))
-        .def_property_readonly("gyro_to_left", nested_field(&OrbbecEgoCalibration::gyro_to_left))
-        .def_property_readonly("raw_alignment_yaml", string_field(&OrbbecEgoCalibration::raw_alignment_yaml))
-        .def_property_readonly("raw_imu_yaml", string_field(&OrbbecEgoCalibration::raw_imu_yaml))
-        .def_property_readonly("capture_epoch", field(&OrbbecEgoCalibration::capture_epoch));
-
-    bind_record<OrbbecEgoCalibrationRecord, OrbbecEgoCalibration>(
-        m, "OrbbecEgoCalibrationRecord", "OrbbecEgoCalibration");
+        .def_property_readonly("gyro_to_left", nested_field(&OrbbecEgoCalibration::gyro_to_left));
 
     py::enum_<OrbbecEgoCaptureHealth>(m, "OrbbecEgoCaptureHealth")
         .value("Healthy", OrbbecEgoCaptureHealth_Healthy)
