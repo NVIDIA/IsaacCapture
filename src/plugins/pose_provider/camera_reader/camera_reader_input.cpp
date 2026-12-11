@@ -4,6 +4,7 @@
 #include "inc/pose_camera_reader/camera_reader_input.hpp"
 
 #include <camera/camera_reader.hpp>
+#include <camera/cuda_pool.hpp>
 #include <camera/endpoint_path.hpp>
 #include <camera/types.hpp>
 #include <camera/unique_fd.hpp>
@@ -32,6 +33,7 @@
 #include <unistd.h>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace pose_provider
 {
@@ -78,6 +80,8 @@ struct Window
 {
     camera::UniqueFd wake; // An eventfd in the input's wait descriptor.
     bool held = false;
+    // The left and right eyes' images copied from a GPU, sized at subscription; the held frame points into them.
+    std::array<std::vector<std::byte>, 2> staging;
 };
 
 // Makes an eventfd readable. Its counter cannot overflow here, so the write does not fail.
@@ -103,7 +107,8 @@ int set_timer(int timer, std::chrono::milliseconds after) noexcept
     return ::timerfd_settime(timer, 0, &spec, nullptr);
 }
 
-// One frame set handed out as a StereoFrame. Its end gives the frame set back and frees the window.
+// One frame set handed out as a StereoFrame, or already given back when both images were copied from a GPU. Its end
+// gives the frame set back and frees the window.
 struct Lease
 {
     Lease(camera::FrameSet taken, std::shared_ptr<Window> owner) : frames(std::move(taken)), window(std::move(owner))
@@ -195,6 +200,19 @@ std::string skipped_cause(bool without_capture_time, bool flagged)
     return without_capture_time ? ": its frame sets have no capture time" : "";
 }
 
+// The bytes of a stream's image from its first row to the last row's pixels, as ImageView::plane() gives them.
+std::size_t image_bytes(const camera::StreamDescription& stream)
+{
+    const camera::PlaneSize size = camera::plane_size_of(stream.pixel_format, stream.width, stream.height, 0);
+    return static_cast<std::size_t>(stream.planes[0].stride_bytes * (size.rows - 1) + size.row_bytes);
+}
+
+// The Subscribed line's note on an eye whose images the input copies to host memory.
+const char* staging_note(const camera::StreamDescription& stream)
+{
+    return stream.on_gpu() ? " (on a GPU, copied to host memory for each frame)" : "";
+}
+
 // Fills @p out's description and stream places for the configured pair of @p group, or returns why it cannot be read
 // here. The source declares no backend or device, so those stay absent.
 std::string describe(const camera::GroupDescription& group, const CameraSource& source, Connection& out)
@@ -215,16 +233,15 @@ std::string describe(const camera::GroupDescription& group, const CameraSource& 
             }
             return "has no stream '" + *ids[eye] + "'; its streams are " + streams;
         }
-        if (found->on_gpu())
-        {
-            return "has stream '" + found->id +
-                   "' outside host memory; have the camera plugin publish it there, with memory=host in its camera's "
-                   "options";
-        }
         if (!exact_format(found->pixel_format))
         {
             return "has stream '" + found->id + "' in " + format_name(found->pixel_format) +
                    ", which has no exact form here";
+        }
+        if (found->memory == camera::MemoryKind::DMABUF && found->dmabuf_layout == camera::DmabufLayout::BLOCKS)
+        {
+            return "has stream '" + found->id +
+                   "' in a dmabuf in blocks, which CUDA has no address for; have the camera publish it in rows";
         }
         *eyes[eye] = *found;
         out.streams[eye] = static_cast<std::size_t>(found - group.streams.begin());
@@ -269,10 +286,11 @@ bool subscribe(const std::stop_token& stop, const CameraSource& source, Connecti
     }
     isaaccapture::Logger::get(kLoggerName)
         ->info(
-            "Subscribed to {}, session {}: left eye '{}', right eye '{}'. Both eyes' common-clock time is the frame "
-            "set's capture time; each eye's device-clock time is its image's camera SDK timestamp. The group is "
+            "Subscribed to {}, session {}: left eye '{}'{}, right eye '{}'{}. Both eyes' common-clock time is the "
+            "frame set's capture time; each eye's device-clock time is its image's camera SDK timestamp. The group is "
             "described with its first frame set; from then on, no frame set for {} ms fails the input",
-            name, out.description.session_id, source.left_stream, source.right_stream, out.stall_limit.count());
+            name, out.description.session_id, source.left_stream, staging_note(out.description.left),
+            source.right_stream, staging_note(out.description.right), out.stall_limit.count());
     return true;
 }
 
@@ -317,11 +335,29 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
     notify(wake);
 }
 
-// One stream's image of a frame set with a capture time. Its bytes run from the first row to the last row's pixels.
-StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns)
+// One stream's image of a frame set with a capture time. Its bytes run from the first row to the last row's pixels: the
+// camera plugin's, or for an image on a GPU their copy in @p staging, made before this returns. @p device is the CUDA
+// device of an image on a GPU, looked up from the image when unset.
+StreamImage stream_image(const camera::ImageView& view,
+                         int64_t capture_ns,
+                         std::vector<std::byte>& staging,
+                         std::optional<camera::CudaDeviceUuid>& device)
 {
     const camera::StreamDescription& stream = *view.stream;
-    const std::span<const std::byte> plane = view.plane(0);
+    std::span<const std::byte> plane;
+    if (stream.on_gpu())
+    {
+        if (!device)
+        {
+            device = camera::cuda_device_uuid(view.cuda_device_index);
+        }
+        camera::copy_from_cuda(*device, staging, view.cuda_plane(0));
+        plane = staging;
+    }
+    else
+    {
+        plane = view.plane(0);
+    }
     StreamImage image;
     image.layout = ImageLayout{ stream.width, stream.height, exact_format(stream.pixel_format).value(),
                                 stream.planes[0].stride_bytes };
@@ -373,6 +409,8 @@ private:
     std::optional<camera::CameraReader> reader_;
     std::optional<SourceDescription> description_; // Until the group's first frame set, which it comes with.
     std::array<std::size_t, 2> streams_{};
+    // The left and right eyes' CUDA devices, from their first images on a GPU; a reader maps a stream's memory once.
+    std::array<std::optional<camera::CudaDeviceUuid>, 2> devices_;
     std::chrono::milliseconds stall_limit_{};
     bool watching_ = false; // The reader's descriptor is in the epoll set.
     std::optional<CameraEvent> next_; // The frame that follows its loss report.
@@ -546,6 +584,11 @@ std::optional<CameraEvent> CameraReaderInput::take_connection()
     description_ = std::move(connection->description);
     streams_ = connection->streams;
     stall_limit_ = connection->stall_limit;
+    const std::array<const camera::StreamDescription*, 2> eyes{ &description_->left, &description_->right };
+    for (std::size_t eye = 0; eye < eyes.size(); ++eye)
+    {
+        window_->staging[eye].resize(eyes[eye]->on_gpu() ? image_bytes(*eyes[eye]) : 0);
+    }
     // No stall timer before the first frame set: a camera plugin serves a group before its camera delivers, and keeps
     // serving it while the camera is away.
     watch_reader(true);
@@ -594,8 +637,14 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
     }
     skipping_ = false;
     skipping_flagged_ = false;
-    const StreamImage left = stream_image(left_view, capture_ns);
-    const StreamImage right = stream_image(right_view, capture_ns);
+    const StreamImage left = stream_image(left_view, capture_ns, window_->staging[0], devices_[0]);
+    const StreamImage right = stream_image(right_view, capture_ns, window_->staging[1], devices_[1]);
+    // Copies leave nothing to read in the frame set, so its slots go back to the camera now; the lease still holds the
+    // window, so the copies are not overwritten while the frame is held.
+    if (left_view.stream->on_gpu() && right_view.stream->on_gpu())
+    {
+        frames.release();
+    }
     StereoFrame frame(capture, left, right, std::make_shared<Lease>(std::move(frames), window_));
     watch_reader(false);
     start_stall_timer(std::chrono::milliseconds(0));
@@ -646,7 +695,7 @@ void CameraReaderInput::close_reader() noexcept
         ::epoll_ctl(epoll_.get(), EPOLL_CTL_DEL, reader_->descriptor(), &event);
         watching_ = false;
     }
-    // A frame still held keeps the connection open until its release.
+    // A held frame whose frame set was not given back keeps the connection open until its release.
     reader_.reset();
     set_timer(timer_.get(), std::chrono::milliseconds(0));
 }

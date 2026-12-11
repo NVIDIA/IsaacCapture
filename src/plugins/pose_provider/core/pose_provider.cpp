@@ -854,6 +854,20 @@ const char* name(camera::CaptureMoment moment)
     return "unknown";
 }
 
+const char* name(camera::MemoryKind kind)
+{
+    switch (kind)
+    {
+    case camera::MemoryKind::HOST:
+        return "HOST";
+    case camera::MemoryKind::CUDA:
+        return "CUDA";
+    case camera::MemoryKind::DMABUF:
+        return "DMABUF";
+    }
+    return "unknown";
+}
+
 const char* name(camera::DistortionModel model)
 {
     switch (model)
@@ -1491,6 +1505,7 @@ void RunLog::setup(const ProviderConfig& config,
         field(json_, "width", stream->width);
         field(json_, "height", stream->height);
         field(json_, "pixel_format", stream->pixel_format);
+        field(json_, "memory", stream->memory);
         field(json_, "frame_rate", stream->frame_rate);
         field(json_, "shutter", stream->shutter);
         field(json_, "capture_moment", stream->capture_moment);
@@ -1522,6 +1537,8 @@ void RunLog::setup(const ProviderConfig& config,
                     calibration.coefficients);
         transform_field(json_, "T_body_camera", calibration.T_body_camera);
         json_ += '}';
+        // The camera input hands out host memory, so it copies an image on a GPU there.
+        field(json_, "staged_to_host", delivered.at(i)->on_gpu());
         field(json_, "conversion", conversion(*delivered.at(i)));
         field(json_, "preparation", setup.streams.at(i).preparation);
         field(json_, "undistortion_factor", undistortion_factor(*delivered.at(i), stream, config.downscale));

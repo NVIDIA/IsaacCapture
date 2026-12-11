@@ -22,7 +22,7 @@ reference.
 | --- | --- | --- |
 | `engine_api/` | `pose_provider::pose_engine_api` | Header-only engine interface: `IPoseEngine`, its records and `ResolvedPoseSetup`; standard library only |
 | `camera_input/` | `pose_provider::pose_camera_input` | Header-only camera input interface: `ICameraInput`, its events and `StereoFrame`, for one stereo camera source read without blocking |
-| `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory |
+| `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory or copied there from a GPU |
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, the lens check, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
@@ -73,6 +73,10 @@ too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
 `build/src/plugins/pose_provider/`, so `build/src/plugins` works as a `PluginManager` search
 path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
 stops at configuration.
+
+The `gpu` cases of `pose_provider_tests`, which read a camera in CUDA memory, are skipped in
+a build without the CUDA Toolkit or where no CUDA device is visible, as in CI; run them with
+the toolkit and a GPU before pushing a change to the `CameraReader` input.
 
 ## Run
 
@@ -157,8 +161,19 @@ contains `,`, and the group contains no `:`.
   model and a model the camera interface does not name fail the run with `Setup`.
   A camera that states its lens and pose, as the profile below takes them, reaches Ready; a
   stream without a lens or pose fails the run with `Setup`.
+- **Memory:** a frame of streams in host memory reads the camera plugin's slots and holds
+  them until its release. A stream on a GPU, such as one a camera plugin publishes with
+  `memory=gpu`, is copied to host memory for each frame, into a buffer per eye that the input
+  owns, on the thread that updates Pose Provider. With both eyes on a GPU, the frame set then
+  goes back to the camera plugin; the input takes no further frame set until the frame is
+  released. The `Subscribed` log line names each copied eye, and the run log's `setup` record
+  gives each stream's memory and whether it was staged to host. Pose Provider must see the GPU
+  that the frames are on: a `CUDA_VISIBLE_DEVICES` that hides it, or a build without the CUDA
+  Toolkit, fails the run with `CameraInput` as it subscribes. So does a stream in a dmabuf in
+  blocks, which CUDA has no address to copy from. Tested with CUDA memory on x86_64; dmabuf
+  memory (Jetson) is untested.
 - **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
-  than one camera, and IMU input; streams in GPU memory are not supported yet.
+  than one camera, and IMU input.
 
 The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with any shutter and any
 timed event, unknown ones included; the run log and the Ready line record both as stated. No
@@ -248,7 +263,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, memory, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, whether it was staged to host memory (`staged_to_host`, true for a stream on a GPU), gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
