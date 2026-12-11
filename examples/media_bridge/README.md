@@ -1164,6 +1164,9 @@ To try host downsampling without calibration, this complete stereo command appli
   --clock-file "$HOME/media-bridge-results/clock.txt"
 ```
 
+For a runnable mirror, flip and aspect-ratio example without camera calibration,
+see [Host GPU transform sample](HOST_RECTIFICATION_SAMPLE.md).
+
 For host rectification, set `LEFT_REMAP` and `RIGHT_REMAP` to your calibrated
 `ICRMAP01` files **on the host**, then run this alternative. Each table must match
 the decoded eye's resolution, orientation and lens. The table can incorporate
