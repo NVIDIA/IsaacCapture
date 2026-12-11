@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 BrainCo. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+numpy>=1.24
+scipy>=1.11
