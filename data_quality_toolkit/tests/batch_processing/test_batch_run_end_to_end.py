@@ -729,3 +729,14 @@ def test_result_of_tolerates_a_manifest_or_metadata_of_the_wrong_shape(tmp_path,
     (tmp_path / "manifest.json").write_text(text)
     expected = {"status": "ok"} if "ok" in text else {}
     assert _result_of(str(tmp_path)) == expected
+
+
+def test_inputs_edited_while_a_job_runs_fail_it_and_publish_nothing(tmp_path):
+    root = tree(tmp_path, ("e1",))
+    recorder = Recorder()
+    recorder.hooks["solo"] = lambda c: (c.episode.path / "late.txt").write_text("edited mid-run")
+    code, _, _ = go(tmp_path, root, ["solo"], recorder)
+    assert code == EXIT_PROBLEMS
+    job = summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["solo"]
+    assert job["outcome"] == "failed" and "changed while it was running" in job["reason"]
+    assert not list((tmp_path / "work" / "artifacts").glob("e1/solo/*"))
