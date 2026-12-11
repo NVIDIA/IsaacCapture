@@ -42,3 +42,7 @@ endif()
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/teleop_keyboard)
 endif()
+
+if(BUILD_TRANSPORT_LIVEKIT_NATIVE)
+    add_subdirectory(plugins/transport_livekit)
+endif()
