@@ -941,6 +941,23 @@ the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation st
 outside the provider. Video handles with the same URL/token share a LiveKit room;
 use unique track names and one process per identity.
 
+## Experimenting with HEVC or AV1
+
+The bridge currently supports H.264 only, including the built-in TCP path; there
+is no HEVC/AV1 CLI switch yet. An experiment must add an explicit codec and
+bitstream-format description to `VideoConfig`, carry it to the receiver, and
+select matching encoder, parser and CPU/GPU decoder backends. Keep the owned
+`EncodedFrame` bytes, frame IDs and timing markers, but define HEVC access-unit
+or AV1 OBU/temporal-unit framing, initialization data and random-access semantics;
+reordered video also needs presentation/decode timing. For TCP, version its wire
+metadata and reject unsupported codec descriptions; for LiveKit, also implement
+and validate codec negotiation and RTP packetization/depacketization against the
+chosen SDK/SFU rather than assuming that SDK codec support enables this plugin.
+Revise the plugin ABI when shared types change and test unsupported peers,
+reconnect/keyframe recovery, colour/bit-depth handling and PP2P on the actual
+hardware; existing RGBA/NV12 output contracts can stay unchanged for supported
+8-bit output, while preserving 10-bit/HDR needs additional format metadata.
+
 ## Sender profiles, recovery and deployment
 
 The deployment commands below use the LiveKit credential bundles from network
