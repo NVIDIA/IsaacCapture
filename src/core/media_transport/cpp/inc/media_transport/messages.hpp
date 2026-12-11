@@ -16,14 +16,33 @@ enum class Delivery
     Reliable,
     Lossy
 };
-// 1024 bytes (1 KiB) is a convenient power-of-two control-message budget, not a transport MTU.
-// It is below LiveKit's 1300-byte lossy recommendation (assuming a 1400-byte MTU); actual MTU
-// and wire overhead vary. Smaller messages reduce fragmentation risk and whole-message loss.
-// LiveKit documents up to 15 KiB of reliable payload within a 16 KiB packet including headers;
-// this is not a universal SCTP limit or permission to enlarge lossy messages to that size.
-// Larger caps allow larger payloads but increase worst-case queued memory (capacity * cap)
-// and copying; assess delivery mode, loss and latency, not just whether the network is local.
-// Update both peers/providers when changing this shared cap; provider wire limits still apply.
+// Per-message application payload limit, distinct from the inbox's total queued payload.
+// 1024 bytes (1 KiB) is a conservative small-message budget for lossy, latency-sensitive
+// traffic, not a measured optimum. Smaller messages are less likely to require fragmentation;
+// with unrecovered fragment loss, the entire message is unusable. The power-of-two value is
+// convenient, but gives this variable-length byte buffer no special performance guarantee.
+//
+// LiveKit recommends at most 1300 bytes for lossy data packets under an assumed 1400-byte MTU.
+// The smaller application budget leaves room for protocol overhead. LiveKit's documentation
+// does not derive the choice of 1400; it is not a universal network MTU or a setting made here.
+// Actual path MTU and encapsulation overhead vary, so even 1 KiB cannot guarantee no fragmentation.
+//
+// Increase this cap only when the provider/delivery mode supports larger messages and measured
+// loss, queueing and end-to-end latency remain acceptable. Reliable delivery can recover loss
+// through retransmission, but that may add delay; a local network alone is not sufficient evidence.
+// A lower cap rejects larger application schemas; a higher cap permits them but increases
+// worst-case copying and queued memory. Neither change pads small messages or changes queue depth.
+//
+// Maximum queued application payload = max_message_bytes * configured inbox capacity.
+// With the defaults, 1024 bytes * 64 messages = 65536 bytes (64 KiB) per inbox, excluding
+// sender/topic strings, allocator overhead and any provider/network buffers. Messages are
+// separate records: this queue budget does not permit sending one 64 KiB message.
+//
+// Each provider may impose a different per-message wire/payload limit. For example, LiveKit
+// documents up to 15 KiB of reliable payload inside a 16 KiB packet including its headers.
+// This is not a universal SCTP limit and does not apply to LiveKit's lossy recommendation.
+// Changing this shared compile-time cap requires compatible updates to both peers/providers;
+// the provider's limits still apply, and oversize messages are rejected rather than split here.
 // LiveKit limits: https://docs.livekit.io/transport/data/packets/#size-limits
 inline constexpr std::size_t max_message_bytes = 1024;
 inline constexpr std::size_t max_peer_bytes = 256;
