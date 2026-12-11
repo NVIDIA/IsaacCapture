@@ -170,6 +170,8 @@ class ShardWriter:
         except ValueError as error:
             raise self._refuse("config.invalid", str(error), phase="declaration") from None
         self._check_config(self.config)
+        # Advisory only: publishing can still replace an empty destination directory created later.
+        # Closing that needs renameat2 RENAME_NOREPLACE (Linux-only), so it is not done.
         if destination.exists():
             raise self._refuse("shard.destination", f"{destination} already exists", phase="declaration")
         self.staging = destination.with_name(destination.name + ".partial")

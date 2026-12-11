@@ -481,6 +481,8 @@ class ShardSink:
                 block("shard.verify", problem)
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
+            # rename() replaces an empty destination directory. An atomic no-replace rename
+            # (renameat2 RENAME_NOREPLACE) would close that, but it is Linux-only, so not done.
             os.rename(shard.staging, shard.destination)
         except OSError as error:
             block("shard.publish", f"{type(error).__name__}: {error}")
