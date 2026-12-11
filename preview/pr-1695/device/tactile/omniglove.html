@@ -1,0 +1,733 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>AgiLink OmniGlove tactile input &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'device/tactile/omniglove';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Spatial controllers" href="../spatial_controllers/index.html" />
+    <link rel="prev" title="OGLO Tactile Glove Plugin" href="oglo.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.8.x" />
+  
+    
+    <script src="../../_static/searchtools.js"></script>
+    <script src="../../_static/language_data.js"></script>
+    <script src="../../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Tactile devices</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="oglo.html">OGLO Tactile Glove Plugin</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">AgiLink OmniGlove tactile input</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="../spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../references/requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/haptic_feedback.html">Haptic Feedback</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="index.html" class="nav-link">Tactile devices</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">AgiLink OmniGlove tactile input</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="agilink-omniglove-tactile-input">
+<h1>AgiLink OmniGlove tactile input<a class="headerlink" href="#agilink-omniglove-tactile-input" title="Link to this heading">#</a></h1>
+<p>OmniGlove provides scalar contact values from 746 taxels on each USB glove.
+The <a class="reference internal" href="../hand_tracking/omniglove.html"><span class="doc">hand-tracking plugin</span></a> can publish
+these as standard tactile forces alongside its existing OpenXR hands, using
+the same SDK session and device association. Tactile output is opt-in.</p>
+<section id="requirements-and-installation">
+<h2>Requirements and installation<a class="headerlink" href="#requirements-and-installation" title="Link to this heading">#</a></h2>
+<p>Use the Linux OmniGlove SDK release and host USB rules described in the
+hand-tracking guide. Build with <code class="docutils literal notranslate"><span class="pre">BUILD_PLUGIN_OMNIGLOVE=ON</span></code>; CMake uses
+the same pinned SDK release as the hand plugin.
+The SDK release must provide POSE_DATA tactile regions, stream timestamps,
+device tokens and the BONE read API; header/runtime ABI must agree. The
+plugin and its layout exporter install under <code class="docutils literal notranslate"><span class="pre">install/plugins/omniglove</span></code>.
+Python export additionally requires Isaac Capture and NumPy.</p>
+<p>Live publication requires a compatible OpenXR runtime/headset and the original
+plugin’s optical or calibrated controller wrist setup. Offline layout export,
+config validation and recording replay need no runtime.</p>
+</section>
+<section id="prepare-a-device-layout">
+<h2>Prepare a device layout<a class="headerlink" href="#prepare-a-device-layout" title="Link to this heading">#</a></h2>
+<p>Prepare these inputs separately for each glove after calibrating it:</p>
+<ul class="simple">
+<li><p><strong>Layout JSON.</strong> Obtain the hand-specific tactile geometry and calibration
+assets for your glove model from AgiLink, or use your own measured layout.
+The SDK’s <a class="reference external" href="https://github.com/AgibotTech/agilink_omniglove_sdk/blob/a2f899cd45c51ae01c9bbca9b893e4afba41c0d7/docs/en/TACTILE_LAYOUT_V1.md" rel="noopener noreferrer" target="_blank">tactile layout tables</a> give the channel order for each hand.
+Use that order in the external version-1 JSON, with 746 taxel bind poses,
+21 ordered OpenXR joint IDs and segment bind poses, <code class="docutils literal notranslate"><span class="pre">joint_corrections</span></code>,
+and four linear blend skinning indices and weights per taxel. Use the
+OpenXR wrist frame. The fixture in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/tests/python/plugins/omniglove/test_export.py" rel="noopener noreferrer" target="_blank">tests/python/plugins/omniglove/test_export.py</a> shows the JSON
+fields and array shapes. Use real geometry and binding data for live operation.</p></li>
+<li><p><strong>Device identity and BONE.</strong> Discover the calibrated glove using the
+<a class="reference external" href="https://github.com/AgibotTech/agilink_omniglove_sdk/blob/a2f899cd45c51ae01c9bbca9b893e4afba41c0d7/docs/en/PUBLIC_C_API.md" rel="noopener noreferrer" target="_blank">SDK C API</a>. Pass its complete <code class="docutils literal notranslate"><span class="pre">omniglove_device_opaque_token()</span></code> value
+to <code class="docutils literal notranslate"><span class="pre">--device-token</span></code>. Use <code class="docutils literal notranslate"><span class="pre">omniglove_device_bone_read()</span></code> on the same
+device and save the complete 547-byte BONE v4 payload to a binary file.
+Use your calibration revision as <code class="docutils literal notranslate"><span class="pre">--calibration-id</span></code>.</p></li>
+<li><p><strong>Force scale.</strong> Confirm the force per count for the current glove and SDK
+with the device supplier or by applying a known reference force. If one
+count represents one gram-force, use <code class="docutils literal notranslate"><span class="pre">0.00980665</span></code> N/LSB.</p></li>
+</ul>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>src/plugins/omniglove/tools/prepare_tactile.py<span class="w"> </span>/path/to/layout.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output<span class="w"> </span>/path/to/left-config<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--device-token<span class="w"> </span><span class="s1">'EXACT_SDK_DISCOVERY_TOKEN'</span><span class="w"> </span>--calibration-id<span class="w"> </span><span class="s1">'my-revision'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--newtons-per-lsb<span class="w"> </span><span class="m">0</span>.00980665<span class="w"> </span>--bone-file<span class="w"> </span>/path/to/raw-bone-v4.bin<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--geometry-verified<span class="w"> </span>--axes-verified
+</pre></div>
+</div>
+<p>The exporter rebases the segment axes onto this HandTracker’s conversion
+without changing taxel poses.
+WRIST bind must be identity; segment indices address the ordered joint list.
+The exporter writes <code class="docutils literal notranslate"><span class="pre">joint_convention:</span> <span class="pre">omniglove-openxr-v2</span></code>, including the
+handed thumb roll in PR #1445. Configurations exported with the earlier v1
+convention must be regenerated from the original external layout.</p>
+<p>Verification flags are operator assertions. Preliminary estimated layouts
+require <code class="docutils literal notranslate"><span class="pre">--allow-estimated-layout</span></code>. Without a matching complete raw BONE v4
+snapshot, <code class="docutils literal notranslate"><span class="pre">--allow-unverified-calibration</span></code> must be explicit. With a snapshot,
+startup and connection-generation changes compare its bytes against the
+device. This checks bone geometry, not force calibration or the full IK/sensor
+calibration. Stop and re-export after changing calibration.</p>
+</section>
+<section id="run-and-consume">
+<h2>Run and consume<a class="headerlink" href="#run-and-consume" title="Link to this heading">#</a></h2>
+<p>After starting the runtime and configuring the wrist source:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/omniglove/omniglove_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--check-tactile-left<span class="o">=</span>/path/to/left-config/config.json
+<span class="nb">export</span><span class="w"> </span><span class="nv">OMNIGLOVE_TACTILE_LEFT_CONFIG</span><span class="o">=</span>/path/to/left-config/config.json
+./install/plugins/omniglove/omniglove_plugin
+</pre></div>
+</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">OMNIGLOVE_</span><wbr><span class="pre">TACTILE_</span><wbr><span class="pre">RIGHT_</span><wbr><span class="pre">CONFIG</span></code> for an independently prepared right glove.
+The offline check validates the files and schema. Live publication also checks
+the device identity. An unconfigured side publishes no tactile collection.</p>
+<p><code class="docutils literal notranslate"><span class="pre">TactileTracker(&quot;/glove/omniglove_left&quot;)</span></code> applies a 200 ms capture-age limit
+during live session updates. Use <code class="docutils literal notranslate"><span class="pre">/glove/omniglove_right</span></code> for the right glove
+and pass <code class="docutils literal notranslate"><span class="pre">max_sample_age_ns</span></code> to override the limit. Read forces after a
+successful update. See <a class="reference internal" href="index.html#tactile-publishing"><span class="std std-ref">Publishing and consuming</span></a> for how cached frames expire.
+Companion collections append <code class="docutils literal notranslate"><span class="pre">/metadata</span></code> and publish the standard
+<code class="docutils literal notranslate"><span class="pre">metadata</span></code> tensor. Forces have shape <code class="docutils literal notranslate"><span class="pre">(746,</span> <span class="pre">3)</span></code> in N; by default
+<code class="docutils literal notranslate"><span class="pre">Fz</span> <span class="pre">=</span> <span class="pre">-raw</span> <span class="pre">*</span> <span class="pre">newtons_per_lsb</span></code>, with unmeasured shear components set to zero.
+Both hands use the same calibrated local sign convention.</p>
+<p>The existing tactile printer records through the official consumer and MCAP
+writer, and replays without a runtime:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.tactile.printer<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--collection-id<span class="w"> </span>/glove/omniglove_left<span class="w"> </span>--duration<span class="w"> </span><span class="m">30</span><span class="w"> </span>--output<span class="w"> </span>/path/to/take.mcap
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.tactile.printer<span class="w"> </span>--replay<span class="w"> </span>/path/to/take.mcap
+</pre></div>
+</div>
+</section>
+<section id="timing-and-troubleshooting">
+<h2>Timing and troubleshooting<a class="headerlink" href="#timing-and-troubleshooting" title="Link to this heading">#</a></h2>
+<p>Metadata is published before forces, periodically during streaming, and again
+on recovery. Invalid input or 200 ms of silence stops force publication and
+triggers withdrawal of both collections. The producer rejects old and future
+samples and logs malformed frames, queue drops
+and sequence gaps. The plugin checks identity and any BONE snapshot before
+the first publication in each SDK connection generation. After a brief data
+gap in the same generation it uses the previous verification.</p>
+<p>If OpenXR rejects a withdrawal, the plugin reports the tactile path as
+<code class="docutils literal notranslate"><span class="pre">DEGRADED</span></code> with <code class="docutils literal notranslate"><span class="pre">DEVICE_ERROR</span></code> and retries closing the collection before
+recreating it. During live session updates, the tracker’s capture-age limit
+also expires cached frames while both collections remain registered.
+During shutdown, each worker checks up to three close attempts. If its retries
+are exhausted, channel destruction checks one final attempt. If OpenXR rejects
+them all, the plugin logs the failure. OpenXR session teardown is the final
+cleanup path. Collection removal and ID reuse after that failure depend on
+the runtime.</p>
+<p>The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
+clock is preserved in raw nanoseconds; otherwise raw time falls back to common
+time. These are not claims of physical multi-stream synchronization. Each
+glove’s tactile worker runs its own BONE read, which can delay recovery for
+that glove.</p>
+<p>An invalid config or absent glove leaves the affected side’s tactile output
+unavailable. If SDK tactile configuration or startup fails, that side’s
+worker retries after one second. The plugin continues with available hand
+tracking and the other tactile stream. A BONE read failure
+pauses that side’s tactile output while the plugin retries. A device or BONE
+mismatch, or an OpenXR collection creation or write error, suspends that
+side’s tactile output until it can revalidate and publish. Check the device
+status and plugin log. If the layout belongs to another device or calibration,
+rebuild the config for the current glove and restart the plugin.
+Estimated force axes and nominal geometry remain experimental. Verify taxel
+order, geometry, outward normals and tangents on the current glove. Use a
+known reference load to assess force accuracy. See
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/omniglove/README.md" rel="noopener noreferrer" target="_blank">src/plugins/omniglove/README.md</a> for plugin configuration.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="oglo.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">OGLO Tactile Glove Plugin</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="../spatial_controllers/index.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Spatial controllers</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#requirements-and-installation">Requirements and installation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#prepare-a-device-layout">Prepare a device layout</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-and-consume">Run and consume</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#timing-and-troubleshooting">Timing and troubleshooting</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
