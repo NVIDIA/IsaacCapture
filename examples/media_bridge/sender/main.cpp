@@ -150,8 +150,8 @@ int main(int argc, char** argv)
             {
                 std::size_t used = 0;
                 seconds = std::stod(value, &used);
-                if (used != value.size() || !std::isfinite(seconds) || seconds <= 0 || seconds > 3600)
-                    throw std::invalid_argument("seconds must be in (0, 3600]");
+                if (used != value.size() || !std::isfinite(seconds) || seconds < 0 || seconds > 86400)
+                    throw std::invalid_argument("seconds must be in [0, 86400]; 0 runs until stopped");
             }
             else if (arg == "--camera-timeout")
             {
@@ -434,7 +434,7 @@ int main(int argc, char** argv)
             input->last_frame = start;
         logger->info("Sending {} video tracks; target={} bps per track, aggregate={} bps", track_count, bitrate,
                      std::uint64_t(bitrate) * track_count);
-        while (!stopped && (now_ns() - start) / 1e9 < seconds)
+        while (!stopped && (seconds == 0 || (now_ns() - start) / 1e9 < seconds))
         {
             if (clock)
                 clock->check();

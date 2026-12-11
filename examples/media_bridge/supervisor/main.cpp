@@ -56,13 +56,20 @@ struct Child
     {
         terminate();
     }
-    void start(const std::string& executable, const std::string& config, bool check)
+    void start(const std::string& executable, const std::string& config, bool check, bool continuous = false)
     {
         std::vector<std::string> words{ executable, "--config", config };
         if (check)
             words.push_back("--check-config");
         else
+        {
             words.push_back("--segment-output");
+            if (continuous)
+            {
+                words.push_back("--seconds");
+                words.push_back("0");
+            }
+        }
         std::vector<char*> args;
         for (auto& word : words)
             args.push_back(word.data());
@@ -133,8 +140,8 @@ int main(int argc, char** argv)
             {
                 std::cout
                     << "media_bridge_run --sender EXECUTABLE --config FILE [--restart-attempts 5] [--restart-delay 1] [--seconds 3600] [--lock-file FILE]\n"
-                       "Retries failures with exponential backoff capped at 30 seconds. Normal exit does not restart.\n"
-                       "seconds bounds the entire run, including startup and retries. Camera plugins must already be running.\n";
+                       "Retries failures with exponential backoff capped at 30 seconds. Normal exit does not restart unless --seconds 0 requests continuous service.\n"
+                       "seconds=0 runs until stopped; otherwise seconds bounds the entire run, including startup and retries. Camera plugins must already be running.\n";
                 return 0;
             }
             if (++i == argc)
@@ -151,7 +158,7 @@ int main(int argc, char** argv)
             else if (arg == "--restart-delay")
                 delay = number(value, 1, 30);
             else if (arg == "--seconds")
-                seconds = number(value, 1, 86400);
+                seconds = number(value, 0, 86400);
             else
                 throw std::invalid_argument("Unknown supervisor option: " + arg);
         }
@@ -171,7 +178,8 @@ int main(int argc, char** argv)
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
         std::signal(SIGHUP, stop);
-        const auto deadline = Clock::now() + std::chrono::seconds(seconds);
+        const auto deadline = seconds ? Clock::now() + std::chrono::seconds(seconds) : Clock::time_point::max();
+        const auto initial_delay = delay;
         Child child;
         child.start(sender, config, true);
         const auto checked = child.wait(std::min(deadline, Clock::now() + std::chrono::seconds(10)));
@@ -180,15 +188,21 @@ int main(int argc, char** argv)
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.supervisor");
         for (unsigned attempt = 0; !stopping && Clock::now() < deadline; ++attempt)
         {
-            child.start(sender, config, false);
+            const auto started = Clock::now();
+            child.start(sender, config, false, seconds == 0);
             logger->info("Sender started pid={} attempt={}", child.pid, attempt + 1);
             const auto status = child.wait(deadline);
-            if (!status || stopping || Clock::now() >= deadline)
+            if ((!status && seconds != 0) || stopping || Clock::now() >= deadline)
                 return status;
+            if (Clock::now() - started >= std::chrono::seconds(60))
+            {
+                attempt = 0;
+                delay = initial_delay;
+            }
             if (attempt >= retries || status == 127)
             {
                 logger->error("Sender exited status={}; restart budget exhausted", status);
-                return status;
+                return status ? status : 1;
             }
             logger->warn("Sender exited status={}; restarting in {} seconds", status, delay);
             const auto retry_at = std::min(deadline, Clock::now() + std::chrono::seconds(delay));

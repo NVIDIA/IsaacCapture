@@ -5,9 +5,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -32,7 +35,7 @@ public:
                         for (const auto& session : sessions)
                         {
                             if (session->finished())
-                                throw std::runtime_error("Recorder clock session ended");
+                                throw std::runtime_error("Sender room ended during recorder clock service");
                             // Bound work per peer so a busy recorder cannot starve other peers or shutdown.
                             for (unsigned n = 0; n < 16 && !stop.stop_requested(); ++n)
                             {

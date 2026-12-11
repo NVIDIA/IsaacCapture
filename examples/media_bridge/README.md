@@ -745,3 +745,7 @@ This adds recorder protocol compatibility. GPU processing and sender supervision
 are described above; egocap station/launcher integration and recorded-take validation remain
 separate work. Test the recorder's actual SDK metadata support before recording a
 take. No additional LiveKit SDK patches are required for these options.
+
+For continuous supervised service, pass `--seconds 0` to `media_bridge_run`; it
+also runs the sender without a time limit and retries unexpected successful exits.
+The retry budget and delay reset after 60 seconds of child uptime. Stop with Ctrl-C.
