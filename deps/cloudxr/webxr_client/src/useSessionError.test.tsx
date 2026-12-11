@@ -12,7 +12,12 @@ import { act, useEffect } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 
 import { CloudXR2DUI } from './CloudXR2DUI';
-import { useSessionError } from './useSessionError';
+import {
+  readPanelSetupError,
+  readSessionError,
+  savePanelSetupError,
+  useSessionError,
+} from './useSessionError';
 
 const storageKey = 'cxr.isaac.lastSessionError';
 const error = 'CloudXR session stopped: Connection failed (Error code: 0xC0F2220F)';
@@ -131,6 +136,57 @@ describe('restored session error banner', () => {
       expect(box().classList.contains('show')).toBe(true);
       act(() => updateError(''));
       expect(box().classList.contains('show')).toBe(false);
+    }
+  );
+});
+
+describe('panel setup error storage', () => {
+  const panelKey = 'cxr.isaac.panelSetupError';
+
+  afterEach(() => {
+    sessionStorage.clear();
+    jest.restoreAllMocks();
+  });
+
+  test('round-trips a saved message and clears it on null or empty', () => {
+    expect(readPanelSetupError()).toBeNull();
+    savePanelSetupError('Panel failed');
+    expect(sessionStorage.getItem(panelKey)).toBe('Panel failed');
+    expect(readPanelSetupError()).toBe('Panel failed');
+    savePanelSetupError(null);
+    expect(readPanelSetupError()).toBeNull();
+    savePanelSetupError('Panel failed');
+    savePanelSetupError('');
+    expect(readPanelSetupError()).toBeNull();
+  });
+
+  test('is independent of the session error key', () => {
+    sessionStorage.setItem(storageKey, error);
+    savePanelSetupError('Panel failed');
+    savePanelSetupError(null);
+    expect(readSessionError()).toBe(error);
+  });
+
+  test('readSessionError returns the stored message or an empty string', () => {
+    expect(readSessionError()).toBe('');
+    sessionStorage.setItem(storageKey, error);
+    expect(readSessionError()).toBe(error);
+  });
+
+  test.each(['getItem', 'setItem', 'removeItem'] as const)(
+    'tolerates sessionStorage.%s throwing',
+    method => {
+      jest.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new Error('Storage disabled');
+      });
+      expect(() => savePanelSetupError('Panel failed')).not.toThrow();
+      expect(() => savePanelSetupError(null)).not.toThrow();
+      expect(() => readPanelSetupError()).not.toThrow();
+      expect(() => readSessionError()).not.toThrow();
+      if (method === 'getItem') {
+        expect(readPanelSetupError()).toBeNull();
+        expect(readSessionError()).toBe('');
+      }
     }
   );
 });
