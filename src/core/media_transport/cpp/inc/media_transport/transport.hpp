@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "messages.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+namespace isaaccapture::media_transport
+{
+/// Provider endpoint and private credential. Never log the token. Factories may block/throw.
+struct Connection
+{
+    std::string url, token;
+};
+/// One fixed-size H.264 track; camera capture, encoding and presentation belong to the application.
+/// Future HEVC/AV1 support needs an explicit codec + bitstream format here, with profile/bit-depth
+/// constraints and initialization data when required. Default to H.264; reject unsupported combinations.
+/// Carry that description to subscribers before frames; layout changes require a plugin ABI revision.
+struct VideoConfig
+{
+    std::string track = "cam";
+    std::uint32_t width = 0, height = 0, fps = 30, bitrate_bps = 4000000;
+};
+struct EncodedFrame
+{
+    // Owns one Annex-B H.264 access unit. Nonzero timestamp uses the sender's monotonic clock.
+    // For future codecs, keep owned bytes/IDs/timestamps; define the unit per configured format
+    // (e.g. HEVC access unit or AV1 temporal unit of OBUs), not an assumed H.264 NAL layout.
+    // keyframe must denote a usable random-access point with required initialization available;
+    // reordered output also needs explicit presentation/decode timing, beyond this low-delay contract.
+    std::vector<std::uint8_t> data;
+    std::uint64_t timestamp_us = 0;
+    std::uint32_t frame_id = 0;
+    bool keyframe = false;
+};
+/// Apply these requests to the application encoder before publishing its next access unit.
+struct Feedback
+{
+    bool keyframe_requested = false;
+    std::optional<std::uint64_t> target_bitrate_bps;
+};
+struct DecodedFrame
+{
+    // Keep shared ownership while reading pixels, including after session/Plugin destruction.
+    // Tightly packed CPU RGBA only: byte_size covers width * height * 4 bytes.
+    // Missing IDs/timestamps remain absent; remote monotonic time is not local-clock qualified.
+    std::shared_ptr<const std::uint8_t> pixels;
+    std::size_t byte_size = 0;
+    int width = 0, height = 0;
+    std::optional<std::uint64_t> sender_timestamp_us;
+    std::optional<std::uint32_t> frame_id;
+};
+/// Local worker reads and newest-slot overwrites, not network loss or photon-to-photon latency.
+struct ReceiveStats
+{
+    std::uint64_t received = 0, overwritten = 0;
+    std::string decoder;
+};
+/// Use each session from one application thread. Providers own SDK callbacks and bounded queues.
+/// Destructors must stop callbacks and must not throw. No automatic reconnect or replay is promised.
+class Publisher
+{
+public:
+    virtual ~Publisher() = default;
+    virtual Feedback feedback() = 0;
+    // Consumes the owned access unit; false indicates local rejection, not delivery status.
+    // Invalid input may throw std::invalid_argument; runtime failures may throw std::exception.
+    virtual bool publish(EncodedFrame frame) = 0;
+};
+class Subscriber
+{
+public:
+    virtual ~Subscriber() = default;
+    // Nonblocking newest-frame read; empty means no new frame. Errors throw.
+    virtual std::optional<DecodedFrame> take() = 0;
+    // Terminal session state; drain take() before ending because a final frame may remain.
+    virtual bool finished() = 0;
+    virtual ReceiveStats stats() = 0;
+};
+/// Implement these factories plus Publisher, Subscriber and MessageSession in a new provider.
+/// Keep SDK dependencies inside the provider; selecting it must not require other SDKs.
+/// Video is Annex-B H.264 in and CPU RGBA out. Adding a codec requires explicit configuration,
+/// capability negotiation and matching encoder/decoder support; never infer it from payload bytes.
+class Transport
+{
+public:
+    virtual ~Transport() = default;
+    virtual std::unique_ptr<MessageSession> messages(const Connection&, const MessageConfig&) = 0;
+    virtual std::unique_ptr<Publisher> publisher(const Connection&, const VideoConfig&) = 0;
+    virtual std::unique_ptr<Subscriber> subscriber(const Connection&,
+                                                   const std::string& publisher,
+                                                   const std::string& track) = 0;
+};
+inline constexpr std::uint32_t plugin_abi_version = 2;
+inline constexpr const char* plugin_entry_name = "isaac_media_transport_plugin_v2";
+// Export extern "C" const PluginApi* isaac_media_transport_plugin_v2() returning {2, create, destroy}.
+// Build against matching headers, compiler, standard library and ABI settings. This is an
+// experimental same-toolchain C++ ABI, not a stable third-party binary interface.
+struct PluginApi
+{
+    std::uint32_t version;
+    Transport* (*create)();
+    void (*destroy)(Transport*);
+};
+using PluginEntry = const PluginApi* (*)();
+/// Loads a trusted absolute library path with RTLD_LOCAL and checks the factory ABI.
+/// Sessions and retained pixels keep the provider instance alive. DSOs stay mapped until exit
+/// so SDK threads, exit handlers and provider exception destructors retain executable code.
+/// Native libraries execute application code: this is not a sandbox or a discovery service.
+class Plugin
+{
+public:
+    explicit Plugin(const std::string& library);
+    std::shared_ptr<MessageSession> messages(const Connection&, const MessageConfig&) const;
+    std::shared_ptr<Publisher> publisher(const Connection&, const VideoConfig&) const;
+    std::shared_ptr<Subscriber> subscriber(const Connection&, const std::string& publisher, const std::string& track) const;
+
+private:
+    std::shared_ptr<Transport> transport;
+};
+}
