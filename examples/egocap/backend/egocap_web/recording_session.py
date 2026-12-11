@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import os
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
@@ -103,11 +104,25 @@ if TYPE_CHECKING:
     from egocap_web.livekit_recording import LiveKitRecordingSource
 from recording_service import RecordingService as _RecordingService
 from recording_service import RecordingSnapshot as ServiceSnapshot
+from recording_service.recorder import EpisodeFormat
 from recording_service.stage_clock import StageClock
 
 _T = TypeVar("_T")
 
 logger = logging.getLogger("isaaccapture.egocap.recording_session")
+
+
+@functools.cache
+def _episode_format() -> EpisodeFormat | None:
+    """The episode format chosen at startup, bound once for every recorder and recovery scan; None is native."""
+    from egocap_web.operator_settings import EPISODE_WRITER_ENV
+
+    if os.environ.get(EPISODE_WRITER_ENV, "egocap") != "human1m":
+        return None
+    from recording_service.human1m_recorder import Human1MFormat
+
+    return Human1MFormat()
+
 
 #: Overall bound on close()'s own settlement work (joining an in-flight
 #: operation, draining the current ingress, closing the service) --
@@ -640,7 +655,7 @@ class RecordingSessionCoordinator:
         if self.before_session_opens is not None:
             await asyncio.to_thread(self.before_session_opens)
         self._status = SessionStatus.OPENING
-        service = _RecordingService(self._config_factory())
+        service = _RecordingService(self._config_factory(), episode_format=_episode_format())
         # Assigned BEFORE the await below: a failure or cancellation here
         # must not orphan a service instance that may have already
         # acquired real resources -- self._service is the one place close()
@@ -1415,7 +1430,7 @@ class RecordingSessionCoordinator:
             if not await asyncio.to_thread(session_path.is_dir):
                 raise CoordinatorBusyError(SESSION_GONE)
             raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
-        service = _RecordingService(self._scan_config_factory())
+        service = _RecordingService(self._scan_config_factory(), episode_format=_episode_format())
         # Whether the beat that stops when this service closes was this process's own. It was not when the
         # session's lock was refused: then another recorder holds it, and its beat goes on.
         own_beat = True
@@ -1530,7 +1545,7 @@ class RecordingSessionCoordinator:
         async with self._scan_lock:
             try:
                 config = self._scan_config_factory()
-                scanner = _RecordingService(config)
+                scanner = _RecordingService(config, episode_format=_episode_format())
                 skip = self.open_session_id()
 
                 def read() -> tuple[PendingEpisode, ...]:

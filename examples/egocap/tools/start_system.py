@@ -137,7 +137,7 @@ from egocap_web.camera_assignment import (
     read_assignment,
     write_assignment,
 )
-from egocap_web.operator_settings import OPERATOR_SETTINGS_FILE_ENV
+from egocap_web.operator_settings import EPISODE_WRITER_ENV, EPISODE_WRITERS, OPERATOR_SETTINGS_FILE_ENV
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -2171,6 +2171,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--host-lan-ip", help="this PC's address toward the Orin (default: found from the route)")
     parser.add_argument(
+        "--episode-writer",
+        choices=EPISODE_WRITERS,
+        default="egocap",
+        help="the format the recorder writes each episode in",
+    )
+    parser.add_argument(
         "--mock-tracking",
         action="store_true",
         help="CaptureServer gives synthetic tracking (no headset); the Orin camera and the recording stay real",
@@ -2452,6 +2458,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         pythonpath = os.pathsep.join(
             [
                 *(str(EGOCAP_ROOT / sub) for sub in ("backend", "recording", "capture_server", ".")),
+                # The Human-1M shard writer is imported from the repository root, not installed.
+                *([str(REPO_ROOT)] if args.episode_writer == "human1m" else []),
             ]
         )
 
@@ -2542,6 +2550,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # The calibration directory this launcher planned from, the file the camera roles this start
                 # read are saved in, and the station file.
                 **station_environment(station_calibration, settings_file, args.station_config),
+                EPISODE_WRITER_ENV: args.episode_writer,
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.

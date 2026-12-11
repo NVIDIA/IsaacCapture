@@ -66,6 +66,9 @@ class EpisodeFormat(Protocol):
 
     kind: str
 
+    def unavailable(self, manifest: EpisodeManifest) -> list[str]:
+        """What the format cannot record this take without; empty when it can."""
+
     def open_recorder(self, context: TakeContext) -> DataRecorder:
         """Create the pending directory and the recorder that fills it (encoders are started separately)."""
 
@@ -91,6 +94,9 @@ class EpisodeFormat(Protocol):
 
     def finalize(self, session_path: Path, manifest: EpisodeManifest) -> Path:
         """Publish the pending directory at its final place; a repeat after a crash returns the owned path."""
+
+    def discardable_pending(self, session_path: Path, manifest: EpisodeManifest) -> Path | None:
+        """Validate discard ownership without changing the take or its durable intent."""
 
     def remove(self, session_path: Path, manifest: EpisodeManifest) -> None:
         """Delete only this take's pending data."""

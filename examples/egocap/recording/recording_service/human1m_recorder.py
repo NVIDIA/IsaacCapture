@@ -1,0 +1,636 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Human-1M take format: a recorder that feeds the shard writer, and the operations on its directory.
+
+A pending take is a container directory. ``identity.json`` states the owning episode and ``shard`` is the
+writer's destination (its staging sits beside it as ``shard.partial``). ``delivery.json`` holds the sealed
+delivery counts that the shard cannot. Only ``shard`` is ever published, so the container is the
+take's identity until the rename and is deleted after it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import threading
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import cv2
+
+from egocap.recording.capture_qc import (
+    AVATAR_HAND_LIVENESS,
+    CAMERA_FRAME_PARITY,
+    CAMERA_MIN_FPS,
+    PICO_BODY_JOINTS,
+    SUSTAINED_FREEZE,
+    TRACKING_GAP,
+    TRACKING_GAP_WARNING,
+    CaptureQcConfig,
+)
+from egocap.recording.dataset_check import CheckResult, Outcome, QualityReport
+from egocap.recording.episode_layout import (
+    IDENTITY_ATTR,
+    AlreadyPublished,
+    EpisodeManifest,
+    episode_dir_names,
+    final_dir,
+    fsync_dir,
+    fsync_tree,
+    write_json_atomic,
+)
+from egocap.recording.episode_store import NumericSourceSpec, VideoSourceSpec
+
+from .human1m_align import Aligner, Row
+from .human1m_encoder import create_human1m_encoder
+from .human1m_fields import Human1MInputs, MissingEvidence, observation_fields
+from .models import NumericSample, PixelFormat, VideoSample
+from .recorder import DataRecorder, TakeContext
+
+logger = logging.getLogger("isaaccapture.egocap.recording.human1m")
+
+KIND = "human1m"
+IDENTITY_FILE = "identity.json"
+DELIVERY_FILE = "delivery.json"
+SHARD_DIR = "shard"
+#: Episode metadata the shard declares; one the take does not know is delivered as an explicit null.
+REQUIRED_METADATA = (
+    "rig_id",
+    "collector_id",
+    "scene_id",
+    "scene",
+    "environment",
+    "country",
+    "capture_privacy",
+    "task_diversity_id",
+)
+VIDEO_PREFIX = "observation.images."
+#: How long a frame may wait for the writer to have capacity before the take fails.
+FRAME_WAIT_S = 10.0
+_FRAME_POLL_S = 0.005
+
+
+class Human1MError(RuntimeError):
+    """The take cannot be delivered as a Human-1M shard."""
+
+
+def _writer():
+    """The shard writer module, imported on first use so the native path never needs its dependencies."""
+    from data_quality_toolkit.human1m import writer
+
+    return writer
+
+
+class Human1MDataRecorder:
+    """Records one take: aligned rows to the shard writer, each chosen image to its encoder once."""
+
+    def __init__(
+        self,
+        context: TakeContext,
+        inputs: Human1MInputs,
+        *,
+        make_encoder: Callable[..., Any] = create_human1m_encoder,
+        begin_shard: Callable[..., Any] | None = None,
+    ) -> None:
+        """Declare the take; nothing is created until :meth:`start`."""
+        self._ctx = context
+        self._inputs = inputs
+        self._make_encoder = make_encoder
+        self._begin_shard = begin_shard
+        self._views = {v.name: v for v in context.video_sources}
+        reference = inputs.reference_view
+        if reference not in self._views:
+            raise Human1MError(f"reference view {reference!r} is not a recorded camera")
+        self._reference = reference
+        rate = self._views[reference].fps
+        self._aligner = Aligner(
+            reference,
+            rate,
+            [n for n in self._views if n != reference],
+            [s.name for s in context.numeric_sources],
+            offsets=inputs.offsets,
+        )
+        self._lock = threading.Lock()
+        self._findings: list[Any] = []
+        self._shard = None
+        self._episode = None
+        self._encoders: dict[str, Any] = {}
+        self._frames: dict[str, int] = {}
+        self._rows = 0
+        self._published = False
+        self._encoder_released: dict[str, bool] = {}
+
+    @property
+    def container(self) -> Path:
+        """The take's pending directory."""
+        return self._ctx.pending_dir
+
+    @property
+    def findings(self) -> list[Any]:
+        """Every validation finding the writer delivered so far."""
+        with self._lock:
+            return list(self._findings)
+
+    def _on_finding(self, finding: Any) -> None:
+        with self._lock:
+            self._findings.append(finding)
+
+    def _video_id(self, name: str) -> str:
+        """The video ID of camera ``name``: the mapped one, else ``main`` for the reference, else its name."""
+        mapped = self._inputs.view_ids.get(name)
+        return mapped or VIDEO_PREFIX + ("main" if name == self._reference else name)
+
+    def start(self) -> None:
+        """Open the shard and episode and start one encoder per camera at the writer's reserved paths."""
+        missing = self._inputs.missing()
+        if missing:
+            # Take-invariant inputs are checked once, before the writer or any encoder exists.
+            raise MissingEvidence(", ".join(missing))
+        manifest = self._ctx.manifest
+        begin = self._begin_shard or _writer().begin_shard
+        fps = self._views[self._reference].fps
+        config = {
+            "layout": "collection",
+            "fps": int(round(fps)),
+            "views": {self._video_id(n): {"width": v.width, "height": v.height} for n, v in self._views.items()},
+        }
+        self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
+        metadata = {key: None for key in REQUIRED_METADATA}
+        metadata.update({"task": manifest.task, **dict(self._inputs.metadata)})
+        metadata["episode_id"] = manifest.episode_id
+        calibration = self._inputs.calibration or {"views": {}, "extrinsics": {}}
+        self._episode = self._shard.begin_episode(metadata, calibration)
+        for name, spec in self._views.items():
+            path = self._episode.reserve_video_path(self._video_id(name), (spec.width, spec.height), "h264")
+            options = {"video_encoder_options": spec.encoder_options} if spec.encoder_options else None
+            # Rows come at the reference rate, so every view is encoded at the delivery cadence.
+            self._encoders[name] = self._make_encoder(
+                spec.encoder, str(path), spec.width, spec.height, fps, source_config=options
+            )
+            self._frames[name] = 0
+
+    def append(self, sample: NumericSample | VideoSample) -> None:
+        """Consume one sample; every row it completes is delivered before this returns."""
+        for row in self._aligner.push(sample):
+            self._deliver(row)
+
+    def _deliver(self, row: Row) -> None:
+        assert self._episode is not None
+        fields = observation_fields(row, self._inputs)
+        frame = self._begin_frame(row)
+        try:
+            for name, value in fields.items():
+                frame.write(name, value)
+            images = {self._reference: row.reference, **row.views}
+            for name, sample in images.items():
+                self._write_image(name, sample)
+        except BaseException:
+            frame.discard()
+            raise
+        frame.end()
+        self._rows += 1
+
+    def _write_image(self, name: str, sample: VideoSample) -> None:
+        try:
+            self._encoders[name].write(self._bgr(sample))
+        except Exception as exc:
+            # The writer reports the encoder's own reason; the take is over either way.
+            self._episode.submit_video_file(self._video_id(name), failure_reason=f"encoder stopped: {exc}")
+            raise
+        self._frames[name] += 1
+
+    def _begin_frame(self, row: Row):
+        deadline = time.monotonic() + FRAME_WAIT_S
+        while True:
+            try:
+                return self._episode.begin_frame(row.index, row.time)
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Human1MError(f"the writer accepted no row {row.index} within {FRAME_WAIT_S} s") from None
+                time.sleep(_FRAME_POLL_S)
+
+    @staticmethod
+    def _bgr(sample: VideoSample):
+        return (
+            cv2.cvtColor(sample.image, cv2.COLOR_RGB2BGR)
+            if sample.pixel_format is PixelFormat.RGB8
+            else sample.image
+        )
+
+    def seal(self) -> dict[str, int]:
+        """Resolve what remains, close the encoders, submit the videos and publish the shard."""
+        for row in self._aligner.finish():
+            self._deliver(row)
+        if not self._release(abandon=False):
+            raise Human1MError("a video encoder did not confirm its release")
+        assert self._episode is not None and self._shard is not None
+        for name in self._views:
+            self._episode.submit_video_file(self._video_id(name), self._frames[name])
+        self._episode.end_episode()
+        self._shard.end_shard()
+        blocking = [f for f in self.findings if f.effect == "publication_blocked"]
+        if blocking:
+            raise Human1MError(
+                "the writer blocked publication: " + "; ".join(f"{f.code}: {f.message}" for f in blocking)
+            )
+        self._published = True
+        ledger = self._aligner.ledger()
+        self._write_delivery(ledger)
+        return {name: entry.consumed for name, entry in ledger.items()}
+
+    def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
+        record = {
+            "rows": self._rows,
+            "frames": dict(self._frames),
+            "reference": self._reference,
+            "video_ids": {n: self._video_id(n) for n in self._views},
+            "ledger": {
+                n: {"consumed": e.consumed, "selected": e.selected, "unused": e.unused} for n, e in ledger.items()
+            },
+            "findings": [{"code": f.code, "effect": f.effect, "message": f.message} for f in self.findings],
+        }
+        write_json_atomic(self.container / DELIVERY_FILE, record)
+        fsync_tree(self.container)
+
+    def _release(self, *, abandon: bool) -> bool:
+        confirmed = True
+        for name, encoder in self._encoders.items():
+            # release() may set its own closed flag before raising; a second no-op is no confirmation.
+            if name in self._encoder_released and (self._encoder_released[name] or not abandon):
+                confirmed = self._encoder_released[name] and confirmed
+                continue
+            try:
+                ok = encoder.abandon() if abandon else encoder.release()
+                self._encoder_released[name] = ok is not False
+            except Exception:  # noqa: BLE001 - one encoder that fails must not hide the others
+                logger.exception("releasing the encoder of %s failed", name)
+                self._encoder_released[name] = False
+            confirmed = self._encoder_released[name] and confirmed
+        return confirmed
+
+    def abort(self) -> bool:
+        """Release a take whose record is kept; True only when every encoder and the writer's threads are gone.
+
+        The take's manifest already names the interruption, and the writer's only cleanup of an unfinished shard
+        deletes its staging, so nothing of the shard is kept.
+        """
+        confirmed = self._release(abandon=False)
+        # Live encoders still own their reserved files; never remove staging while release is unconfirmed.
+        if confirmed and not self._published:
+            confirmed = self._discard_shard()
+        return confirmed
+
+    def _discard_shard(self) -> bool:
+        if self._shard is None:
+            return True
+        try:
+            self._shard.discard()
+        except Exception:  # noqa: BLE001 - the caller keeps the take and may call again
+            logger.exception("discarding the shard failed")
+            return False
+        return True
+
+    def abandon(self) -> bool:
+        """Stop the encoders and delete the shard's staging, for a take whose data is going."""
+        gone = self._release(abandon=True)
+        if gone and not self._published:
+            gone = self._discard_shard()
+        return gone
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _shard_identity(shard: Path) -> str | None:
+    """The episode ID in a published shard's episode table, or None when it cannot be read."""
+    try:
+        import pyarrow.parquet as pq
+        from data_quality_toolkit.human1m import schema
+
+        table = pq.read_table(
+            shard / schema.EPISODES_PATH.format(chunk_index=0, file_index=0), columns=["episode_id"]
+        )
+        ids = table.column("episode_id").to_pylist()
+        return ids[0] if len(ids) == 1 else None
+    except Exception:  # noqa: BLE001 - an unreadable shard states no owner
+        return None
+
+
+def _video_properties(shard: Path, video_id: str) -> tuple[int, int, int] | None:
+    """Width, height and frame count the closed MP4 states, or None when it cannot be opened."""
+    from data_quality_toolkit.human1m import schema
+
+    path = shard / schema.VIDEO_PATH.format(video_key=video_id, chunk_index=0, file_index=0)
+    capture = cv2.VideoCapture(str(path))
+    try:
+        if not capture.isOpened():
+            return None
+        return (
+            int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+            int(capture.get(cv2.CAP_PROP_FRAME_COUNT)),
+        )
+    finally:
+        capture.release()
+
+
+def _video_issues(shard: Path, name: str, delivery: Mapping[str, Any], rows: int) -> list[str]:
+    video_id = delivery.get("video_ids", {}).get(name)
+    found = _video_properties(shard, video_id) if video_id else None
+    if found is None:
+        return [f"{name}: the video was not published or cannot be opened"]
+    written = delivery.get("frames", {}).get(name)
+    if found[2] != written or found[2] != rows:
+        return [f"{name}: the video holds {found[2]} frames, delivery wrote {written} for {rows} rows"]
+    return []
+
+
+class Human1MFormat:
+    """Operations on a Human-1M take's directories. ``inputs_for`` supplies the take's private inputs."""
+
+    kind = KIND
+
+    def __init__(self, inputs_for: Callable[[EpisodeManifest], Human1MInputs] | None = None) -> None:
+        """Hold the provider of each take's :class:`Human1MInputs`; none supplies no inputs."""
+        self._inputs_for = inputs_for or (lambda manifest: Human1MInputs())
+
+    # -- paths ------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _pending(session_path: Path, manifest: EpisodeManifest) -> Path:
+        name, _ = episode_dir_names(manifest.episode_index)
+        path = session_path / manifest.pending_path
+        if manifest.pending_path != name or path.is_symlink():
+            raise ValueError(f"manifest path {manifest.pending_path!r} is not the canonical {name!r}")
+        return path
+
+    def unavailable(self, manifest: EpisodeManifest) -> list[str]:
+        """What the take's take-invariant inputs lack, so it is refused before anything is written."""
+        return self._inputs_for(manifest).missing()
+
+    def open_recorder(self, context: TakeContext) -> DataRecorder:
+        """Create the container with its identity, and the recorder that fills it."""
+        manifest = context.manifest
+        context.pending_dir.mkdir()
+        write_json_atomic(context.pending_dir / IDENTITY_FILE, {IDENTITY_ATTR: manifest.episode_id})
+        fsync_tree(context.pending_dir)
+        fsync_dir(context.pending_dir.parent)
+        return Human1MDataRecorder(context, self._inputs_for(manifest))
+
+    # -- checks -----------------------------------------------------------------------------------------------
+    def check_integrity(
+        self,
+        pending_dir: Path,
+        numeric: tuple[NumericSourceSpec, ...],
+        video: tuple[VideoSourceSpec, ...],
+        required_sources: tuple[str, ...],
+        expected_counts: Mapping[str, int],
+        stand_aside: Callable[[], None] | None = None,
+    ) -> QualityReport:
+        """The published shard is present, owned, and agrees with the delivery record and every required source."""
+        issues: list[str] = []
+        delivery = _read_json(pending_dir / DELIVERY_FILE)
+        shard = pending_dir / SHARD_DIR
+        if delivery is None:
+            issues.append("the delivery record is missing or unreadable")
+        if not shard.is_dir():
+            issues.append("the shard was not published")
+        elif (pending_dir / (SHARD_DIR + ".partial")).exists():
+            issues.append("staging was left beside the published shard")
+        elif delivery is not None:
+            issues.extend(self._compare(pending_dir, delivery, video, required_sources, expected_counts))
+        outcome = Outcome.FAILED if issues else Outcome.PASSED
+        result = CheckResult("human1m_integrity", outcome, tuple(issues))
+        return QualityReport(outcome, tuple(issues), (), (result,))
+
+    @staticmethod
+    def _compare(
+        pending_dir: Path,
+        delivery: Mapping[str, Any],
+        video: tuple[VideoSourceSpec, ...],
+        required: tuple[str, ...],
+        expected: Mapping[str, int],
+    ) -> list[str]:
+        import pyarrow.parquet as pq
+        from data_quality_toolkit.human1m import schema
+
+        shard = pending_dir / SHARD_DIR
+        try:
+            rows = pq.ParquetFile(shard / schema.DATA_PATH.format(chunk_index=0, file_index=0)).metadata.num_rows
+        except Exception:  # noqa: BLE001 - the exception text can carry a local path; operator lines must not
+            return ["the observation table cannot be read"]
+        issues = []
+        if rows != delivery.get("rows"):
+            issues.append(f"the observation table has {rows} rows, delivery recorded {delivery.get('rows')}")
+        ledger = delivery.get("ledger", {})
+        for name, count in expected.items():
+            entry = ledger.get(name)
+            if entry is None or entry["consumed"] != count:
+                issues.append(f"{name}: consumed {entry and entry['consumed']} of {count} appended samples")
+        for name in required:
+            entry = ledger.get(name)
+            if entry is None or entry["selected"] <= 0:
+                issues.append(f"{name}: no sample reached the dataset")
+        for spec in video:
+            issues.extend(_video_issues(shard, spec.name, delivery, rows))
+        owner = (_read_json(pending_dir / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+        if owner is None or _shard_identity(shard) != owner:
+            issues.append("the episode table's owner is not the take's")
+        return issues
+
+    def check_capture(self, pending_dir: Path, policy: CaptureQcConfig) -> QualityReport:
+        """Judge what the shard shows (duration, encoded size); every other enabled check is named unmeasurable."""
+        results: list[CheckResult] = []
+        warnings: list[str] = []
+        delivery = _read_json(pending_dir / DELIVERY_FILE) or {}
+        shard = pending_dir / SHARD_DIR
+        if policy.duration_limits_s is not None:
+            results.append(self._duration(shard, policy, warnings))
+        for name, size in policy.camera_expected_size:
+            results.append(self._size(shard, name, size, delivery, warnings))
+        for name in self._unmeasurable(policy):
+            issue = f"{name} cannot be measured: a Human-1M take holds aligned rows, not the raw streams"
+            results.append(CheckResult(name, Outcome.ERROR, (issue,)))
+        issues = tuple(i for r in results for i in r.issues)
+        order = (Outcome.ERROR, Outcome.FAILED)
+        outcome = next((o for o in order if any(r.outcome is o for r in results)), Outcome.PASSED)
+        return QualityReport(outcome, issues, tuple(warnings), tuple(results))
+
+    @staticmethod
+    def _unmeasurable(policy: CaptureQcConfig) -> list[str]:
+        # The service's decision recognizes canonical gate names; a different label silently becomes advisory.
+        named = {
+            # Gate switches are independent of source declarations; a disabled gate cannot hold publication.
+            CAMERA_MIN_FPS: policy.camera_min_fps_enabled and bool(policy.camera_expected_fps),
+            CAMERA_FRAME_PARITY: bool(policy.camera_parity),
+            SUSTAINED_FREEZE: policy.freeze_enabled and bool(policy.pose_streams),
+            AVATAR_HAND_LIVENESS: bool(policy.avatar_hand_sources),
+            PICO_BODY_JOINTS: policy.pico_body is not None,
+            (TRACKING_GAP if policy.tracking_gap_marks_bad else TRACKING_GAP_WARNING): bool(
+                policy.tracking_gap_sources
+            ),
+        }
+        return [name for name, enabled in named.items() if enabled]
+
+    @staticmethod
+    def _duration(shard: Path, policy: CaptureQcConfig, warnings: list[str]) -> CheckResult:
+        import pyarrow.parquet as pq
+        from data_quality_toolkit.human1m import schema
+
+        try:
+            stamps = pq.read_table(
+                shard / schema.DATA_PATH.format(chunk_index=0, file_index=0), columns=["timestamp"]
+            ).column("timestamp")
+            seconds = float(stamps[len(stamps) - 1].as_py())
+        except Exception as exc:  # noqa: BLE001
+            return CheckResult("duration", Outcome.ERROR, (f"the take's duration cannot be read: {exc}",))
+        low, high = policy.duration_limits_s
+        if low <= seconds <= high:
+            return CheckResult("duration", Outcome.PASSED, measurements={"duration_s": seconds})
+        issue = f"the take lasts {seconds:.1f} s, outside {low}-{high} s"
+        if policy.duration_marks_bad:
+            return CheckResult("duration", Outcome.FAILED, (issue,), measurements={"duration_s": seconds})
+        warnings.append(issue)
+        return CheckResult("duration", Outcome.PASSED, measurements={"duration_s": seconds})
+
+    @staticmethod
+    def _size(shard: Path, name: str, size: Any, delivery: Mapping[str, Any], warnings: list[str]) -> CheckResult:
+        video_id = delivery.get("video_ids", {}).get(name)
+        found = _video_properties(shard, video_id) if video_id else None
+        if found is None:
+            return CheckResult(f"size:{name}", Outcome.ERROR, (f"{name}: the encoded video cannot be read",))
+        if size is not None and tuple(found[:2]) != tuple(size):
+            warnings.append(f"{name}: encoded {found[0]}x{found[1]}, expected {size[0]}x{size[1]}")
+        return CheckResult(f"size:{name}", Outcome.PASSED)
+
+    # -- late attributes, locate, publish, remove ---------------------------------------------------------------
+    def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
+        """A published shard has no place for service attributes, so there is nothing to record."""
+
+    def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
+        identity = (_read_json(pending / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+        if identity == manifest.episode_id:
+            return
+        removal = manifest.discard_requested or (
+            manifest.storage_phase == "CHECKED" and manifest.finalization == "REMOVE"
+        )
+        if identity is not None or not (
+            manifest.storage_phase == "WRITING" or (removal and not any(pending.iterdir()))
+        ):
+            raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
+
+    def locate(self, session_path: Path, manifest: EpisodeManifest) -> str:
+        """``"pending"`` while the container holds the take, ``"final"`` once the shard is published."""
+        pending = self._pending(session_path, manifest)
+        final = final_dir(session_path, manifest)
+        if pending.exists():
+            if final.exists():
+                # An interrupted publication leaves the container behind a shard that already moved.
+                if (pending / SHARD_DIR).exists() or _shard_identity(final) != manifest.episode_id:
+                    raise FileExistsError(f"both {pending} and {final} exist; refusing to choose")
+                return "final"
+            self._owned_container(pending, manifest)
+            return "pending"
+        if final.exists():
+            if _shard_identity(final) != manifest.episode_id:
+                raise FileExistsError(f"{final} exists but is not owned by episode {manifest.episode_id!r}")
+            return "final"
+        raise FileNotFoundError(f"neither {pending} nor {final} exists")
+
+    @staticmethod
+    def _marker(pending: Path) -> str | None:
+        """The episode ID the container's ownership marker names, or None when it is absent or unreadable."""
+        return (_read_json(pending / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+
+    def _destroy_published_container(
+        self, session_path: Path, pending: Path, final: Path, manifest: EpisodeManifest
+    ) -> None:
+        """Delete what the container still holds after the shard moved; safe to run again after any partial run.
+
+        Contents go first and the ownership marker last, so every interrupted state still names its owner. The
+        marker and the published shard are checked again before every deletion; an empty directory holds nothing
+        and needs no marker, which is the only state a crash between the marker and the directory can leave.
+        """
+        while pending.exists():
+            children = sorted(pending.iterdir(), key=lambda child: child.name == IDENTITY_FILE)
+            if not children:
+                pending.rmdir()
+                break
+            # Re-verified per step: an owner that changed since the last step ends the cleanup untouched.
+            if self._marker(pending) != manifest.episode_id or _shard_identity(final) != manifest.episode_id:
+                raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
+            child = children[0]
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        fsync_dir(session_path)
+
+    def finalize(self, session_path: Path, manifest: EpisodeManifest) -> Path:
+        """Rename only the shard to its final place, then delete the container; repeatable after a crash."""
+        pending = self._pending(session_path, manifest)
+        final = final_dir(session_path, manifest)
+        shard = pending / SHARD_DIR
+        if not shard.exists():
+            if final.exists() and _shard_identity(final) == manifest.episode_id:
+                # The rename already happened; only the container is left to clear.
+                self._destroy_published_container(session_path, pending, final, manifest)
+                return final
+            raise FileNotFoundError(f"{shard} is not published")
+        if final.exists():
+            raise FileExistsError(f"both {shard} and {final} exist; refusing to overwrite")
+        # Ownership of both the container and the shard is checked right before the rename that publishes it.
+        if self._marker(pending) != manifest.episode_id or _shard_identity(shard) != manifest.episode_id:
+            raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
+        final.parent.mkdir(parents=True, exist_ok=True)
+        shard.rename(final)
+        fsync_dir(final.parent)
+        self._destroy_published_container(session_path, pending, final, manifest)
+        return final
+
+    def discardable_pending(self, session_path: Path, manifest: EpisodeManifest) -> Path | None:
+        """Validate container ownership before a discard intent; published output can never be discarded."""
+        pending = self._pending(session_path, manifest)
+        if manifest.storage_phase in ("FINALIZED", "QUARANTINED"):
+            raise AlreadyPublished("the take is finalized output and is never deleted by discard")
+        # An owned pending container can be discarded even when the proposed final destination is unusable.
+        if pending.exists():
+            self._owned_container(pending, manifest)
+            if manifest.storage_phase == "CHECKED" and not (pending / SHARD_DIR).exists():
+                try:
+                    final = final_dir(session_path, manifest)
+                except (ValueError, PermissionError):
+                    return pending
+                if final.exists() and _shard_identity(final) == manifest.episode_id:
+                    raise AlreadyPublished(
+                        "the take is already in its final place and is never deleted by discard"
+                    )
+            return pending
+        final = final_dir(session_path, manifest)
+        if final.exists() and manifest.storage_phase != "DISCARDED":
+            raise AlreadyPublished("the take is already in its final place and is never deleted by discard")
+        return None
+
+    def remove(self, session_path: Path, manifest: EpisodeManifest) -> None:
+        """Delete this take's container, preserving its ownership marker until all contents are gone."""
+        pending = self.discardable_pending(session_path, manifest)
+        if pending is None:
+            return
+        # Keep identity last so an interrupted removal remains provably owned and retryable.
+        for child in sorted(pending.iterdir(), key=lambda child: child.name == IDENTITY_FILE):
+            self._owned_container(pending, manifest)
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        pending.rmdir()
+        fsync_dir(session_path)
