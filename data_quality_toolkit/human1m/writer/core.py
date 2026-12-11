@@ -15,6 +15,7 @@ import dataclasses
 import functools
 import logging
 import math
+import os
 import queue
 import re
 import shutil
@@ -154,12 +155,15 @@ class ShardWriter:
         self._inflight = 0
         self._inflight_cv = threading.Condition()
         self._lock = threading.Lock()
-        self.destination = destination
+        self.destination = Path(os.path.abspath(destination))
+        destination = self.destination
         self.max_open_rows = MAX_OPEN_ROWS
         self.failed = False
         self.published = False
         self._discarded = False
         self._cancelled = False
+        self._close_done: threading.Event | None = None
+        self._discard_done: threading.Event | None = None
         self._discard_error: Exception | None = None
         self._close_lock = threading.RLock()
         self._admit = threading.RLock()
@@ -168,6 +172,8 @@ class ShardWriter:
         except ValueError as error:
             raise self._refuse("config.invalid", str(error), phase="declaration") from None
         self._check_config(self.config)
+        # Advisory only: publishing can still replace an empty destination directory created later.
+        # Closing that needs renameat2 RENAME_NOREPLACE (Linux-only), so it is not done.
         if destination.exists():
             raise self._refuse("shard.destination", f"{destination} already exists", phase="declaration")
         self.staging = destination.with_name(destination.name + ".partial")
@@ -245,9 +251,10 @@ class ShardWriter:
         if self._handler is not None:
             try:
                 self._handler(finding)
-            except Exception:  # noqa: BLE001 - a handler must not change files or verdicts
+            except BaseException:  # noqa: BLE001 - callbacks must not terminate a worker or strand delivery
                 logger.exception("validation handler raised for %s", finding.code)
 
+    # TODO(follow-up): settle a detached batch if an asynchronous signal interrupts delivery between callbacks.
     def _deliver_deferred(self) -> None:
         pending, self._local.pending = getattr(self._local, "pending", []), []
         for finding in pending:
@@ -383,14 +390,19 @@ class ShardWriter:
         All episodes must be ended first. Returns ``None``: the outcome is carried by findings (``effect`` is
         ``publication_blocked`` when the shard could not be published) and by the destination, which exists
         only when the shard was published. A blocked shard leaves ``<destination>.partial`` for
-        :meth:`discard`. Do not call from a validation handler.
+        :meth:`discard`. Do not call from a validation handler or an ``on_complete`` callback.
         """
+        self._refuse_on_writer_thread()
         with self._close_lock:
             done = self._close_admission()
             done.wait()
             self._thread.join()
             self._verifier.join()
             self._await_deliveries()
+
+    def _refuse_on_writer_thread(self) -> None:
+        if threading.current_thread() is self._thread:
+            raise UsageError("shutdown cannot be requested from an on_complete callback; signal another thread")
 
     @_admitted
     def _close_admission(self) -> threading.Event:
@@ -402,7 +414,7 @@ class ShardWriter:
                 "shard.episode_open", "end the open episode before ending the shard", phase="shard_close"
             )
         self._closed = True
-        done = threading.Event()
+        done = self._close_done = threading.Event()
         self._tasks.put(("shard", done))
         return done
 
@@ -413,23 +425,34 @@ class ShardWriter:
         written, running callbacks finish, and only this handle's ``<destination>.partial`` is removed, so the
         destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
         published shard raises ``UsageError`` and never touches it. A cleanup failure is delivered as a
-        ``shard.discard`` finding and raised as ``WriterError``.
+        ``shard.discard`` finding and raised as ``WriterError``. Not callable from an ``on_complete`` callback.
         """
+        self._refuse_on_writer_thread()
         with self._close_lock:
-            if not self._cancel_admission():
-                return
-            if self._thread.is_alive():
-                done = threading.Event()
-                self._tasks.put(("discard", done))
-                done.wait()
+            # A caller interrupted during a terminal wait must join that request, never enqueue behind it.
+            if self._close_done is not None:
+                self._close_done.wait()
                 self._thread.join()
                 self._verifier.join()
-            else:
-                self._remove_staging()
+            if self._discard_done is None:
+                if not self._cancel_admission():
+                    return
+                if self._thread.is_alive():
+                    self._discard_done = threading.Event()
+                    self._tasks.put(("discard", self._discard_done))
+                else:
+                    # TODO(follow-up): verify staging ownership before retrying a failed cleanup.
+                    self._remove_staging()
+            if self._discard_done is not None:
+                self._discard_done.wait()
+                self._thread.join()
+                self._verifier.join()
             self._await_deliveries()
             if self._discard_error is not None:
                 error, self._discard_error = self._discard_error, None
+                self._discard_done = None
                 raise error
+            # Retain a successful request even if the caller is interrupted before observing completion.
             self._discarded = True
 
     @_admitted
@@ -754,7 +777,7 @@ class EpisodeWriter:
                 "start": float(start),
                 "end": float(end),
                 "source_id": source_id,
-                "attributes": dict(attributes or {}),
+                "attributes": copy.deepcopy(dict(attributes or {})),
             }
         )
 
@@ -869,7 +892,7 @@ class EpisodeWriter:
             if ok and callback is not None:
                 try:
                     callback()
-                except Exception:  # noqa: BLE001
+                except BaseException:  # noqa: BLE001 - an application callback cannot own the worker lifetime
                     logger.exception("on_complete raised for frame %d", row["frame_index"])
 
 

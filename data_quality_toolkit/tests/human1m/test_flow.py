@@ -106,7 +106,8 @@ def test_on_complete_order_thread_and_staging(tmp_path):
     for i in range(n):
         write_one(episode, i, stamps, on_complete=done)
     encode_episode_videos(episode, n)
-    assert close(world, episode) is not None
+    published = close(world, episode)
+    assert published is not None
     assert seen == list(range(n))
     assert all(t is not threading.main_thread() and t.name == "human1m-writer" for t in threads)
     assert all(staged)

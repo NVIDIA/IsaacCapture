@@ -196,3 +196,47 @@ def test_ffprobe_runs_once_per_video(tmp_path, monkeypatch):
     world.shard.end_shard()
     assert world.published is not None
     assert len(calls) == len(VIEW_IDS) and len(set(calls)) == len(VIEW_IDS)
+
+
+@pytest.mark.parametrize("failure", [SystemExit, KeyboardInterrupt])
+def test_completion_callback_cannot_terminate_the_row_worker(tmp_path, failure):
+    world = make_world(tmp_path)
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())
+    resumed = threading.Event()
+
+    def fail():
+        raise failure("application callback stopped")
+
+    write_rows(episode, 1, on_complete_last=fail)
+    frame = episode.begin_frame(1, timestamps(2)[1])
+    for name, value in values(1).items():
+        frame.write(name, value)
+    frame.end(on_complete=resumed.set)
+    assert resumed.wait(5), "the callback terminated the row writer"
+    encode_episode_videos(episode, 2)
+    episode.end_episode()
+    world.shard.end_shard()
+    assert read_shard(world.destination).data.num_rows == 2
+
+
+@pytest.mark.parametrize("failure", [SystemExit, KeyboardInterrupt])
+def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp_path, failure):
+    seen = []
+
+    def fail(finding):
+        seen.append(finding)
+        raise failure("application handler stopped")
+
+    world = make_world(tmp_path, handler=fail)
+    episode = world.shard.begin_episode(metadata("ep-1", country=None, task=None), calibration())
+    assert len(seen) == 2
+    assert world.shard._inflight == 0
+    write_rows(episode, 1)
+    episode.end_episode()  # Missing videos also exercises the handler on the verification worker.
+    done = threading.Event()
+    closer = threading.Thread(target=lambda: (world.shard.end_shard(), done.set()), daemon=True)
+    closer.start()
+    assert done.wait(5), "the callback stranded close or killed verification"
+    closer.join()
+    assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "video.missing"}
+    world.shard.discard()
