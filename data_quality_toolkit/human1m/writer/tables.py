@@ -263,6 +263,8 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
+    # TODO(follow-up): timestamps are stored as float32 but subtask bounds are float64; validate membership
+    # and coverage at float32 precision (may need a result-schema version bump).
     stored = stamps.astype(np.float32)
     if frames and not (np.isfinite(stored).all() and (np.diff(stored) > 0).all()):
         block("frame.timestamp.precision", "timestamps are not finite and strictly increasing as float32")

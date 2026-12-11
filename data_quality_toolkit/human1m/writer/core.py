@@ -252,6 +252,8 @@ class ShardWriter:
             except Exception:  # noqa: BLE001 - a handler must not change files or verdicts
                 logger.exception("validation handler raised for %s", finding.code)
 
+    # TODO(follow-up): if delivery of a detached batch is interrupted, settle the whole batch; the `finally`
+    # accounting must keep `_await_deliveries()` from hanging or delivering a finding twice.
     def _deliver_deferred(self) -> None:
         pending, self._local.pending = getattr(self._local, "pending", []), []
         for finding in pending:
@@ -435,6 +437,8 @@ class ShardWriter:
                 self._thread.join()
                 self._verifier.join()
             else:
+                # TODO(follow-up): a retry after a failed discard should verify ownership of the staging tree
+                # (a reservation token or identity) before deleting anything.
                 self._remove_staging()
             self._await_deliveries()
             if self._discard_error is not None:
@@ -877,6 +881,8 @@ class EpisodeWriter:
         for row in rows:
             callback = row["on_complete"]
             if ok and callback is not None:
+                # TODO(follow-up): an unexpected worker exit (e.g. SystemExit from `on_complete`) should be
+                # recorded as a publication-blocking outcome and wake close waiters.
                 try:
                     callback()
                 except Exception:  # noqa: BLE001
