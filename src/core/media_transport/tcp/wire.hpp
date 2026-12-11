@@ -12,6 +12,7 @@ namespace isaaccapture::media_transport::tcp_wire
 {
 using Bytes = std::vector<std::uint8_t>;
 using namespace std::chrono_literals;
+constexpr std::uint16_t protocol_version = 2;
 constexpr std::size_t max_frame = 16 * 1024 * 1024;
 enum Type : std::uint32_t
 {
@@ -65,7 +66,7 @@ struct Reader
 inline bool send(core::TcpSocket& s, Type type, const Bytes& data)
 {
     Bytes header{ 'M', 'B', 'T', 'C' };
-    put(header, 1, 2);
+    put(header, protocol_version, 2);
     put(header, type, 2);
     put(header, data.size());
     return s.send_all(header.data(), header.size()) && s.send_all(data.data(), data.size());
@@ -86,8 +87,10 @@ inline std::optional<Bytes> receive(core::TcpSocket& s,
     if (status != core::RecvResult::Ok)
         throw std::runtime_error("TCP peer disconnected or stalled");
     Reader r{ h };
-    if (r.get() != 0x4d425443 || r.get(2) != 1)
-        throw std::runtime_error("Unsupported TCP media record");
+    if (r.get() != 0x4d425443)
+        throw std::runtime_error("Invalid TCP media magic");
+    if (r.get(2) != protocol_version)
+        throw std::runtime_error("Unsupported TCP media version; rebuild both endpoints");
     const auto type = r.get(2);
     const auto n = r.get();
     if (ended && expected == Video && type == EndVideo && n == 0)

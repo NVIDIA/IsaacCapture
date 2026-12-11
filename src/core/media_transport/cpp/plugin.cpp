@@ -125,8 +125,12 @@ std::shared_ptr<MessageSession> Plugin::messages(const Connection& c, const Mess
 }
 std::shared_ptr<Publisher> Plugin::publisher(const Connection& c, const VideoConfig& v) const
 {
-    if (provider_capabilities && !provider_capabilities->supports(Capability::H264Publish))
-        throw std::runtime_error("Transport does not support H.264 publishing");
+    codec_name(v.codec);
+    const auto feature = v.codec == VideoCodec::H264 ? Capability::H264Publish :
+                         v.codec == VideoCodec::HEVC ? Capability::HevcPublish :
+                                                       Capability::Av1Publish;
+    if (provider_capabilities && !provider_capabilities->supports(feature))
+        throw std::runtime_error(std::string("Transport does not support ") + codec_name(v.codec) + " publishing");
     auto object = transport->publisher(c, v);
     if (!object)
         throw std::runtime_error("Transport returned no publisher");

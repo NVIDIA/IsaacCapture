@@ -63,8 +63,9 @@ core::TcpSocket stalled_peer(unsigned port, const std::string& track)
         put(hello, name.size());
         hello.insert(hello.end(), name.begin(), name.end());
     }
+    // The protocol version covers every channel, not only video records.
     std::vector<std::uint8_t> header{ 'M', 'B', 'T', 'C' };
-    put(header, 1, 2);
+    put(header, 2, 2);
     put(header, 1, 2);
     put(header, hello.size());
     check(socket.send_all(header.data(), header.size()));
@@ -78,7 +79,7 @@ core::TcpSocket stalled_peer(unsigned port, const std::string& track)
     std::vector<std::uint8_t> format(length);
     check(socket.recv_all(format.data(), format.size(), 1s) == core::RecvResult::Ok);
     header = { 'M', 'B', 'T', 'C' };
-    put(header, 1, 2);
+    put(header, 2, 2);
     put(header, 4, 2);
     put(header, 0);
     check(socket.send_all(header.data(), header.size()));

@@ -3,6 +3,7 @@
 #pragma once
 #include "messages.hpp"
 #include "streams.hpp"
+#include "video_codec.hpp"
 
 #include <array>
 #include <cstddef>
@@ -20,14 +21,13 @@ struct Connection
     bool immediate_playout = false;
     bool gpu_decode = false;
 };
-/// One fixed-size H.264 track; camera capture, encoding and presentation belong to the application.
-/// Future HEVC/AV1 support needs an explicit codec + bitstream format here, with profile/bit-depth
-/// constraints and initialization data when required. Default to H.264; reject unsupported combinations.
-/// Carry that description to subscribers before frames; layout changes require a plugin ABI revision.
+/// One fixed-size video track. Codec defines framing and low-delay constraints (video_codec.hpp).
+/// Providers must reject unsupported codecs before connecting; never infer a codec from bytes.
 struct VideoConfig
 {
     std::string track = "cam";
     std::uint32_t width = 0, height = 0, fps = 30, bitrate_bps = 4000000;
+    VideoCodec codec = VideoCodec::H264;
 };
 // Experimental sender CLOCK_MONOTONIC markers, carried with the matching video frame.
 struct FrameTiming
@@ -38,12 +38,9 @@ struct FrameTiming
 struct EncodedFrame
 {
     std::optional<FrameTiming> timing;
-    // Owns one Annex-B H.264 access unit. Nonzero timestamp uses the sender's monotonic clock.
-    // Applications agree whether it marks capture or frame-ready time; providers do not qualify clocks.
-    // For future codecs, keep owned bytes/IDs/timestamps; define the unit per configured format
-    // (e.g. HEVC access unit or AV1 temporal unit of OBUs), not an assumed H.264 NAL layout.
-    // keyframe must denote a usable random-access point with required initialization available;
-    // reordered output also needs explicit presentation/decode timing, beyond this low-delay contract.
+    // Owns one complete unit in VideoConfig.codec's framing. Timestamp uses sender monotonic time.
+    // keyframe means independently decodable, with required sequence/parameter headers included.
+    // Reordered output requires a different timing contract; it is not supported here.
     std::vector<std::uint8_t> data;
     std::uint64_t timestamp_us = 0;
     std::uint32_t frame_id = 0;
@@ -108,8 +105,8 @@ public:
 };
 /// Implement these factories plus Publisher, Subscriber and MessageSession in a new provider.
 /// Keep SDK dependencies inside the provider; selecting it must not require other SDKs.
-/// Video is Annex-B H.264 in and CPU RGBA out. Adding a codec requires explicit configuration,
-/// capability negotiation and matching encoder/decoder support; never infer it from payload bytes.
+/// Video is compressed in and CPU RGBA or CUDA NV12 out. Subscribers learn the codec from
+/// the provider before decoding; capability flags describe available publication formats.
 class Transport
 {
 public:
@@ -120,10 +117,9 @@ public:
                                                    const std::string& publisher,
                                                    const std::string& track) = 0;
 };
-// Export extern "C" const PluginApi* isaac_media_transport_plugin_v4() returning {4, create, destroy}.
-inline constexpr std::uint32_t plugin_abi_version = 4;
-inline constexpr const char* plugin_entry_name = "isaac_media_transport_plugin_v4";
-// Export extern "C" const PluginApi* isaac_media_transport_plugin_v4() returning {4, create, destroy}.
+inline constexpr std::uint32_t plugin_abi_version = 5;
+inline constexpr const char* plugin_entry_name = "isaac_media_transport_plugin_v5";
+// Export extern "C" const PluginApi* isaac_media_transport_plugin_v5() returning {5, create, destroy}.
 // Build against matching headers, compiler, standard library and ABI settings. This is an
 // experimental same-toolchain C++ ABI, not a stable third-party binary interface.
 struct PluginApi
@@ -147,7 +143,9 @@ enum class Capability : std::uint64_t
     VideoTimingReceive = 1ULL << 6,
     ImmediatePlayout = 1ULL << 7,
     ContinuousPublish = 1ULL << 8,
-    ContinuousReceive = 1ULL << 9
+    ContinuousReceive = 1ULL << 9,
+    HevcPublish = 1ULL << 10,
+    Av1Publish = 1ULL << 11
 };
 constexpr std::uint64_t operator|(Capability a, Capability b)
 {

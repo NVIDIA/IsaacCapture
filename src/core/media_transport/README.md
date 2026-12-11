@@ -28,7 +28,7 @@ the application process**. It has no camera endpoint, discovery loop or
 `plugin.yaml` process launcher. Both ends need compatible provider protocols and
 credentials; loading a library does not provision a server or establish trust.
 
-The current video boundary is Annex-B H.264 input and owned host RGBA or CUDA
+The video boundary is explicitly configured H.264/HEVC Annex-B or AV1 low-overhead OBU input and owned host RGBA or CUDA
 NV12 output, depending on provider capabilities and the requested receive mode.
 If an SDK only delivers compressed video, its provider must supply the
 decode/conversion needed for this output contract. Capture, sender-side encoding,
@@ -94,10 +94,10 @@ With `MyTransport` implementing `Transport`, the provider exports:
 
 namespace mt = isaaccapture::media_transport;
 
-extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
+extern "C" const mt::PluginApi* isaac_media_transport_plugin_v5()
 {
     static const mt::PluginApi api{
-        4,
+        mt::plugin_abi_version,
         []() -> mt::Transport* { return new MyTransport; },
         [](mt::Transport* provider) { delete provider; }
     };
@@ -152,7 +152,7 @@ shared message utilities; passing them does **not** validate a new SDK provider.
 Add provider tests under `tests/cpp/plugins/transport_<name>/`, enabled with its
 build option, covering:
 
-- Known H.264 input, correct RGBA dimensions/content, late join and keyframe recovery.
+- Known input for every advertised codec, correct RGBA dimensions/content, late join and keyframe recovery.
 - Multiple simultaneous tracks on one identity, including closing one track while
   another continues. Test matching metadata independently of visual frame rate.
 - Binary reliable/lossy messages, wrong peer/topic, boundary sizes, overflow and
@@ -172,7 +172,7 @@ with the remote peer. Do not silently substitute different formats or delivery
 guarantees for an unsupported operation.
 
 Compressed receive as a public transport interface, acknowledged encoder-control
-commands and additional codecs still need explicit interface work. Evolve the
+commands, reordered encoding and 10-bit/HDR still need explicit interface work. Evolve the
 headers, loader entry/version, providers and tests together when changing the
 vtable or frame layout; a private experimental ABI is not interchangeable with
 the public one.
@@ -184,7 +184,7 @@ contract described below; opaque messages are not a substitute.
 ## Shared components and provider capabilities
 
 `media_codec::encoder` supplies the `Encoder` interface and existing software
-(libx264) and Jetson V4L2 implementations. It consumes CameraReader image views;
+(libx264/libx265/libaom-av1) and Jetson V4L2 (H.264) implementations. It consumes CameraReader image views;
 the application retains each camera lease until encoding completes or is cancelled.
 `media_codec::decoder` supplies `Decoder` and its FFmpeg implementation, returning
 host RGBA or CUDA NV12. These libraries live under `src/core/media_codec`, depend
@@ -196,16 +196,16 @@ Enable shared libraries independently with `BUILD_MEDIA_CODEC_ENCODER` and
 `BUILD_MEDIA_CODEC_DECODER`. Encoder selection uses the existing
 `MEDIA_BRIDGE_SOFTWARE_ENCODER` / `MEDIA_BRIDGE_V4L2` build options; CUDA decode
 uses `MEDIA_BRIDGE_GPU`. Existing example/plugin builds enable the components
-they need automatically. Software encoding requires FFmpeg built with libx264.
+they need automatically. Software encoding requires the selected FFmpeg encoder library.
 
 Providers may export `isaac_media_transport_capabilities_v1()` returning a static
-`ProviderCapabilities`. Declare only implemented features: H.264 publishing,
+`ProviderCapabilities`. Declare only implemented features: H.264/HEVC/AV1 publishing,
 host RGBA/CUDA NV12 reception, reliable/lossy messages, video timing metadata,
 and immediate playout. `Plugin::capabilities()` returns an optional declaration;
 absence means unknown for older providers, not unsupported. The loader rejects
 known-unsupported factory requests before opening a connection. Capabilities
 report compiled support; factories still validate devices, credentials and runtime
-resources. The transport vtable and v4 entry point are unchanged.
+resources. The codec field requires the v5 transport entry point; rebuild providers against matching headers.
 
 The stock LiveKit provider declares publishing, host reception and messaging.
 Its RTP adapter declares reception only, including CUDA NV12 when built with
@@ -234,7 +234,7 @@ to use TCP; supplying a library delegates to the existing `Plugin` loader. The
 same video and message interfaces apply, alongside the optional stream extension. `BUILD_MEDIA_TRANSPORT_TCP=ON` enables
 the library independently; the media bridge example enables it automatically.
 
-A `tcp-listen://IP:PORT/identity` provider serves H.264/continuous publishers and message
+A `tcp-listen://IP:PORT/identity` provider serves video/continuous publishers and message
 channels; a `tcp://IP:PORT/identity` provider connects subscribers and message
 channels. Numeric IPv4 and bracketed IPv6 addresses avoid unbounded DNS lookup.
 One provider shares its listener across track and topic registrations. Different
@@ -242,9 +242,12 @@ processes must use different listening ports. Identity and channel matching are
 routing checks, not authentication. There is no TLS or token verification.
 
 Each track, continuous stream and message channel has its own socket. Records use `MBTC`, big-endian
-version/type/length fields, bounded payloads and exact-length reads. Version 1
-supports hello, acknowledgment, H.264 access units, reliable binary messages and
+version/type/length fields, bounded payloads and exact-length reads. Version 2
+supports hello, acknowledgment, encoded video units, reliable binary messages and
 continuous sample blocks (type 5; an empty body denotes end-of-stream).
+The video acknowledgment contains one codec byte (`1` H.264, `2` HEVC, `3` AV1);
+unknown codecs and older wire versions are rejected before decoding. Each codec
+uses the framing and random-access contract in `video_codec.hpp`.
 Access units carry frame ID, sender timestamp, keyframe flag and optional existing
 video timing metadata. Receivers validate sizes before allocation and preserve
 metadata through CPU or CUDA decode. Unknown records and partial/stalled records
@@ -297,8 +300,8 @@ Providers can implement the optional `ContinuousTransport` side interface and
 export `isaac_media_transport_streams_v1()` returning a `StreamPluginApi`. Its
 `get(Transport*)` returns a borrowed interface owned by that transport instance;
 set the `ContinuousPublish`/`ContinuousReceive` capability bits as appropriate.
-The loader retains the provider for session lifetimes. Existing v4 transport
-vtables remain unchanged; missing extensions reject stream factories rather than
+The loader retains the provider for session lifetimes. The continuous-stream extension does not change the transport
+vtable; missing extensions reject stream factories rather than
 silently tunneling large blocks through opaque messages. The same-toolchain C++
 ABI requirements still apply. TCP implements this extension; the current LiveKit
 and RTP providers do not.

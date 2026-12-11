@@ -38,7 +38,8 @@ public:
 class EncodedDecoder final : public Decoder
 {
 public:
-    explicit EncodedDecoder(bool gpu);
+    explicit EncodedDecoder(
+        bool gpu, isaaccapture::media_transport::VideoCodec codec = isaaccapture::media_transport::VideoCodec::H264);
     ~EncodedDecoder() override;
     EncodedDecoder(const EncodedDecoder&) = delete;
     EncodedDecoder& operator=(const EncodedDecoder&) = delete;

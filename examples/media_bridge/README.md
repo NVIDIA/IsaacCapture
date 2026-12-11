@@ -20,7 +20,7 @@ TCP is built in and is the default; LiveKit is a sample of an optional
 transport plugin. LiveKit uses the unmodified C++ SDK. Camera SDKs stay in their
 plugins; the bridge supports host NV12/GRAY8 and, with format conversion,
 BGRA8/RGBA8 and CUDA pixels. Linux clients can use V4L2/NVENC or the
-optional FFmpeg/libx264 software encoder. No Python or GStreamer process is needed.
+optional FFmpeg software encoder. No Python or GStreamer process is needed.
 
 The stock LiveKit C++ provider returns CPU RGBA. The [real-time protocol (RTP) receive path](#option-c-gpu-or-cuda-ipc--livekit-rtp)
 adds GPU receive, CUDA IPC and clock-qualified partial-P2P measurement without SDK patches. Frame metadata
@@ -941,22 +941,78 @@ the experimental C++ ABI/toolchain. Camera drivers, encoding and presentation st
 outside the provider. Video handles with the same URL/token share a LiveKit room;
 use unique track names and one process per identity.
 
-## Experimenting with HEVC or AV1
+## HEVC and AV1 over TCP
 
-The bridge currently supports H.264 only, including the built-in TCP path; there
-is no HEVC/AV1 CLI switch yet. An experiment must add an explicit codec and
-bitstream-format description to `VideoConfig`, carry it to the receiver, and
-select matching encoder, parser and CPU/GPU decoder backends. Keep the owned
-`EncodedFrame` bytes, frame IDs and timing markers, but define HEVC access-unit
-or AV1 OBU/temporal-unit framing, initialization data and random-access semantics;
-reordered video also needs presentation/decode timing. For TCP, version its wire
-metadata and reject unsupported codec descriptions; for LiveKit, also implement
-and validate codec negotiation and RTP packetization/depacketization against the
-chosen SDK/SFU rather than assuming that SDK codec support enables this plugin.
-Revise the plugin ABI when shared types change and test unsupported peers,
-reconnect/keyframe recovery, colour/bit-depth handling and PP2P on the actual
-hardware; existing RGBA/NV12 output contracts can stay unchanged for supported
-8-bit output, while preserving 10-bit/HDR needs additional format metadata.
+H.264 remains the default. TCP also supports `--codec hevc` (alias `h265`) and
+`--codec av1`. This initial path uses software encoding: FFmpeg must include
+`libx265` for HEVC or `libaom-av1` for AV1 (`libx264` for H.264). It accepts
+host-memory NV12, GRAY8, RGBA8 or BGRA8 camera output, including OAK streams.
+DMA-BUF-only camera output needs a host-memory path before using this software
+backend. CPU encoding can be much slower than NVENC at high resolutions;
+this is a functional baseline, not a claim of equivalent latency.
+
+On the **client**, enable the software backend in the existing build:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+cd $IC_DIR
+cmake -S . -B build-media-bridge -DMEDIA_BRIDGE_SOFTWARE_ENCODER=ON
+cmake --build build-media-bridge --parallel 4 --target media_bridge_sender
+ffmpeg -hide_banner -encoders | grep -E 'libx264|libx265|libaom-av1'
+```
+
+The command above retains the other options from one-time preparation. Both encoder
+backends can coexist; `--encoder software` selects the new codecs. V4L2 currently
+rejects HEVC/AV1 explicitly. Hardware encoding support and LiveKit/Adamo codec
+integration are separate follow-ups; SDK support alone does not enable our plugin.
+
+With the camera plugin running, send **HEVC stereo** from the client (use the
+client's IP from network setup):
+
+```bash
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" \
+  --group head --all-streams --encoder software --codec hevc \
+  --bitrate 4000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --url "tcp-listen://$CLIENT_IP:17600/client-camera" --profiling on
+```
+
+Alternatively, stop that sender and send **AV1 stereo**:
+
+```bash
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" \
+  --group head --all-streams --encoder software --codec av1 \
+  --bitrate 4000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --url "tcp-listen://$CLIENT_IP:17600/client-camera" --profiling on
+```
+
+The **host** learns the codec from the TCP handshake; the viewer command is the
+same for all three codecs. Restart the viewer when switching codecs:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+"$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver" \
+  --url "tcp://$CLIENT_IP:17600/host-viewer" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right \
+  --seconds 3600 --profiling on --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+CPU decoding is the default. On a CUDA-enabled receiver build, add `--display gpu`
+(or `gpu-ipc`) for GPU decoding; the GPU and installed FFmpeg must support the
+selected codec. AV1 GPU decoding uses FFmpeg's `av1_cuvid` decoder. Unsupported
+hardware fails explicitly instead of silently falling back. Clock qualification
+from the profiling step is still required for PP2P; codec changes preserve the
+same frame IDs and timing markers. Sender profiles may set `codec: hevc` or
+`codec: av1` alongside `encoder: software`.
+
+All three paths currently use 8-bit 4:2:0 without frame reordering. H.264/HEVC
+carry Annex-B access units; AV1 carries low-overhead OBUs, not IVF. Forced
+keyframes repeat initialization headers so a new viewer can join. Software
+HEVC/AV1 bitrate is fixed for the session; dynamic bitrate changes are rejected.
+10-bit/HDR and reordered encoding are outside this initial contract.
+
+**Rebuild both sites and any transport plugins after updating.** The codec field
+requires plugin ABI v5 and TCP wire version 2. Older binaries are intentionally
+incompatible; rebuild the LiveKit plugins as well even when continuing to use H.264.
 
 ## Sender profiles, recovery and deployment
 
@@ -1394,7 +1450,7 @@ on the protocol. A URL alone never switches the selected provider.
 
 | Selection | Sender | Receiver | Opaque messages | Complete online video timing |
 | --- | --- | --- | --- | --- |
-| Built-in TCP | H.264 | CPU RGBA or CUDA NV12 | Reliable | Yes |
+| Built-in TCP | H.264, HEVC, AV1 | CPU RGBA or CUDA NV12 | Reliable | Yes |
 | Stock LiveKit C++ plugin | H.264 | CPU RGBA | Reliable or lossy | No: receive markers are unavailable |
 | LiveKit C++ sender + RTP receive plugin | H.264 | CPU RGBA or CUDA NV12 | Use the C++ plugin separately | Yes |
 

@@ -436,6 +436,8 @@ public:
     Publisher(std::shared_ptr<VideoRoom> room_connection, const mt::VideoConfig& v)
         : config(v), connection(std::move(room_connection))
     {
+        if (v.codec != mt::VideoCodec::H264)
+            throw std::invalid_argument("This LiveKit provider currently supports H.264 only; use TCP for HEVC/AV1");
         if (v.track.empty() || !v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps || v.fps > 120 ||
             !v.bitrate_bps)
             throw std::invalid_argument("Invalid H.264 video configuration");
@@ -666,6 +668,8 @@ public:
     }
     std::unique_ptr<mt::Publisher> publisher(const mt::Connection& c, const mt::VideoConfig& v) override
     {
+        if (v.codec != mt::VideoCodec::H264)
+            throw std::invalid_argument("This LiveKit provider currently supports H.264 only; use TCP for HEVC/AV1");
         if (v.track.empty() || !v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps || v.fps > 120 ||
             !v.bitrate_bps)
             throw std::invalid_argument("Invalid H.264 video configuration");
@@ -702,9 +706,9 @@ private:
     std::map<std::pair<std::string, std::string>, std::weak_ptr<VideoRoom>> rooms;
 };
 }
-extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport_plugin_v4()
+extern "C" const isaaccapture::media_transport::PluginApi* isaac_media_transport_plugin_v5()
 {
-    static const isaaccapture::media_transport::PluginApi api{ 4, []() -> mt::Transport* { return new Transport; },
+    static const isaaccapture::media_transport::PluginApi api{ 5, []() -> mt::Transport* { return new Transport; },
                                                                [](mt::Transport* p) { delete p; } };
     return &api;
 }

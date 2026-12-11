@@ -14,6 +14,7 @@ extern "C"
 #    include <libavutil/hwcontext_cuda.h>
 #endif
 #include <libavutil/imgutils.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
 #ifdef MEDIA_BRIDGE_GPU
@@ -53,11 +54,30 @@ struct EncodedDecoder::State
         av_buffer_unref(&device);
     }
 };
-EncodedDecoder::EncodedDecoder(bool gpu) : state(std::make_unique<State>())
+EncodedDecoder::EncodedDecoder(bool gpu, isaaccapture::media_transport::VideoCodec selected)
+    : state(std::make_unique<State>())
 {
-    const auto* codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    using isaaccapture::media_transport::VideoCodec;
+    AVCodecID id;
+    switch (selected)
+    {
+    case VideoCodec::H264:
+        id = AV_CODEC_ID_H264;
+        break;
+    case VideoCodec::HEVC:
+        id = AV_CODEC_ID_HEVC;
+        break;
+    case VideoCodec::AV1:
+        id = AV_CODEC_ID_AV1;
+        break;
+    default:
+        throw std::invalid_argument("Unknown decoder codec");
+    }
+    // libdav1d is CPU-only; use the CUVID backend for AV1 CUDA output.
+    const auto* codec =
+        gpu && selected == VideoCodec::AV1 ? avcodec_find_decoder_by_name("av1_cuvid") : avcodec_find_decoder(id);
     if (!codec)
-        throw std::runtime_error("H.264 decoder unavailable");
+        throw std::runtime_error("Selected video decoder unavailable");
     state->codec = avcodec_alloc_context3(codec);
     state->frame = av_frame_alloc();
     state->packet = av_packet_alloc();
@@ -66,9 +86,9 @@ EncodedDecoder::EncodedDecoder(bool gpu) : state(std::make_unique<State>())
     state->gpu = gpu;
     if (gpu)
     {
-        state->parser = av_parser_init(AV_CODEC_ID_H264);
+        state->parser = av_parser_init(id);
         if (!state->parser)
-            throw std::runtime_error("H.264 parser unavailable");
+            throw std::runtime_error("Selected video parser unavailable");
         state->parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
     }
     if (gpu)
@@ -99,10 +119,11 @@ EncodedDecoder::EncodedDecoder(bool gpu) : state(std::make_unique<State>())
         };
 #endif
     }
+    state->codec->pkt_timebase = AVRational{ 1, 1000000 };
     state->codec->thread_count = 1;
     state->codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
     if (avcodec_open2(state->codec, codec, nullptr) < 0)
-        throw std::runtime_error("Cannot open H.264 decoder");
+        throw std::runtime_error("Cannot open selected video decoder");
 }
 EncodedDecoder::~EncodedDecoder() = default;
 bool EncodedDecoder::decode(EncodedEvent& event,
@@ -123,7 +144,7 @@ bool EncodedDecoder::decode(EncodedEvent& event,
     if (sequence_id)
     {
         const auto id = *sequence_id;
-        // A dropped access unit can invalidate H.264 references; resume only at an IDR.
+        // A dropped access unit can invalidate codec references; resume only at a random-access frame.
         if (s.previous && id != *s.previous + 1)
         {
             avcodec_flush_buffers(s.codec);
@@ -144,7 +165,7 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         int parsed_size = 0;
         if (av_parser_parse2(s.parser, s.codec, &parsed, &parsed_size, s.packet->data, s.packet->size, AV_NOPTS_VALUE,
                              AV_NOPTS_VALUE, 0) < 0)
-            throw DecodeError("Cannot parse H.264 access unit");
+            throw DecodeError("Cannot parse video access unit");
         // LiveKit's 16-pixel shutdown placeholder is below NVDEC's minimum.
         // Parse its dimensions without decoding/uploading CPU pixels or emitting per-frame failures.
         if (s.parser->width > 0 && (s.parser->width < 48 || s.parser->height < 16))
@@ -165,12 +186,12 @@ bool EncodedDecoder::decode(EncodedEvent& event,
     if (s.pending.size() > 64)
         throw std::runtime_error("Decoder metadata queue exhausted");
     if (avcodec_send_packet(s.codec, s.packet) < 0)
-        throw DecodeError("H.264 decoder rejected access unit");
+        throw DecodeError("Selected video decoder rejected access unit");
     const int result = avcodec_receive_frame(s.codec, s.frame);
     if (result == AVERROR(EAGAIN))
         return false;
     if (result < 0)
-        throw DecodeError("H.264 decode failed");
+        throw DecodeError("Video decode failed");
     const auto found = s.pending.find(s.frame->pts);
     if (found == s.pending.end())
         throw std::runtime_error("Decoded frame has no matching identity");
@@ -239,6 +260,9 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         return true;
 #endif
     }
+    const auto* format = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(s.frame->format));
+    if (!format || format->comp[0].depth != 8 || format->log2_chroma_w != 1 || format->log2_chroma_h != 1)
+        throw DecodeError("Video requires 8-bit 4:2:0 output");
     s.scale = sws_getCachedContext(s.scale, w, h, static_cast<AVPixelFormat>(s.frame->format), w, h, AV_PIX_FMT_RGBA,
                                    SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
     if (!s.scale)

@@ -11,6 +11,7 @@ token-file: video.token
 ca-file: ca.crt
 transport-plugin: ${IC_DIR}/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so
 encoder: v4l2
+codec: h264
 bitrate: 15000000
 idr-frames: 30
 color-range: limited
