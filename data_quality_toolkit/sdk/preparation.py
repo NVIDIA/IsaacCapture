@@ -152,12 +152,25 @@ class Preparation:
                     f"gate {self.gate_id}: asset {logical} changed since the configuration was read"
                 )
 
-    def build(self, ref: EpisodeRef, output_dir: Path) -> Mapping[str, Any]:
-        """Run the processor into ``output_dir`` after confirming the pinned assets are unchanged."""
+    def build(self, ref: EpisodeRef, output_dir: Path, identity: str | None = None) -> Mapping[str, Any]:
+        """Run the processor into ``output_dir`` and fail if its inputs changed while it ran.
+
+        ``identity`` is what the product will be filed under, hashed before the build; it defaults to the
+        identity as of now. The assets and the identity are checked again afterwards, and a mismatch raises
+        ``ValidationError`` so nothing is published. This is detection, not a snapshot: the batch runner applies
+        the same rule to its own job keys (``batch_processing.planner.job_source``).
+        """
+        pinned = identity if identity is not None else self.identity(ref)
         self.verify_assets()
         product = output_dir / PRODUCT
         product.mkdir(parents=True, exist_ok=True)
-        return self.processor.build(self.request(ref), product)
+        evidence = self.processor.build(self.request(ref), product)
+        self.verify_assets()
+        if self.identity(ref) != pinned:
+            raise ValidationError(
+                f"gate {self.gate_id}: an input of episode {ref.episode_id} changed while it was being prepared"
+            )
+        return evidence
 
     def load(self, ref: EpisodeRef, directory: Path, evidence: Mapping[str, Any]) -> Any:
         """The criteria-facing object for a published product, after confirming the pinned assets are unchanged."""
@@ -207,7 +220,7 @@ class PreparationCache:
         staged = self.root / "staging" / uuid.uuid4().hex
         staged.mkdir(parents=True)
         try:
-            evidence = dict(preparation.build(ref, staged))
+            evidence = dict(preparation.build(ref, staged, identity))
             files = [file_entry(staged, p) for p in sorted(staged.rglob("*")) if p.is_file()]
             manifest = {
                 "identity": identity,

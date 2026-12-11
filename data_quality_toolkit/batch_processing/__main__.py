@@ -98,6 +98,9 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             overrides = _parse_options(args.option)
             configuration = resolve_configuration(args.profile) if args.profile else None
             if configuration is not None:
+                # Frozen into --work-dir before start_run's overlap checks, so a rejected run leaves these files
+                # behind. Left as is: they are harmless (a later run with the same configuration reuses them) and
+                # moving the freeze into start_run would change how start_run and resume find the configuration.
                 configuration = freeze_configuration(configuration, args.work_dir)
         except (ValueError, ValidationError, OSError) as exc:
             print(exc, file=sys.stderr)
