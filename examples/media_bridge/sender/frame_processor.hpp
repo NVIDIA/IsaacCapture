@@ -14,6 +14,8 @@
 class FrameProcessor
 {
 public:
+    // Single-threaded, ordered NAME=ARGS steps; full_range selects NV12 range.
+    // Throws on incompatible input, invalid steps or device/allocation failures.
     FrameProcessor(const core::camera::StreamDescription& source, const std::vector<std::string>& steps, bool full_range);
     ~FrameProcessor();
     const core::camera::StreamDescription& description() const;

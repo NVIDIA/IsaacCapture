@@ -45,9 +45,8 @@ int main()
             for (unsigned i = 0; i < 4; ++i)
             {
                 encoder->prepare_input(image);
-                encoder->submit(1000 + i * 33333, i == 0);
                 EncodedEvent event;
-                event.encoded_payload = encoder->receive();
+                event.encoded_payload = encoder->encode(1000 + i * 33333, i == 0);
                 event.encoded_keyframe = i == 0;
                 event.native_available_ns = timing::now();
                 mt::FrameTiming marks{ { 1, 2, 3, 4, 5, 6 }, 42 };

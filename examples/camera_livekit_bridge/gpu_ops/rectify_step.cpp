@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "inc/gpu_ops/rectify.hpp"
-#include "inc/gpu_ops/rectify_grid.hpp"
+#include "rectify_grid.hpp"
 
 #include <utility>
 
