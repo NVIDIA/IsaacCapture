@@ -126,6 +126,9 @@ regardless of transport. Credentials never install source code or libraries.
 
 Install FFmpeg and SDL2 development packages. CPU decoding is the default. To build CUDA decoding
 and the GPU/IPC viewers, set `MEDIA_BRIDGE_GPU=ON` with a working CUDA Toolkit.
+CMake retains options in an existing build directory. The CPU-only commands below
+explicitly turn off host GPU processing and the optional LiveKit RTP adapter;
+enable them later only when selecting those paths.
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
@@ -136,6 +139,7 @@ cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
   -DBUILD_TRANSPORT_LIVEKIT_NATIVE=OFF -DBUILD_PLUGINS=OFF \
   -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DMEDIA_BRIDGE_GPU=OFF \
+  -DMEDIA_BRIDGE_HOST_PROCESSING=OFF -DMEDIA_BRIDGE_LIVEKIT_RTP=OFF \
   -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF
 cmake --build build-media-bridge --parallel 4 --target media_bridge_receiver media_bridge_messages
 ```
@@ -188,6 +192,7 @@ cd $IC_DIR
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_VIZ=OFF -DBUILD_MEDIA_BRIDGE_XR=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON \
   -DBUILD_MEDIA_BRIDGE_SENDER=OFF -DBUILD_MEDIA_BRIDGE_RECEIVER=ON \
+  -DMEDIA_BRIDGE_GPU=OFF -DMEDIA_BRIDGE_HOST_PROCESSING=OFF -DMEDIA_BRIDGE_LIVEKIT_RTP=OFF \
   -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON -DBUILD_PLUGINS=OFF \
   -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF \
   -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \

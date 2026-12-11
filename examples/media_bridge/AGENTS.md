@@ -86,7 +86,8 @@ SPDX-License-Identifier: Apache-2.0
 - Keep operator setup in the example README and interface contracts beside their C++ declarations;
   keep provider-author workflow in the core README, linking to those declarations.
   Do not duplicate API reference manuals or camera-specific startup guides.
-- Desktop configure commands must reset optional XR display flags when reusing a build tree.
+- Baseline host configure commands must reset optional XR, GPU processing and RTP
+  flags when reusing a build tree; disabling GPU alone leaves dependent cached options enabled.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.
 
 - GPU receiver paths must preserve explicit memory-space and frame-lease contracts.
