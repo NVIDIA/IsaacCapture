@@ -131,6 +131,14 @@ class Profile:
             for k, v in self.minimum_levels.items()
         ):
             raise ValidationError("minimum_levels must be an object of criterion id to a non-negative integer")
+        budgets = (self.joint_quality or {}).get("budgets") or {}
+        if not isinstance(budgets, Mapping):
+            raise ValidationError("joint_quality.budgets must be an object")
+        minimum, full = budgets.get("minimum_fraction", 0.85), budgets.get("full_fraction", 0.95)
+        if not (_is_number(minimum) and _is_number(full) and 0 < minimum <= full <= 1):
+            raise ValidationError(
+                "joint_quality.budgets fractions must be numbers with 0 < minimum_fraction <= full_fraction <= 1"
+            )
         for name, stream in self.streams.items():
             if not isinstance(stream.required, bool):
                 raise ValidationError(f"stream {name!r}: required must be true or false")
