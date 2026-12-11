@@ -526,6 +526,35 @@ class Human1MFormat:
             return "final"
         raise FileNotFoundError(f"neither {pending} nor {final} exists")
 
+    @staticmethod
+    def _marker(pending: Path) -> str | None:
+        """The episode ID the container's ownership marker names, or None when it is absent or unreadable."""
+        return (_read_json(pending / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+
+    def _destroy_published_container(
+        self, session_path: Path, pending: Path, final: Path, manifest: EpisodeManifest
+    ) -> None:
+        """Delete what the container still holds after the shard moved; safe to run again after any partial run.
+
+        Contents go first and the ownership marker last, so every interrupted state still names its owner. The
+        marker and the published shard are checked again before every deletion; an empty directory holds nothing
+        and needs no marker, which is the only state a crash between the marker and the directory can leave.
+        """
+        while pending.exists():
+            children = sorted(pending.iterdir(), key=lambda child: child.name == IDENTITY_FILE)
+            if not children:
+                pending.rmdir()
+                break
+            # Re-verified per step: an owner that changed since the last step ends the cleanup untouched.
+            if self._marker(pending) != manifest.episode_id or _shard_identity(final) != manifest.episode_id:
+                raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
+            child = children[0]
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        fsync_dir(session_path)
+
     def finalize(self, session_path: Path, manifest: EpisodeManifest) -> Path:
         """Rename only the shard to its final place, then delete the container; repeatable after a crash."""
         pending = self._pending(session_path, manifest)
@@ -533,21 +562,19 @@ class Human1MFormat:
         shard = pending / SHARD_DIR
         if not shard.exists():
             if final.exists() and _shard_identity(final) == manifest.episode_id:
-                if pending.exists():
-                    self._owned_container(pending, manifest)
-                    shutil.rmtree(pending)
-                    fsync_dir(session_path)
+                # The rename already happened; only the container is left to clear.
+                self._destroy_published_container(session_path, pending, final, manifest)
                 return final
             raise FileNotFoundError(f"{shard} is not published")
         if final.exists():
             raise FileExistsError(f"both {shard} and {final} exist; refusing to overwrite")
-        if _shard_identity(shard) != manifest.episode_id:
+        # Ownership of both the container and the shard is checked right before the rename that publishes it.
+        if self._marker(pending) != manifest.episode_id or _shard_identity(shard) != manifest.episode_id:
             raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
         final.parent.mkdir(parents=True, exist_ok=True)
         shard.rename(final)
         fsync_dir(final.parent)
-        shutil.rmtree(pending)
-        fsync_dir(session_path)
+        self._destroy_published_container(session_path, pending, final, manifest)
         return final
 
     def remove(self, session_path: Path, manifest: EpisodeManifest) -> None:

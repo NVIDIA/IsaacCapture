@@ -231,13 +231,53 @@ def test_numeric_samples_of_different_continuity_never_bracket():
     assert caught.value.code == "align.tracking"
 
 
-def test_numeric_samples_without_continuity_evidence_bracket_each_other():
+@pytest.mark.parametrize("pair", [(None, None), (None, ("clock_mapping", 1)), (("clock_mapping", 1), None)])
+def test_numeric_samples_without_continuity_evidence_never_bracket(pair):
+    aligner = with_numeric()
+    aligner.push(num(0.0, continuity=pair[0]))
+    aligner.push(vid(REF, 0.05))
+    with pytest.raises(AlignmentError) as caught:
+        aligner.push(num(0.1, continuity=pair[1]))
+    assert caught.value.code == "align.tracking"
+
+
+def test_a_sample_without_continuity_evidence_still_gives_an_exact_bracket():
     aligner = with_numeric()
     aligner.push(num(0.0, continuity=None))
+    rows = aligner.push(vid(REF, 0.0))
+    aligner.push(num(0.1, continuity=None))
+    assert rows[-1].numeric[TRK].exact
+
+
+def test_equal_reference_capture_times_raise_duplicate():
+    aligner = ref_only()
+    aligner.push(vid(REF, 1.0))
+    with pytest.raises(AlignmentError) as caught:
+        aligner.push(vid(REF, 1.0))
+    assert caught.value.code == "align.duplicate"
+    assert caught.value.source == REF
+
+
+def test_equal_secondary_capture_times_are_still_accepted():
+    aligner = with_view()
+    aligner.push(vid(SIDE, 1.0))
+    aligner.push(vid(SIDE, 1.0))
+
+
+def test_finish_counts_every_sample_still_held_so_nothing_is_left_held():
+    aligner = Aligner(REF, 30.0, [SIDE], [TRK])
+    aligner.push(num(0.0))
     aligner.push(vid(REF, 0.0))
-    aligner.push(vid(REF, 0.05))
-    rows = aligner.push(num(0.1, continuity=None))
-    assert rows[-1].numeric[TRK].weight == pytest.approx(0.5)
+    aligner.push(vid(SIDE, 0.0))
+    aligner.push(vid(SIDE, 0.02))
+    aligner.push(num(0.01))
+    aligner.push(num(0.02))
+    aligner.finish()
+    assert aligner.held() == 0
+    for ledger in aligner.ledger().values():
+        assert ledger.held == 0
+        assert ledger.consumed == ledger.selected + ledger.unused
+    assert aligner.ledger()[TRK].consumed == 3
 
 
 def test_numeric_is_not_extrapolated_before_the_first_sample():
