@@ -375,5 +375,17 @@ int main()
                                "      remap: {file: m.remap, capture_width: 2560, capture_height: 1984, supersample: 2}\n",
                                &invalid, &error));
     TEST_CHECK(test, error.find("unknown key") != std::string::npos);
+
+    {
+        argus_sender::OutputConfig output;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 300U);
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 60), 600U);
+        output.gop = 45;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 45U);
+        output.gop = 30;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 30U);
+        output.gop = 15;
+        TEST_CHECK_EQ(test, argus_sender::effectiveGopFrames(output, 30), 15U);
+    }
     return test.finish();
 }

@@ -155,7 +155,7 @@ public:
                     state.freeIndices.push_back(i);
                 state.encoder.reset(
                     new DirectHevcEncoder(assembler->encodedSink(m_streamIndex, camera), m_encoderSettings));
-                const uint32_t gop = m_config.output.gop ? m_config.output.gop : encoderFps;
+                const uint32_t gop = effectiveGopFrames(m_config.output, encoderFps);
                 if (!state.encoder->initialize(m_geometry.width, m_geometry.height, encoderFps, gop))
                 {
                     return false;
