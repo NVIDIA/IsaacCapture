@@ -6,6 +6,7 @@
 #include <viz/session/viz_session.hpp>
 
 #include <array>
+#include <cuda_runtime.h>
 #include <stdexcept>
 #include <string>
 

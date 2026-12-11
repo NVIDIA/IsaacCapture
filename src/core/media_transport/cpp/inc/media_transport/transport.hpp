@@ -20,11 +20,11 @@ struct Connection
 struct VideoConfig
 {
     std::string track = "cam";
-    std::uint32_t width = 0, height = 0, fps = 30, bitrate = 4000000;
+    std::uint32_t width = 0, height = 0, fps = 30, bitrate_bps = 4000000;
 };
 struct EncodedFrame
 {
-    // Owns one Annex-B H.264 access unit. Timestamp uses the sender's monotonic clock.
+    // Owns one Annex-B H.264 access unit. Nonzero timestamp uses the sender's monotonic clock.
     // Applications agree whether it marks capture or frame-ready time; providers do not qualify clocks.
     std::vector<std::uint8_t> data;
     std::uint64_t timestamp_us = 0;
@@ -62,6 +62,7 @@ public:
     virtual ~Publisher() = default;
     virtual Feedback feedback() = 0;
     // Consumes the owned access unit; false indicates local rejection, not delivery status.
+    // Invalid input may throw std::invalid_argument; runtime failures may throw std::exception.
     virtual bool publish(EncodedFrame frame) = 0;
 };
 class Subscriber
@@ -76,7 +77,8 @@ public:
 };
 /// Implement these factories plus Publisher, Subscriber and MessageSession in a new provider.
 /// Keep SDK dependencies inside the provider; selecting it must not require other SDKs.
-/// Video is Annex-B H.264 in and CPU RGBA out. Other codecs/memory types need explicit extensions.
+/// Video is Annex-B H.264 in and CPU RGBA out. Adding a codec requires explicit configuration,
+/// capability negotiation and matching encoder/decoder support; never infer it from payload bytes.
 class Transport
 {
 public:
@@ -87,6 +89,8 @@ public:
                                                    const std::string& publisher,
                                                    const std::string& track) = 0;
 };
+inline constexpr std::uint32_t plugin_abi_version = 2;
+inline constexpr const char* plugin_entry_name = "isaac_media_transport_plugin_v2";
 // Export extern "C" const PluginApi* isaac_media_transport_plugin_v2() returning {2, create, destroy}.
 // Build against matching headers, compiler, standard library and ABI settings. This is an
 // experimental same-toolchain C++ ABI, not a stable third-party binary interface.
@@ -98,7 +102,8 @@ struct PluginApi
 };
 using PluginEntry = const PluginApi* (*)();
 /// Loads a trusted absolute library path with RTLD_LOCAL and checks the factory ABI.
-/// Sessions and retained pixel leases keep the provider loaded after this object is destroyed.
+/// Sessions and retained pixels keep the provider instance alive. DSOs stay mapped until exit
+/// so SDK threads, exit handlers and provider exception destructors retain executable code.
 /// Native libraries execute application code: this is not a sandbox or a discovery service.
 class Plugin
 {

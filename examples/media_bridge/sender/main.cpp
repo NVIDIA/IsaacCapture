@@ -477,7 +477,10 @@ int main(int argc, char** argv)
                 input->generation = frames->generation();
                 const auto timeline = frames->timeline();
                 if (timeline.sdk_ready_ns <= 0 || static_cast<std::uint64_t>(timeline.sdk_ready_ns) > input->last_frame)
-                    throw std::runtime_error("Invalid camera SDK-ready clock");
+                {
+                    logger->warn("Dropping frame with invalid camera SDK-ready CLOCK_MONOTONIC timestamp");
+                    continue;
+                }
                 const auto timestamp = capture_timestamp ? timeline.capture_ns : timeline.sdk_ready_ns;
                 if (timestamp <= 0 || timestamp > timeline.sdk_ready_ns)
                     throw std::runtime_error(

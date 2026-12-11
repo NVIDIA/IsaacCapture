@@ -7,6 +7,7 @@ extern "C"
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
 }
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -48,7 +49,7 @@ struct SoftwareEncoder::Impl
     int width, height, fps;
     std::uint32_t bitrate;
     EncoderOptions options;
-    bool reconfigure = true, copied = false;
+    bool copied = false;
     Impl(std::uint32_t w, std::uint32_t h, std::uint32_t rate, std::uint32_t b, EncoderOptions opts)
         : width(static_cast<int>(w)), height(static_cast<int>(h)), fps(static_cast<int>(rate)), bitrate(b), options(opts)
     {
@@ -75,6 +76,8 @@ struct SoftwareEncoder::Impl
         context->time_base = AVRational{ 1, 1000000 };
         context->framerate = AVRational{ fps, 1 };
         context->bit_rate = bitrate;
+        context->rc_max_rate = bitrate;
+        context->rc_buffer_size = std::max<std::uint32_t>(1, bitrate / fps);
         context->gop_size = options.idr_frames ? options.idr_frames : fps;
         context->color_range = options.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
         context->colorspace = options.bt709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
@@ -86,7 +89,6 @@ struct SoftwareEncoder::Impl
         check(av_opt_set_int(context->priv_data, "forced-idr", 1, 0), "x264 forced IDR");
         check(av_opt_set(context->priv_data, "x264-params", "annexb=1:repeat-headers=1:scenecut=0", 0), "x264 framing");
         check(avcodec_open2(context, codec, nullptr), "Open software encoder");
-        reconfigure = false;
     }
 };
 SoftwareEncoder::SoftwareEncoder(
@@ -113,7 +115,10 @@ void SoftwareEncoder::set_bitrate(std::uint32_t bitrate)
     if (impl->bitrate != bitrate)
     {
         impl->bitrate = bitrate;
-        impl->reconfigure = true;
+        // FFmpeg's libx264 wrapper reconfigures ABR/VBV from these fields per frame.
+        impl->context->bit_rate = bitrate;
+        impl->context->rc_max_rate = bitrate;
+        impl->context->rc_buffer_size = std::max<std::uint32_t>(1, bitrate / impl->fps);
     }
 }
 void SoftwareEncoder::prepare_input(const core::camera::ImageView& image)
@@ -163,12 +168,6 @@ std::vector<std::uint8_t> SoftwareEncoder::encode(std::uint64_t timestamp_us, bo
 {
     if (!impl->copied || timestamp_us > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         throw std::invalid_argument("Software encoder requires copied input and a valid timestamp");
-    // Reopen only between zero-delay frames: new bitrate starts a new IDR with parameter sets.
-    if (impl->reconfigure)
-    {
-        impl->open();
-        force_keyframe = true;
-    }
     impl->frame->pts = static_cast<std::int64_t>(timestamp_us);
     impl->frame->pict_type = force_keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
     check(avcodec_send_frame(impl->context, impl->frame), "Encode software frame");
