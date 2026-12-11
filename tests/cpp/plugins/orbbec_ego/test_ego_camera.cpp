@@ -7,6 +7,7 @@
 #include "sdk_timestamp.hpp"
 #include "temporary_directory.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -114,7 +115,7 @@ TEST_CASE("EGO SDK timestamps reject conversion overflow without losing the raw 
     }
 }
 
-TEST_CASE("EGO IMU YAML preserves the SDK transform direction and millimeters", "[ego][calibration]")
+TEST_CASE("EGO IMU YAML preserves the SDK transform direction and reports meters", "[ego][calibration]")
 {
     const std::string yaml = R"(%YAML:1.0
 ---
@@ -136,6 +137,7 @@ imu0:
     calibration.color_left->width = 1600;
     calibration.color_left->height = 1300;
     const auto color_left = calibration.color_left;
+    const OBExtrinsic sdk_transform{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, { 7, 8, 9 } };
     std::shared_ptr<core::OrbbecEgoExtrinsicsT> preserved;
     SECTION("both IMU fields are missing")
     {
@@ -147,14 +149,14 @@ imu0:
     }
     SECTION("SDK accelerometer extrinsics are preserved")
     {
-        preserved = std::make_shared<core::OrbbecEgoExtrinsicsT>();
-        preserved->translation_mm = { 7, 8, 9 };
+        preserved = plugins::ego::sdk_extrinsics(sdk_transform);
+        REQUIRE(preserved);
         calibration.accel_to_left = preserved;
     }
     SECTION("SDK gyroscope extrinsics are preserved")
     {
-        preserved = std::make_shared<core::OrbbecEgoExtrinsicsT>();
-        preserved->translation_mm = { 7, 8, 9 };
+        preserved = plugins::ego::sdk_extrinsics(sdk_transform);
+        REQUIRE(preserved);
         calibration.gyro_to_left = preserved;
     }
     REQUIRE_NOTHROW(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration));
@@ -164,11 +166,18 @@ imu0:
     {
         if (extrinsics == preserved)
         {
-            CHECK(extrinsics->translation_mm == std::vector<float>{ 7, 8, 9 });
+            CHECK(extrinsics->source == core::OrbbecEgoCalibrationSource_Sdk);
+            CHECK(extrinsics->pose->position().x() == Catch::Approx(0.007));
             continue;
         }
-        CHECK(extrinsics->rotation == std::vector<float>{ 0, -1, 0, 1, 0, 0, 0, 0, 1 });
-        CHECK(extrinsics->translation_mm == std::vector<float>{ 48, 5, -21.84f });
+        REQUIRE(extrinsics->pose);
+        CHECK(extrinsics->source == core::OrbbecEgoCalibrationSource_ImuYaml);
+        const auto& pose = *extrinsics->pose;
+        CHECK(pose.orientation().z() == Catch::Approx(0.70710678));
+        CHECK(pose.orientation().w() == Catch::Approx(0.70710678));
+        CHECK(pose.position().x() == Catch::Approx(0.048));
+        CHECK(pose.position().y() == Catch::Approx(0.005));
+        CHECK(pose.position().z() == Catch::Approx(-0.02184));
     }
     CHECK(calibration.color_left == color_left);
     CHECK(calibration.raw_imu_yaml == yaml);
@@ -248,14 +257,14 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
     calibration.color_left = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
     calibration.color_left->width = 1600;
     calibration.color_left->height = 1300;
-    calibration.accel_to_left = std::make_shared<core::OrbbecEgoExtrinsicsT>();
-    calibration.accel_to_left->translation_mm = { 7, 8, 9 };
+    calibration.accel_to_left = plugins::ego::sdk_extrinsics({ { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, { 7, 8, 9 } });
     const auto accel = calibration.accel_to_left;
+    REQUIRE(accel);
     CHECK_THROWS_MATCHES(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration),
                          plugins::ego::CalibrationYamlError,
                          Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(expected)));
     CHECK(calibration.accel_to_left == accel);
-    CHECK(calibration.accel_to_left->translation_mm == std::vector<float>{ 7, 8, 9 });
+    CHECK(calibration.accel_to_left->pose->position().x() == Catch::Approx(0.007));
     CHECK_FALSE(calibration.gyro_to_left);
     CHECK(calibration.raw_imu_yaml == yaml);
 }
@@ -302,10 +311,22 @@ TEST_CASE("EGO stereo YAML uses camera IDs and the SDK's coefficient and transfo
     REQUIRE(calibration.left_to_right);
     CHECK(calibration.color_left->fx == 507);
     CHECK(calibration.color_right->fx == 503);
-    CHECK(calibration.color_left->distortion == std::vector<float>{ 1, 2, 3, 4, 0, 0, 0, 0 });
-    CHECK(calibration.color_right->distortion == std::vector<float>{ 1, 2, 3, 4, 5, 6, 7, 8 });
-    CHECK(calibration.left_to_right->rotation == std::vector<float>{ 0, 1, 0, -1, 0, 0, 0, 0, 1 });
-    CHECK(calibration.left_to_right->translation_mm == std::vector<float>{ -125, 12, -1 });
+    REQUIRE(calibration.color_left->coefficients);
+    REQUIRE(calibration.color_right->coefficients);
+    CHECK(calibration.color_left->source == core::OrbbecEgoCalibrationSource_AlignmentYaml);
+    CHECK(calibration.color_right->model == core::OrbbecEgoDistortionModel_KannalaBrandt4);
+    CHECK(calibration.color_left->coefficients->k4() == 4);
+    CHECK(calibration.color_left->coefficients->p1() == 0);
+    CHECK(calibration.color_right->coefficients->p1() == 7);
+    CHECK(calibration.color_right->coefficients->k6() == 6);
+    REQUIRE(calibration.left_to_right->pose);
+    CHECK(calibration.left_to_right->source == core::OrbbecEgoCalibrationSource_AlignmentYaml);
+    const auto& pose = *calibration.left_to_right->pose;
+    CHECK(pose.orientation().z() == Catch::Approx(-0.70710678));
+    CHECK(pose.orientation().w() == Catch::Approx(0.70710678));
+    CHECK(pose.position().x() == Catch::Approx(-0.125));
+    CHECK(pose.position().y() == Catch::Approx(0.012));
+    CHECK(pose.position().z() == Catch::Approx(-0.001));
 }
 
 TEST_CASE("EGO stereo YAML fills only missing SDK fields", "[ego][calibration]")
@@ -313,12 +334,19 @@ TEST_CASE("EGO stereo YAML fills only missing SDK fields", "[ego][calibration]")
     std::string yaml = "cameras:\n";
     yaml.append(left_yaml).append(right_yaml.substr(0, right_yaml.find("    extrinsics:")));
     core::OrbbecEgoCalibrationT calibration;
-    auto left = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
-    left->fx = 600;
-    calibration.color_left = left;
+    OBCalibrationParam sdk{};
+    sdk.intrinsics[OB_SENSOR_COLOR_LEFT] = { 600, 601, 810, 650, 1600, 1300 };
+    calibration.color_left = plugins::ego::sdk_intrinsics(sdk, OB_SENSOR_COLOR_LEFT);
+    REQUIRE(calibration.color_left);
+    sdk.intrinsics[OB_SENSOR_COLOR_RIGHT] = sdk.intrinsics[OB_SENSOR_COLOR_LEFT];
+    sdk.distortion[OB_SENSOR_COLOR_RIGHT].k1 = std::numeric_limits<float>::quiet_NaN();
+    calibration.color_right = plugins::ego::sdk_intrinsics(sdk, OB_SENSOR_COLOR_RIGHT);
+    CHECK_FALSE(calibration.color_right);
     REQUIRE_NOTHROW(plugins::ego::populate_stereo_calibration_from_yaml(yaml, calibration));
-    CHECK(calibration.color_left == left);
+    CHECK(calibration.color_left->source == core::OrbbecEgoCalibrationSource_Sdk);
+    CHECK(calibration.color_left->fx == 600);
     REQUIRE(calibration.color_right);
+    CHECK(calibration.color_right->source == core::OrbbecEgoCalibrationSource_AlignmentYaml);
     CHECK(calibration.color_right->fx == 503);
     CHECK_FALSE(calibration.left_to_right);
 }

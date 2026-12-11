@@ -10,7 +10,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -155,16 +154,6 @@ std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& st
                                              const std::function<bool()>& stop_requested = {},
                                              bool enable_imu = false);
 
-struct StreamStats
-{
-    uint64_t frame_count = 0;
-    uint64_t byte_count = 0;
-    uint64_t sequence_gaps = 0;
-    uint64_t last_sequence = 0;
-    int64_t last_device_timestamp_ns = 0;
-    uint64_t epoch_frame_count = 0;
-};
-
 struct AuxiliaryStats
 {
     uint64_t accel_samples = 0;
@@ -190,7 +179,6 @@ public:
     // Finalize queued video and metadata and report output failures to the caller.
     void close();
     void print_stats() const;
-    const std::map<core::OrbbecEgoCameraStream, StreamStats>& stats() const;
     const AuxiliaryStats& auxiliary_stats() const;
     bool preview_closed() const;
 

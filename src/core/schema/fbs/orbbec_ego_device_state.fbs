@@ -8,6 +8,48 @@ namespace core;
 enum OrbbecEgoCaptureHealth : byte { Healthy = 0, Warning = 1, Incomplete = 2 }
 enum OrbbecEgoRecoveryStage : byte { Started = 0, Recovered = 1, Failed = 2 }
 
+enum OrbbecEgoPropertyId : int32 {
+  Unknown = 0,
+  ColorAeMaxExposure = 189,
+  MjpegQuality = 277,
+  ColorBitrate = 279,
+  ColorDynamicBitrateEnable = 280,
+  RecordingAction = 281,
+  FwRecordingFileSplitDurationMin = 283,
+  WristWearSide = 285,
+  RecordingDestination = 288,
+  DeviceVoicePromptLanguage = 289,
+  ColorDynamicBitrateMax = 292,
+  FwRecordingFormat = 293,
+  VideoGop = 294,
+  DeviceAudioOutputEnable = 304,
+  DeviceAudioOutputVolume = 305,
+  ColorAutoExposure = 2000,
+  ColorExposure = 2001,
+  ColorGain = 2002,
+  ColorAutoWhiteBalance = 2003,
+  ColorWhiteBalance = 2004,
+  ColorBrightness = 2005,
+  ColorSharpness = 2006,
+  ColorSaturation = 2008,
+  ColorContrast = 2009,
+  ColorPowerLineFrequency = 2015,
+  GyroOdr = 2021,
+  AccelOdr = 2022,
+  GyroFullScale = 2023,
+  AccelFullScale = 2024,
+  SdkAccelFrameTransformed = 3009,
+  SdkGyroFrameTransformed = 3010
+}
+
+table OrbbecEgoPropertyReading {
+  property_id: OrbbecEgoPropertyId (id: 0);
+  value: double (id: 1);
+  // For IDs introduced by newer firmware, keep its symbolic name alongside the numeric ID.
+  sdk_name: string (id: 2);
+}
+
+// Required by the deprecated properties field in OrbbecEgoDeviceSnapshot.
 struct OrbbecEgoDevicePropertyValue {
   property_id: int32;
   value: double;
@@ -40,8 +82,8 @@ table OrbbecEgoRecoveryEvent {
 table OrbbecEgoDeviceSnapshot {
   // Absence is a failed/unavailable read; zero is a measured temperature.
   imu_temperature_c: float = null (id: 0);
-  // Successful reads only, not an inventory of every supported property.
-  properties: [OrbbecEgoDevicePropertyValue] (id: 1);
+  properties: [OrbbecEgoDevicePropertyValue] (deprecated, id: 1);
+  readings: [OrbbecEgoPropertyReading] (id: 2);
 }
 
 // Each event carries only its own observations; never infer NV availability from it.

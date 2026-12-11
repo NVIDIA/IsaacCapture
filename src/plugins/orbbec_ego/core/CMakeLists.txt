@@ -49,6 +49,7 @@ target_link_libraries(ego_camera_core
     PUBLIC
         isaacteleop_schema
     PRIVATE
+        glm::glm
         yaml-cpp::yaml-cpp
         ob::OrbbecSDK
         deviceio::deviceio_trackers

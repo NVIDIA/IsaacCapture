@@ -536,11 +536,6 @@ void EgoCamera::Impl::print_stats() const
         << " successful_reconnects=" << auxiliary_stats_.successful_reconnects << std::endl;
 }
 
-const std::map<core::OrbbecEgoCameraStream, StreamStats>& EgoCamera::Impl::stats() const
-{
-    return stats_;
-}
-
 const AuxiliaryStats& EgoCamera::Impl::auxiliary_stats() const
 {
     return auxiliary_stats_;
@@ -577,11 +572,6 @@ void EgoCamera::close()
 void EgoCamera::print_stats() const
 {
     impl_->print_stats();
-}
-
-const std::map<core::OrbbecEgoCameraStream, StreamStats>& EgoCamera::stats() const
-{
-    return impl_->stats();
 }
 
 const AuxiliaryStats& EgoCamera::auxiliary_stats() const

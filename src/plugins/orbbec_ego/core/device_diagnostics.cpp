@@ -56,12 +56,12 @@ core::OrbbecEgoDeviceStateT recovery_event(const DiagnosticOrigin& origin,
 
 core::OrbbecEgoDeviceStateT device_snapshot(const DiagnosticOrigin& origin,
                                             std::optional<float> temperature,
-                                            const std::vector<core::OrbbecEgoDevicePropertyValue>& properties)
+                                            std::vector<std::shared_ptr<core::OrbbecEgoPropertyReadingT>> readings)
 {
     core::OrbbecEgoDeviceSnapshotT payload;
     if (temperature && std::isfinite(*temperature))
         payload.imu_temperature_c = *temperature;
-    payload.properties = properties;
+    payload.readings = std::move(readings);
     return event(origin, std::move(payload));
 }
 } // namespace plugins::ego

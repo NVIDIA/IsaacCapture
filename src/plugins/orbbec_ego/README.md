@@ -311,19 +311,25 @@ with `--enable-imu`. A host can omit the diagnostics tracker from its recording.
 For diagnostics and calibration, `record.timestamp.sample_time_local_common_clock`
 is the observation time in nanoseconds. These host observations have no raw
 device time. In MCAP the OpenXR transport represents that absence with zero.
+A device snapshot exposes named `OrbbecEgoPropertyId` values in `readings`.
+An unrecognized property carries its numeric ID and the name reported by the SDK.
 
 ### Calibration Data
 
 `orbbec_ego_calibration/Calibration` stores the camera intrinsics, stereo extrinsics,
 IMU-to-left-camera extrinsics, and original alignment/IMU YAML in MCAP.
 
-SDK calibration takes priority. When it is unavailable, the plugin fills missing
-camera fields from the alignment YAML and missing `accel_to_left` / `gyro_to_left`
-from the IMU YAML's `cam0.T_cam_imu`. Here `cam0` is `ColorLeft`; the rotation is
-row-major and the translation is in millimeters.
-The fallback validates the rigid transform and preserves both original YAML
-strings. It does not change IMU samples, apply intrinsic corrections, or apply
-the YAML's time offset.
+Each eye's intrinsics include the calibration image dimensions, a named `model`,
+and `coefficients.k1` through `k6`, `p1`, and `p2`. The `pose` in each transform
+uses meters and an `(x, y, z, w)` quaternion. `left_to_right` maps left camera
+coordinates to the right camera. `accel_to_left` and `gyro_to_left` map the
+respective IMU sensor to the left camera.
+
+Every intrinsics or transform has its own `source`. The plugin prefers `Sdk`,
+then fills missing stereo fields from `AlignmentYaml` and missing IMU transforms
+from `ImuYaml` (`cam0.T_cam_imu`). For YAML intrinsics, use the image dimensions
+in the calibration record. The plugin does not derive new intrinsics for other
+video resolutions.
 
 SDK warnings about unavailable profile calibration can remain when the fallback
 has supplied all fields. Unsupported or invalid calibration remains missing and

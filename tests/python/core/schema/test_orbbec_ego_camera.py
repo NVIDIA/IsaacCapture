@@ -12,10 +12,17 @@ from isaaccapture.schema import (
     OrbbecEgoCalibration,
     OrbbecEgoCalibrationRecord,
     OrbbecEgoCameraIntrinsics,
+    OrbbecEgoDistortionCoefficients,
+    OrbbecEgoDistortionModel,
+    OrbbecEgoCalibrationSource,
+    OrbbecEgoPropertyId,
+    OrbbecEgoPropertyReading,
+    Point,
+    Pose,
+    Quaternion,
     OrbbecEgoCameraStream,
     OrbbecEgoCaptureHealth,
     OrbbecEgoRecoveryStage,
-    OrbbecEgoDevicePropertyValue,
     OrbbecEgoDiagnosticEvent,
     OrbbecEgoSdkReport,
     OrbbecEgoCaptureSummary,
@@ -88,20 +95,31 @@ def test_auxiliary_payloads_and_nested_calibration():
     assert not hasattr(sample, "temperature_c")
     with pytest.raises(AttributeError):
         sample.z_si = 4
-    intrinsics = OrbbecEgoCameraIntrinsics(width=1600, fx=800, distortion=[1, 2])
+    intrinsics = OrbbecEgoCameraIntrinsics(
+        width=1600,
+        fx=800,
+        model=OrbbecEgoDistortionModel.KannalaBrandt4,
+        coefficients=OrbbecEgoDistortionCoefficients(k4=4, p1=7),
+        source=OrbbecEgoCalibrationSource.AlignmentYaml,
+    )
     calibration = OrbbecEgoCalibration(
         device_uid="ego",
         color_left=intrinsics,
         left_to_right=OrbbecEgoExtrinsics(
-            rotation=[1, 0, 0], translation_mm=[60, 0, 0]
+            pose=Pose(Point(0.060, 0, 0), Quaternion(0, 0, 0, 1)),
+            source=OrbbecEgoCalibrationSource.Sdk,
         ),
         capture_epoch=2,
     )
-    left = calibration.color_left
+    left, transform = calibration.color_left, calibration.left_to_right
     del calibration, intrinsics
     gc.collect()
     assert left.width == 1600
-    assert left.distortion == [1, 2]
+    assert left.coefficients.p1 == 7
+    assert left.model == OrbbecEgoDistortionModel.KannalaBrandt4
+    assert left.source == OrbbecEgoCalibrationSource.AlignmentYaml
+    assert transform.pose.position.x == pytest.approx(0.060)
+    assert transform.source == OrbbecEgoCalibrationSource.Sdk
     assert OrbbecEgoCalibration().color_left is None
 
     state = OrbbecEgoDeviceState(
@@ -112,7 +130,7 @@ def test_auxiliary_payloads_and_nested_calibration():
         ),
     )
     assert state.event.capture_health == OrbbecEgoCaptureHealth.Warning
-    assert not hasattr(state.event, "properties")
+    assert not hasattr(state.event, "readings")
     assert not hasattr(state.event, "stage")
 
 
@@ -203,7 +221,9 @@ def test_typed_events_own_only_their_fields(payload, tag, field, value, absent):
 
 
 def test_snapshot_optional_temperature_and_retained_union_view():
-    snapshot = OrbbecEgoDeviceSnapshot(None, [OrbbecEgoDevicePropertyValue(279, 0)])
+    snapshot = OrbbecEgoDeviceSnapshot(
+        None, [OrbbecEgoPropertyReading(OrbbecEgoPropertyId.ColorBitrate, 0)]
+    )
     state = OrbbecEgoDeviceState("ego", 2, snapshot)
     record = OrbbecEgoDeviceStateRecord(state, DeviceDataTimestamp(110, 100, 0))
     assert record.timestamp.sample_time_local_common_clock == 100
@@ -211,9 +231,9 @@ def test_snapshot_optional_temperature_and_retained_union_view():
     del record, state, snapshot
     gc.collect()
     assert event.imu_temperature_c is None
-    property_value = event.properties[0]
+    property_value = event.readings[0]
     del event
-    assert property_value.property_id == 279
+    assert property_value.property_id == OrbbecEgoPropertyId.ColorBitrate
     assert property_value.value == 0
     with pytest.raises(AttributeError):
         property_value.value = 1

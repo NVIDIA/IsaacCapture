@@ -1,9 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+include "pose.fbs";
 include "timestamp.fbs";
 
 namespace core;
+
+enum OrbbecEgoDistortionModel : byte {
+  Unknown = -1, NoDistortion, ModifiedBrownConrady, InverseBrownConrady, BrownConrady, BrownConradyK6, KannalaBrandt4
+}
+
+enum OrbbecEgoCalibrationSource : byte { Unknown, Sdk, AlignmentYaml, ImuYaml }
+
+struct OrbbecEgoDistortionCoefficients {
+  k1: float; k2: float; k3: float; k4: float; k5: float; k6: float;
+  p1: float; p2: float;
+}
 
 table OrbbecEgoCameraIntrinsics {
   width: uint32 (id: 0);
@@ -12,13 +24,18 @@ table OrbbecEgoCameraIntrinsics {
   fy: float (id: 3);
   cx: float (id: 4);
   cy: float (id: 5);
-  distortion_model: int32 (id: 6);
-  distortion: [float] (id: 7);
+  distortion_model: int32 (deprecated, id: 6);
+  distortion: [float] (deprecated, id: 7);
+  model: OrbbecEgoDistortionModel = Unknown (id: 8);
+  coefficients: OrbbecEgoDistortionCoefficients (id: 9);
+  source: OrbbecEgoCalibrationSource = Unknown (id: 10);
 }
 
 table OrbbecEgoExtrinsics {
-  rotation: [float] (id: 0);
-  translation_mm: [float] (id: 1);
+  rotation: [float] (deprecated, id: 0);
+  translation_mm: [float] (deprecated, id: 1);
+  pose: Pose (id: 2);
+  source: OrbbecEgoCalibrationSource = Unknown (id: 3);
 }
 
 table OrbbecEgoCalibration {

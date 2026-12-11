@@ -29,5 +29,5 @@ core::OrbbecEgoDeviceStateT recovery_event(const DiagnosticOrigin&,
                                            uint32_t reconnect_attempt);
 core::OrbbecEgoDeviceStateT device_snapshot(const DiagnosticOrigin&,
                                             std::optional<float> temperature,
-                                            const std::vector<core::OrbbecEgoDevicePropertyValue>& properties);
+                                            std::vector<std::shared_ptr<core::OrbbecEgoPropertyReadingT>> readings);
 } // namespace plugins::ego

@@ -81,11 +81,20 @@ public:
     void close();
     void update();
     void print_stats() const;
-    const std::map<core::OrbbecEgoCameraStream, StreamStats>& stats() const;
     const AuxiliaryStats& auxiliary_stats() const;
     bool preview_closed() const;
 
 private:
+    struct StreamStats
+    {
+        uint64_t frame_count = 0;
+        uint64_t byte_count = 0;
+        uint64_t sequence_gaps = 0;
+        uint64_t last_sequence = 0;
+        int64_t last_device_timestamp_ns = 0;
+        uint64_t epoch_frame_count = 0;
+    };
+
     struct ImuEvent
     {
         core::OrbbecEgoImuBatchT batch;

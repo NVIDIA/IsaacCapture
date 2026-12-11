@@ -5,6 +5,8 @@
 
 #include "raw_calibration.hpp"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <yaml-cpp/yaml.h>
 
 // Separate std headers because clang-format's module category does not match yaml-cpp.
@@ -15,7 +17,6 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace plugins::ego
 {
@@ -95,45 +96,37 @@ std::array<double, N> yaml_row(const YAML::Node& sequence, const std::string& pa
     return row;
 }
 
-using Rotation = std::array<std::array<double, 3>, 3>;
-
 struct Transform
 {
-    Rotation rotation{};
-    std::array<double, 3> translation{};
+    glm::dmat3 rotation{ 1.0 };
+    glm::dvec3 translation{}; // millimeters in the SDK and device YAML
+
+    void set_rotation_row(size_t row, const auto& values)
+    {
+        for (size_t column = 0; column < 3; ++column)
+            rotation[column][row] = values[column];
+    }
 };
 
-void validate_rotation(const Rotation& rotation, const std::string& path)
+const char* rotation_error(const glm::dmat3& rotation)
 {
     constexpr double tolerance = 1e-4;
-    for (size_t first = 0; first < 3; ++first)
-    {
-        for (size_t second = 0; second < 3; ++second)
-        {
-            double product = 0;
-            for (size_t row = 0; row < 3; ++row)
-                product += rotation[row][first] * rotation[row][second];
-            if (std::abs(product - (first == second ? 1.0 : 0.0)) > tolerance)
-                throw CalibrationYamlError(path + ": rotation must be orthonormal");
-        }
-    }
-    const auto& [a, b, c] = rotation;
-    const double determinant =
-        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
-    if (std::abs(determinant - 1.0) > tolerance)
-        throw CalibrationYamlError(path + ": rotation determinant must be +1");
+    for (int i = 0; i < 3; ++i)
+        for (int j = i; j < 3; ++j)
+            if (!(std::abs(glm::dot(rotation[i], rotation[j]) - (i == j ? 1.0 : 0.0)) <= tolerance))
+                return "rotation must be orthonormal";
+    return std::abs(glm::determinant(rotation) - 1.0) <= tolerance ? nullptr : "rotation determinant must be +1";
 }
 
-std::shared_ptr<core::OrbbecEgoExtrinsicsT> make_extrinsics(const Transform& transform, const std::string& path)
+std::shared_ptr<core::OrbbecEgoExtrinsicsT> make_extrinsics(const Transform& transform,
+                                                            core::OrbbecEgoCalibrationSource source)
 {
+    const auto q = glm::normalize(glm::quat_cast(transform.rotation));
+    const auto meters = transform.translation * 0.001;
     auto result = std::make_shared<core::OrbbecEgoExtrinsicsT>();
-    for (const auto& row : transform.rotation)
-    {
-        for (double item : row)
-            result->rotation.push_back(static_cast<float>(item));
-    }
-    for (double item : transform.translation)
-        result->translation_mm.push_back(checked_float(item, path + ".translation"));
+    result->pose =
+        std::make_shared<core::Pose>(core::Point(meters.x, meters.y, meters.z), core::Quaternion(q.x, q.y, q.z, q.w));
+    result->source = source;
     return result;
 }
 
@@ -163,19 +156,19 @@ std::shared_ptr<core::OrbbecEgoCameraIntrinsicsT> read_intrinsics(const YAML::No
     const auto model = yaml_value<std::string>(yaml_field(node, "distortion_model", path), model_path);
     if (model != "KB")
         throw CalibrationYamlError(model_path + ": unsupported model '" + model + "'");
-    result->distortion_model = OB_DISTORTION_KANNALA_BRANDT4;
+    result->model = core::OrbbecEgoDistortionModel_KannalaBrandt4;
+    result->source = core::OrbbecEgoCalibrationSource_AlignmentYaml;
     const auto distortion = yaml_field(node, "distortion", path);
     const auto distortion_path = path + ".distortion";
-    constexpr std::array coefficients{ "k1", "k2", "k3", "k4", "k5", "k6", "p1", "p2" };
-    for (size_t i = 0; i < coefficients.size(); ++i)
+    const auto coefficient = [&](const char* name, bool required = false)
     {
-        const auto* name = coefficients[i];
+        const auto field = yaml_field(distortion, name, distortion_path, required);
         const auto field_path = distortion_path + "." + name;
-        // KB needs four coefficients; unused slots follow the SDK's vector order.
-        const auto coefficient = yaml_field(distortion, name, distortion_path, i < 4);
-        result->distortion.push_back(
-            coefficient.IsDefined() ? checked_float(yaml_value<double>(coefficient, field_path), field_path) : 0.0f);
-    }
+        return field.IsDefined() ? checked_float(yaml_value<double>(field, field_path), field_path) : 0.0f;
+    };
+    result->coefficients = std::make_shared<core::OrbbecEgoDistortionCoefficients>(
+        coefficient("k1", true), coefficient("k2", true), coefficient("k3", true), coefficient("k4", true),
+        coefficient("k5"), coefficient("k6"), coefficient("p1"), coefficient("p2"));
     return result;
 }
 
@@ -191,30 +184,81 @@ std::optional<Transform> read_extrinsics(const YAML::Node& camera, const std::st
         throw CalibrationYamlError(rotation_path + ": expected 3 rows");
     Transform result;
     for (size_t row = 0; row < 3; ++row)
-        result.rotation[row] = yaml_row<3>(rotation[row], rotation_path + "[" + std::to_string(row) + "]");
-    validate_rotation(result.rotation, rotation_path);
-    result.translation = yaml_row<3>(yaml_field(node, "translation", extrinsics_path), extrinsics_path + ".translation");
+        result.set_rotation_row(row, yaml_row<3>(rotation[row], rotation_path + "[" + std::to_string(row) + "]"));
+    if (const auto* error = rotation_error(result.rotation))
+        throw CalibrationYamlError(rotation_path + ": " + error);
+    const auto t = yaml_row<3>(yaml_field(node, "translation", extrinsics_path), extrinsics_path + ".translation");
+    result.translation = { t[0], t[1], t[2] };
     return result;
 }
 
 Transform relative_transform(const Transform& left, const Transform& right)
 {
     // Both YAML poses are relative to a shared reference; compose right * inverse(left).
-    Transform relative;
-    for (size_t row = 0; row < 3; ++row)
-    {
-        relative.translation[row] = right.translation[row];
-        for (size_t column = 0; column < 3; ++column)
-        {
-            for (size_t i = 0; i < 3; ++i)
-                relative.rotation[row][column] += right.rotation[row][i] * left.rotation[column][i];
-            relative.translation[row] -= relative.rotation[row][column] * left.translation[column];
-        }
-    }
-    return relative;
+    const auto rotation = right.rotation * glm::transpose(left.rotation);
+    return { rotation, right.translation - rotation * left.translation };
 }
 
 } // namespace
+
+std::shared_ptr<core::OrbbecEgoCameraIntrinsicsT> sdk_intrinsics(const OBCalibrationParam& param, OBSensorType sensor)
+{
+    const auto& source = param.intrinsics[sensor];
+    const auto& distortion = param.distortion[sensor];
+    if (source.width <= 0 || source.height <= 0 || source.fx <= 0 || source.fy <= 0)
+        return {};
+    for (const float v : { source.fx, source.fy, source.cx, source.cy, distortion.k1, distortion.k2, distortion.k3,
+                           distortion.k4, distortion.k5, distortion.k6, distortion.p1, distortion.p2 })
+        if (!std::isfinite(v))
+            return {};
+    auto result = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
+    result->width = source.width;
+    result->height = source.height;
+    result->fx = source.fx;
+    result->fy = source.fy;
+    result->cx = source.cx;
+    result->cy = source.cy;
+    switch (distortion.model)
+    {
+    case OB_DISTORTION_NONE:
+        result->model = core::OrbbecEgoDistortionModel_NoDistortion;
+        break;
+    case OB_DISTORTION_MODIFIED_BROWN_CONRADY:
+        result->model = core::OrbbecEgoDistortionModel_ModifiedBrownConrady;
+        break;
+    case OB_DISTORTION_INVERSE_BROWN_CONRADY:
+        result->model = core::OrbbecEgoDistortionModel_InverseBrownConrady;
+        break;
+    case OB_DISTORTION_BROWN_CONRADY:
+        result->model = core::OrbbecEgoDistortionModel_BrownConrady;
+        break;
+    case OB_DISTORTION_BROWN_CONRADY_K6:
+        result->model = core::OrbbecEgoDistortionModel_BrownConradyK6;
+        break;
+    case OB_DISTORTION_KANNALA_BRANDT4:
+        result->model = core::OrbbecEgoDistortionModel_KannalaBrandt4;
+        break;
+    default:
+        return {};
+    }
+    result->source = core::OrbbecEgoCalibrationSource_Sdk;
+    result->coefficients = std::make_shared<core::OrbbecEgoDistortionCoefficients>(
+        distortion.k1, distortion.k2, distortion.k3, distortion.k4, distortion.k5, distortion.k6, distortion.p1,
+        distortion.p2);
+    return result;
+}
+
+std::shared_ptr<core::OrbbecEgoExtrinsicsT> sdk_extrinsics(const OBExtrinsic& extrinsic)
+{
+    Transform transform;
+    for (size_t row = 0; row < 3; ++row)
+        transform.set_rotation_row(row, &extrinsic.rot[row * 3]);
+    if (rotation_error(transform.rotation) ||
+        !std::ranges::all_of(extrinsic.trans, [](float t) { return std::isfinite(t); }))
+        return {};
+    transform.translation = { extrinsic.trans[0], extrinsic.trans[1], extrinsic.trans[2] };
+    return make_extrinsics(transform, core::OrbbecEgoCalibrationSource_Sdk);
+}
 
 void populate_imu_calibration_from_yaml(const std::string& yaml, core::OrbbecEgoCalibrationT& calibration)
 {
@@ -228,7 +272,7 @@ void populate_imu_calibration_from_yaml(const std::string& yaml, core::OrbbecEgo
     for (size_t row = 0; row < 3; ++row)
     {
         const auto values = yaml_row<4>(transform[row], path + "[" + std::to_string(row) + "]");
-        std::copy_n(values.begin(), 3, parsed.rotation[row].begin());
+        parsed.set_rotation_row(row, values);
         parsed.translation[row] = values[3];
     }
     const auto bottom = yaml_row<4>(transform[3], path + "[3]");
@@ -237,10 +281,13 @@ void populate_imu_calibration_from_yaml(const std::string& yaml, core::OrbbecEgo
         if (std::abs(bottom[column] - (column == 3 ? 1.0 : 0.0)) > 1e-6)
             throw CalibrationYamlError(path + "[3]: expected homogeneous row [0, 0, 0, 1]");
     }
-    validate_rotation(parsed.rotation, path);
+    if (const auto* error = rotation_error(parsed.rotation))
+        throw CalibrationYamlError(path + ": " + error);
     // The SDK registers cam0.T_cam_imu as accel -> left, with the gyro coincident.
-    auto accel = calibration.accel_to_left ? calibration.accel_to_left : make_extrinsics(parsed, path);
-    auto gyro = calibration.gyro_to_left ? calibration.gyro_to_left : make_extrinsics(parsed, path);
+    auto accel = calibration.accel_to_left ? calibration.accel_to_left :
+                                             make_extrinsics(parsed, core::OrbbecEgoCalibrationSource_ImuYaml);
+    auto gyro = calibration.gyro_to_left ? calibration.gyro_to_left :
+                                           make_extrinsics(parsed, core::OrbbecEgoCalibrationSource_ImuYaml);
     calibration.accel_to_left = std::move(accel);
     calibration.gyro_to_left = std::move(gyro);
 }
@@ -278,7 +325,8 @@ void populate_stereo_calibration_from_yaml(const std::string& yaml, core::Orbbec
         {
             const auto left_transform = read_extrinsics(left, "cameras.cam_0");
             if (left_transform)
-                left_to_right = make_extrinsics(relative_transform(*left_transform, *right_transform), "left_to_right");
+                left_to_right = make_extrinsics(relative_transform(*left_transform, *right_transform),
+                                                core::OrbbecEgoCalibrationSource_AlignmentYaml);
             else
             {
                 const auto info = yaml_field(document, "calibration_info", "alignment", false);
@@ -288,7 +336,7 @@ void populate_stereo_calibration_from_yaml(const std::string& yaml, core::Orbbec
                 // The nominal left reference has an identity pose when its pose is omitted.
                 if (!reference.IsDefined() ||
                     yaml_value<std::string>(reference, "calibration_info.reference_camera") == "cam_0")
-                    left_to_right = make_extrinsics(*right_transform, "left_to_right");
+                    left_to_right = make_extrinsics(*right_transform, core::OrbbecEgoCalibrationSource_AlignmentYaml);
             }
         }
     }

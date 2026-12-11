@@ -153,7 +153,7 @@ def replay(path: Path, max_updates: int) -> dict[str, int]:
                 elif isinstance(event, OrbbecEgoRecoveryEvent):
                     detail = f"stage={event.stage} attempt={event.reconnect_attempt} reason={event.reason}"
                 elif isinstance(event, OrbbecEgoDeviceSnapshot):
-                    detail = f"imu_temperature_c={event.imu_temperature_c} properties={len(event.properties)}"
+                    detail = f"imu_temperature_c={event.imu_temperature_c} properties={len(event.readings)}"
                 else:
                     raise ValueError("Unsupported EGO diagnostic event")
                 print(

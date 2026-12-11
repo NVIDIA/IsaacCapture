@@ -78,10 +78,37 @@ inline void bind_orbbec_ego(py::module& m)
 
     bind_record<OrbbecEgoImuBatchRecord, OrbbecEgoImuBatch>(m, "OrbbecEgoImuBatchRecord", "OrbbecEgoImuBatch");
 
+    auto models = py::enum_<OrbbecEgoDistortionModel>(m, "OrbbecEgoDistortionModel");
+    for (const auto value : EnumValuesOrbbecEgoDistortionModel())
+        models.value(EnumNameOrbbecEgoDistortionModel(value), value);
+
+    auto sources = py::enum_<OrbbecEgoCalibrationSource>(m, "OrbbecEgoCalibrationSource");
+    for (const auto value : EnumValuesOrbbecEgoCalibrationSource())
+        sources.value(EnumNameOrbbecEgoCalibrationSource(value), value);
+
+    auto property_ids = py::enum_<OrbbecEgoPropertyId>(m, "OrbbecEgoPropertyId");
+    for (const auto value : EnumValuesOrbbecEgoPropertyId())
+        property_ids.value(EnumNameOrbbecEgoPropertyId(value), value);
+
+    serialized_class<OrbbecEgoDistortionCoefficients>(
+        m, "OrbbecEgoDistortionCoefficients", "Named radial and tangential distortion coefficients.")
+        .def(py::init(&make_serialized_struct<OrbbecEgoDistortionCoefficients, float, float, float, float, float, float,
+                                              float, float>),
+             py::arg("k1") = 0.0f, py::arg("k2") = 0.0f, py::arg("k3") = 0.0f, py::arg("k4") = 0.0f,
+             py::arg("k5") = 0.0f, py::arg("k6") = 0.0f, py::arg("p1") = 0.0f, py::arg("p2") = 0.0f)
+        .def_property_readonly("k1", field(&OrbbecEgoDistortionCoefficients::k1))
+        .def_property_readonly("k2", field(&OrbbecEgoDistortionCoefficients::k2))
+        .def_property_readonly("k3", field(&OrbbecEgoDistortionCoefficients::k3))
+        .def_property_readonly("k4", field(&OrbbecEgoDistortionCoefficients::k4))
+        .def_property_readonly("k5", field(&OrbbecEgoDistortionCoefficients::k5))
+        .def_property_readonly("k6", field(&OrbbecEgoDistortionCoefficients::k6))
+        .def_property_readonly("p1", field(&OrbbecEgoDistortionCoefficients::p1))
+        .def_property_readonly("p2", field(&OrbbecEgoDistortionCoefficients::p2));
+
     serialized_class<OrbbecEgoCameraIntrinsics>(m, "OrbbecEgoCameraIntrinsics", "Encoded EGO payload.")
         .def(py::init(
-                 [](uint32_t width, uint32_t height, float fx, float fy, float cx, float cy, int32_t distortion_model,
-                    const std::vector<float>& distortion)
+                 [](uint32_t width, uint32_t height, float fx, float fy, float cx, float cy, OrbbecEgoDistortionModel model,
+                    const Serialized<OrbbecEgoDistortionCoefficients>* coefficients, OrbbecEgoCalibrationSource source)
                  {
                      OrbbecEgoCameraIntrinsicsT native;
                      native.width = width;
@@ -90,34 +117,38 @@ inline void bind_orbbec_ego(py::module& m)
                      native.fy = fy;
                      native.cx = cx;
                      native.cy = cy;
-                     native.distortion_model = distortion_model;
-                     native.distortion = distortion;
+                     native.model = model;
+                     native.source = source;
+                     if (coefficients && *coefficients)
+                         native.coefficients = std::make_shared<OrbbecEgoDistortionCoefficients>(**coefficients);
                      return pack<OrbbecEgoCameraIntrinsics>(native);
                  }),
              py::arg("width") = 0, py::arg("height") = 0, py::arg("fx") = 0.0f, py::arg("fy") = 0.0f,
-             py::arg("cx") = 0.0f, py::arg("cy") = 0.0f, py::arg("distortion_model") = 0,
-             py::arg("distortion") = std::vector<float>{})
+             py::arg("cx") = 0.0f, py::arg("cy") = 0.0f, py::arg("model") = OrbbecEgoDistortionModel_Unknown,
+             py::arg("coefficients") = py::none(), py::arg("source") = OrbbecEgoCalibrationSource_Unknown)
         .def_property_readonly("width", field(&OrbbecEgoCameraIntrinsics::width))
         .def_property_readonly("height", field(&OrbbecEgoCameraIntrinsics::height))
         .def_property_readonly("fx", field(&OrbbecEgoCameraIntrinsics::fx))
         .def_property_readonly("fy", field(&OrbbecEgoCameraIntrinsics::fy))
         .def_property_readonly("cx", field(&OrbbecEgoCameraIntrinsics::cx))
         .def_property_readonly("cy", field(&OrbbecEgoCameraIntrinsics::cy))
-        .def_property_readonly("distortion_model", field(&OrbbecEgoCameraIntrinsics::distortion_model))
-        .def_property_readonly("distortion", vector_field(&OrbbecEgoCameraIntrinsics::distortion));
+        .def_property_readonly("model", field(&OrbbecEgoCameraIntrinsics::model))
+        .def_property_readonly("coefficients", nested_field(&OrbbecEgoCameraIntrinsics::coefficients))
+        .def_property_readonly("source", field(&OrbbecEgoCameraIntrinsics::source));
 
     serialized_class<OrbbecEgoExtrinsics>(m, "OrbbecEgoExtrinsics", "Encoded EGO payload.")
         .def(py::init(
-                 [](const std::vector<float>& rotation, const std::vector<float>& translation_mm)
+                 [](const Pose* pose, OrbbecEgoCalibrationSource source)
                  {
                      OrbbecEgoExtrinsicsT native;
-                     native.rotation = rotation;
-                     native.translation_mm = translation_mm;
+                     if (pose)
+                         native.pose = std::make_shared<Pose>(*pose);
+                     native.source = source;
                      return pack<OrbbecEgoExtrinsics>(native);
                  }),
-             py::arg("rotation") = std::vector<float>{}, py::arg("translation_mm") = std::vector<float>{})
-        .def_property_readonly("rotation", vector_field(&OrbbecEgoExtrinsics::rotation))
-        .def_property_readonly("translation_mm", vector_field(&OrbbecEgoExtrinsics::translation_mm));
+             py::arg("pose") = py::none(), py::arg("source") = OrbbecEgoCalibrationSource_Unknown)
+        .def_property_readonly("pose", field(&OrbbecEgoExtrinsics::pose), py::return_value_policy::reference_internal)
+        .def_property_readonly("source", field(&OrbbecEgoExtrinsics::source));
 
     serialized_class<OrbbecEgoCalibration>(m, "OrbbecEgoCalibration", "Encoded EGO payload.")
         .def(py::init(
@@ -193,11 +224,20 @@ inline void bind_orbbec_ego(py::module& m)
         .value("RecoveryEvent", OrbbecEgoDiagnosticEvent_OrbbecEgoRecoveryEvent)
         .value("DeviceSnapshot", OrbbecEgoDiagnosticEvent_OrbbecEgoDeviceSnapshot);
 
-    serialized_class<OrbbecEgoDevicePropertyValue>(m, "OrbbecEgoDevicePropertyValue", "Read-only EGO device property.")
-        .def(py::init(&make_serialized_struct<OrbbecEgoDevicePropertyValue, int32_t, double>),
-             py::arg("property_id") = 0, py::arg("value") = 0.0)
-        .def_property_readonly("property_id", field(&OrbbecEgoDevicePropertyValue::property_id))
-        .def_property_readonly("value", field(&OrbbecEgoDevicePropertyValue::value));
+    serialized_class<OrbbecEgoPropertyReading>(m, "OrbbecEgoPropertyReading", "One named device property reading.")
+        .def(py::init(
+                 [](OrbbecEgoPropertyId id, double value, const std::string& sdk_name)
+                 {
+                     OrbbecEgoPropertyReadingT native;
+                     native.property_id = id;
+                     native.value = value;
+                     native.sdk_name = sdk_name;
+                     return pack<OrbbecEgoPropertyReading>(native);
+                 }),
+             py::arg("property_id"), py::arg("value"), py::arg("sdk_name") = "")
+        .def_property_readonly("property_id", field(&OrbbecEgoPropertyReading::property_id))
+        .def_property_readonly("value", field(&OrbbecEgoPropertyReading::value))
+        .def_property_readonly("sdk_name", string_field(&OrbbecEgoPropertyReading::sdk_name));
 
     serialized_class<OrbbecEgoSdkReport>(m, "OrbbecEgoSdkReport", "Typed EGO diagnostic event.")
         .def(py::init(
@@ -268,25 +308,25 @@ inline void bind_orbbec_ego(py::module& m)
         m, "OrbbecEgoDeviceSnapshot", "Successful startup reads; unavailable temperature is None.")
         .def(py::init(
                  [](std::optional<float> imu_temperature_c,
-                    const std::vector<Serialized<OrbbecEgoDevicePropertyValue>>& properties)
+                    const std::vector<Serialized<OrbbecEgoPropertyReading>>& readings)
                  {
                      if (imu_temperature_c && !std::isfinite(*imu_temperature_c))
                          throw py::value_error("EGO IMU temperature must be finite or None");
                      OrbbecEgoDeviceSnapshotT native;
                      if (imu_temperature_c)
                          native.imu_temperature_c = *imu_temperature_c;
-                     native.properties = to_native_vector(properties, "properties");
+                     native.readings = to_native_vector(readings, "readings");
                      return pack<OrbbecEgoDeviceSnapshot>(native);
                  }),
-             py::arg("imu_temperature_c"), py::arg("properties"))
+             py::arg("imu_temperature_c"), py::arg("readings"))
         .def_property_readonly("imu_temperature_c",
                                [](const Serialized<OrbbecEgoDeviceSnapshot>& self) -> py::object
                                {
                                    const auto temperature = self->imu_temperature_c();
                                    return temperature ? py::cast(*temperature) : py::none();
                                })
-        .def_property_readonly("properties", [](const Serialized<OrbbecEgoDeviceSnapshot>& self)
-                               { return narrow_vector(self, self->properties()); });
+        .def_property_readonly("readings", [](const Serialized<OrbbecEgoDeviceSnapshot>& self)
+                               { return narrow_vector(self, self->readings()); });
 
     using DiagnosticPayload = std::variant<Serialized<OrbbecEgoSdkReport>, Serialized<OrbbecEgoCaptureSummary>,
                                            Serialized<OrbbecEgoRecoveryEvent>, Serialized<OrbbecEgoDeviceSnapshot>>;

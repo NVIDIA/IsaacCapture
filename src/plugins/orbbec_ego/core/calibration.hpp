@@ -18,6 +18,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+std::shared_ptr<core::OrbbecEgoCameraIntrinsicsT> sdk_intrinsics(const OBCalibrationParam& param, OBSensorType sensor);
+std::shared_ptr<core::OrbbecEgoExtrinsicsT> sdk_extrinsics(const OBExtrinsic& extrinsic);
+
 void populate_stereo_calibration_from_yaml(const std::string& yaml, core::OrbbecEgoCalibrationT& calibration);
 
 // Parse the EGO SDK's cam0.T_cam_imu contract, filling only missing IMU extrinsics.

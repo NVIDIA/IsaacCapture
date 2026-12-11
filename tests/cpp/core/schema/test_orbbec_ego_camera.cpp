@@ -170,7 +170,10 @@ TEST_CASE("EGO diagnostic events preserve typed payloads and optional zero", "[u
     SECTION("unavailable and zero temperature differ on the wire")
     {
         core::OrbbecEgoDeviceSnapshotT snapshot;
-        snapshot.properties.emplace_back(279, 0);
+        auto reading = std::make_shared<core::OrbbecEgoPropertyReadingT>();
+        reading->property_id = core::OrbbecEgoPropertyId_ColorBitrate;
+        reading->value = 0;
+        snapshot.readings.push_back(reading);
         native.event.Set(snapshot);
         const auto missing = core::pack<core::OrbbecEgoDeviceState>(native);
         CHECK_NOTHROW(core::validate_orbbec_ego_diagnostic(*missing));
@@ -181,7 +184,11 @@ TEST_CASE("EGO diagnostic events preserve typed payloads and optional zero", "[u
         const auto temperature = measured->event_as_OrbbecEgoDeviceSnapshot()->imu_temperature_c();
         REQUIRE(temperature.has_value());
         CHECK(*temperature == 0.0f);
-        CHECK(measured->event_as_OrbbecEgoDeviceSnapshot()->properties()->Get(0)->value() == 0);
+        const auto* readings = measured->event_as_OrbbecEgoDeviceSnapshot()->readings();
+        REQUIRE(readings);
+        REQUIRE(readings->size() == 1);
+        CHECK(readings->Get(0)->property_id() == core::OrbbecEgoPropertyId_ColorBitrate);
+        CHECK(readings->Get(0)->value() == 0);
     }
 }
 

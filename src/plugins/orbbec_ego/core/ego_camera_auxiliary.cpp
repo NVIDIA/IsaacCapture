@@ -12,7 +12,6 @@
 
 #include <cmath>
 #include <iostream>
-#include <iterator>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -99,32 +98,6 @@ OBGyroFullScaleRange gyro_scale(uint32_t scale)
     throw std::invalid_argument("Unsupported Ego gyroscope full scale");
 }
 
-std::shared_ptr<core::OrbbecEgoCameraIntrinsicsT> camera_intrinsics(const OBCalibrationParam& param, OBSensorType sensor)
-{
-    const auto& source = param.intrinsics[sensor];
-    const auto& distortion = param.distortion[sensor];
-    auto result = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
-    result->width = source.width;
-    result->height = source.height;
-    result->fx = source.fx;
-    result->fy = source.fy;
-    result->cx = source.cx;
-    result->cy = source.cy;
-    result->distortion_model = distortion.model;
-    result->distortion = { distortion.k1, distortion.k2, distortion.k3, distortion.k4,
-                           distortion.k5, distortion.k6, distortion.p1, distortion.p2 };
-    return result;
-}
-
-std::shared_ptr<core::OrbbecEgoExtrinsicsT> extrinsics(const OBCalibrationParam& param, OBSensorType from, OBSensorType to)
-{
-    const auto& source = param.extrinsics[from][to];
-    auto result = std::make_shared<core::OrbbecEgoExtrinsicsT>();
-    result->rotation.assign(std::begin(source.rot), std::end(source.rot));
-    result->translation_mm.assign(std::begin(source.trans), std::end(source.trans));
-    return result;
-}
-
 } // namespace
 
 void EgoCamera::Impl::publish_capture_status(CaptureAvailability availability, const std::string& error) noexcept
@@ -154,7 +127,7 @@ void EgoCamera::Impl::publish_recovery_event(core::OrbbecEgoRecoveryStage stage,
 
 void EgoCamera::Impl::capture_device_snapshot()
 {
-    std::vector<core::OrbbecEgoDevicePropertyValue> properties;
+    std::vector<std::shared_ptr<core::OrbbecEgoPropertyReadingT>> readings;
     for (int index = 0; index < device_->getSupportedPropertyCount(); ++index)
     {
         const auto item = device_->getSupportedProperty(static_cast<uint32_t>(index));
@@ -165,7 +138,12 @@ void EgoCamera::Impl::capture_device_snapshot()
         }
         try
         {
-            properties.emplace_back(static_cast<int32_t>(item.id), read_property(device_, item));
+            auto reading = std::make_shared<core::OrbbecEgoPropertyReadingT>();
+            reading->value = read_property(device_, item);
+            reading->property_id = static_cast<core::OrbbecEgoPropertyId>(item.id);
+            if (!*core::EnumNameOrbbecEgoPropertyId(reading->property_id) && item.name)
+                reading->sdk_name = item.name;
+            readings.push_back(std::move(reading));
         }
         catch (const ob::Error& error)
         {
@@ -187,7 +165,7 @@ void EgoCamera::Impl::capture_device_snapshot()
     }
     // Publish at observation time; recovery never relabels these startup-only reads.
     const auto now = core::os_monotonic_now_ns();
-    auto state = device_snapshot(diagnostic_origin(), temperature_c, properties);
+    auto state = device_snapshot(diagnostic_origin(), temperature_c, std::move(readings));
     enqueue(DeviceStateEvent{ std::move(state), now });
 }
 
@@ -447,11 +425,11 @@ void EgoCamera::Impl::publish_calibration()
             calibration_config->enableStream(mjpg_profile);
         }
         const auto param = producers_->video.calibration(calibration_config);
-        value.color_left = camera_intrinsics(param, OB_SENSOR_COLOR_LEFT);
-        value.color_right = camera_intrinsics(param, OB_SENSOR_COLOR_RIGHT);
-        value.left_to_right = extrinsics(param, OB_SENSOR_COLOR_LEFT, OB_SENSOR_COLOR_RIGHT);
-        value.accel_to_left = extrinsics(param, OB_SENSOR_ACCEL, OB_SENSOR_COLOR_LEFT);
-        value.gyro_to_left = extrinsics(param, OB_SENSOR_GYRO, OB_SENSOR_COLOR_LEFT);
+        value.color_left = sdk_intrinsics(param, OB_SENSOR_COLOR_LEFT);
+        value.color_right = sdk_intrinsics(param, OB_SENSOR_COLOR_RIGHT);
+        value.left_to_right = sdk_extrinsics(param.extrinsics[OB_SENSOR_COLOR_LEFT][OB_SENSOR_COLOR_RIGHT]);
+        value.accel_to_left = sdk_extrinsics(param.extrinsics[OB_SENSOR_ACCEL][OB_SENSOR_COLOR_LEFT]);
+        value.gyro_to_left = sdk_extrinsics(param.extrinsics[OB_SENSOR_GYRO][OB_SENSOR_COLOR_LEFT]);
     }
     catch (const ob::Error& error)
     {
