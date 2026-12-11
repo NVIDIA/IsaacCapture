@@ -227,3 +227,33 @@ def test_a_failed_publication_with_no_winner_still_raises(clean_art, tmp_path, p
     monkeypatch.setattr(writer, "write_dataset", failing)
     with pytest.raises(OSError, match="disk full"):
         writer.published_evaluation(clean_art, {"export_dir": str(tmp_path)})
+
+
+def test_artifact_built_from_a_file_replaced_mid_build_is_refused(tmp_path, monkeypatch):
+    """A calibration file swapped between keying and building is never stored under the old key."""
+    from data_quality_toolkit.sdk.conversion import artifact as artifact_module
+    from joint_world import joint_settings, write_calibration, write_world
+
+    episode = write_world(tmp_path)
+    cache_dir = tmp_path / "cache"
+    settings = joint_settings(tmp_path, cache_dir=str(cache_dir))
+    real_build = artifact_module.build_artifacts
+
+    def swapping(*args, **kwargs):
+        built = real_build(*args, **kwargs)
+        write_calibration(tmp_path, translation=(0.0, 0.0, 0.05))  # replaced after the build read it
+        return built
+
+    monkeypatch.setattr(artifact_module, "build_artifacts", swapping)
+    artifact_module._CACHE.clear()
+    with pytest.raises(sdk.EvidenceUnavailable, match="changed during conversion"):
+        artifact_module.artifacts_for(episode, "rev", settings)
+    assert not list(cache_dir.glob("*.npz")) and not artifact_module._CACHE
+
+
+def test_non_uniform_cadence_is_rejected_not_resampled(clean_art, tmp_path, pq):
+    """A dropped frame against the declared rate raises a clear error and publishes nothing."""
+    clean_art.targets.times[40:] += 1 / 30  # one missing frame
+    with pytest.raises(sdk.ValidationError, match="not uniformly sampled"):
+        writer.write_dataset(clean_art, tmp_path / "out")
+    assert not (tmp_path / "out").exists()

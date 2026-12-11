@@ -122,7 +122,7 @@ def _findings(art: JointArtifacts, kind: str) -> list[dict[str, Any]]:
 
 WRIST_POSE_FIDELITY = CriterionDescriptor(
     id="wrist_pose_fidelity",
-    version="1.0",
+    version="1.1",
     purpose="How far does the commanded wrist land from its target, in position and rotation?",
     requires=("joint commands", "wrist targets", "robot model"),
     optional=(),
@@ -184,7 +184,7 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
 
 HAND_ARTICULATION_FIDELITY = CriterionDescriptor(
     id="hand_articulation_fidelity",
-    version="1.0",
+    version="1.1",
     purpose="How far do the emitted finger commands, through the hand model, land from the landmark targets?",
     requires=("joint commands", "landmark targets", "hand model"),
     optional=(),
@@ -227,7 +227,7 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
 
 COMMAND_SMOOTHNESS = CriterionDescriptor(
     id="command_smoothness",
-    version="1.0",
+    version="1.1",
     purpose="Are the exported joint velocities and accelerations within the robot's motion limits?",
     requires=("joint commands", "timestamps"),
     optional=(),
@@ -282,7 +282,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
 
 JOINT_FEASIBILITY = CriterionDescriptor(
     id="joint_feasibility",
-    version="1.0",
+    version="1.1",
     purpose="Are the exported joint angles within the model's position limits?",
     requires=("joint commands", "robot model limits"),
     optional=(),
