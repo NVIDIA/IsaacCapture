@@ -335,3 +335,23 @@ def test_a_reader_revision_bump_changes_the_preparation_identity(tmp_path, proce
     before = preparation.identity(ref)
     monkeypatch.setattr(type(READERS[ref.reader]), "revision", "bumped")
     assert preparation.identity(ref) != before
+
+
+def test_a_dependency_edited_during_the_build_is_not_published(tmp_path, processor, episode):
+    work = tmp_path / "w"
+    dataset = open_at(episode, write_bundle(tmp_path / "b"), work)
+    calibration = tmp_path / "calibration.json"
+    calibration.write_text(json.dumps({"bias": 5.0}))
+    build = processor.build
+
+    def edit_then_build(request, output_dir):
+        evidence = build(request, output_dir)
+        calibration.write_text(json.dumps({"bias": 9.0}))
+        return evidence
+
+    processor.build = edit_then_build
+    result = run(dataset, "criterion", TOTAL)
+    assert result["status"] == "error" and "changed while it was being prepared" in result["diagnostic"]["reason"]
+    assert published(work) == []
+    processor.build = build
+    assert run(dataset, "criterion", TOTAL)["metrics"]["value"] == SAMPLES + 3.0 + 9.0

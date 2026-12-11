@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .artifacts import ArtifactStore
-from .planner import Job, Plan, inputs_for
+from .planner import Job, Plan, current_job_source, inputs_for
 from .progress import Counts, Progress
 from .registry import ArtifactHandle, JobContext, ProcessUnavailable, Registry
 from .runstate import EventLog
@@ -211,6 +211,11 @@ class Runner:
         staged = self.store.stage()
         try:
             output = definition.run(JobContext(job.episode, job.options, inputs, staged))
+            if current_job_source(definition, job.episode) != job.source:
+                raise RuntimeError(
+                    f"the inputs of {job.process} for {job.episode.episode_id} changed while it was running; "
+                    "nothing was published, resume the run to plan it again"
+                )
             return self.store.publish(
                 staged,
                 episode_id=job.episode.episode_id,
