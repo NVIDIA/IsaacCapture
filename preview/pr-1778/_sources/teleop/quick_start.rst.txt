@@ -225,6 +225,7 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    emulates a Meta Quest 3 headset.
 
    For a real headset, open the same URL in your **Meta Quest or PICO browser**.
+   On PICO Space Pro, select **PICO Space Pro** under **Advanced settings → Device Profile**.
 
    .. note::
 
@@ -242,11 +243,10 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
 
    .. note::
 
-      Out of the box, Quest headsets stream at 72 FPS and 25 Mbps (Pico 4 Ultra at 90 FPS
-      and 100 Mbps). You can raise both under **Advanced settings** in the control panel,
-      up to 120 FPS and 200 Mbps, but on a typical 5 GHz Wi-Fi link the higher bitrates
-      saturate the connection and you get reprojection judder within a few minutes. The
-      defaults are the values that held stable over long sessions in our testing.
+      The default streaming settings are 72 FPS and 25 Mbps for Quest headsets,
+      72 FPS and 100 Mbps for PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro.
+      You can adjust both under **Advanced settings** in the control panel.
+      Higher bitrates can saturate a typical 5 GHz Wi-Fi link and cause reprojection judder.
 
       The client remembers your settings between sessions. A saved profile other than
       ``Custom`` picks up the current recommended values on the next load, so updated

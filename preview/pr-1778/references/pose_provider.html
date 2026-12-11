@@ -606,7 +606,8 @@ the ZED camera plugin with a camera called <code class="docutils literal notrans
 </pre></div>
 </div>
 <p>The frames stay on the GPU, the plugin’s default, and Pose Provider copies each one to host
-memory, so it must see that GPU: give both plugins the same <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code>, or none.</p>
+memory, so it must see that GPU: give both plugins the same <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code>, or none.
+Set it on the plugin commands only: the CloudXR service can fail to start with it set.</p>
 <p><strong>Terminal 2.</strong> Track the group <code class="docutils literal notranslate"><span class="pre">head</span></code> of the <code class="docutils literal notranslate"><span class="pre">zed</span></code> camera plugin:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 mkdir<span class="w"> </span>-p<span class="w"> </span><span class="nv">$HOME</span>/pose_runs/zed1
@@ -703,9 +704,9 @@ origin. It is not leveled with gravity: a camera that is tilted at that moment t
 carry an identity pose. A valid pose can still be wrong; see <a class="reference internal" href="#tracking">Tracking</a>.</p></li>
 <li><p><strong>Time:</strong> a recorded sample’s time is its left image’s capture time as the camera gives it. For
 the OAK-D that is the end of exposure, and the <code class="docutils literal notranslate"><span class="pre">Ready:</span></code> line says capture moment
-<code class="docutils literal notranslate"><span class="pre">EXPOSURE_END</span></code>. For the ZED Mini it is the SDK’s time for the image, which marks no moment of
-the exposure, and the <code class="docutils literal notranslate"><span class="pre">Ready:</span></code> line says capture moment <code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code>; see
-<a class="reference internal" href="../device/cameras/zed.html"><span class="doc">ZED cameras</span></a>.</p></li>
+<code class="docutils literal notranslate"><span class="pre">EXPOSURE_END</span></code>. For the ZED Mini it is the SDK’s time for the image, which the ZED camera
+plugin does not tie to a moment of the exposure, so the <code class="docutils literal notranslate"><span class="pre">Ready:</span></code> line says capture moment
+<code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code>.</p></li>
 </ul>
 </section>
 <section id="tracking">
