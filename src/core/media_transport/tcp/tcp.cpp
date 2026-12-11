@@ -68,6 +68,13 @@ Address address(const Connection& c)
     if (inet_pton(AF_INET, a.endpoint.host.c_str(), ip.data()) != 1 &&
         inet_pton(AF_INET6, a.endpoint.host.c_str(), ip.data()) != 1)
         throw std::invalid_argument("Use a numeric IPv4 or bracketed IPv6 address for bounded TCP connection setup");
+    const int family = inet_pton(AF_INET, a.endpoint.host.c_str(), ip.data()) == 1 ? AF_INET : AF_INET6;
+    if (family == AF_INET6)
+        inet_pton(AF_INET6, a.endpoint.host.c_str(), ip.data());
+    std::array<char, INET6_ADDRSTRLEN> canonical{};
+    if (!inet_ntop(family, ip.data(), canonical.data(), canonical.size()))
+        throw std::runtime_error("Cannot normalize TCP endpoint");
+    a.endpoint.host = canonical.data();
     return a;
 }
 struct Lane
@@ -88,42 +95,76 @@ struct Hub
         worker = std::jthread(
             [this](std::stop_token stop)
             {
+                struct Pending
+                {
+                    std::shared_ptr<std::atomic<bool>> done;
+                    std::jthread thread;
+                };
+                std::vector<Pending> pending;
                 try
                 {
                     while (!stop.stop_requested())
                     {
-                        auto incoming = listener.accept(100ms);
-                        if (!incoming.valid())
-                            continue;
-                        auto socket = std::make_shared<core::TcpSocket>(std::move(incoming));
+                        std::erase_if(pending, [](const Pending& p) { return p.done->load(); });
+                        core::TcpSocket incoming;
                         try
                         {
-                            auto hello = w::receive(*socket, w::Hello, 1024, 500ms);
-                            if (!hello)
-                                continue;
-                            w::Reader r{ *hello };
-                            const auto kind = r.get(1);
-                            auto remote = r.text(256), target = r.text(256), channel = r.text(256);
-                            r.end();
-                            if (target != identity || (kind != 1 && kind != 2 && kind != 3))
-                                continue;
-                            const auto key = kind == 3 ? "s:" + channel :
-                                             kind == 1 ? "v:" + channel :
-                                                         "m:" + std::to_string(remote.size()) + ":" + remote + channel;
-                            std::shared_ptr<Lane> lane;
-                            {
-                                std::lock_guard guard(mutex);
-                                auto it = lanes.find(key);
-                                if (it != lanes.end())
-                                    lane = it->second.lock();
-                            }
-                            if (lane)
-                                lane->attach(socket);
+                            incoming = listener.accept(100ms);
                         }
-                        catch (const std::exception&)
+                        catch (const core::TransientAcceptError&)
                         {
-                            socket->shutdown();
+                            std::this_thread::sleep_for(100ms);
+                            continue;
                         }
+                        if (!incoming.valid())
+                            continue;
+                        if (pending.size() >= 16)
+                            continue;
+                        auto socket = std::make_shared<core::TcpSocket>(std::move(incoming));
+                        auto done = std::make_shared<std::atomic<bool>>(false);
+                        pending.push_back(
+                            { done, std::jthread(
+                                        [this, socket, done]
+                                        {
+                                            struct Completion
+                                            {
+                                                std::shared_ptr<std::atomic<bool>> done;
+                                                ~Completion()
+                                                {
+                                                    *done = true;
+                                                }
+                                            } completion{ done };
+                                            try
+                                            {
+                                                auto hello = w::receive(*socket, w::Hello, 1024, 500ms, nullptr,
+                                                                        std::chrono::steady_clock::now() + 2s);
+                                                if (!hello)
+                                                    return;
+                                                w::Reader r{ *hello };
+                                                const auto kind = r.get(1);
+                                                auto remote = r.text(256), target = r.text(256), channel = r.text(256);
+                                                r.end();
+                                                if (target != identity || (kind != 1 && kind != 2 && kind != 3))
+                                                    return;
+                                                const auto key = kind == 3 ? "s:" + channel :
+                                                                 kind == 1 ? "v:" + channel :
+                                                                             "m:" + std::to_string(remote.size()) +
+                                                                                 ":" + remote + channel;
+                                                std::shared_ptr<Lane> lane;
+                                                {
+                                                    std::lock_guard guard(mutex);
+                                                    auto it = lanes.find(key);
+                                                    if (it != lanes.end())
+                                                        lane = it->second.lock();
+                                                }
+                                                if (lane)
+                                                    lane->attach(socket);
+                                            }
+                                            catch (const std::exception&)
+                                            {
+                                                socket->shutdown();
+                                            }
+                                        }) });
                     }
                 }
                 catch (const std::exception& e)
@@ -256,13 +297,19 @@ struct VideoLane final : Lane
     {
         worker.request_stop();
         cv.notify_all();
-        {
-            std::lock_guard lock(mutex);
-            if (socket)
-                socket->shutdown();
-        }
         if (worker.joinable())
             worker.join();
+        if (socket)
+        {
+            try
+            {
+                w::send(*socket, w::EndVideo, {});
+            }
+            catch (...)
+            {
+            }
+            socket->shutdown();
+        }
     }
     bool attach(Socket peer) override
     {
@@ -321,7 +368,7 @@ public:
             lane->key_requested = true;
         }
         if (lane->waiting_key && !frame.keyframe)
-            return true;
+            return false;
         lane->waiting_key = false;
         lane->queue.push_back(std::move(frame));
         lane->cv.notify_one();
@@ -351,7 +398,14 @@ public:
                     EncodedDecoder decoder(gpu);
                     while (!stop.stop_requested())
                     {
-                        auto data = w::receive(*socket, w::Video, w::max_frame + 74);
+                        bool complete = false;
+                        auto data = w::receive(*socket, w::Video, w::max_frame + 74, 100ms, &complete);
+                        if (complete)
+                        {
+                            std::lock_guard lock(mutex);
+                            ended = true;
+                            break;
+                        }
                         if (!data)
                             continue;
                         const auto arrival = timing::now();
@@ -360,12 +414,12 @@ public:
                         const auto id = r.get();
                         const auto key = r.get(1);
                         const auto size = r.get(1);
-                        if (key > 1 || (size != 0 && size != 60) || r.bytes.size() <= size)
+                        if (key > 1 || r.bytes.size() <= size)
                             throw std::runtime_error("Invalid TCP video metadata");
                         w::Bytes marks(r.bytes.begin(), r.bytes.begin() + size);
                         r.bytes = r.bytes.subspan(size);
                         if (size && !timing::unpack(marks))
-                            throw std::runtime_error("Invalid TCP timing markers");
+                            marks.clear();
                         EncodedEvent event;
                         event.encoded_payload.assign(r.bytes.begin(), r.bytes.end());
                         event.encoded_keyframe = key;
@@ -393,6 +447,7 @@ public:
                     std::lock_guard lock(mutex);
                     error = e.what();
                     ended = true;
+                    socket->shutdown();
                 }
             });
     }
@@ -433,7 +488,6 @@ struct MessageLane final : Lane
     MessageInbox inbox;
     std::mutex mutex;
     Socket socket;
-    std::deque<w::Bytes> outgoing;
     std::string error;
     bool ended = false, connected = false;
     std::jthread worker;
@@ -447,23 +501,15 @@ struct MessageLane final : Lane
                     while (!stop.stop_requested())
                     {
                         Socket peer;
-                        std::optional<w::Bytes> data;
                         {
                             std::lock_guard lock(mutex);
                             peer = socket;
-                            if (peer && !outgoing.empty())
-                            {
-                                data = std::move(outgoing.front());
-                                outgoing.pop_front();
-                            }
                         }
                         if (!peer)
                         {
                             std::this_thread::sleep_for(10ms);
                             continue;
                         }
-                        if (data && !w::send(*peer, w::Message, *data))
-                            throw std::runtime_error("TCP message send failed");
                         auto incoming = w::receive(*peer, w::Message, max_message_bytes, 10ms);
                         if (incoming)
                         {
@@ -532,9 +578,10 @@ public:
         std::lock_guard lock(lane->mutex);
         if (!lane->error.empty())
             throw std::runtime_error(lane->error);
-        if (lane->outgoing.size() >= lane->config.capacity)
-            throw std::runtime_error("TCP message send queue full");
-        lane->outgoing.push_back(bytes);
+        if (!lane->socket)
+            throw std::runtime_error("TCP message peer is not connected");
+        if (!w::send(*lane->socket, w::Message, bytes))
+            throw std::runtime_error("TCP message send failed");
     }
     std::optional<Message> take() override
     {
@@ -542,6 +589,8 @@ public:
         if (item)
             return item;
         std::lock_guard lock(lane->mutex);
+        if (auto final = lane->inbox.take())
+            return final;
         if (!lane->error.empty())
             throw std::runtime_error(lane->error);
         return {};
@@ -582,10 +631,12 @@ struct StreamQueue
             }
             counts.queued_bytes -= blocks.front().data.size();
             blocks.pop_front();
+            counts.queued = blocks.size();
             ++counts.dropped;
         }
-        counts.queued_bytes += b.data.size();
+        const auto bytes = b.data.size();
         blocks.push_back(std::move(b));
+        counts.queued_bytes += bytes;
         ++counts.accepted;
         counts.queued = blocks.size();
         return true;
@@ -731,13 +782,15 @@ public:
             throw std::runtime_error("Continuous stream is closed");
         if (lane->previous && b.sequence <= *lane->previous)
             throw std::invalid_argument("Stream sequence must increase");
-        lane->previous = b.sequence;
+        const auto sequence = b.sequence;
         if (!lane->socket)
         {
             ++lane->queue.counts.dropped;
             return false;
         }
         const bool accepted = lane->queue.push(std::move(b));
+        if (accepted)
+            lane->previous = sequence;
         lane->cv.notify_one();
         return accepted;
     }
@@ -854,11 +907,11 @@ class TcpTransport final : public Transport, public ContinuousTransport
 {
     std::mutex mutex;
     std::map<std::string, std::weak_ptr<Hub>> hubs;
-    std::shared_ptr<Hub> hub(const Connection& c, const Address& a)
+    std::shared_ptr<Hub> hub(const Connection&, const Address& a)
     {
         std::lock_guard lock(mutex);
         std::erase_if(hubs, [](const auto& e) { return e.second.expired(); });
-        auto& entry = hubs[c.url];
+        auto& entry = hubs[a.endpoint.host + ":" + std::to_string(a.endpoint.port) + "/" + a.identity];
         auto h = entry.lock();
         if (!h)
         {

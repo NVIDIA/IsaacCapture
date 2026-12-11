@@ -59,13 +59,13 @@ func TestReorderedFragmentedIDRAndWrap(t *testing.T) {
 func TestQueueOverflowRequiresKeyframe(t *testing.T) {
 	s := &sink{queue: make(chan accessUnit, 1)}
 	b := &bridge{sinks: map[string]*sink{"left": s}, plis: map[string]func(){}}
-	b.deliver("left", accessUnit{data: []byte{1}})
-	b.deliver("left", accessUnit{data: []byte{2}})
-	b.deliver("left", accessUnit{data: []byte{3}})
+	b.deliver("left", nil, accessUnit{data: []byte{1}})
+	b.deliver("left", nil, accessUnit{data: []byte{2}})
+	b.deliver("left", nil, accessUnit{data: []byte{3}})
 	if len(s.queue) != 0 {
 		t.Fatal("kept predictive frame after loss")
 	}
-	b.deliver("left", accessUnit{data: []byte{4}, flags: 1})
+	b.deliver("left", nil, accessUnit{data: []byte{4}, flags: 1})
 	if a := <-s.queue; a.flags != 3 {
 		t.Fatal("missing decoder reset")
 	}
@@ -130,5 +130,33 @@ func TestSampleBuilderLossRecovery(t *testing.T) {
 	out := sb.ForcePopPackets()
 	if drops == 0 || len(out) != 1 || out[0].Timestamp != 20 {
 		t.Fatalf("failed recovery: drops=%d packets=%v", drops, out)
+	}
+}
+
+func TestSignalingURL(t *testing.T) {
+	for _, url := range []string{"ws://host", "http://host", "wss://", "wss://user:pass@host", "wss://host/#fragment"} {
+		if validateURL(url) == nil {
+			t.Fatalf("accepted %q", url)
+		}
+	}
+	if err := validateURL("wss://host:8443/"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDamagedMultiSliceIDR(t *testing.T) {
+	var a assembler
+	a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Timestamp: 5}, Payload: []byte{0x65, 1}})
+	data, lost, _ := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 3, Timestamp: 5}, Payload: []byte{0x65, 3}})
+	if data != nil || !lost {
+		t.Fatal("accepted gap")
+	}
+	data, _, _ = a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 4, Timestamp: 5, Marker: true}, Payload: []byte{0x65, 4}})
+	if data != nil {
+		t.Fatal("accepted final slice of damaged IDR")
+	}
+	data, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 5, Timestamp: 6, Marker: true}, Payload: []byte{0x65, 5}})
+	if err != nil || !isIDR(data) {
+		t.Fatal("did not recover at intact IDR")
 	}
 }

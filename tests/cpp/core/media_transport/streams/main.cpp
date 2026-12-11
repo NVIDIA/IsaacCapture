@@ -97,7 +97,7 @@ int main()
         mt::Provider source, sink;
         mt::StreamConfig c{ "audio", { "audio", "pcm_s16le", 48000, 2 } };
         auto pub = source.stream_publisher(server, c);
-        check(!pub->publish(block(0)));
+        check(!pub->publish(block(1))); // Rejected admission must allow retrying this sequence.
         auto bad = c;
         bad.format.sample_rate = 44100;
         rejects([&] { sink.stream_subscriber(client, "source", bad); });

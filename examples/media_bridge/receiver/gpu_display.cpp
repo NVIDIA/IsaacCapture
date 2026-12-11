@@ -38,6 +38,7 @@ struct Message
         Upload,
         Present,
         Title,
+        Poll,
         Stop
     } command = Stop;
     std::uint32_t index = 0;
@@ -173,47 +174,57 @@ void main() {
             throw std::runtime_error("Invalid CUDA NV12 frame");
         auto& image = images[index];
         const bool resize = image.width != frame.width || image.height != frame.height;
-        for (int p = 0; p < 2; ++p)
+        try
         {
-            auto& plane = image.planes[p];
-            if (resize)
+            for (int p = 0; p < 2; ++p)
             {
-                if (plane.resource)
+                auto& plane = image.planes[p];
+                if (resize)
                 {
-                    check(cudaGraphicsUnregisterResource(plane.resource));
-                    plane.resource = nullptr;
+                    if (plane.resource)
+                    {
+                        check(cudaGraphicsUnregisterResource(plane.resource));
+                        plane.resource = nullptr;
+                    }
+                    if (plane.texture)
+                        glDeleteTextures(1, &plane.texture);
+                    glGenTextures(1, &plane.texture);
+                    glBindTexture(GL_TEXTURE_2D, plane.texture);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                    glTexImage2D(GL_TEXTURE_2D, 0, p ? GL_RG8 : GL_R8, frame.width / (p ? 2 : 1),
+                                 frame.height / (p ? 2 : 1), 0, p ? GL_RG : GL_RED, GL_UNSIGNED_BYTE, nullptr);
+                    check(cudaGraphicsGLRegisterImage(
+                        &plane.resource, plane.texture, GL_TEXTURE_2D, cudaGraphicsRegisterFlagsWriteDiscard));
                 }
-                if (plane.texture)
-                    glDeleteTextures(1, &plane.texture);
-                glGenTextures(1, &plane.texture);
-                glBindTexture(GL_TEXTURE_2D, plane.texture);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                glTexImage2D(GL_TEXTURE_2D, 0, p ? GL_RG8 : GL_R8, frame.width / (p ? 2 : 1),
-                             frame.height / (p ? 2 : 1), 0, p ? GL_RG : GL_RED, GL_UNSIGNED_BYTE, nullptr);
-                check(cudaGraphicsGLRegisterImage(
-                    &plane.resource, plane.texture, GL_TEXTURE_2D, cudaGraphicsRegisterFlagsWriteDiscard));
+                check(cudaGraphicsMapResources(1, &plane.resource));
+                try
+                {
+                    cudaArray_t dest;
+                    check(cudaGraphicsSubResourceGetMappedArray(&dest, plane.resource, 0, 0));
+                    check(cudaMemcpy2DToArray(dest, 0, 0, frame.pixels.get() + (p ? frame.pitch * frame.height : 0),
+                                              frame.pitch, frame.width, frame.height / (p ? 2 : 1),
+                                              cudaMemcpyDeviceToDevice));
+                }
+                catch (...)
+                {
+                    cudaGraphicsUnmapResources(1, &plane.resource);
+                    cudaDeviceSynchronize();
+                    throw;
+                }
+                check(cudaGraphicsUnmapResources(1, &plane.resource));
             }
-            check(cudaGraphicsMapResources(1, &plane.resource));
-            try
-            {
-                cudaArray_t dest;
-                check(cudaGraphicsSubResourceGetMappedArray(&dest, plane.resource, 0, 0));
-                check(cudaMemcpy2DToArray(dest, 0, 0, frame.pixels.get() + (p ? frame.pitch * frame.height : 0),
-                                          frame.pitch, frame.width, frame.height / (p ? 2 : 1), cudaMemcpyDeviceToDevice));
-            }
-            catch (...)
-            {
-                cudaGraphicsUnmapResources(1, &plane.resource);
-                cudaDeviceSynchronize();
-                throw;
-            }
-            check(cudaGraphicsUnmapResources(1, &plane.resource));
+            // The producer may reuse the exported allocation only after this completed copy.
+            check(cudaDeviceSynchronize());
         }
-        // The producer may reuse the exported allocation only after this completed copy.
-        check(cudaDeviceSynchronize());
+        catch (...)
+        {
+            // A later plane may fail after an earlier copy has started.
+            cudaDeviceSynchronize();
+            throw;
+        }
         image.width = frame.width;
         image.height = frame.height;
         image.full_range = frame.full_range;
@@ -294,6 +305,11 @@ struct GpuDisplay::Impl
     Reply request(const Message& m)
     {
         Reply reply;
+        if (closed)
+        {
+            reply.closed = true;
+            return reply;
+        }
         if (send(fd, &m, sizeof(m), MSG_NOSIGNAL) != sizeof(m) || recv(fd, &reply, sizeof(reply), 0) != sizeof(reply))
         {
             stop_child();
@@ -336,6 +352,8 @@ GpuDisplay::GpuDisplay(const std::vector<std::string>& tracks, bool ipc) : impl(
 GpuDisplay::~GpuDisplay() = default;
 void GpuDisplay::upload(std::size_t index, const mt::DecodedFrame& frame)
 {
+    if (impl->closed)
+        return;
     if (impl->window)
     {
         impl->window->upload(index, frame);
@@ -365,7 +383,11 @@ std::uint64_t GpuDisplay::present()
 }
 bool GpuDisplay::closed()
 {
-    return impl->window ? impl->window->closed() : impl->closed;
+    if (impl->window)
+        return impl->window->closed();
+    Message m;
+    m.command = Message::Poll;
+    return impl->request(m).closed;
 }
 void GpuDisplay::report_title(const std::string& title)
 {
@@ -395,11 +417,8 @@ int GpuDisplay::child(int fd, std::size_t tracks)
                 void* ptr = nullptr;
                 check(cudaIpcOpenMemHandle(&ptr, m.handle, cudaIpcMemLazyEnablePeerAccess));
                 mt::DecodedFrame frame;
-                frame.pixels = { static_cast<const std::uint8_t*>(ptr), [](const std::uint8_t* p)
-                                 {
-                                     cudaDeviceSynchronize();
-                                     cudaIpcCloseMemHandle(const_cast<std::uint8_t*>(p));
-                                 } };
+                // Failure exits the child; the parent reaps it before releasing the exporter.
+                frame.pixels = { static_cast<const std::uint8_t*>(ptr), [](const std::uint8_t*) {} };
                 frame.memory = mt::DecodedFrame::Memory::CudaNv12;
                 frame.width = m.width;
                 frame.height = m.height;
@@ -409,6 +428,7 @@ int GpuDisplay::child(int fd, std::size_t tracks)
                 frame.bt709 = m.bt709;
                 window.upload(m.index, frame);
                 frame.pixels.reset();
+                check(cudaIpcCloseMemHandle(ptr));
             }
             else if (m.command == Message::Present)
                 reply.submit = window.present();
@@ -417,7 +437,7 @@ int GpuDisplay::child(int fd, std::size_t tracks)
                 m.title[sizeof(m.title) - 1] = 0;
                 window.title(m.title);
             }
-            else
+            else if (m.command != Message::Poll)
                 break;
             reply.closed = window.closed();
             if (send(fd, &reply, sizeof(reply), MSG_NOSIGNAL) != sizeof(reply))

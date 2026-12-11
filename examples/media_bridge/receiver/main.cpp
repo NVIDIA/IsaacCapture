@@ -327,6 +327,10 @@ int main(int argc, char** argv)
         };
         while (!stopped && std::chrono::duration<double>(Clock::now() - start).count() < seconds && !display.closed())
         {
+#ifdef MEDIA_BRIDGE_GPU
+            if (gpu_display && gpu_display->closed())
+                break;
+#endif
             bool changed = false, finished = false;
             for (std::size_t i = 0; i < channels.size(); ++i)
             {
@@ -432,7 +436,8 @@ int main(int argc, char** argv)
                         stopped = true;
                 }
 #endif
-                record_submission(submit);
+                if (!stopped && submit)
+                    record_submission(submit);
             }
 #ifdef MEDIA_BRIDGE_XR
             // OpenXR must be serviced at headset cadence, even without a new camera pair.
@@ -443,9 +448,8 @@ int main(int argc, char** argv)
                     xr_display->upload(xr_pair->first, xr_pair->second);
                     xr_pair.reset();
                 }
-                if (changed)
-                    record_submission(latency::now());
-                xr_display->present();
+                if (const auto submit = xr_display->present())
+                    record_submission(submit);
                 if (xr_display->closed())
                 {
                     stopped = true;

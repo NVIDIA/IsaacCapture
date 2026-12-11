@@ -13,7 +13,8 @@ public:
     ~XrDisplay();
     void upload(const isaaccapture::media_transport::DecodedFrame& left,
                 const isaaccapture::media_transport::DecodedFrame& right);
-    void present();
+    // Returns zero when the runtime skips rendering this frame.
+    std::uint64_t present();
     bool closed() const;
 
 private:

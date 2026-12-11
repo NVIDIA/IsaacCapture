@@ -209,12 +209,17 @@ int main(int argc, char** argv)
                 }
                 else
                 {
+                    const bool ended = c.subscriber->finished();
+                    bool drained = false;
                     // Bound one channel's polling work so a busy tactile stream cannot starve audio.
                     for (unsigned n = 0; n < 4096; ++n)
                     {
                         auto b = c.subscriber->take();
                         if (!b)
+                        {
+                            drained = true;
                             break;
+                        }
                         if (b->sample_count != c.samples || b->duration_ns != c.period ||
                             b->data != payload(c, b->sequence))
                             throw std::runtime_error("Synthetic stream payload/metadata mismatch");
@@ -232,7 +237,7 @@ int main(int argc, char** argv)
                         }
                         c.pending.push_back({ b->clock_id, b->capture_ns, taken });
                     }
-                    if (!c.subscriber->finished())
+                    if (!ended || !drained)
                         all_ended = false;
                 }
             }

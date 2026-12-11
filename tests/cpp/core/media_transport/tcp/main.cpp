@@ -55,10 +55,18 @@ int main()
         rejects([&] { source.publisher({ "tcp://localhost:1/a", {} }, { "left", 64, 48 }); });
         rejects([&] { source.publisher({ server.url, "secret" }, { "left", 64, 48 }); });
         auto left = source.publisher(server, { "left", 64, 48 });
-        auto right = source.publisher(server, { "right", 64, 48 });
+        auto right =
+            source.publisher({ "tcp-listen://127.0.0.1:0" + std::to_string(port) + "/camera", {} }, { "right", 64, 48 });
         rejects([&] { source.publisher(server, { "left", 64, 48 }); });
         rejects([&] { sink.subscriber(client, "wrong-identity", "left"); });
+        // An incomplete Hello must not serialize every subsequent handshake.
+        auto idle_hello = core::TcpSocket::connect({ "127.0.0.1", port }, 1s);
+        const std::uint8_t partial[]{ 'M' };
+        idle_hello.send_all(partial, sizeof partial);
+        const auto handshake_start = std::chrono::steady_clock::now();
         auto l = sink.subscriber(client, "camera", "left");
+        check(std::chrono::steady_clock::now() - handshake_start < 1s, "Idle handshake blocked healthy viewer");
+        idle_hello.close();
         auto r = sink.subscriber(client, "camera", "right");
         auto outbound = source.messages(server, { "viewer", "binary", 4 });
         auto inbound = sink.messages(client, { "camera", "binary", 4 });
@@ -153,8 +161,14 @@ int main()
             slow->publish(large);
         check(std::chrono::steady_clock::now() - start < 2s, "Slow receiver must not block publisher");
         check(slow->feedback().keyframe_requested, "Queue overflow requests IDR");
+        check(!slow->publish(large), "Predictive drop must report local rejection");
         slow.reset();
         stalled.close();
+        left.reset();
+        wait([&] { return replacement->finished(); });
+        while (replacement->take())
+        {
+        }
         replacement.reset();
         l.reset();
         r.reset();
