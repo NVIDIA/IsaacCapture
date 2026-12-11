@@ -43,6 +43,11 @@ needs the kernel's headers and nothing else, so it has no build option of its ow
 cmake --build build --target camera_v4l2_plugin --parallel
 ```
 
+The `isaaccapture` Python package bundles the executable and its `plugin.yaml` under
+`plugins/camera_v4l2`, so an application that installed the wheel starts the plugin through
+the plugin manager, with `BUNDLED_PLUGINS_DIR` (from `isaaccapture.teleop_session_manager`)
+as the search path.
+
 The user that runs the plugin needs to be allowed to open the device, which on most
 distributions means being in the `video` group.
 

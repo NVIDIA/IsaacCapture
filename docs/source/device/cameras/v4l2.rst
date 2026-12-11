@@ -26,7 +26,8 @@ both as one frame set.
 Build
 -----
 
-The plugin has no build option: it is built with the other plugins.
+The plugin has no build option: it is built with the other plugins, and it ships in the
+Python package.
 
 .. code-block:: bash
 
