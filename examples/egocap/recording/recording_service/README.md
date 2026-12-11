@@ -14,8 +14,8 @@ any other.
 ## `recording_service.RecordingService`
 
 A caller supplies numeric samples and decoded camera images. The service validates and copies
-each into one bounded queue, one worker per episode writes them through the real Zarr/MP4
-backend, and `stop_episode` drains the queue, seals the files, checks what is actually on
+each into one bounded queue, one worker per episode writes them through the native Zarr/MP4
+backend by default, and `stop_episode` drains the queue, seals the files, checks what is actually on
 disk, and finalizes (or rejects) the take.
 
 ```python
@@ -26,6 +26,26 @@ service.submit_sample(episode.episode_id, sample)  # ACCEPTED or FULL; invalid i
 result = await service.stop_episode(episode.episode_id)  # KEPT / QUARANTINED / REJECTED / RECOVERY_REQUIRED
 await service.close()
 ```
+
+### Opt-in Human-1M episodes
+
+The native format remains the default. `RecordingService(config, episode_format=Human1MFormat(inputs_for=...))`
+selects Human-1M for the service's whole session; import `Human1MFormat` from
+`recording_service.human1m_recorder`. A session cannot be reopened under another format.
+Install the `human1m` extra for PyArrow; the shard writer is loaded from this repository checkout.
+The launcher selects the format with `--episode-writer {egocap,human1m}` (default `egocap`); see
+`tools/start_system.py --help` for startup options.
+
+`inputs_for` supplies qualified `Human1MInputs`: head-to-camera extrinsics, controller-to-glove offsets,
+joint bases, and per-exposure hand visibility/confidence labels. The ordinary launcher supplies none of these,
+so its Human-1M mode refuses to start a take and writes no take data. The adapter is verified through the real
+service with synthetic qualified inputs; real-episode and hardware acceptance remain separate checks.
+
+Human-1M stores aligned observations rather than raw source streams. Raw camera-rate/parity, tracking-freeze,
+hand-liveness, body-joint and tracking-gap checks cannot be established from that output. An enabled gate that
+cannot be measured reports `ERROR` and retains the take for recovery or discard; it never becomes a passing
+check. Duration and encoded image size can still be measured. Disabled gates remain disabled, and advisory
+checks do not decide whether the take is kept.
 
 ### What "checked" means
 
