@@ -144,6 +144,9 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
             diagnostics[f"{side}_wrist_target"] = pose_9d(art.targets.wrist[side]).tolist()
             diagnostics[f"{side}_landmarks"] = art.targets.landmarks[side].reshape(n, -1).tolist()
         pq.write_table(pa.table(diagnostics), staging / DIAGNOSTICS_PATH)
+        # TODO(follow-up): LeRobot v2.1 also expects meta/episodes_stats.jsonl, and info.json's
+        # chunks_size is not honored. Write both, and add a round-trip test that loads the export
+        # with a LeRobot v2.1 reader (likely a new test dependency).
         (staging / "meta/info.json").write_text(json.dumps(_info(n, fps, art), indent=2))
         (staging / "meta/modality.json").write_text(json.dumps(_modality(art), indent=2))
         (staging / "meta/episodes.jsonl").write_text(
