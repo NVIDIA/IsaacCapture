@@ -10,6 +10,7 @@
 
 #include <csignal>
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -169,14 +170,27 @@ TEST_CASE("a stereo V4L2 camera is read as a left and a right image of one captu
 
 TEST_CASE("the V4L2 plugin finds a camera that is plugged in, and runs without one that is not", "[device][camera_v4l2]")
 {
-    const std::vector<CameraConfig> found = v4l2_backend().discover();
-    if (found.empty())
+    // The first camera found that can be opened: one may be in use by another program.
+    const Backend backend = v4l2_backend();
+    std::optional<CameraConfig> free;
+    for (const CameraConfig& camera : backend.discover())
     {
-        SKIP("no V4L2 camera the plugin reads is plugged in");
+        REQUIRE(camera.backend == "v4l2");
+        // A camera is named after its node, and its device is that node, under the name of
+        // the port it is plugged into where the system keeps one.
+        const std::string node = std::filesystem::canonical(camera.options.at("device")).string();
+        REQUIRE_THAT(node, ContainsSubstring("/dev/video"));
+        REQUIRE(camera.id == "v4l2-" + node.substr(5));
+        if (!free && backend.open({ &camera, 1 })[0].source)
+        {
+            free = camera;
+        }
     }
-    REQUIRE(found[0].backend == "v4l2");
-    REQUIRE_THAT(found[0].options.at("device"), ContainsSubstring("/dev/video"));
-    REQUIRE(found[0].id == "v4l2-" + found[0].options.at("device").substr(5));
+    if (!free)
+    {
+        SKIP("no V4L2 camera the plugin reads is plugged in and free");
+    }
+    const std::vector<CameraConfig> found = { *free };
 
     TemporaryDirectory directory;
     const std::string endpoint = directory.socket_path();

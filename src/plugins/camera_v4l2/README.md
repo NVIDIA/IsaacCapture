@@ -60,16 +60,18 @@ The arguments are those of every camera plugin
 
 With `--auto`, or with no configuration file and no `--camera`, the plugin serves every
 video node that captures in a format it reads, each as a camera named after its node:
-`/dev/video2` is `v4l2-video2`.
+`/dev/video2` is `v4l2-video2`. Such a camera is tied to the port it was found on, not to
+the node's number: unplugged and plugged in again there, it is the same camera, whatever
+number the kernel gives it.
 
 ## Options of a V4L2 camera
 
 | Option | Default | Takes |
 |---|---|---|
-| `device` | `/dev/video0` | the camera's video node |
+| `device` | `/dev/video0` when the camera is first opened, and that device from then on | the camera's video node |
 | `format` | `y8i` when the device has it, otherwise `grey` | `grey` or `y8i`, the driver's names for the formats (`v4l2-ctl --list-formats`), in either case |
 | `width`, `height` | the largest size the device has in the format | a size the device has in the format; they go together |
-| `fps` | the highest rate the size has | 1 to 1000; the driver takes the closest rate the size has |
+| `fps` | the highest rate the size has | 1 to 1000; the driver takes the closest rate the size has, and a device that refuses to set a rate leaves the camera out |
 
 An option the plugin does not know is an error. `v4l2-ctl --list-formats-ext -d <device>`
 lists the formats, sizes and rates of a device.
@@ -77,6 +79,8 @@ lists the formats, sizes and rates of a device.
 The number in `/dev/videoN` follows the order in which the kernel found the devices, and can
 change with a reboot or when a camera is plugged in again. The links under `/dev/v4l/by-path`
 name a camera by the port it is plugged into and stay the same; `device` takes those as well.
+A `device` that is given is opened as it is written, also when the camera comes back: with
+`/dev/video2` that is whichever device has the number then.
 
 A camera with several sensors usually has several video nodes, one per kind of image, and
 some nodes carry no images at all. Each node is a camera of its own for the plugin.
