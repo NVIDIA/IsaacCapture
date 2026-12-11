@@ -135,7 +135,8 @@ int main(int argc, char** argv)
         {
             if (session->finished())
                 throw std::runtime_error("Message session disconnected");
-            if (now >= next)
+            // The TCP listener replies after the connecting peer's first message.
+            if (now >= next && (!url.starts_with("tcp-listen://") || received != 0))
             {
                 session->send(payload, delivery);
                 ++sent;

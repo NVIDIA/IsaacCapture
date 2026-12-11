@@ -240,7 +240,7 @@ review its licensing when distributing an FFmpeg installation.
 Complete [Option B](#option-b-livekit-plugin-tcp-remains-available) on both sites.
 On the host, install [Go](https://go.dev/doc/install) matching the minimum version
 in [go.mod](../../src/plugins/transport_livekit/rtp/go/go.mod),
-`libavcodec-dev libavutil-dev libswscale-dev libglew-dev`, and the NVIDIA CUDA Toolkit. The Go module pins the unmodified SDK revision and
+`libavcodec-dev libavutil-dev libswscale-dev libglew-dev`, and the NVIDIA CUDA Toolkit. Older Go installations require automatic toolchain downloads to satisfy the module minimum. The Go module pins the unmodified SDK revision and
 checksums; no vendor source patches are applied. Build in a separate directory:
 
 ```bash
@@ -923,6 +923,12 @@ the same latency. Use an optical test to establish full photon-to-photon latency
 
 # Further Topics
 
+Profiling reports use the shared Isaac Capture logger. In a standalone terminal,
+`tee` captures console reports. If `ISAACCAPTURE_LOG_SOCKET` forwards to a session,
+collect that session's logs instead; the receiver terminal may contain no reports.
+Reports may also persist in the configured rotating log files under
+`ISAACCAPTURE_LOG_DIR`. `--profiling off` suppresses new profiling reports.
+
 ## Extending the bridge
 
 For the provider implementation workflow and validation checklist, start with the
@@ -1284,9 +1290,3 @@ submission, not exposure to display scanout.
 For continuous supervised service, pass `--seconds 0` to `media_bridge_run`; it
 also runs the sender without a time limit and retries unexpected successful exits.
 The retry budget and delay reset after 60 seconds of child uptime. Stop with Ctrl-C.
-
-Profiling reports use the shared Isaac Capture logger. In a standalone terminal,
-`tee` captures console reports. If `ISAACCAPTURE_LOG_SOCKET` forwards to a session,
-collect that session's logs instead; the receiver terminal may contain no reports.
-Reports may also persist in the configured rotating log files under
-`ISAACCAPTURE_LOG_DIR`. `--profiling off` suppresses new profiling reports.
