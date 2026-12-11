@@ -309,14 +309,15 @@ class Configuration:
 
         ``base_dir`` is where file references resolve; it is required when any gate references a file.
         """
-        return cls._build(profile, gates or {}, base_dir, {})
+        root = base_dir.resolve() if base_dir is not None else None
+        return cls._build(profile, gates or {}, root, {})
 
     @classmethod
     def load(cls, path: Path | str) -> Configuration:
         """Read a benchmark directory, or its ``profile.json``, and every ``gates/*.json`` beside it."""
         target = Path(path)
         file = target / PROFILE_FILE if target.is_dir() else target
-        root = file.parent
+        root = file.parent.resolve()
         profile = _read_json(file)
         gates, sources = {}, {}
         directory = root / GATES_DIR
@@ -390,7 +391,7 @@ class Configuration:
             profile_id=self.profile_id,
             minimum_levels=dict(config.minimum_levels),
             config=dict(config.settings),
-            gate_digest=config.digest,
+            gate_digest=_sha({"gate": config.digest, "profile": self.profile_id})[:20],
             **fields,
         )
 

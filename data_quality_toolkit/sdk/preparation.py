@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ValidationError
+from .readers import reader_for
 from .refs import EpisodeRef
 from .storage import entry_intact, file_digest, file_entry, key_lock, write_json_durably
 
@@ -132,6 +134,7 @@ class Preparation:
                 "preparation": self.digest,
                 "episode": ref.episode_id,
                 "revision": ref.revision,
+                "reader": [ref.reader, reader_for(ref).revision],
                 "dependencies": dependencies,
             }
         )[:20]
@@ -175,13 +178,15 @@ class PreparationCache:
         self._configured = None if root is None else Path(root)
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self._verified: set[tuple[str, int, int, str]] = set()
+        self._root_lock = threading.Lock()
 
     @property
     def root(self) -> Path:
         """Where products are kept; a private temporary directory is created on first use, not before."""
         if self._configured is None:
-            if self._temporary is None:
-                self._temporary = tempfile.TemporaryDirectory(prefix="dq-preparation-")
+            with self._root_lock:
+                if self._temporary is None:
+                    self._temporary = tempfile.TemporaryDirectory(prefix="dq-preparation-")
             return Path(self._temporary.name)
         return self._configured
 
