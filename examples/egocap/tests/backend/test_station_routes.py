@@ -312,10 +312,10 @@ def test_the_camera_setup_the_page_reads_is_the_station_in_use_and_is_changed_on
     client = _client(tmp_path)
     saved = client.put("/api/operator-settings", json={"camera_type": "sensing_gmsl"}, headers=AUTH)
     assert saved.json()["camera_type"] == "sensing_gmsl"  # no station in use: the stored value applies
-    bench = _add(client, {**BENCH, "camera_type": "oak_d"})
+    bench = _add(client, {**BENCH, "camera_type": "sensing_gmsl"})
     client.post("/api/stations/select", json={"id": bench}, headers=AUTH)
     read = client.get("/api/operator-settings").json()
-    assert (read["camera_type"], read["camera_roles"]["wrist_left"]) == ("oak_d", "cam_left")
+    assert (read["camera_type"], read["camera_roles"]["wrist_left"]) == ("sensing_gmsl", "cam_left")
     # With a station in use its own record holds the camera setup; saving it here would store values nothing reads.
     for body in ({"camera_roles": {"wrist_left": None}}, {"camera_type": None}):
         refused = client.put("/api/operator-settings", json=body, headers=AUTH)
@@ -332,11 +332,11 @@ def test_the_camera_setup_the_page_reads_is_the_station_in_use_and_is_changed_on
 
 def test_invalid_saved_settings_still_show_the_station_in_use(tmp_path):
     client = _client(tmp_path)
-    bench = _add(client, {**BENCH, "camera_type": "oak_d"})
+    bench = _add(client, {**BENCH, "camera_type": "sensing_gmsl"})
     client.post("/api/stations/select", json={"id": bench}, headers=AUTH)
     (tmp_path / "operator_settings.json").write_text("not json")
     read = client.get("/api/operator-settings").json()
-    assert read["camera_type"] == "oak_d" and "invalid" in read["warning"]
+    assert read["camera_type"] == "sensing_gmsl" and "invalid" in read["warning"]
 
 
 def test_the_stations_time_is_read_openly_and_only_its_notes_can_be_set(tmp_path):

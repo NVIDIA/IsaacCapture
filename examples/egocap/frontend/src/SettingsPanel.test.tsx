@@ -68,7 +68,7 @@ function fakeBackend(
   };
 }
 
-const BENCH: StationRecord = { id: "st_1", name: "Bench A", camera_type: "oak_d", camera_roles: { ego: "Ego", wrist_left: null, wrist_right: null }, problems: [] };
+const BENCH: StationRecord = { id: "st_1", name: "Bench A", camera_type: "sensing_gmsl", camera_roles: { ego: "Ego", wrist_left: null, wrist_right: null }, problems: [] };
 const BENCH_IN_USE = { ...STATIONS_FIXTURE, stations: [BENCH], selected: "st_1", label: "Bench A" };
 
 function renderPanel(overrides: Partial<Parameters<typeof SettingsPanel>[0]> = {}, backend = fakeBackend()) {
@@ -132,7 +132,7 @@ describe("Station tab", () => {
   });
 
   it("edits the camera setup itself while there are no stations, saving only what changed", async () => {
-    const backend = fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d", camera_roles: { ego: "Ego", wrist_left: "Wrist A", wrist_right: null } } });
+    const backend = fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: null, camera_roles: { ego: "Ego", wrist_left: "Wrist A", wrist_right: null } } });
     renderPanel({ cameraSources: ["Ego", "Wrist A", "Wrist B"] }, backend);
     await stations();
     const body = document.querySelector(".settings-content-body") as HTMLElement;
@@ -141,7 +141,7 @@ describe("Station tab", () => {
     const save = () => card().getByRole("button", { name: "Save camera setup" }) as HTMLButtonElement;
     const select = (label: string) => card().getByLabelText(label) as HTMLSelectElement;
     expect(card().getByText(/Adding a station moves this setup onto the station/)).toBeTruthy();
-    expect(select("Camera type").value).toBe("oak_d");
+    expect(select("Camera type").value).toBe("");
     expect(save().disabled).toBe(true); // nothing changed yet
     // The cameras offered are the session's, and one camera fills one role only.
     expect(Array.from(select("Right wrist").options).map((option) => [option.value, option.disabled])).toEqual([["", false], ["Ego", true], ["Wrist A", true], ["Wrist B", false]]);
@@ -293,20 +293,20 @@ describe("Station tab", () => {
   });
 
   it("adds the first station, puts it in use, and then edits that station's cameras in its row", async () => {
-    const backend = fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } });
+    const backend = fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "sensing_gmsl" } });
     renderPanel({ cameraSources: ["Ego", "Wrist A"] }, backend);
     const card = await stations();
     fireEvent.change(within(card).getByLabelText("New station name"), { target: { value: "Bench A" } });
     fireEvent.click(within(card).getByRole("button", { name: "Add station" }));
     await waitFor(() => expect((within(card).getByLabelText("Use Bench A") as HTMLInputElement).checked).toBe(true));
     // The camera type saved before any station existed became the station's own.
-    expect(backend.registry.inUse()).toMatchObject({ name: "Bench A", camera_type: "oak_d" });
+    expect(backend.registry.inUse()).toMatchObject({ name: "Bench A", camera_type: "sensing_gmsl" });
     // The station setup is read again, so the rest of the dialog goes by the station in use.
     expect(backend.loadStationSetup).toHaveBeenCalledTimes(2);
     expect(backend.loadStationSetup).toHaveBeenLastCalledWith(expect.any(AbortSignal));
     fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
     const editor = within(card).getByRole("group", { name: "Edit Bench A" });
-    expect((within(editor).getByLabelText("Camera type") as HTMLSelectElement).value).toBe("oak_d");
+    expect((within(editor).getByLabelText("Camera type") as HTMLSelectElement).value).toBe("sensing_gmsl");
     fireEvent.change(within(editor).getByLabelText("Ego (head)"), { target: { value: "Ego" } });
     fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(backend.registry.inUse()?.camera_roles.ego).toBe("Ego"));
@@ -426,14 +426,14 @@ describe("Devices tab", () => {
     const tools = [
       { ...TOOLS_FIXTURE[0], available: false, unavailable_reason: "the calibration directory is not writable" },
       TOOLS_FIXTURE[2],
-      { ...TOOLS_FIXTURE[3], applies_to: "sensing_gmsl" },
+      { ...TOOLS_FIXTURE[3], applies_to: "other_camera" },
     ];
-    const { props } = renderPanel({ initialTab: "devices" }, fakeBackend({ tools, operator: { ...OPERATOR_WITH_CAMERAS_FIXTURE, camera_type: "oak_d" } }));
+    const { props } = renderPanel({ initialTab: "devices" }, fakeBackend({ tools, operator: { ...OPERATOR_WITH_CAMERAS_FIXTURE, camera_type: "sensing_gmsl" } }));
     const card = await screen.findByRole("region", { name: "Calibration tools" });
     const buttons = within(card).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
     expect(buttons.map((button) => button.disabled)).toEqual([true, false, true]);
     expect(within(card).getByText(/the calibration directory is not writable\.$/)).toBeTruthy();
-    expect(within(card).getByText(/for SENSING GMSL cameras stations\.$/)).toBeTruthy();
+    expect(within(card).getByText(/for other_camera stations\.$/)).toBeTruthy();
     for (const button of buttons) fireEvent.click(button);
     expect(vi.mocked(props.onOpenTool).mock.calls).toEqual([["glove_offset"]]);
   });
@@ -739,11 +739,17 @@ describe("Advanced tab", () => {
     renderPanel({ initialTab: "advanced" });
     expect(await screen.findByText("ws://127.0.0.1:8082")).toBeTruthy();
     expect(screen.getByText("head, controllers, hands")).toBeTruthy();
-    expect(screen.getByText("head_human_camera (human)")).toBeTruthy();
     expect(screen.getByText("not configured")).toBeTruthy();
     expect(screen.queryByText("LiveKit credentials")).toBeNull();
     expect(screen.getByText("127.0.0.1:8085")).toBeTruthy();
     expect(screen.getByText(/EGOCAP_CAPTURE_SERVER_URL/)).toBeTruthy();
+  });
+
+  it("shows only the tracking preview rate", async () => {
+    renderPanel({ initialTab: "advanced" });
+    expect(await screen.findByText("Preview rate, tracking")).toBeTruthy();
+    expect(screen.getByText("10 Hz")).toBeTruthy();
+    expect(screen.queryByText(/Preview rate, cameras/)).toBeNull();
   });
 
   it("reports a station file error and a failed load in place", async () => {

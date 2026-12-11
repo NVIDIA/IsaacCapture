@@ -239,9 +239,9 @@ export const OVERVIEW_FIXTURE: CalibrationOverview = {
   ],
   ledger: { headset: { date: "2026-11-24", at: "2026-11-24T10:15:00-08:00", operator: "alex", files: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"] } },
   cameras: [
-    { role: "ego", camera: "head_cam", live: true, intrinsics_file: "head_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
-    { role: "wrist_left", camera: "left_cam", live: false, intrinsics_file: "left_wrist_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
-    { role: "wrist_right", camera: null, live: false, intrinsics_file: "right_wrist_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
+    { role: "ego", camera: "head_cam", intrinsics_file: "head_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
+    { role: "wrist_left", camera: "left_cam", intrinsics_file: "left_wrist_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
+    { role: "wrist_right", camera: null, intrinsics_file: "right_wrist_camera_intrinsics.json", default_model: "pinhole", rectified: false, rectification_waits: false },
   ],
   board: BOARD_FIXTURE,
   recording: null,
@@ -326,14 +326,14 @@ export const RECTIFICATION_FIXTURE: RectificationListing = {
   streams_reported: true,
 };
 
-/** A head camera that is calibrated and streamed at half its size, with nothing saved and nothing applied; the
- * backend holds a live picture of it as it is received. */
+/** A head camera that is calibrated and streamed at half its size, with nothing saved and nothing applied; its
+ * preview comes from the newest recorded take. */
 export const UNCORRECTED_HEAD_FIXTURE: RectificationCamera = {
   ...RECTIFICATION_FIXTURE.cameras[0],
   plan: null,
   applied: null,
   stream: { source_size_wh: [3840, 2160], divisor: 2, published_size_wh: [1920, 1080] },
-  preview_source: "live",
+  preview_source: "take",
 };
 
 /** What the planner warns of where one pass of the correction skips source pixels, with the oversample that avoids it. */

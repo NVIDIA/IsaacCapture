@@ -24,7 +24,6 @@ from capture_server.acquisition.isaac_capture import IsaacCaptureAdapter
 from egocap_web.config import CaptureStatusConfig
 from egocap_web.setup_checks import (
     GLOVE_ITEM,
-    CameraFact,
     CaptureFacts,
     DeviceFact,
     GloveFact,
@@ -62,7 +61,8 @@ def _healthy(**overrides) -> CaptureFacts:
         running=True,
         tracking_fresh=True,
         devices=(DeviceFact("Headset", True, headset=True),),
-        cameras={"cam_head": CameraFact(True, True), "cam_left": CameraFact(True, True)},
+        livekit_cameras=frozenset({"cam_head", "cam_left"}),
+        livekit_seen={"cam_head": "receiving", "cam_left": "receiving"},
     )
     return CaptureFacts(**{**base, **overrides})
 
@@ -155,7 +155,7 @@ def _steps(setup: SetupService, **overrides) -> dict[str, tuple[str, str | None]
 
 async def test_with_no_stations_the_checklist_advises_and_never_blocks(tmp_path):
     setup, _, world = _service(tmp_path)
-    world.facts = _healthy(cameras={"cam_head": CameraFact(False, False, "unplugged")})
+    world.facts = _healthy(livekit_cameras=frozenset({"cam_head"}), livekit_blocked="no capture time")
     assert setup.block_reason() is None  # not even before the first evaluation
     await setup.refresh()
     assert setup.block_reason() is None
@@ -167,7 +167,7 @@ async def test_with_no_stations_the_checklist_advises_and_never_blocks(tmp_path)
         ("record", "Record", "todo"),
         ("wrap_up", "Wrap up", "todo"),
     ]
-    assert _steps(setup)["devices"] == ("attention", "cam_head: unplugged")
+    assert _steps(setup)["devices"] == ("attention", "cam_head: no capture time")
     assert [(item["id"], item["status"]) for item in status["checks"]] == [
         ("device:0", "pass"),
         ("camera:cam_head", "fail"),
@@ -185,14 +185,13 @@ async def test_a_station_in_use_is_held_while_any_item_fails_and_released_when_i
         "record": ("todo", None),
         "wrap_up": ("todo", None),
     }
-    world.facts = _healthy(
-        cameras={"cam_head": CameraFact(True, True), "cam_left": CameraFact(False, False, "unplugged")}
-    )
+    gone = "Left wrist: cam_left: camera 'cam_left' is not offered by the capture session"
+    world.facts = _healthy(livekit_cameras=frozenset({"cam_head"}))
     await setup.refresh()
-    assert setup.block_reason() == "Left wrist: cam_left: unplugged"
+    assert setup.block_reason() == gone
     status = _status(setup)
-    assert status["enforced"] is True and status["blocked_reason"] == "Left wrist: cam_left: unplugged"
-    assert _steps(setup)["devices"] == ("attention", "Left wrist: cam_left: unplugged")
+    assert status["enforced"] is True and status["blocked_reason"] == gone
+    assert _steps(setup)["devices"] == ("attention", gone)
     world.facts = _healthy()
     await setup.refresh()
     assert setup.block_reason() is None
@@ -693,7 +692,6 @@ def _monitor(
     """A stand-in monitor holding exactly the facts ``capture_facts`` reads."""
     now = time.monotonic()
     slot = SimpleNamespace(received_monotonic=now)
-    stale = SimpleNamespace(received_monotonic=now - 60)
     return SimpleNamespace(
         native=SimpleNamespace(
             started=SimpleNamespace(session_id="s1", mode=mode, streams=streams) if started else None,
@@ -703,7 +701,6 @@ def _monitor(
         ),
         preview=SimpleNamespace(
             tracking=lambda: slot if "tracking" in fresh else None,
-            camera=lambda name: slot if name in fresh else (stale if name == "stale_cam" else None),
         ),
         snapshot=lambda: SimpleNamespace(error_message="connection refused" if not started else None),
     )
@@ -712,7 +709,7 @@ def _monitor(
 _OFF = p.DeviceState.DISCONNECTED
 
 
-def test_capture_facts_read_devices_cameras_and_freshness_from_the_session():
+def test_capture_facts_read_devices_and_freshness_from_the_session():
     status = p.StatusSnapshot(
         updated_at_ns=1,
         devices=(
@@ -732,13 +729,8 @@ def test_capture_facts_read_devices_cameras_and_freshness_from_the_session():
             # Switched off, and nothing a station can require: no part of any station.
             _device("gamepad", "Spare gamepad", p.DeviceState.DISABLED),
         ),
-        cameras=(
-            p.CameraStatus("cam_head", 1, p.DeviceState.CONNECTED, p.StatusReason.NONE, ""),
-            p.CameraStatus("stale_cam", 2, p.DeviceState.CONNECTED, p.StatusReason.NONE, ""),
-            p.CameraStatus("cam_left", 3, p.DeviceState.FAILED, p.StatusReason.NONE, "unplugged"),
-        ),
     )
-    facts = capture_facts(_monitor(status=status, fresh=("tracking", "cam_head")), CaptureStatusConfig())
+    facts = capture_facts(_monitor(status=status, fresh=("tracking",)), CaptureStatusConfig())
     assert (facts.running, facts.error, facts.mock, facts.tracking_fresh) == (True, None, False, True)
     assert facts.devices == (
         DeviceFact("Headset", True, "connected", headset=True, kind="headset", reason="NONE"),
@@ -752,21 +744,21 @@ def test_capture_facts_read_devices_cameras_and_freshness_from_the_session():
     # A device switched off in the capture configuration is not listed; a station that requires it is told so.
     assert facts.disabled == ("glove_right",)
     # The Station tab is told which devices a station can require this session reports: not the one switched off.
-    monitor = _monitor(status=status, fresh=("tracking", "cam_head"))
+    monitor = _monitor(status=status, fresh=("tracking",))
     assert reported_tracking_devices(monitor) == frozenset({"headset", "controller_left", "glove_left"})
     assert reported_tracking_devices(_monitor(started=False)) is None
     assert facts.headset_connected is True
-    assert facts.cameras == {
-        "cam_head": CameraFact(True, True, "connected"),
-        "stale_cam": CameraFact(True, False, "connected"),
-        "cam_left": CameraFact(False, False, "unplugged"),
-    }
     assert (facts.livekit_cameras, facts.livekit_blocked) == (frozenset(), None)
 
 
 def test_capture_facts_before_a_session_and_after_it_stopped():
     never = capture_facts(_monitor(started=False), CaptureStatusConfig())
-    assert (never.running, never.error, never.devices, never.cameras) == (False, "connection refused", (), {})
+    assert (never.running, never.error, never.devices, never.livekit_cameras) == (
+        False,
+        "connection refused",
+        (),
+        frozenset(),
+    )
     stopped = capture_facts(_monitor(stopped=object()), CaptureStatusConfig())
     assert (stopped.running, stopped.error) == (False, "capture is not running")
     assert capture_facts(_monitor(mode=p.CaptureMode.MOCK), CaptureStatusConfig()).mock is True

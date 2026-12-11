@@ -23,7 +23,7 @@ from capture_server.__main__ import main
 from capture_server.client import CaptureClient, _StreamRegistry
 from capture_server.livekit_streams import load_livekit_offer, load_livekit_streams
 from capture_server.network_check import NetworkCheckPolicy, is_loopback_url, require_secure_livekit_urls
-from capture_server.server import ServerConfig, StationCamera
+from capture_server.server import ServerConfig
 from tests.support.capture_server import poll_until, start_capture_server, stop_capture_server
 
 
@@ -91,7 +91,7 @@ def test_session_init_carries_livekit_streams_in_streams_and_round_trips():
     assert p.SessionInit.from_json(wire).streams == streams
 
 
-def test_session_init_mixes_livekit_with_tracking_and_jpeg_streams():
+def test_session_init_mixes_livekit_with_tracking_streams():
     tracking = p.tracking_stream_descriptor((p.SourceType.HEAD,), 60)
     init = _init([tracking, *_two_streams()])
     assert p.SessionInit.from_json(init.to_json()) == init
@@ -211,23 +211,6 @@ def test_session_init_rejects_duplicate_livekit_entries(second, match):
         p.SessionInit.from_json(_wire_with([first, {**other, **second}]))
 
 
-def test_livekit_name_may_not_collide_with_a_jpeg_camera_name():
-    camera = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="Head left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    with pytest.raises(p.ProtocolError, match="names must be unique"):
-        p.check_livekit_streams([camera, _stream()])
-
-
 @pytest.mark.parametrize(
     "different",
     [{"publisher": "other-host"}, {"room": "other-room"}, {"url": "wss://other.example"}],
@@ -241,13 +224,6 @@ def test_server_config_rejects_livekit_streams_in_several_rooms():
     other = _stream(stream_id=17, name="b", track="u", room="other-room")
     with pytest.raises(ValueError, match="same url, room and publisher"):
         ServerConfig(livekit_streams=(_stream(), other))
-
-
-@pytest.mark.parametrize("field", ["cameras", "known_cameras"])
-def test_server_config_rejects_a_livekit_name_equal_to_a_camera_name(field):
-    value = {"Head left": StationCamera(device_id="dev")} if field == "cameras" else ("Head left",)
-    with pytest.raises(ValueError, match="equal to a camera name"):
-        ServerConfig(livekit_streams=(_stream(),), **{field: value})
 
 
 # ---------------------------------------------------------------------------
@@ -451,30 +427,15 @@ async def test_client_started_streams_include_livekit_cameras_and_capture_still_
     assert not hasattr(started[0], "livekit_streams")
 
 
-def test_client_validate_layout_ignores_livekit_entries_when_checking_requested_cameras():
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
+def test_client_validate_layout_ignores_livekit_entries():
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     tracking = p.tracking_stream_descriptor(begin.tracking.sources, begin.tracking.rate_hz)
-    camera = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
     init = p.session_init_event(
-        session_id="s", mode=p.CaptureMode.MOCK, begin=begin, streams=[tracking, camera, *_two_streams()]
+        session_id="s", mode=p.CaptureMode.MOCK, begin=begin, streams=[tracking, *_two_streams()]
     )
     CaptureClient("ws://127.0.0.1:1")._validate_layout(begin, init)
     registry = _StreamRegistry.from_session_init(init)
-    assert set(registry.cameras) == {1}
+    assert registry.tracking == tracking
 
 
 # ---------------------------------------------------------------------------

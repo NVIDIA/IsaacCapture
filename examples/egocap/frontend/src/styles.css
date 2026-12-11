@@ -2302,16 +2302,6 @@ Controllers and Hands, rather than a bordered card per field. */
   overflow: hidden;
 }
 
-.camera-tile img {
-  /* Native pixel size by default; only shrinks (preserving aspect ratio)
-  if the tile's own available width is actually narrower than the image --
-  never stretched or forced to a grid track smaller than necessary. */
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  display: block;
-}
-
 .camera-placeholder {
   display: flex;
   align-items: center;
@@ -3524,14 +3514,6 @@ below for the narrow/stacked layout). */
   border-radius: var(--radius-card-lg);
 }
 
-.op-stage .camera-tile img {
-  flex: 1 1 0;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  object-fit: contain;
-}
-
 .op-stage .camera-placeholder {
   flex: 1;
   height: auto;
@@ -3569,12 +3551,6 @@ below for the narrow/stacked layout). */
   margin-top: 0;
   color: #cbd5e1;
   font-weight: 400;
-  white-space: nowrap;
-}
-
-/* The caption's own gap spaces the role from the name, on one line or two. */
-.op-stage .camera-tile figcaption .camera-role {
-  margin-left: 0;
   white-space: nowrap;
 }
 
@@ -4028,7 +4004,7 @@ below for the narrow/stacked layout). */
   }
 }
 
-/* Direct LiveKit preview tiles: a <video> sized like the MJPEG <img>, with any status text laid over it. */
+/* LiveKit preview tiles: a <video> with any status text laid over it. */
 .camera-tile video {
   width: 100%;
   max-width: 100%;

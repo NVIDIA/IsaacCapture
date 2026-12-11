@@ -60,7 +60,7 @@ uv run python tools/start_system.py --mock --open \
   --mock-sender ../camera_streamer/mock_sender/mock_sender.py
 ```
 
-CaptureServer gives synthetic tracking and cameras, and a local mock sender stands in for the Orin; the mock video goes
+CaptureServer gives synthetic tracking, and a local mock sender stands in for the Orin; the mock video goes
 through the same receiver, bridge and page. The mock sender needs `ffmpeg` built with `libx265` and `drawtext`.
 Everything recorded in this mode is synthetic. Without `--bridge`, `--livekit-server` and `--mock-sender` the launcher
 starts only CaptureServer and the backend; for that three-terminal route see
@@ -79,7 +79,7 @@ glove.
 
 ### The station file and the command
 
-The SENSING cameras come from the Orin through LiveKit, so request none from CaptureServer: copy
+The SENSING cameras come from the Orin through LiveKit and the station file lists no `video_sources`: copy
 [`recording/egocap/stations/ego_stations.bridged.example.yaml`](recording/egocap/stations/ego_stations.bridged.example.yaml)
 outside the repository and edit the copy.
 

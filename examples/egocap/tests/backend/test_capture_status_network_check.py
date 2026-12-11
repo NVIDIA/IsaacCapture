@@ -43,8 +43,6 @@ def _preview(native: NativeFacts) -> dict:
         binary_generation=None,
         tracking_slot=None,
         tracking_diagnostic=None,
-        camera_slots_by_name={},
-        camera_diagnostics={},
         now_monotonic=0.0,
     )
 

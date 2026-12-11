@@ -35,7 +35,7 @@ def test_header_rejects_short_message():
 
 
 def test_header_rejects_bad_magic():
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 0, 0)
+    header = p.FrameMetadata(p.BinaryKind.CAPTURE_FRAME, 1, 0, 0, 0)
     message = bytearray(p.encode_header(header, b""))
     message[0:4] = b"XXXX"
     with pytest.raises(p.HeaderError, match="bad magic"):
@@ -43,15 +43,15 @@ def test_header_rejects_bad_magic():
 
 
 def test_header_rejects_unsupported_version():
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 0, 0)
+    header = p.FrameMetadata(p.BinaryKind.CAPTURE_FRAME, 1, 0, 0, 0)
     message = bytearray(p.encode_header(header, b""))
-    message[4] = 2
-    with pytest.raises(p.HeaderError, match="unsupported version"):
+    message[4] = 1
+    with pytest.raises(p.HeaderError, match="unsupported version 1, expected 2"):
         p.decode_header(bytes(message))
 
 
 def test_header_rejects_unknown_kind():
-    header = p.FrameMetadata(p.BinaryKind.CAPTURE_IMAGE, 1, 0, 0, 0)
+    header = p.FrameMetadata(p.BinaryKind.CAPTURE_FRAME, 1, 0, 0, 0)
     message = bytearray(p.encode_header(header, b""))
     message[5] = 99
     with pytest.raises(p.HeaderError, match="unknown binary kind"):
@@ -183,61 +183,9 @@ def test_tracking_stream_descriptor_matches_sessioninit_example():
     assert round_tripped == stream
 
 
-# ---------------------------------------------------------------------------
-# Camera stream descriptor.
-# ---------------------------------------------------------------------------
-
-
-def test_camera_stream_descriptor_matches_doc_shape():
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="camera_left",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=640,
-        height=480,
-        fps=30.0,
-        jpeg_quality=90,
-    )
-    stream = p.camera_stream_descriptor(camera)
-    descriptor = stream.to_json()
-    assert descriptor == {
-        "stream_id": 1,
-        "kind": 2,
-        "name": "camera_left",
-        "type": 1,
-        "required": True,
-        "width": 640,
-        "height": 480,
-        "fps": 30.0,
-        "codec": 1,
-        "jpeg_quality": 90,
-        "orientation": {"rotation_degrees": 0, "mirrored": False},
-        "intrinsics": None,
-    }
-    assert p.CameraStream.from_json(descriptor) == stream
-
-
-def test_camera_stream_descriptor_with_intrinsics():
-    camera = p.CameraStreamConfig(
-        stream_id=2,
-        name="camera_right",
-        type=p.CameraType.OAK_D_COLOR,
-        required=False,
-        width=1920,
-        height=1080,
-        fps=60.0,
-        jpeg_quality=80,
-        intrinsics=((1.0, 0.0, 960.0), (0.0, 1.0, 540.0), (0.0, 0.0, 1.0)),
-    )
-    descriptor = p.camera_stream_descriptor(camera).to_json()
-    assert descriptor["intrinsics"] == [[1.0, 0.0, 960.0], [0.0, 1.0, 540.0], [0.0, 0.0, 1.0]]
-
-
-# Binary event wrappers (CaptureFrame/CameraImage) now live in client.py as
+# Binary event wrappers (CaptureFrame) live in client.py as
 # plain, undecoded delivery values -- see test_client.py's "Binary dispatch"
-# section. protocol.py no longer unpacks tracking payloads or owns a public
-# CameraImage type.
+# section. protocol.py does not unpack tracking payloads.
 
 
 # ---------------------------------------------------------------------------
@@ -318,16 +266,6 @@ def test_plugin_request_rejects_duplicate_datasets():
         p.PluginRequest(plugin=p.PluginType.MANUS, datasets=(p.ManusDataset.HUMAN, p.ManusDataset.HUMAN))
 
 
-def test_camera_request_rejects_empty_name():
-    with pytest.raises(ValueError, match="nonempty"):
-        p.CameraRequest(name="", type=p.CameraType.OAK_D_COLOR)
-
-
-def test_camera_request_rejects_non_enum_type():
-    with pytest.raises(ValueError, match="CameraType"):
-        p.CameraRequest(name="camera_left", type=1)  # type: ignore[arg-type]
-
-
 def test_headset_config_rejects_bool_device_index():
     with pytest.raises(ValueError, match="device_index"):
         p.HeadsetConfig(device_index=False)  # type: ignore[arg-type]
@@ -336,7 +274,6 @@ def test_headset_config_rejects_bool_device_index():
 def test_begin_request_defaults():
     request = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     assert request.plugins == ()
-    assert request.cameras == ()
     assert request.session_id is None
 
 
@@ -356,21 +293,6 @@ def test_begin_request_rejects_duplicate_plugin_kinds():
         )
 
 
-def test_begin_request_rejects_too_many_cameras():
-    cameras = tuple(p.CameraRequest(name=f"camera_{i}", type=p.CameraType.OAK_D_COLOR) for i in range(4))
-    with pytest.raises(ValueError, match="at most 3"):
-        p.BeginRequest(tracking=p.TrackingConfig(sources=()), cameras=cameras)
-
-
-def test_begin_request_rejects_duplicate_camera_names():
-    cameras = (
-        p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),
-        p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),
-    )
-    with pytest.raises(ValueError, match="duplicate name"):
-        p.BeginRequest(tracking=p.TrackingConfig(sources=()), cameras=cameras)
-
-
 # ---------------------------------------------------------------------------
 # Begin wire parsing (ProtocolError).
 # ---------------------------------------------------------------------------
@@ -379,7 +301,7 @@ def test_begin_request_rejects_duplicate_camera_names():
 def _valid_begin_dict(**overrides) -> dict:
     data = {
         "type": 1,
-        "version": 1,
+        "version": 2,
         "session_id": "session-1",
         "tracking": {
             "sources": [1, 2, 3],
@@ -387,7 +309,6 @@ def _valid_begin_dict(**overrides) -> dict:
             "headset": {"device_index": 0},
         },
         "plugins": [{"plugin": 1, "enabled": True, "required": True, "datasets": [1]}],
-        "cameras": [],
     }
     data.update(overrides)
     return data
@@ -402,32 +323,19 @@ def test_parse_begin_minimal():
     assert msg.plugins == (
         p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True, required=True, datasets=(p.ManusDataset.HUMAN,)),
     )
-    assert msg.cameras == ()
 
 
-def test_parse_begin_empty_sources_permits_camera_only():
+def test_parse_begin_empty_sources_is_accepted():
     msg = p.parse_begin(_valid_begin_dict(tracking={"sources": [], "rate_hz": 60, "headset": None}))
     assert msg.tracking.sources == ()
     assert msg.tracking.headset == p.HeadsetConfig(device_index=0)
 
 
-def test_parse_begin_defaults_plugins_and_cameras():
+def test_parse_begin_defaults_plugins():
     data = _valid_begin_dict()
     del data["plugins"]
-    del data["cameras"]
     msg = p.parse_begin(data)
     assert msg.plugins == ()
-    assert msg.cameras == ()
-
-
-def test_parse_begin_with_cameras():
-    msg = p.parse_begin(
-        _valid_begin_dict(cameras=[{"name": "camera_left", "type": 1}, {"name": "camera_right", "type": 1}])
-    )
-    assert msg.cameras == (
-        p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),
-        p.CameraRequest(name="camera_right", type=p.CameraType.OAK_D_COLOR),
-    )
 
 
 @pytest.mark.parametrize(
@@ -435,7 +343,7 @@ def test_parse_begin_with_cameras():
     [
         ({"type": "Begin"}, "must be an integer|expected type"),
         ({"type": 2}, "expected type"),
-        ({"version": 2}, "expected version"),
+        ({"version": 1}, "expected version"),
         ({"version": True}, "expected version"),
         ({"session_id": ""}, "session_id"),
         ({"session_id": "x" * 129}, "session_id"),
@@ -567,45 +475,12 @@ def test_parse_begin_rejects_duplicate_datasets():
         p.parse_begin(data)
 
 
-def test_parse_begin_rejects_cameras_not_a_list():
-    with pytest.raises(p.ProtocolError, match="cameras must be a list"):
-        p.parse_begin(_valid_begin_dict(cameras={}))
-
-
-def test_parse_begin_rejects_too_many_cameras():
-    cameras = [{"name": f"camera_{i}", "type": 1} for i in range(4)]
-    with pytest.raises(p.ProtocolError, match="at most 3"):
-        p.parse_begin(_valid_begin_dict(cameras=cameras))
-
-
-def test_parse_begin_rejects_duplicate_camera_names():
-    cameras = [{"name": "camera_left", "type": 1}, {"name": "camera_left", "type": 1}]
-    with pytest.raises(p.ProtocolError, match="duplicate camera name"):
-        p.parse_begin(_valid_begin_dict(cameras=cameras))
-
-
-def test_parse_begin_rejects_empty_camera_name():
-    with pytest.raises(p.ProtocolError, match="nonempty string"):
-        p.parse_begin(_valid_begin_dict(cameras=[{"name": "", "type": 1}]))
-
-
-def test_parse_begin_rejects_unknown_camera_type():
-    with pytest.raises(p.ProtocolError, match="must be one of"):
-        p.parse_begin(_valid_begin_dict(cameras=[{"name": "camera_left", "type": 99}]))
-
-
-def test_parse_begin_rejects_unknown_camera_key():
-    with pytest.raises(p.ProtocolError, match="unknown key"):
-        p.parse_begin(_valid_begin_dict(cameras=[{"name": "camera_left", "type": 1, "device_id": "x"}]))
-
-
 def test_effective_config_round_trips_begin():
     msg = p.parse_begin(_valid_begin_dict())
     config = p.effective_config(msg)
     assert config.to_json() == {
         "tracking": {"sources": [1, 2, 3], "rate_hz": 60.0, "headset": {"device_index": 0}},
         "plugins": [{"plugin": 1, "enabled": True, "required": True, "datasets": [1]}],
-        "cameras": [],
     }
     assert p.CaptureConfiguration.from_json(config.to_json()) == config
 
@@ -616,17 +491,17 @@ def test_effective_config_round_trips_begin():
 
 
 def test_parse_stop():
-    msg = p.parse_stop({"type": 2, "version": 1, "session_id": "session-1"})
+    msg = p.parse_stop({"type": 2, "version": 2, "session_id": "session-1"})
     assert msg.session_id == "session-1"
 
 
 @pytest.mark.parametrize(
     "data,match",
     [
-        ({"type": 1, "version": 1, "session_id": "s"}, "expected type"),
-        ({"type": 2, "version": 2, "session_id": "s"}, "expected version"),
-        ({"type": 2, "version": 1, "session_id": ""}, "session_id"),
-        ({"type": 2, "version": 1, "session_id": "s", "extra": 1}, "unknown key"),
+        ({"type": 1, "version": 2, "session_id": "s"}, "expected type"),
+        ({"type": 2, "version": 1, "session_id": "s"}, "expected version"),
+        ({"type": 2, "version": 2, "session_id": ""}, "session_id"),
+        ({"type": 2, "version": 2, "session_id": "s", "extra": 1}, "unknown key"),
         ("not a dict", "must be a JSON object"),
     ],
 )
@@ -667,16 +542,6 @@ def _sample_status() -> p.StatusSnapshot:
                 error="",
             ),
         ),
-        cameras=(
-            p.CameraStatus(
-                name="camera_left",
-                stream_id=1,
-                status=p.DeviceState.CONNECTED,
-                reason=p.StatusReason.NONE,
-                error="",
-                intrinsics=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
-            ),
-        ),
     )
 
 
@@ -705,12 +570,12 @@ def test_status_snapshot_to_json_matches_doc_shape():
         "reason": 8,
         "error": "",
     }
-    assert status_json["cameras"][0]["intrinsics"] == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    assert "cameras" not in status_json
 
 
 def test_status_snapshot_to_json_empty():
     status_json = p.StatusSnapshot(updated_at_ns=0).to_json()
-    assert status_json == {"updated_at_ns": 0, "providers": [], "devices": [], "cameras": []}
+    assert status_json == {"updated_at_ns": 0, "providers": [], "devices": []}
 
 
 def test_provider_plugin_null_for_openxr_runtime():
@@ -741,7 +606,7 @@ def test_session_init_event_shape():
     streams = [p.tracking_stream_descriptor(begin.tracking.sources, begin.tracking.rate_hz)]
     event = p.session_init_event(session_id="session-1", mode=p.CaptureMode.MOCK, begin=begin, streams=streams)
     assert event.type == p.MessageType.SESSION_INIT
-    assert event.version == 1
+    assert event.version == 2
     assert event.session_id == "session-1"
     assert event.mode == p.CaptureMode.MOCK
     assert event.effective_config == p.effective_config(begin)
@@ -770,7 +635,7 @@ def test_session_starting_with_null_status():
     )
     assert event.to_json() == {
         "type": 3,
-        "version": 1,
+        "version": 2,
         "session_id": "session-1",
         "stage": 1,
         "message": "Initializing capture sources",
@@ -896,7 +761,7 @@ def test_request_rejected_shape():
     )
     assert event.to_json() == {
         "type": 10,
-        "version": 1,
+        "version": 2,
         "session_id": "session-1",
         "request_type": 1,
         "reason": 1,
@@ -943,8 +808,8 @@ def test_request_rejected_rejects_empty_error_message():
 
 def test_message_type_wire_values():
     values = [int(m) for m in p.MessageType]
-    assert values[:19] == list(range(1, 20))
-    assert values == list(range(1, len(values) + 1))
+    assert 8 not in values, "8 is reserved"
+    assert values == [n for n in range(1, len(values) + 2) if n != 8]
 
 
 def test_status_reason_wire_values_are_0_through_23():
@@ -959,7 +824,7 @@ def test_device_state_wire_values():
 def test_stop_reason_wire_values_skip_rejection_reason_numbers():
     # 2, 3 and 5 are reserved for RejectionReason (INVALID_CONFIG=1,
     # BUSY=2, UNKNOWN_SESSION=3); StopReason never reuses them.
-    assert {int(r) for r in p.StopReason} == {1, 4, 6, 7, 8, 9}
+    assert {int(r) for r in p.StopReason} == {1, 4, 6, 7, 8}
 
 
 # ---------------------------------------------------------------------------
@@ -1037,46 +902,7 @@ def test_tracking_stream_from_json_rejects_duplicate_sources_and_bad_rate(bad_ra
         p.TrackingStream.from_json({**golden, "rate_hz": bad_rate_hz})
 
 
-def test_image_orientation_from_json_rejects_bad_values():
-    golden = {"rotation_degrees": 0, "mirrored": False}
-    _assert_rejects(
-        p.ImageOrientation.from_json,
-        golden,
-        {
-            "rotation_degrees": 90,
-            "mirrored": True,
-        },
-    )
-
-
-def test_camera_stream_from_json_rejects_bad_values():
-    golden = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=640,
-            height=480,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    ).to_json()
-    _assert_rejects(
-        p.CameraStream.from_json,
-        golden,
-        {
-            "stream_id": 0,
-            "name": "",
-            "width": 0,
-            "height": -1,
-            "fps": True,
-            "jpeg_quality": 0,
-        },
-    )
-
-
-def test_camera_selection_round_trip_and_rejection():
+def test_capture_configuration_round_trip_and_rejection():
     config = p.CaptureConfiguration(
         tracking=p.TrackingConfiguration(
             sources=(p.SourceType.HEAD,), rate_hz=60.0, headset=p.HeadsetConfiguration()
@@ -1089,10 +915,9 @@ def test_camera_selection_round_trip_and_rejection():
                 datasets=(p.ManusDataset.HUMAN,),
             ),
         ),
-        cameras=(p.CameraSelection(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
     )
     golden = config.to_json()
-    assert golden["cameras"] == [{"name": "camera_left", "type": 1}]
+    assert "cameras" not in golden
     assert p.CaptureConfiguration.from_json(golden) == config
 
     _assert_rejects(p.HeadsetConfiguration.from_json, {"device_index": 0}, {"device_index": 1})
@@ -1116,10 +941,8 @@ def test_camera_selection_round_trip_and_rejection():
     _assert_rejects(
         p.CaptureConfiguration.from_json,
         golden,
-        {"plugins": "x", "cameras": "x"},
+        {"plugins": "x"},
     )
-    with pytest.raises(p.ProtocolError, match="nonempty string"):
-        p._parse_camera_selection({"name": "", "type": 1})
 
 
 def test_provider_status_from_json_rejects_bad_values():
@@ -1157,25 +980,6 @@ def test_device_status_from_json_rejects_bad_values():
     _assert_rejects(p.DeviceStatus.from_json, golden, {"id": "", "path": 1})
 
 
-def test_camera_status_from_json_rejects_bad_values():
-    golden = p.CameraStatus(
-        name="camera_left",
-        stream_id=1,
-        status=p.DeviceState.CONNECTED,
-        reason=p.StatusReason.NONE,
-        error="",
-    ).to_json()
-    _assert_rejects(
-        p.CameraStatus.from_json,
-        golden,
-        {
-            "name": "",
-            "stream_id": 0,
-            "error": 1,
-        },
-    )
-
-
 def test_status_snapshot_from_json_rejects_bad_values():
     golden = p.StatusSnapshot(updated_at_ns=0).to_json()
     _assert_rejects(
@@ -1185,7 +989,6 @@ def test_status_snapshot_from_json_rejects_bad_values():
             "updated_at_ns": -1,
             "providers": "x",
             "devices": "x",
-            "cameras": "x",
         },
     )
 
@@ -1287,14 +1090,6 @@ def test_parse_server_message_rejects_non_dict_and_wrong_direction_type():
         p.parse_server_message(_valid_begin_dict())
 
 
-def test_parse_intrinsics_rejects_wrong_shape_and_non_numeric_values():
-    with pytest.raises(p.ProtocolError, match=r"\[3,3\]"):
-        p._parse_intrinsics([[1, 2], [3, 4]], "intrinsics")
-    with pytest.raises(p.ProtocolError, match="only numbers"):
-        p._parse_intrinsics([["x", 0, 0], [0, 1, 0], [0, 0, 1]], "intrinsics")
-    assert p._parse_intrinsics(None, "intrinsics") is None
-
-
 def test_stream_counters_from_json_round_trips_and_rejects_bad_values():
     golden = p.StreamCounters(stream_id=0, produced=10, sent=8, dropped=2).to_json()
     assert p.StreamCounters.from_json(golden) == p.StreamCounters(stream_id=0, produced=10, sent=8, dropped=2)
@@ -1308,3 +1103,42 @@ def test_stream_counters_from_json_round_trips_and_rejects_bad_values():
             "dropped": -1,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Protocol version 2; wire values 2, 8 and 9 are reserved; unsupported keys and stream kinds are rejected.
+# ---------------------------------------------------------------------------
+
+
+def test_protocol_version_is_two():
+    assert p.PROTOCOL_VERSION == 2
+
+
+def test_parse_begin_rejects_a_version_1_begin_with_a_clear_message():
+    with pytest.raises(p.ProtocolError, match="expected version 2"):
+        p.parse_begin(_valid_begin_dict(version=1))
+
+
+def test_parse_begin_rejects_a_cameras_key_as_unknown():
+    with pytest.raises(p.ProtocolError, match="unknown key.*cameras"):
+        p.parse_begin(_valid_begin_dict(cameras=[]))
+
+
+def test_session_init_rejects_a_version_1_message_with_a_clear_message():
+    golden = dict(_golden_session_init(), version=1)
+    with pytest.raises(p.ProtocolError, match="expected version 2"):
+        p.SessionInit.from_json(golden)
+
+
+def test_session_init_rejects_reserved_stream_kind_2():
+    golden = _golden_session_init()
+    image_stream = {"stream_id": 2, "kind": 2, "name": "camera_left"}
+    golden = dict(golden, streams=[*golden["streams"], image_stream])
+    with pytest.raises(p.ProtocolError, match="unsupported stream.kind"):
+        p.SessionInit.from_json(golden)
+
+
+def test_effective_config_has_no_cameras():
+    config = p.effective_config(p.parse_begin(_valid_begin_dict()))
+    assert not hasattr(config, "cameras")
+    assert set(config.to_json()) == {"tracking", "plugins"}

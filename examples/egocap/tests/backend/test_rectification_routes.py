@@ -29,7 +29,6 @@ from tests.backend.test_rectification_service import (
     head_stream,
     image_of,
     install,
-    jpeg_of,
     launcher_applied,
     planners_refusal,
     streams,
@@ -215,7 +214,7 @@ def test_a_saved_choice_the_planner_refuses_reaches_the_page_beside_its_card(tmp
 def test_refusals_carry_the_operators_sentence_and_a_refused_save_the_role_it_is_about(tmp_path):
     client, host = station(tmp_path, streams(head_stream()))
     install(host.directory, HEAD_FILE, head_record())
-    host.live[HEAD] = jpeg_of(smooth_image(FISHEYE_SIZE))
+    write_take(tmp_path / "recordings" / "session_a" / "episode_0", HEAD, smooth_image(FISHEYE_SIZE))
     wide = {"enabled": True, **HEAD_CHOICE, "balance": 1.0}
     # The planner's own sentence, whatever its words: the routes pass it on whole.
     no_source = planners_refusal(head_record(), SOURCE, wide)

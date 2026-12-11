@@ -52,8 +52,8 @@ CAMERA_SLOW = (
     "Camera head_human_camera averaged 15.5 fps, below the minimum of 25.8 fps (0.86 of 30 fps). "
     "Check the camera's cable and the load on this PC, then record the take again."
 )
-CAMERA_STALE = "camera 'head_human_camera' is stale or has no sample yet"
-INTERRUPTED = f"A capture source stopped while the take was recording: {CAMERA_STALE}."
+CAPTURE_STALE = "tracking source is stale or has no sample yet"
+INTERRUPTED = f"A capture source stopped while the take was recording: {CAPTURE_STALE}."
 
 
 def _no_hand_tracked(tracking, sensors=False):
@@ -98,7 +98,7 @@ async def _interrupt(context: RecordingContext, frames=None) -> dict:
     started = await _send(context, "start_episode")
     assert started["outcome"] == "ok", started["reason"]
     offer(context.coordinator, take_frames(seconds=1.0) if frames is None else frames)
-    context.coordinator.on_capture_lost(CAMERA_STALE)
+    context.coordinator.on_capture_lost(CAPTURE_STALE)
     for _ in range(500):
         snapshot = context.coordinator.snapshot()
         if snapshot.service.phase is RecordingPhase.RECOVERY_REQUIRED and snapshot.active_operation is None:

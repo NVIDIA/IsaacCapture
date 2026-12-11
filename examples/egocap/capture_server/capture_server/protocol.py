@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Wire protocol for the generic IsaacCapture (IC) + OAK-D CaptureServer.
+"""Wire protocol for the generic IsaacCapture (IC) CaptureServer.
 
 Implements the 32-byte GTC1 binary header, the ``ic_tracking_v1`` tracking
 payload codec, the request models, the server event dataclasses and their
@@ -35,12 +35,11 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from dataclasses import fields as dataclasses_fields
 from enum import IntEnum
-from types import MappingProxyType
-from typing import Any, TypedDict
+from typing import Any
 
 import numpy as np
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 
 class ProtocolError(ValueError):
@@ -70,7 +69,7 @@ class MessageType(IntEnum):
     SESSION_STATUS = 5
     SESSION_STOPPED = 6
     CAPTURE_FRAME = 7
-    CAPTURE_IMAGE = 8
+    # Wire value 8 is reserved.
     SESSION_INIT = 9
     REQUEST_REJECTED = 10
     # Station queries on the read-only /query route: one request, one reply, no session and no ownership.
@@ -135,7 +134,7 @@ class StopReason(IntEnum):
     SERVER_SHUTDOWN = 6
     IC_ERROR = 7
     IC_EXITED = 8
-    CAMERA_ERROR = 9
+    # Wire value 9 is reserved.
 
 
 class RejectionReason(IntEnum):
@@ -173,14 +172,14 @@ class CalibrationStopReason(IntEnum):
 
 class StreamKind(IntEnum):
     TRACKING = 1
-    IMAGE = 2
+    # Wire value 2 is reserved.
     # A camera offered through a LiveKit room: described here, never sent as frames by this server.
     LIVEKIT_IMAGE = 3
 
 
 class BinaryKind(IntEnum):
     CAPTURE_FRAME = 1
-    CAPTURE_IMAGE = 2
+    # Wire value 2 is reserved.
 
 
 class TrackingSchema(IntEnum):
@@ -191,14 +190,6 @@ class WireDType(IntEnum):
     UINT8 = 1
     FLOAT32_LE = 2
     FLOAT64_LE = 3
-
-
-class CameraType(IntEnum):
-    OAK_D_COLOR = 1
-
-
-class ImageCodec(IntEnum):
-    JPEG = 1
 
 
 class ClockDomain(IntEnum):
@@ -578,27 +569,6 @@ def field(name: str) -> Field:
         raise TrackingPayloadError(f"no such ic_tracking_v1 field: {name!r}") from None
 
 
-def _intrinsics_to_json(
-    intrinsics: tuple[tuple[float, float, float], ...] | None,
-) -> list[list[float]] | None:
-    return [list(row) for row in intrinsics] if intrinsics is not None else None
-
-
-def _parse_intrinsics(data: Any, context: str) -> tuple[tuple[float, float, float], ...] | None:
-    if data is None:
-        return None
-    if (
-        not isinstance(data, list)
-        or len(data) != 3
-        or not all(isinstance(row, list) and len(row) == 3 for row in data)
-    ):
-        raise ProtocolError(f"{context} must be null or a [3,3] numeric array")
-    try:
-        return tuple(tuple(float(v) for v in row) for row in data)
-    except (TypeError, ValueError) as exc:
-        raise ProtocolError(f"{context} must contain only numbers") from exc
-
-
 @dataclass(frozen=True)
 class FieldDescriptor:
     """One field of a TrackingLayout."""
@@ -798,153 +768,6 @@ def tracking_stream_descriptor(
 
 
 # ---------------------------------------------------------------------------
-# Camera stream descriptor (stream IDs 1-3).
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ImageOrientation:
-    rotation_degrees: int = 0
-    mirrored: bool = False
-
-    def to_json(self) -> dict[str, Any]:
-        return {"rotation_degrees": self.rotation_degrees, "mirrored": self.mirrored}
-
-    @classmethod
-    def from_json(cls, data: Any) -> ImageOrientation:
-        _require_keys(data, {"rotation_degrees", "mirrored"}, "orientation")
-        rotation_degrees = data.get("rotation_degrees")
-        if rotation_degrees != 0:
-            raise ProtocolError("orientation.rotation_degrees must be 0")
-        mirrored = _require_strict_bool(data.get("mirrored"), "orientation.mirrored")
-        if mirrored:
-            raise ProtocolError("orientation.mirrored must be false")
-        return cls(rotation_degrees=rotation_degrees, mirrored=mirrored)
-
-
-@dataclass(frozen=True)
-class CameraStreamConfig:
-    """The server-resolved settings for one accepted camera request,
-    returned in SessionInit and never negotiated through Begin."""
-
-    stream_id: int
-    name: str
-    type: CameraType
-    required: bool
-    width: int
-    height: int
-    fps: float
-    jpeg_quality: int
-    intrinsics: tuple[tuple[float, float, float], ...] | None = None
-    rotation_degrees: int = 0
-    mirrored: bool = False
-
-
-@dataclass(frozen=True)
-class CameraStream:
-    """One camera descriptor (stream_id 1-3) of SessionInit's ``streams``
-    array."""
-
-    stream_id: int
-    kind: StreamKind
-    name: str
-    type: CameraType
-    required: bool
-    width: int
-    height: int
-    fps: float
-    codec: ImageCodec
-    jpeg_quality: int
-    orientation: ImageOrientation
-    intrinsics: tuple[tuple[float, float, float], ...] | None = None
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "stream_id": self.stream_id,
-            "kind": int(self.kind),
-            "name": self.name,
-            "type": int(self.type),
-            "required": self.required,
-            "width": self.width,
-            "height": self.height,
-            "fps": self.fps,
-            "codec": int(self.codec),
-            "jpeg_quality": self.jpeg_quality,
-            "orientation": self.orientation.to_json(),
-            "intrinsics": _intrinsics_to_json(self.intrinsics),
-        }
-
-    @classmethod
-    def from_json(cls, data: Any) -> CameraStream:
-        _require_keys(
-            data,
-            {
-                "stream_id",
-                "kind",
-                "name",
-                "type",
-                "required",
-                "width",
-                "height",
-                "fps",
-                "codec",
-                "jpeg_quality",
-                "orientation",
-                "intrinsics",
-            },
-            "a camera stream descriptor",
-        )
-        stream_id = data.get("stream_id")
-        if type(stream_id) is not int or not (1 <= stream_id <= 3):
-            raise ProtocolError("camera stream descriptor stream_id must be an integer 1-3")
-        name = data.get("name")
-        if not isinstance(name, str) or not name:
-            raise ProtocolError("camera stream.name must be a nonempty string")
-        width, height = data.get("width"), data.get("height")
-        if type(width) is not int or width <= 0:
-            raise ProtocolError("camera stream.width must be a positive integer")
-        if type(height) is not int or height <= 0:
-            raise ProtocolError("camera stream.height must be a positive integer")
-        fps = data.get("fps")
-        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or fps <= 0:
-            raise ProtocolError("camera stream.fps must be a positive number")
-        jpeg_quality = data.get("jpeg_quality")
-        if type(jpeg_quality) is not int or not (1 <= jpeg_quality <= 100):
-            raise ProtocolError("camera stream.jpeg_quality must be an integer 1-100")
-        return cls(
-            stream_id=stream_id,
-            kind=_require_int_enum(data.get("kind"), StreamKind, "camera stream.kind"),
-            name=name,
-            type=_require_int_enum(data.get("type"), CameraType, "camera stream.type"),
-            required=_require_strict_bool(data.get("required"), "camera stream.required"),
-            width=width,
-            height=height,
-            fps=float(fps),
-            codec=_require_int_enum(data.get("codec"), ImageCodec, "camera stream.codec"),
-            jpeg_quality=jpeg_quality,
-            orientation=ImageOrientation.from_json(data.get("orientation")),
-            intrinsics=_parse_intrinsics(data.get("intrinsics"), "camera stream.intrinsics"),
-        )
-
-
-def camera_stream_descriptor(camera: CameraStreamConfig) -> CameraStream:
-    return CameraStream(
-        stream_id=camera.stream_id,
-        kind=StreamKind.IMAGE,
-        name=camera.name,
-        type=camera.type,
-        required=camera.required,
-        width=camera.width,
-        height=camera.height,
-        fps=camera.fps,
-        codec=ImageCodec.JPEG,
-        jpeg_quality=camera.jpeg_quality,
-        orientation=ImageOrientation(rotation_degrees=camera.rotation_degrees, mirrored=camera.mirrored),
-        intrinsics=camera.intrinsics,
-    )
-
-
-# ---------------------------------------------------------------------------
 # LiveKit stream descriptors. Separate from the tracking/camera ``streams``
 # above: these are not frames CaptureServer produces. Video goes straight from
 # the publisher to each consumer through a LiveKit room; the descriptor only says
@@ -1054,18 +877,16 @@ def check_livekit_streams(streams: Any) -> None:
     """Reject a registry whose LiveKit entries are too many, ambiguous, or spread over several rooms.
 
     Consumers join one room as one publisher, so every entry must share the same url, room and publisher.
-    Names are checked against the JPEG cameras too: one camera name must mean one stream. Stream ids are unique
-    across the whole registry already (checked by the caller).
+    Stream ids are unique across the whole registry already (checked by the caller).
     """
     livekit = [s for s in streams if isinstance(s, LiveKitCameraStream)]
     if len(livekit) > _MAX_LIVEKIT_STREAMS:
         raise ProtocolError(f"at most {_MAX_LIVEKIT_STREAMS} LiveKit camera streams may be offered")
     if len({(s.url, s.room, s.publisher) for s in livekit}) > 1:
         raise ProtocolError("LiveKit camera streams must all use the same url, room and publisher")
-    other_names = {s.name for s in streams if isinstance(s, CameraStream)}
     names = [s.name for s in livekit]
-    if len(names) != len(set(names)) or other_names & set(names):
-        raise ProtocolError("LiveKit camera stream names must be unique among camera streams")
+    if len(names) != len(set(names)):
+        raise ProtocolError("LiveKit camera stream names must be unique")
     locations = [(s.publisher, s.track) for s in livekit]
     if len(locations) != len(set(locations)):
         raise ProtocolError("two LiveKit camera streams name the same publisher and track")
@@ -1079,7 +900,6 @@ def check_livekit_streams(streams: Any) -> None:
 
 _MAX_SESSION_ID_LEN = 128
 _MAX_RATE_HZ = 120.0
-_MAX_CAMERAS = 3
 
 
 def _require_keys(data: Any, allowed: set[str], context: str) -> dict:
@@ -1277,22 +1097,9 @@ class PluginRequest:
 
 
 @dataclass(frozen=True)
-class CameraRequest:
-    name: str
-    type: CameraType
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not self.name:
-            raise ValueError("CameraRequest.name must be a nonempty string")
-        if type(self.type) is not CameraType:
-            raise ValueError(f"CameraRequest.type must be a CameraType, got {self.type!r}")
-
-
-@dataclass(frozen=True)
 class BeginRequest:
     tracking: TrackingConfig
     plugins: tuple[PluginRequest, ...] = dataclass_field(default=(), kw_only=True)
-    cameras: tuple[CameraRequest, ...] = dataclass_field(default=(), kw_only=True)
     session_id: str | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -1304,37 +1111,6 @@ class BeginRequest:
         kinds = [p.plugin for p in self.plugins]
         if len(kinds) != len(set(kinds)):
             raise ValueError(f"BeginRequest.plugins has duplicate plugin kind(s): {[int(k) for k in kinds]}")
-        if len(self.cameras) > _MAX_CAMERAS:
-            raise ValueError(f"BeginRequest.cameras supports at most {_MAX_CAMERAS} entries")
-        names = [c.name for c in self.cameras]
-        if len(names) != len(set(names)):
-            raise ValueError(f"BeginRequest.cameras has duplicate name(s): {names}")
-
-
-class CameraSelection(TypedDict):
-    """A station-configured logical camera selection. Contains only name
-    and type."""
-
-    name: str
-    type: CameraType
-
-
-def _camera_selection_to_json(selection: CameraSelection) -> dict[str, Any]:
-    return {"name": selection["name"], "type": int(selection["type"])}
-
-
-def _parse_camera_selection(data: Any) -> CameraSelection:
-    _require_keys(data, {"name", "type"}, "a camera selection")
-    name = data.get("name")
-    if not isinstance(name, str) or not name:
-        raise ProtocolError("camera selection name must be a nonempty string")
-    camera_type = _require_int_enum(data.get("type"), CameraType, "camera selection type")
-    # CameraSelection is a TypedDict, a plain dict at runtime; wrap it so a
-    # received CaptureConfiguration snapshot can't be mutated in place by a
-    # caller holding onto it, matching the documented immutable-snapshot
-    # contract. CameraSelection({...}) still accepts a plain dict (`start`'s
-    # own input shape), since MappingProxyType only wraps the return value.
-    return MappingProxyType(CameraSelection(name=name, type=camera_type))  # type: ignore[return-value]
 
 
 @dataclass(frozen=True)
@@ -1443,28 +1219,22 @@ class CaptureConfiguration:
 
     tracking: TrackingConfiguration
     plugins: tuple[PluginConfiguration, ...]
-    cameras: tuple[CameraSelection, ...]
 
     def to_json(self) -> dict[str, Any]:
         return {
             "tracking": self.tracking.to_json(),
             "plugins": [p.to_json() for p in self.plugins],
-            "cameras": [_camera_selection_to_json(c) for c in self.cameras],
         }
 
     @classmethod
     def from_json(cls, data: Any) -> CaptureConfiguration:
-        _require_keys(data, {"tracking", "plugins", "cameras"}, "effective_config")
+        _require_keys(data, {"tracking", "plugins"}, "effective_config")
         plugins_raw = data.get("plugins")
-        cameras_raw = data.get("cameras")
         if not isinstance(plugins_raw, list):
             raise ProtocolError("effective_config.plugins must be a list")
-        if not isinstance(cameras_raw, list):
-            raise ProtocolError("effective_config.cameras must be a list")
         return cls(
             tracking=TrackingConfiguration.from_json(data.get("tracking")),
             plugins=tuple(PluginConfiguration.from_json(p) for p in plugins_raw),
-            cameras=tuple(_parse_camera_selection(c) for c in cameras_raw),
         )
 
 
@@ -1488,7 +1258,6 @@ def effective_config(begin: BeginRequest) -> CaptureConfiguration:
             )
             for p in begin.plugins
         ),
-        cameras=tuple(CameraSelection(name=c.name, type=c.type) for c in begin.cameras),
     )
 
 
@@ -1534,14 +1303,13 @@ def _capture_clock() -> CaptureClock:
 
 
 def parse_begin(data: dict) -> BeginRequest:
-    _require_keys(data, {"type", "version", "session_id", "tracking", "plugins", "cameras"}, "Begin")
+    _require_keys(data, {"type", "version", "session_id", "tracking", "plugins"}, "Begin")
     session_id = require_envelope(data, MessageType.BEGIN)
 
     tracking = _parse_tracking_request(data.get("tracking"))
     plugins = _parse_plugin_requests(data.get("plugins", []))
-    cameras = _parse_camera_requests(data.get("cameras", []))
 
-    return BeginRequest(session_id=session_id, tracking=tracking, plugins=plugins, cameras=cameras)
+    return BeginRequest(session_id=session_id, tracking=tracking, plugins=plugins)
 
 
 def _parse_tracking_request(data: Any) -> TrackingConfig:
@@ -1613,27 +1381,6 @@ def _parse_plugin_request(data: Any) -> PluginRequest:
         left_calibration=left,
         right_calibration=right,
     )
-
-
-def _parse_camera_requests(data: Any) -> tuple[CameraRequest, ...]:
-    if not isinstance(data, list):
-        raise ProtocolError("cameras must be a list")
-    if len(data) > _MAX_CAMERAS:
-        raise ProtocolError(f"at most {_MAX_CAMERAS} camera requests are supported")
-    cameras = tuple(_parse_camera_request(c) for c in data)
-    names = [c.name for c in cameras]
-    if len(names) != len(set(names)):
-        raise ProtocolError(f"duplicate camera name(s) in cameras: {names}")
-    return cameras
-
-
-def _parse_camera_request(data: Any) -> CameraRequest:
-    _require_keys(data, {"name", "type"}, "a camera request")
-    name = data.get("name")
-    if not isinstance(name, str) or not name:
-        raise ProtocolError("camera.name must be a nonempty string")
-    camera_type = _require_int_enum(data.get("type"), CameraType, "camera.type")
-    return CameraRequest(name=name, type=camera_type)
 
 
 @dataclass(frozen=True)
@@ -1757,51 +1504,6 @@ class DeviceStatus:
             status=_require_int_enum(data.get("status"), DeviceState, "device.status"),
             reason=_require_int_enum(data.get("reason"), StatusReason, "device.reason"),
             error=data["error"],
-        )
-
-
-@dataclass(frozen=True)
-class CameraStatus:
-    name: str
-    stream_id: int
-    status: DeviceState
-    reason: StatusReason
-    error: str
-    intrinsics: tuple[tuple[float, float, float], ...] | None = None
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "stream_id": self.stream_id,
-            "status": int(self.status),
-            "reason": int(self.reason),
-            "error": self.error,
-            "intrinsics": ([list(row) for row in self.intrinsics] if self.intrinsics is not None else None),
-        }
-
-    @classmethod
-    def from_json(cls, data: Any) -> CameraStatus:
-        _require_keys(
-            data,
-            {"name", "stream_id", "status", "reason", "error", "intrinsics"},
-            "a camera status record",
-        )
-        name = data.get("name")
-        if not isinstance(name, str) or not name:
-            raise ProtocolError("camera status name must be a nonempty string")
-        stream_id = data.get("stream_id")
-        if type(stream_id) is not int or not (1 <= stream_id <= 3):
-            raise ProtocolError("camera status stream_id must be an integer 1-3")
-        error = data.get("error")
-        if not isinstance(error, str):
-            raise ProtocolError("camera status error must be a string")
-        return cls(
-            name=name,
-            stream_id=stream_id,
-            status=_require_int_enum(data.get("status"), DeviceState, "camera status.status"),
-            reason=_require_int_enum(data.get("reason"), StatusReason, "camera status.reason"),
-            error=error,
-            intrinsics=_parse_intrinsics(data.get("intrinsics"), "camera status.intrinsics"),
         )
 
 
@@ -2066,7 +1768,6 @@ class StatusSnapshot:
     updated_at_ns: int
     providers: tuple[ProviderStatus, ...] = ()
     devices: tuple[DeviceStatus, ...] = ()
-    cameras: tuple[CameraStatus, ...] = ()
     #: The server's camera delivery check; None when this server does not run one.
     network_check: NetworkCheckStatus | None = None
 
@@ -2075,7 +1776,6 @@ class StatusSnapshot:
             "updated_at_ns": self.updated_at_ns,
             "providers": [p.to_json() for p in self.providers],
             "devices": [d.to_json() for d in self.devices],
-            "cameras": [c.to_json() for c in self.cameras],
         }
         # Absent rather than null, so a server without the check sends the status it always has.
         if self.network_check is not None:
@@ -2084,24 +1784,19 @@ class StatusSnapshot:
 
     @classmethod
     def from_json(cls, data: Any) -> StatusSnapshot:
-        _require_keys(
-            data, {"updated_at_ns", "providers", "devices", "cameras", "network_check"}, "a status snapshot"
-        )
+        _require_keys(data, {"updated_at_ns", "providers", "devices", "network_check"}, "a status snapshot")
         updated_at_ns = data.get("updated_at_ns")
         if type(updated_at_ns) is not int or updated_at_ns < 0:
             raise ProtocolError("status.updated_at_ns must be a nonnegative integer")
-        providers_raw, devices_raw, cameras_raw = (data.get("providers"), data.get("devices"), data.get("cameras"))
+        providers_raw, devices_raw = data.get("providers"), data.get("devices")
         if not isinstance(providers_raw, list):
             raise ProtocolError("status.providers must be a list")
         if not isinstance(devices_raw, list):
             raise ProtocolError("status.devices must be a list")
-        if not isinstance(cameras_raw, list):
-            raise ProtocolError("status.cameras must be a list")
         return cls(
             updated_at_ns=updated_at_ns,
             providers=tuple(ProviderStatus.from_json(p) for p in providers_raw),
             devices=tuple(DeviceStatus.from_json(d) for d in devices_raw),
-            cameras=tuple(CameraStatus.from_json(c) for c in cameras_raw),
             network_check=(
                 None if data.get("network_check") is None else NetworkCheckStatus.from_json(data["network_check"])
             ),
@@ -2118,7 +1813,7 @@ def _parse_optional_status(data: Any) -> StatusSnapshot | None:
 # ---------------------------------------------------------------------------
 
 
-def _parse_stream(data: Any) -> TrackingStream | CameraStream | LiveKitCameraStream:
+def _parse_stream(data: Any) -> TrackingStream | LiveKitCameraStream:
     """One entry of SessionInit's ``streams``, dispatched on its ``kind``.
 
     A non-dict entry (e.g. a string or list, however malformed) still reaches a ``from_json`` and its own
@@ -2130,7 +1825,7 @@ def _parse_stream(data: Any) -> TrackingStream | CameraStream | LiveKitCameraStr
         return TrackingStream.from_json(data)
     if kind == int(StreamKind.LIVEKIT_IMAGE):
         return LiveKitCameraStream.from_json(data)
-    return CameraStream.from_json(data)
+    raise ProtocolError(f"unsupported stream.kind {kind!r}")
 
 
 @dataclass(frozen=True)
@@ -2139,7 +1834,7 @@ class SessionInit:
     mode: CaptureMode
     effective_config: CaptureConfiguration
     clock: CaptureClock
-    streams: tuple[TrackingStream | CameraStream | LiveKitCameraStream, ...]
+    streams: tuple[TrackingStream | LiveKitCameraStream, ...]
     type: MessageType = dataclass_field(default=MessageType.SESSION_INIT, init=False)
     version: int = dataclass_field(default=PROTOCOL_VERSION, init=False)
 
@@ -2187,7 +1882,7 @@ def session_init_event(
     session_id: str,
     mode: CaptureMode,
     begin: BeginRequest,
-    streams: list[TrackingStream | CameraStream | LiveKitCameraStream],
+    streams: list[TrackingStream | LiveKitCameraStream],
 ) -> SessionInit:
     return SessionInit(
         session_id=session_id,
@@ -2987,19 +2682,15 @@ def parse_query_status(data: dict) -> QueryStatusRequest:
 
 @dataclass(frozen=True)
 class ServerCamera:
-    """One camera the server knows of, from its configuration and what a running session has observed of it.
+    """One LiveKit camera the server offers, from its configuration.
 
-    Configured is not detected: ``state`` is None until a session has observed the camera, and a LiveKit camera is
-    offered by the server but never opened by it, so it has no observed state of its own (its delivery is the
-    network check's). Unknown values are None, never zero or empty.
+    The server never opens a camera: its delivery is the network check's. Unknown values are None, never zero
+    or empty.
     """
 
     name: str
-    #: "capture_server" for a camera the server opens itself, "livekit" for one published into a LiveKit room.
-    transport: str
     #: Whether the running session includes this camera; False when no session runs.
     selected: bool
-    device_id: str | None = None
     room: str | None = None
     publisher: str | None = None
     track: str | None = None
@@ -3007,16 +2698,12 @@ class ServerCamera:
     height: int | None = None
     fps: float | None = None
     stream_id: int | None = None
-    state: DeviceState | None = None
-    error: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The camera as a wire object."""
         return {
             "name": self.name,
-            "transport": self.transport,
             "selected": self.selected,
-            "device_id": self.device_id,
             "room": self.room,
             "publisher": self.publisher,
             "track": self.track,
@@ -3024,8 +2711,6 @@ class ServerCamera:
             "height": self.height,
             "fps": self.fps,
             "stream_id": self.stream_id,
-            "state": None if self.state is None else int(self.state),
-            "error": self.error,
         }
 
     @classmethod
@@ -3033,20 +2718,15 @@ class ServerCamera:
         """Strict parse of one camera entry."""
         keys = {f.name for f in dataclasses_fields(cls)}
         _require_keys(data, keys, "a server camera")
-        name, transport, selected = data.get("name"), data.get("transport"), data.get("selected")
+        name, selected = data.get("name"), data.get("selected")
         if not isinstance(name, str) or not name:
             raise ProtocolError("server camera.name must be a nonempty string")
-        if transport not in ("capture_server", "livekit"):
-            raise ProtocolError("server camera.transport must be capture_server or livekit")
         if not isinstance(selected, bool):
             raise ProtocolError("server camera.selected must be a boolean")
-        state = data.get("state")
         fps = data.get("fps")
         return cls(
             name=name,
-            transport=transport,
             selected=selected,
-            device_id=_require_optional_text(data.get("device_id"), "server camera.device_id"),
             room=_require_optional_text(data.get("room"), "server camera.room"),
             publisher=_require_optional_text(data.get("publisher"), "server camera.publisher"),
             track=_require_optional_text(data.get("track"), "server camera.track"),
@@ -3054,15 +2734,13 @@ class ServerCamera:
             height=_require_optional_number(data.get("height"), "server camera.height", integer=True),
             fps=None if fps is None else _require_positive_rate(fps, "server camera.fps"),
             stream_id=_require_optional_number(data.get("stream_id"), "server camera.stream_id", integer=True),
-            state=None if state is None else _require_int_enum(state, DeviceState, "server camera.state"),
-            error=_require_optional_text(data.get("error"), "server camera.error"),
         )
 
 
 @dataclass(frozen=True)
 class ServerStatusReply:
     """The server's general status: its mode, its current session if any, and the same status snapshot a session
-    owner receives (sources, devices, cameras and, when the server runs one, the network check).
+    owner receives (sources, devices and, when the server runs one, the network check).
 
     ``status`` is None when no session is running. ``network_check`` is the server's check whether or not a
     session is running, and None when the server runs none, so its absence never hides the rest.
@@ -3073,7 +2751,7 @@ class ServerStatusReply:
     session_id: str | None
     status: StatusSnapshot | None
     network_check: NetworkCheckStatus | None
-    #: Every camera the server is configured with, merged with what a running session has observed.
+    #: Every LiveKit camera the server offers.
     cameras: tuple[ServerCamera, ...] = ()
     type: MessageType = dataclass_field(default=MessageType.SERVER_STATUS, init=False)
     version: int = dataclass_field(default=PROTOCOL_VERSION, init=False)

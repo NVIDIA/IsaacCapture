@@ -21,7 +21,6 @@ function snapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot {
     error_message: null,
     binary_generation: null,
     tracking: null,
-    cameras: [],
     visualization: null,
     ...overrides,
   };

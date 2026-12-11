@@ -6,31 +6,25 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CaptureMode, DeviceState, NetworkCheckState } from "./captureStatus";
+import { CaptureMode, NetworkCheckState } from "./captureStatus";
 import { StatusPage } from "./StatusPage";
 
 const POLL_MS = 2000;
 
 const WRIST = {
   name: "wrist",
-  transport: "capture_server",
   selected: false,
-  device_id: "MX1",
-  room: null,
-  publisher: null,
-  track: null,
+  room: "room-a",
+  publisher: "orin",
+  track: "wrist-track",
   width: 640,
   height: 480,
   fps: 15,
-  stream_id: null,
-  state: null,
-  error: null,
+  stream_id: 17,
 };
 const HEAD = {
   name: "head",
-  transport: "livekit",
   selected: false,
-  device_id: null,
   room: "room-a",
   publisher: "orin",
   track: "head-track",
@@ -38,8 +32,6 @@ const HEAD = {
   height: 720,
   fps: 30,
   stream_id: 16,
-  state: null,
-  error: null,
 };
 
 function check(state: number) {
@@ -105,13 +97,13 @@ afterEach(() => {
 });
 
 describe("StatusPage", () => {
-  it("lists the configured physical and LiveKit cameras with no session", async () => {
+  it("lists the offered LiveKit cameras with no session", async () => {
     await mountWith(ok(payload()));
     expect(fetchMock).toHaveBeenCalledWith("/api/server-status", expect.objectContaining({ cache: "no-store" }));
     const rows = cameraRows();
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain("wrist (CaptureServer camera MX1, 640x480 @ 15 fps)");
-    expect(rows[0].textContent).toContain("configured, not observed");
+    expect(rows[0].textContent).toContain("wrist (LiveKit room room-a, track wrist-track, 640x480 @ 15 fps)");
+    expect(rows[0].textContent).toContain("offered (delivery: see the network check)");
     expect(rows[1].textContent).toContain("head (LiveKit room room-a, track head-track, 1280x720 @ 30 fps)");
     expect(rows[1].textContent).toContain("offered (delivery: see the network check)");
     expect(screen.getByText("Providers and devices are reported only while a session runs.")).toBeTruthy();
@@ -119,7 +111,7 @@ describe("StatusPage", () => {
     expect(screen.getByText("Network check: not configured on this server")).toBeTruthy();
   });
 
-  it("merges a session's observation by name without duplicating a camera", async () => {
+  it("marks the cameras in the session without duplicating a camera", async () => {
     const status = {
       updated_at_ns: "1",
       providers: [],
@@ -132,7 +124,7 @@ describe("StatusPage", () => {
           session_id: "s1",
           status,
           cameras: [
-            { ...WRIST, selected: true, state: DeviceState.FAILED, error: "usb reset" },
+            { ...WRIST, selected: true },
             { ...HEAD, selected: true },
           ],
         }),
@@ -141,16 +133,9 @@ describe("StatusPage", () => {
     const rows = cameraRows();
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("; in session)");
-    expect(rows[0].textContent).toContain("failed");
-    expect(rows[0].textContent).toContain("usb reset");
-    expect(rows[1].textContent).toContain("offered (delivery: see the network check)");
+    expect(rows[0].textContent).toContain("offered (delivery: see the network check)");
     expect(screen.getByText(/session s1/)).toBeTruthy();
     expect(screen.queryByText("Providers and devices are reported only while a session runs.")).toBeNull();
-  });
-
-  it("reads a connected observed state from the device state", async () => {
-    await mountWith(ok(payload({ cameras: [{ ...WRIST, selected: true, state: DeviceState.CONNECTED }] })));
-    expect(cameraRows()[0].textContent).toContain("connected");
   });
 
   it("never starts a second read while one is outstanding", async () => {

@@ -193,6 +193,7 @@ class LiveKitRecordingFeed:
         source_names: Mapping[int, str],
         *,
         on_failure: Callable[[str], None] | None = None,
+        on_frame: Callable[[], None] | None = None,
         max_uncertainty_ns: int | None = None,
         not_before_s: float | None = None,
     ) -> None:
@@ -209,6 +210,7 @@ class LiveKitRecordingFeed:
             raise ValueError("the receiver has no clock-sync client; start it with clock_sync=True")
         self._clock = clock_sync
         self._on_failure = on_failure
+        self._on_frame = on_frame
         self._max_uncertainty_ns = uncertainty_budget_ns() if max_uncertainty_ns is None else max_uncertainty_ns
         # The take began then, on this host's monotonic clock: a frame captured earlier is no part of it. A
         # receiver that was already in the room hands over frames it took in just before the take began.
@@ -366,6 +368,8 @@ class LiveKitRecordingFeed:
                 # The ingress refuses once it has failed or stopped; it reports its own reason.
                 self._fail(f"{stream.name}: the recording ingress is no longer accepting frames")
                 return
+            if self._on_frame is not None:
+                self._on_frame()
 
 
 def recordable_livekit_streams(started: Any) -> tuple[p.LiveKitCameraStream, ...]:
@@ -720,8 +724,15 @@ class LiveKitRecordingSource:
                 raise RuntimeError(problem)
             await asyncio.sleep(0.05)
 
-    def start(self, ingress: RecordingIngress, on_failure: Callable[[str], None]) -> None:
-        """Begin feeding the take's ingress with frames captured from now on: the take begins here."""
+    def start(
+        self,
+        ingress: RecordingIngress,
+        on_failure: Callable[[str], None],
+        on_frame: Callable[[], None] | None = None,
+    ) -> None:
+        """Begin feeding the take's ingress with frames captured from now on: the take begins here.
+        ``on_frame`` runs after each frame is offered, so a source that falls silent while video keeps
+        arriving is still noticed."""
         receiver = self._receiver
         if receiver is None:
             return
@@ -745,6 +756,7 @@ class LiveKitRecordingSource:
             ingress,
             source_names,
             on_failure=on_failure,
+            on_frame=on_frame,
             max_uncertainty_ns=self._budget_ns,
             # A receiver that stood in the room hands over frames it took in just before the take began.
             not_before_s=time.monotonic() if self._standing else None,

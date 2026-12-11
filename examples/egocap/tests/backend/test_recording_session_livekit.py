@@ -37,15 +37,16 @@ class FakeSource:
         self.prepare_error = prepare_error
         self.ingress = None
         self.on_failure = None
+        self.on_frame = None
 
     async def prepare(self) -> None:
         self.events.append("prepare")
         if self.prepare_error is not None:
             raise self.prepare_error
 
-    def start(self, ingress, on_failure) -> None:
+    def start(self, ingress, on_failure, on_frame=None) -> None:
         self.events.append("start")
-        self.ingress, self.on_failure = ingress, on_failure
+        self.ingress, self.on_failure, self.on_frame = ingress, on_failure, on_frame
 
     def joined(self) -> bool:
         return True
@@ -402,7 +403,7 @@ class _RealFeedSource(FakeSource):
         if after_start:
             self.receiver.may_send.clear()
 
-    def start(self, ingress, on_failure) -> None:
+    def start(self, ingress, on_failure, on_frame=None) -> None:
         super().start(ingress, on_failure)
         stream = p.LiveKitCameraStream(
             stream_id=16,

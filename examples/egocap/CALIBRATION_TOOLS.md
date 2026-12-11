@@ -434,7 +434,7 @@ A file without `model` is read as `pinhole` when it holds 5, 8, 12 or 14 coeffic
 four: a fisheye is never guessed from a count. Rectification refuses any file that does not state its model.
 
 **Which model a solve uses.** On the page, Set up offers *Lens model*, preselected from the station's camera type:
-*Fisheye* for `sensing_gmsl`, *Standard (radial-tangential)* for `oak_d` and for a station that names no type. On
+*Fisheye* for `sensing_gmsl`, *Standard (radial-tangential)* for a station that names no type. On
 the command line `--model` chooses it, and the default is `pinhole`. A solve of the position alone solves no lens:
 it takes the model of the camera it is solved against.
 
@@ -543,10 +543,9 @@ head camera's installed lens file and position still predict where a board appea
 `head_camera_intrinsics.json` and `head_camera_extrinsics.json` once, when it starts, and writes nothing: no
 take, no file, no ledger entry, no note of the board. The page says so before and while it runs.
 
-It works for a head camera the capture server delivers and for one that arrives over LiveKit, which is how the
-head camera the launcher bridges arrives. The backend has no picture of a LiveKit camera outside a take, so for
-the time such a check runs, and only then, the backend joins the video room as a viewer of that one camera's
-track; see "A head camera that arrives over LiveKit" below. The card says so before the check is started.
+The head camera arrives over LiveKit. While the check runs, and only then, the backend subscribes to that one
+camera's LiveKit track; see "A head camera that arrives over LiveKit" below. The card says so before the check
+is started.
 
 1. Fix the board where it cannot move, describe it in the Board card, and press *Start check*. Keep the board in
    view and hold your head still: the first five good views fix where the board stands in the world, each one
@@ -615,7 +614,7 @@ and it is refused at the start, with the reason, when the calibration cannot be 
 
 - a head camera file is missing, unreadable, was solved for another camera, or its position was made with another
   tracking source (*calibrate the headset first: ...*);
-- a camera the capture server delivers has sent no picture (*there is no live picture from this camera*);
+- the camera has no LiveKit stream in the capture session (*there is no live picture from this camera*);
 - a take is being recorded, or a recording command is under way (*a take is being recorded, and the check never
   runs beside one: finish or discard the take first*). A take that was interrupted and waits to be recovered or
   discarded is not being recorded, so a check is allowed beside it: the check writes nothing and holds nothing
@@ -665,8 +664,7 @@ The backend is in the room only between the start of the check and its end. It l
 - when no page has asked about the check for 20 seconds: the page asks a few times a second, so that long a
   silence is a page that was closed or lost its connection. A page that asks again is told *the check ended
   because the page that started it stopped asking about it*. A browser that slows the timers of a hidden tab can
-  cause this; start the check again. The glove calibration's lease is the same length. A check of a camera the
-  capture server delivers holds nothing between two polls and has no lease;
+  cause this; start the check again. The glove calibration's lease is the same length;
 - when a take starts, from this page or any other: the check ends before the recorder joins the room, and a page
   still asking is told *the check ended because a take started: the two never run together*. This holds for a
   check of any camera;
@@ -701,9 +699,8 @@ file's numbers do not fit.
 ### Live guidance
 
 Several times a second the guide looks at the newest live picture and the newest tracking, and says what to do
-next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the one the
-capture server delivers for the camera, or, for a camera whose video reaches the recorder over LiveKit, the newest
-frame the take itself is being fed; either counts while it is under two seconds old. When the position is solved,
+next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the newest
+frame the take itself is being fed over LiveKit; it counts while it is under two seconds old. When the position is solved,
 each look also hands the guide every head pose that arrived since the last one, at the spacing the poses were
 captured at, so the guide reads the head's track as the solve will. It only advises. The solve later
 picks its own frames from the recorded take, and nothing the guide counted is used as data. A take may be stopped
@@ -2207,13 +2204,12 @@ in the backend's words:
   bilinear pass through the plan's maps and, above an oversample of 1, a box filter by the oversample, which are
   the rules of the GPU step and of the bridge's downscale. The backend computes the preview with OpenCV; the bridge
   takes no part in it. Each picture is shown with its size.
-- Where the picture came from: *The picture is from the live camera.* or *The picture is a frame of the newest
-  recorded take that holds this camera's picture uncorrected: the backend has no live picture of it.* The backend
-  holds a live picture only of cameras CaptureServer delivers to it directly, and never previews on the live
-  picture of a camera whose video this run corrects. Otherwise it uses the middle frame of the newest kept take
+- Where the picture came from: *The picture is a frame of the newest
+  recorded take that holds this camera's picture uncorrected.* The backend
+  holds no live picture of a LiveKit camera outside a take, so it uses the middle frame of the newest kept take
   that holds the camera's video as received at the size the calibration was solved at, so a preview of a camera the
   bridge publishes needs a take recorded while its video was not corrected; the calibration take serves. A take
-  of another size is passed over. Without either the card says *No picture to
+  of another size is passed over. Without one the card says *No picture to
   preview with: there is no live picture of this camera as it is received, and no recorded take that holds its
   picture uncorrected. Record a take with the capture stack started without rectification.*
 - The planner's figures: *Without a source pixel* (the share of the corrected picture), *Field of view* (across and
@@ -2337,8 +2333,7 @@ because they must work on a station that leaves the switch off. With the control
 - The controller–glove offset tool's labelling session (`POST /api/calibration/glove/session`) opens the take it
   is given in the same way, and then returns pictures of that take: each sampled frame as a JPEG
   (`GET /api/calibration/glove/session/samples/{index}/frame`), 80 frames at most.
-- The Rectification tool's own *Preview* is as it was: where the backend has no live picture of a camera as it is
-  received, it decodes the middle frame of the newest kept take that holds the camera's picture uncorrected and
+- The Rectification tool's own *Preview* is as it was: it decodes the middle frame of the newest kept take that holds the camera's picture uncorrected and
   shows it before and after (see "The tool"). It names no take.
 
 None of these lists anything. A name given to the first two that is no kept take is answered *that is not a
@@ -2904,8 +2899,7 @@ has not been tried.
 
 The recorder stores each picture as it receives it and applies no correction of its own. For a camera the bridge
 publishes, that is the picture as the bridge publishes it: corrected, at the plan's output size, when the launcher
-applied a plan to its stream, and otherwise as the camera delivers it, shrunk by the bridge's divisor. A camera
-CaptureServer delivers directly never passes through the bridge and is recorded as received.
+applied a plan to its stream, and otherwise as the camera delivers it, shrunk by the bridge's divisor.
 
 A session says which, and its files describe the video it holds. When any camera's video is corrected in a run,
 every session recorded in it holds these files for it:

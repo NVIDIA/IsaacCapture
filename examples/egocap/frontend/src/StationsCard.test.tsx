@@ -17,7 +17,7 @@ afterEach(cleanup);
 const BENCH: StationRecord = {
   id: "st_1",
   name: "Bench A",
-  camera_type: "oak_d",
+  camera_type: "sensing_gmsl",
   camera_roles: { ego: "cam_head", wrist_left: "cam_left", wrist_right: null },
   problems: [],
 };
@@ -61,7 +61,7 @@ function renderCard(initial: StationListing = STATIONS_FIXTURE, options: CardOpt
         listing={listing}
         controlToken={options.controlToken === undefined ? "tok" : options.controlToken}
         backend={backend}
-        inherited={{ camera_type: "oak_d", camera_roles: { ego: "Ego", wrist_left: null, wrist_right: null } }}
+        inherited={{ camera_type: "sensing_gmsl", camera_roles: { ego: "Ego", wrist_left: null, wrist_right: null } }}
         cameraSources={options.cameraSources ?? ["cam_head", "cam_left", "cam_right"]}
         headset={options.headset ?? null}
         onListing={(next) => {
@@ -98,7 +98,7 @@ describe("StationsCard with no stations", () => {
     fireEvent.click(button("Add station"));
     await waitFor(() => expect(rows()).toHaveLength(2)); // the station and the "No station" choice
     expect(backend.addStation).toHaveBeenCalledWith("tok", {
-      camera_type: "oak_d",
+      camera_type: "sensing_gmsl",
       camera_roles: { ego: "Ego", wrist_left: null, wrist_right: null },
       name: "Bench A",
     });
@@ -273,11 +273,10 @@ describe("a station's inline editor", () => {
     expect(field("Bench A", "Name").value).toBe("Bench A");
     expect(field("Bench A", "Name").maxLength).toBe(64);
     expect(document.activeElement).toBe(field("Bench A", "Name"));
-    expect(field("Bench A", "Camera type").value).toBe("oak_d");
+    expect(field("Bench A", "Camera type").value).toBe("sensing_gmsl");
     expect(Array.from(field("Bench A", "Camera type").options).map((option) => option.textContent)).toEqual([
       "Not set",
       "SENSING GMSL cameras",
-      "OAK-D cameras — USB, read by CaptureServer",
     ]);
     expect(field("Bench A", "Ego (head)").value).toBe("cam_head");
     expect(field("Bench A", "Left wrist").value).toBe("cam_left");
@@ -311,16 +310,15 @@ describe("a station's inline editor", () => {
     expect(button("Swap wrists").disabled).toBe(true);
   });
 
-  it("saves name, camera type and roles in one request of only what changed, then closes", async () => {
+  it("saves name and roles in one request of only what changed, then closes", async () => {
     const { backend, onListing } = renderCard(TWO_STATIONS);
     edit(0);
     fireEvent.change(field("Bench A", "Name"), { target: { value: " Bench Z " } });
-    fireEvent.change(field("Bench A", "Camera type"), { target: { value: "sensing_gmsl" } });
     fireEvent.change(field("Bench A", "Right wrist"), { target: { value: "cam_right" } });
     fireEvent.click(button("Save"));
     await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
     expect(backend.updateStation).toHaveBeenCalledTimes(1);
-    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { name: "Bench Z", camera_type: "sensing_gmsl", camera_roles: { wrist_right: "cam_right" } });
+    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { name: "Bench Z", camera_roles: { wrist_right: "cam_right" } });
     expect(onListing).toHaveBeenCalledTimes(1);
     expect(rows()[0].textContent).toContain("Ego (head): cam_head · Left wrist: cam_left · Right wrist: cam_right");
     expect(screen.getByLabelText("Use Bench Z")).toBeTruthy();
@@ -330,7 +328,7 @@ describe("a station's inline editor", () => {
     const { backend, registry, deliver } = renderCard(TWO_STATIONS);
     edit(0);
     // Another browser renames the station and changes its camera type; a reload brings that here.
-    const renamed = await registry.updateStation("tok", "st_1", { name: "Bench Prime", camera_type: "sensing_gmsl" });
+    const renamed = await registry.updateStation("tok", "st_1", { name: "Bench Prime", camera_type: null });
     deliver(renamed);
     expect(editor("Bench Prime")).toBeTruthy();
     fireEvent.change(field("Bench Prime", "Right wrist"), { target: { value: "cam_right" } });
@@ -338,7 +336,7 @@ describe("a station's inline editor", () => {
     await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
     // Only the camera this editor assigned: the name and type it never touched are not sent as they were.
     expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { camera_roles: { wrist_right: "cam_right" } });
-    expect(registry.listing.stations[0]).toMatchObject({ name: "Bench Prime", camera_type: "sensing_gmsl" });
+    expect(registry.listing.stations[0]).toMatchObject({ name: "Bench Prime", camera_type: null });
     expect(screen.getByLabelText("Use Bench Prime")).toBeTruthy();
   });
 
@@ -683,7 +681,7 @@ describe("a backend that lists the run's cameras", () => {
     edit(0);
     expect(within(editor("Bench A")).getByRole("list", { name: "Cameras" })).toBeTruthy();
     expect(within(editor("Bench A")).queryByLabelText("Ego (head)")).toBeNull();
-    expect(field("Bench A", "Camera type").value).toBe("oak_d");
+    expect(field("Bench A", "Camera type").value).toBe("sensing_gmsl");
     expect(field("Bench A", "Role of cam_head").value).toBe("ego");
     expect(field("Bench A", "Role of cam_right").value).toBe("");
     expect(Array.from(editor("Bench A").querySelectorAll(".camera-assign-name")).map((line) => line.textContent)).toEqual(["cam_head · Argus device 0", "cam_left · Argus device 1", "cam_right · Argus device 2"]);

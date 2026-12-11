@@ -11,6 +11,7 @@ import dataclasses
 import json
 import logging
 import re
+import threading
 import time
 from collections import defaultdict
 from types import SimpleNamespace
@@ -44,20 +45,9 @@ def livekit_stream(stream_id: int, *, basis=CAPTURE, width=6, height=4, fps=30.0
     )
 
 
-def jpeg_camera(stream_id: int = 1) -> p.CameraStream:
-    return p.CameraStream(
-        stream_id=stream_id,
-        kind=p.StreamKind.IMAGE,
-        name="jpeg",
-        type=p.CameraType.OAK_D_COLOR,
-        required=False,
-        width=6,
-        height=4,
-        fps=30.0,
-        codec=p.ImageCodec.JPEG,
-        jpeg_quality=80,
-        orientation=p.ImageOrientation(),
-    )
+def other_stream() -> SimpleNamespace:
+    """A registry entry that is not a LiveKit camera, as a tracking stream is."""
+    return SimpleNamespace(stream_id=1, name="tracking", width=6, height=4, fps=30.0)
 
 
 def frame(stream_id: int, *, width=6, height=4, stamped=True) -> ReceivedFrame:
@@ -90,7 +80,7 @@ def test_only_monotonic_streams_with_full_geometry_are_recordable():
         livekit_stream(19, width=None),
         livekit_stream(20, height=None),
         livekit_stream(21, fps=None),
-        jpeg_camera(),
+        other_stream(),
     ]
     assert recordable_livekit_streams(SimpleNamespace(streams=streams)) == (keep, frame_ready)
 
@@ -102,9 +92,16 @@ class FakeClockSync:
     """Identity mapping once ``ready``; ``mapping()`` is None before that, like a publisher not yet answering."""
 
     discontinuity = False
+    rejected = 0
 
     def __init__(self, ready: bool) -> None:
         self.ready = ready
+
+    @property
+    def estimator(self):
+        """What the timing evidence of a take reads: the accepted mappings, newest last."""
+        history = [] if not self.ready else [self.mapping()]
+        return SimpleNamespace(trimmed_mappings=0, history=history)
 
     def mapping(self):
         if not self.ready:
@@ -132,7 +129,13 @@ class FakeReceiver:
         self.events: list[str] = []
         self.stops = 0
         self.counters = defaultdict(StreamCounters)
+        #: Set by the real receiver when its connection fails; a source that stands in the room watches it.
+        self.failed = threading.Event()
+        self.holding = False
         FakeReceiver.instances.append(self)
+
+    def hold(self, holding: bool) -> None:
+        self.holding = holding
 
     def track_ids(self):
         return dict(FakeReceiver.tracks)

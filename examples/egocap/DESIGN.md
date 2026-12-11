@@ -33,11 +33,10 @@ are kept by the backend and chosen from the page: each has a name, a camera type
 fills each role (the operator's view and each wrist), the tracking devices it requires, and the
 capture host address last given to its headset. The station in use names every recording and its activity log. A deployment's station
 file still supplies the initial task instruction, the default operator name, the recording output
-location, the cameras requested from CaptureServer, and the station label used while no station has
-been set up. At startup, the backend reads the station's camera names and
-types from the file and requests those streams from CaptureServer. An unconfigured deployment uses
-a fixed development default that requests no cameras; a configured-but-invalid station file blocks
-new recording until it is fixed.
+location and the station label used while no station has
+been set up. The cameras are not in the file: they are the LiveKit streams CaptureServer offers, assigned to
+roles on the page, and a station file that still lists `video_sources` is refused. A configured-but-invalid
+station file blocks new recording until it is fixed.
 
 The day follows a fixed order, shown as a progress rail: station, devices, record, wrap-up. The
 operator puts their station in use and the page shows a live checklist of what that station needs:
@@ -142,9 +141,8 @@ tracked, and the headset and controller rows for that tick are still recorded as
 raw sensors requested, a tick where a glove reported them is kept, and an untracked hand is
 all zero on that row.
 
-A typical station uses one head camera and two wrist cameras. CaptureServer streams the supported
-camera set requested by the client, so a station can be configured with a different camera set
-without changing how the rest of the system records or stores it. Every recorded sample carries
+A typical station uses one head camera and two wrist cameras. The cameras are the LiveKit streams the station offers, so a station can be configured with a different
+camera set without changing how the rest of the system records or stores it. Every recorded sample carries
 its own capture time, the station's own sampling moment, and receive time, the station-side moment
 the sample was assembled for transport; downstream tools read timing directly from these recorded
 values.
@@ -227,11 +225,12 @@ byte-for-byte pixel equality.
 ### System overview
 
 The web interface is two cooperating processes with a clean split of ownership. CaptureServer
-owns the capture hardware: it holds the tracking session and reads the station's cameras, exposing
-them through one hardware-facing interface independent of any particular recording application.
+owns the tracking hardware: it holds the tracking session and exposes it through one hardware-facing
+interface independent of any particular recording application. Cameras reach the PC through LiveKit, not
+through CaptureServer.
 The backend owns the operator-facing side: it holds the one connection to CaptureServer for as
 long as it runs, tracks the current recording session and its episodes, writes the local files,
-and serves the browser page. A station swaps in different tracking or camera hardware without
+and serves the browser page. A station swaps in different tracking hardware or cameras without
 changing how the backend records or serves a session.
 
 A browser reaches the backend over the local network. Sending a recording command requires an
@@ -240,10 +239,11 @@ run, which authorizes the command. The WebSocket connection itself accepts only 
 origin the backend recognizes. Together, origin admission, the control token, and operator
 attribution form the access model for a trusted, single-operator, single-station deployment.
 
-![Browser connections: the backend reaches the browser over one WebSocket for commands, status and tracking, a separate MJPEG camera-preview path, and an optional embedded 3D view.](assets/design/browser-connections.svg)
+![Browser connections: tracking from CaptureServer reaches the browser through the backend over one WebSocket that also carries commands and status; camera video reaches the browser from the LiveKit room; an optional embedded 3D view is served by the backend.](assets/design/browser-connections.svg)
 
-*Three independent paths connect the backend to the browser: a WebSocket for commands, status and
-tracking; MJPEG camera preview; and an optional embedded 3D view.*
+*Independent paths reach the browser: the backend's WebSocket, which carries commands, status and the tracking
+CaptureServer supplies; camera video from the LiveKit room, over the page's own connections; and an optional
+embedded 3D view.*
 
 ### Data Recording Page
 
@@ -368,8 +368,8 @@ corrected cannot have its lens calibrated from that video. See
 
 ### WebSocket connection
 
-One WebSocket connection carries everything the recording page needs apart from the camera images
-themselves: a status snapshot on connect and on every meaningful change, a steady heartbeat so a
+One WebSocket connection carries everything the recording page needs apart from the camera video
+itself: a status snapshot on connect and on every meaningful change, a steady heartbeat so a
 tab can tell a healthy-but-quiet connection from a stalled one, sampled tracking data while a
 session is live, and a reply to every command the page sends. Each reply identifies the command it
 answers. The page's own commands — set the task, start or stop an episode, discard a take, rotate
@@ -394,29 +394,23 @@ connection reports it. A deployment turns the view on or off independently of li
 WebSocket connection, and recording. The view opens with a fixed camera position and look-at point
 chosen to frame the operator's space.
 
-### MJPEG image streaming
+### Camera video
 
-Camera preview travels a separate path from the WebSocket: tracking updates many times a second
-and needs to arrive promptly, while a camera image is comparatively large, so keeping the two
-channels separate keeps a burst of image data from delaying the tracking data an operator relies
-on in the moment. The supported OAK-D color cameras encode images on-device, and CaptureServer
-forwards those encoded bytes to the backend unchanged; the backend streams the current image for
-each camera to the browser as a continuous sequence. Camera preview publishes the latest JPEG per
-stream, so a slow viewer sees the most current image without falling behind. Recording draws from
-a separate bounded queue, keeping the two paths' load independent. Capture or recording failures
-are reported in session status. The backend records the received images preserving their received
-geometry — with no cropping, rotation, or rectification of its own — and
-encodes the recorded video as its own MP4 step, separate from the camera's own on-device JPEG
-encoding. For these cameras the received geometry is the camera's own framing. A camera that
-reaches the station through the camera bridge is received, and so recorded, as the bridge publishes
-it: corrected when a rectification was applied to its stream (see [Calibration](#calibration)).
+Camera video travels a separate path from the WebSocket: tracking updates many times a second and needs to
+arrive promptly, while video is comparatively large, so keeping the two channels separate keeps a burst of
+video from delaying the tracking data an operator relies on in the moment. The Orin publishes each camera to a
+LiveKit room; the browser (preview) and the backend (recording) each join the room themselves, and the backend
+relays no camera pictures. Recording draws from its own bounded queue, keeping the two paths' load independent.
+Capture or recording failures are reported in session status. The backend records the received video preserving
+its received geometry, with no cropping or rotation of its own, and encodes it as its own MP4 step. A camera
+is received, and so recorded, as the camera bridge publishes it: corrected when a rectification was applied to
+its stream (see [Calibration](#calibration)).
 
 ### CaptureServer
 
 CaptureServer exposes one request-driven capture interface for both mocked data and a real
-tracking session with real cameras: a client selects the sources and cameras it wants, and
-CaptureServer satisfies that exact request. A station requests a different camera set, or a
-development environment runs entirely without hardware, through that same interface.
+tracking session: a client selects the sources it wants, and CaptureServer satisfies that exact request. A
+development environment runs entirely without hardware through that same interface.
 
 A capture attempt reports its own startup progress and becomes ready once the underlying tracking
 session is actually producing samples, letting a client follow a slow connection to completion.
@@ -429,7 +423,7 @@ session. The backend ends a capture session and starts another only for the glov
 under a take: when a take is asked for by an operator whose glove calibration files are not the
 ones loaded, when the files of the operator in use are found changed, and around a glove
 calibration; a session it asked for in this way is asked for again when it ends by itself (see
-[Calibration](#calibration)). The interface description — what tracking and cameras were
+[Calibration](#calibration)). The interface description — what tracking was
 requested, and what format each stream delivers — stays fixed for the session's duration, so a client decodes every sample
 against one known shape. Ending a session reports stream counters and the session outcome for each
 requested stream, giving the client a definite account of how the session ended.

@@ -243,21 +243,6 @@ wheels = [
 ]
 
 [[package]]
-name = "depthai"
-version = "3.6.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/4a/f8fde377e60e557c4d6343ab90743e7f8306d76aa387ba63e3b78cd64f66/depthai-3.6.1-cp39.cp310.cp311.cp312.cp313.cp314-cp39.cp310.cp311.cp312.cp313.cp314-macosx_11_0_arm64.whl", hash = "sha256:8c124e67fe6ef52ca8bf1656eecb3f78cdd56654d6aa1ebcefc4854ab57bc595", size = 62848012, upload-time = "2026-05-01T15:12:16.128Z" },
-    { url = "https://files.pythonhosted.org/packages/94/11/8d20489187295d61f51f5bdef5efc231b30e65cd171be8b17265fb372054/depthai-3.6.1-cp39.cp310.cp311.cp312.cp313.cp314-cp39.cp310.cp311.cp312.cp313.cp314-macosx_11_0_x86_64.whl", hash = "sha256:5c5e4e4197e9f03c35d0c23983a2e8b34c8f6705f9de03102191ee9bf3e01624", size = 66364559, upload-time = "2026-05-01T15:12:20.982Z" },
-    { url = "https://files.pythonhosted.org/packages/48/1c/9640be270f804384e5f51e56779b257df16fec2e543e2bc0390e036dadc3/depthai-3.6.1-cp39.cp310.cp311.cp312.cp313.cp314-cp39.cp310.cp311.cp312.cp313.cp314-manylinux_2_28_aarch64.whl", hash = "sha256:6d9fc39c224744402bb3e9dd9b95a392129df2ba8169fb6e2e75d9f6de39cbed", size = 76924938, upload-time = "2026-05-01T15:12:25.005Z" },
-    { url = "https://files.pythonhosted.org/packages/45/2b/4689266dcf5c247d094bd785bc79da8a8087db77101cdf7d96fc5da2a7a0/depthai-3.6.1-cp39.cp310.cp311.cp312.cp313.cp314-cp39.cp310.cp311.cp312.cp313.cp314-manylinux_2_28_x86_64.whl", hash = "sha256:02b4e53a9f49dbcb03642a1da3366fcca7e7e729ba75eca833ffb517a7cda9dd", size = 81930563, upload-time = "2026-05-01T15:12:28.974Z" },
-    { url = "https://files.pythonhosted.org/packages/6b/70/963cb1e420231ae71d9d3f067396b50ae400c233b6a9009b95dd88f99cf2/depthai-3.6.1-cp39.cp310.cp311.cp312.cp313.cp314-cp39.cp310.cp311.cp312.cp313.cp314-win_amd64.whl", hash = "sha256:20be27e2d7863d76d205ef3f31f065b8563474288eac3f361608b4e171a9a04a", size = 67234068, upload-time = "2026-05-01T15:12:33.405Z" },
-]
-
-[[package]]
 name = "docstring-parser"
 version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
@@ -312,14 +297,10 @@ dev = [
 livekit = [
     { name = "livekit" },
 ]
-oak = [
-    { name = "depthai" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "botocore", specifier = ">=1.36" },
-    { name = "depthai", marker = "extra == 'oak'", specifier = "==3.6.1" },
     { name = "egocap", extras = ["livekit"], marker = "extra == 'dev'" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'dev'" },
@@ -342,7 +323,7 @@ requires-dist = [
     { name = "websockets", specifier = ">=17.2" },
     { name = "zarr", specifier = "==3.1.6" },
 ]
-provides-extras = ["dev", "livekit", "oak"]
+provides-extras = ["dev", "livekit"]
 
 [[package]]
 name = "embreex"

@@ -4,8 +4,8 @@
 
 """Replay acquisition: a recorded episode played back through the production adapters.
 
-The fixture builds a tiny synthetic episode in the recorder's on-disk layout (Zarr v3 groups plus an mp4v
-MP4), so these tests need no real recording and no hardware.
+The fixture builds a tiny synthetic episode in the recorder's on-disk layout (Zarr v3 groups plus a placeholder
+MP4 that replay must never open), so these tests need no real recording and no hardware.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pytest
 import zarr
@@ -30,12 +29,11 @@ from capture_server.acquisition.tensor_indices import (
     HeadInputIndex,
 )
 from capture_server.client import CaptureClient
-from capture_server.launch import build_replay_source_factory, replay_station_cameras
+from capture_server.launch import build_replay_source_factory
 from capture_server.replay import (
     EpisodeFormatError,
     PlaybackClock,
     load_episode,
-    replay_depthai,
     replay_isaac_capture,
     tracking_map,
 )
@@ -47,8 +45,6 @@ STEP = 0.05
 CONTROLLER_ROWS = 6
 HAND_ROWS = 5
 FRAMES = 4
-FRAME_COLORS_BGR = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 255, 255))
-WIDTH, HEIGHT = 64, 48
 MISSING_HAND_NODE = 7
 
 
@@ -121,17 +117,11 @@ def build_episode(root: Path) -> Path:
     _write(hands, "left_hand_pose", np.stack([recorded_left_hand(i) for i in hand_rows]))
     _write(hands, "right_hand_pose", np.tile(np.eye(4), (HAND_ROWS, tracking_map.MANUS_NODE_COUNT, 1, 1)))
 
-    writer = cv2.VideoWriter(str(root / "cam_a.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 20.0, (WIDTH, HEIGHT))
-    assert writer.isOpened(), "OpenCV cannot write mp4v here"
-    for color in FRAME_COLORS_BGR:
-        writer.write(np.full((HEIGHT, WIDTH, 3), color, dtype=np.uint8))
-    writer.release()
+    # Recorded video is never read by replay, so the file only has to exist.
+    (root / "cam_a.mp4").write_bytes(b"not a decodable video")
     camera = group.create_group("cam_a")
     frame_rows = np.arange(FRAMES)
     _write(camera, "capture_time", T0 + 0.02 + frame_rows * STEP)
-    _write(camera, "receive_time", T0 + 0.02 + frame_rows * STEP)
-    intrinsics = np.array([[50.0, 0.0, 32.0], [0.0, 50.0, 24.0], [0.0, 0.0, 1.0]])
-    _write(camera, "intrinsics", np.tile(intrinsics, (FRAMES, 1, 1)))
     return root
 
 
@@ -145,23 +135,31 @@ def test_load_episode_aligns_every_stream_on_one_timeline(episode_dir):
     assert episode.start_time == pytest.approx(T0)
     assert episode.controllers.times[0] == pytest.approx(0.0)
     assert episode.hands.times[0] == pytest.approx(0.01)
-    camera = episode.cameras["cam_a"]
-    assert (camera.width, camera.height, camera.frame_count) == (WIDTH, HEIGHT, FRAMES)
-    assert camera.fps == pytest.approx(20.0)
-    assert camera.times[0] == pytest.approx(0.02)
-    assert camera.intrinsics.shape == (FRAMES, 3, 3)
     # The controller table is the longest stream: its last row plus one of its own intervals.
     assert episode.period == pytest.approx((CONTROLLER_ROWS - 1) * STEP + STEP)
     assert episode.controllers.latest_row(-0.001) == -1
     assert episode.controllers.latest_row(0.0) == 0
     assert episode.controllers.latest_row(0.26) == CONTROLLER_ROWS - 1
-    assert camera.latest_frame(10.0) == FRAMES - 1
 
 
-def test_load_episode_rejects_a_camera_without_its_frame_times(episode_dir):
+def test_load_episode_loads_tracking_only_from_a_directory_with_mp4_files(episode_dir):
+    episode = load_episode(episode_dir)
+    assert episode.controllers is not None and episode.hands is not None
+    assert not hasattr(episode, "cameras")
+
+
+def test_load_episode_ignores_an_mp4_without_a_zarr_group(episode_dir):
     shutil.rmtree(episode_dir / "cam_a")
-    with pytest.raises(EpisodeFormatError, match="cam_a.mp4"):
-        load_episode(episode_dir)
+    assert load_episode(episode_dir).controllers is not None
+
+
+def test_load_episode_with_only_mp4_files_has_no_replayable_tracking(tmp_path):
+    root = tmp_path / "video_only"
+    root.mkdir()
+    zarr.open_group(str(root), mode="w")
+    (root / "cam_a.mp4").write_bytes(b"not a decodable video")
+    with pytest.raises(EpisodeFormatError, match="no replayable tracking"):
+        load_episode(root)
 
 
 def test_load_episode_requires_the_directory_to_exist(tmp_path):
@@ -307,27 +305,6 @@ def test_session_follows_the_shared_timeline_and_loops(episode_dir):
         assert devices["/hand/left"] is sdk.DeviceState.CONNECTED
 
 
-def _start_pipeline(pipeline, quality: int = 90):
-    """The same construction sequence DepthAIAdapter._enter_sync performs."""
-    sdk = replay_depthai
-    camera = pipeline.create(sdk.node.Camera).build(sdk.CameraBoardSocket.CAM_A)
-    output = camera.requestOutput((WIDTH, HEIGHT), type=sdk.ImgFrame.Type.NV12, fps=20.0)
-    encoder = pipeline.create(sdk.node.VideoEncoder).build(
-        output, frameRate=20.0, profile=sdk.VideoEncoderProperties.Profile.MJPEG, quality=quality
-    )
-    queue = encoder.out.createOutputQueue()
-    queue.setMaxSize(1)
-    queue.setBlocking(False)
-    pipeline.start()
-    assert pipeline.isRunning()
-    return queue
-
-
-def _mean_bgr(frame) -> np.ndarray:
-    image = cv2.imdecode(np.frombuffer(frame.getData(), dtype=np.uint8), cv2.IMREAD_COLOR)
-    return image.reshape(-1, 3).mean(axis=0)
-
-
 def test_session_serves_the_recorded_raw_sensors_through_the_trackers(episode_dir):
     reported = np.tile(np.eye(4), (5, 1, 1))
     reported[:, :3, 3] = [[0.01 * tip, 0.02, 0.03] for tip in range(5)]
@@ -372,55 +349,11 @@ def test_session_without_recorded_sensors_reports_none(episode_dir):
         assert tracker.get_data(session.deviceio_session) is None
 
 
-def test_pipeline_serves_due_frames_in_order_skips_overdue_ones_and_loops(episode_dir):
-    episode = load_episode(episode_dir)
-    clock = FakeClock(5.0)
-    playback = PlaybackClock(episode.period, clock=clock)
-    with replay_depthai.Pipeline(track=episode.cameras["cam_a"], playback=playback, clock=clock) as pipeline:
-        queue = _start_pipeline(pipeline)
-        assert queue.tryGet() is None, "the first frame is not due until 20 ms in"
-
-        clock.t += 0.025
-        frame = queue.tryGet()
-        assert frame.getSequenceNum() == 0
-        assert (frame.getWidth(), frame.getHeight()) == (WIDTH, HEIGHT)
-        assert frame.getData()[:2] == b"\xff\xd8" and frame.getData()[-2:] == b"\xff\xd9"
-        np.testing.assert_allclose(_mean_bgr(frame), FRAME_COLORS_BGR[0], atol=40)
-        assert frame.getTransformation().getIntrinsicMatrix()[0][0] == 50.0
-        assert queue.tryGet() is None, "nothing new until the next frame is due"
-
-        clock.t += 0.10  # position 0.125: frame 2 (0.12) is due, frame 1 (0.07) was never shown
-        frame = queue.tryGet()
-        assert frame.getSequenceNum() == 2, "frame 1 is overdue and skipped, never replayed late"
-        np.testing.assert_allclose(_mean_bgr(frame), FRAME_COLORS_BGR[2], atol=40)
-
-        clock.t = 5.0 + episode.period + 0.025
-        frame = queue.tryGet()
-        assert frame.getSequenceNum() == 0, "the timeline wrapped, so decoding restarts from the first frame"
-        np.testing.assert_allclose(_mean_bgr(frame), FRAME_COLORS_BGR[0], atol=40)
-
-
-def test_factory_rejects_a_camera_the_episode_lacks_and_is_tagged_mock(episode_dir):
-    episode = load_episode(episode_dir)
-    factory = build_replay_source_factory(episode)
+def test_factory_is_tagged_mock_and_builds_a_tracking_only_acquisition(episode_dir):
+    factory = build_replay_source_factory(load_episode(episode_dir))
     assert factory.mock is True
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    unknown = p.CameraStreamConfig(
-        stream_id=1, name="cam_b", type=p.CameraType.OAK_D_COLOR, required=True,
-        width=WIDTH, height=HEIGHT, fps=20.0, jpeg_quality=80,
-    )  # fmt: skip
-    with pytest.raises(ValueError, match="not in the recorded episode"):
-        factory(begin, (unknown,))
-
-    stations = replay_station_cameras(episode)
-    assert list(stations) == ["cam_a"]
-    station = stations["cam_a"]
-    assert (station.device_id, station.width, station.height) == (
-        str(episode.cameras["cam_a"].path),
-        WIDTH,
-        HEIGHT,
-    )
-    assert station.fps == pytest.approx(20.0)
+    acquisition = factory(p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,))))
+    assert acquisition.tracking is not None
 
 
 def test_replay_and_mock_flags_are_mutually_exclusive(episode_dir, capsys):
@@ -430,11 +363,11 @@ def test_replay_and_mock_flags_are_mutually_exclusive(episode_dir, capsys):
     assert "not allowed with" in capsys.readouterr().err
 
 
-def test_camera_option_is_rejected_with_replay(episode_dir, capsys):
+def test_camera_option_is_no_longer_accepted(episode_dir, capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["--replay", str(episode_dir), "--camera", "front=ABC"])
     assert excinfo.value.code == 2
-    assert "only applies to real" in capsys.readouterr().err
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 def test_missing_episode_is_a_setup_error(tmp_path, capsys):
@@ -446,23 +379,21 @@ def _rounded(position) -> tuple[float, ...]:
     return tuple(round(float(v), 4) for v in position)
 
 
-async def test_replay_streams_recorded_tracking_and_images_through_the_server(episode_dir, unused_tcp_port):
+async def test_replay_streams_recorded_tracking_through_the_server(episode_dir, unused_tcp_port):
     episode = load_episode(episode_dir)
     running = await start_capture_server(
         unused_tcp_port,
         source_factory=build_replay_source_factory(episode),
-        config=ServerConfig(mock=True, cameras=replay_station_cameras(episode)),
+        config=ServerConfig(mock=True),
     )
     try:
-        started, frames, images = [], [], []
+        started, frames = [], []
         finished = asyncio.Event()
         client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
         await client.start(
             sources=(p.SourceType.HEAD, p.SourceType.CONTROLLERS, p.SourceType.HANDS),
-            cameras=({"name": "cam_a", "type": p.CameraType.OAK_D_COLOR},),
             on_started=lambda e: started.append(e),
             on_capture_frame=lambda f: frames.append(f),
-            on_capture_image=lambda i: images.append(i),
             on_stopped=lambda r: finished.set(),
         )
         await asyncio.sleep(0.7)
@@ -472,8 +403,7 @@ async def test_replay_streams_recorded_tracking_and_images_through_the_server(ep
         recorded = {_rounded(head_pose(i)[:3, 3]) for i in range(CONTROLLER_ROWS)}
         assert served, "no tracking frames arrived"
         assert served <= recorded, f"served head positions {served - recorded} were never recorded"
-        assert images, "no camera images arrived"
-        assert images[0].name == "cam_a" and images[0].jpeg[:2] == b"\xff\xd8"
+        assert all(not isinstance(stream, p.LiveKitCameraStream) for stream in started[0].streams)
         await client.stop()
         await asyncio.wait_for(finished.wait(), timeout=5)
     finally:

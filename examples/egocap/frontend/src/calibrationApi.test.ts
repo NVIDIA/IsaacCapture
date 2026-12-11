@@ -124,7 +124,7 @@ describe("the calibration overview", () => {
   });
 
   it("takes an overview that says none of that, and one that names the camera take kept last", async () => {
-    const { rectification: _rectification, ...older } = { ...OVERVIEW_FIXTURE, cameras: [{ role: "ego", camera: "head_cam", live: true, intrinsics_file: "head_camera_intrinsics.json" }] };
+    const { rectification: _rectification, ...older } = { ...OVERVIEW_FIXTURE, cameras: [{ role: "ego", camera: "head_cam", intrinsics_file: "head_camera_intrinsics.json" }] };
     stubFetch(200, older);
     const overview = await fetchCalibrationOverview("tok");
     expect([overview.cameras[0].default_model, overview.cameras[0].rectified, overview.cameras[0].rectification_waits, overview.rectification, overview.last_camera_take]).toEqual([undefined, undefined, undefined, undefined, undefined]);

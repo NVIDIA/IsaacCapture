@@ -15,7 +15,6 @@ import {
   statusReasonLabel,
   stopReasonLabel,
   type CaptureStatusResponse,
-  type CameraStatus,
   type DeviceStatus,
   type ProviderStatus,
 } from "./captureStatus";
@@ -343,7 +342,7 @@ function SourceRow({
   live,
 }: {
   label: string;
-  status: DeviceStatus["status"] | CameraStatus["status"];
+  status: DeviceStatus["status"];
   reason: DeviceStatus["reason"];
   error: string;
   live: boolean;
@@ -383,7 +382,6 @@ export function SourceStatusList({
   liveKitCameras?: readonly string[];
 }) {
   const devices = response?.status?.devices ?? [];
-  const cameras = response?.status?.cameras ?? [];
   const liveKitLine = liveKitCamerasLine(liveKitCameras);
   const suffix = freshnessLabel !== null ? ` — ${freshnessLabel}` : "";
   return (
@@ -402,15 +400,8 @@ export function SourceStatusList({
       </section>
       <section>
         <h3 className="group-sublabel">Cameras{suffix}</h3>
-        {/* Said only of a session with no camera of either kind: LiveKit cameras are not in the capture status. */}
-        {cameras.length === 0 && liveKitLine === null && <p className="empty-note">No cameras selected.</p>}
-        {cameras.length > 0 && (
-          <ul className="source-list">
-            {cameras.map((c) => (
-              <SourceRow key={c.stream_id} label={c.name} status={c.status} reason={c.reason} error={c.error} live={live} />
-            ))}
-          </ul>
-        )}
+        {/* LiveKit cameras are not in the capture status; this says how many arrive, or that none were selected. */}
+        {liveKitLine === null && <p className="empty-note">No cameras selected.</p>}
         {liveKitLine !== null && <p className="empty-note">{liveKitLine}</p>}
       </section>
     </div>
@@ -503,7 +494,6 @@ export default function App() {
   const {
     phase,
     snapshot,
-    receivedAtMonotonic,
     diagnostic,
     trackingSample,
     recordingSnapshot,
@@ -673,7 +663,7 @@ export default function App() {
     else openSettings(step);
   };
   // Every camera the session offers can fill a role, whichever path its video takes to the page.
-  const cameraSources = (snapshot?.started?.streams ?? []).filter((s) => s.kind === "camera" || s.kind === "livekit_camera").map((s) => s.name);
+  const cameraSources = (snapshot?.started?.streams ?? []).filter((s) => s.kind === "livekit_camera").map((s) => s.name);
 
   return (
     <div className="app-shell app-shell--operator">
@@ -779,7 +769,7 @@ export default function App() {
               <div className="op-outcome" ref={setOutcomeSlot} />
               {/* The cameras are the page: they take every pixel the status bar above and the controls below leave. */}
               <div className={`op-stage${recording ? " op-stage--recording" : ""}`}>
-                <CameraGrid snapshot={snapshot} live={presentation.live} receivedAtMonotonic={receivedAtMonotonic} cameraRoles={operatorSettings?.camera_roles ?? null} controlToken={controlToken} />
+                <CameraGrid snapshot={snapshot} cameraRoles={operatorSettings?.camera_roles ?? null} controlToken={controlToken} />
               </div>
               <div className="op-dock">
                 <RecordingPanel

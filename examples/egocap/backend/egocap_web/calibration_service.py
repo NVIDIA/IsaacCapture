@@ -89,7 +89,6 @@ from .calibration_common import (
     TAKE_NOT_FINISHED,
     CalibrationRefusal,
     bounded,
-    decoded_jpeg,
     file_holds,
     finite,
     install_operator,
@@ -157,7 +156,7 @@ GLOVE_PHRASE = "controller–glove offset"
 #: The lens models a camera's intrinsics are solved with, and the one each camera type's lens needs when a
 #: request names none: a wide-angle lens is a fisheye, and a lens of an unknown type is taken for the other.
 LENS_MODELS = (PINHOLE, FISHEYE)
-MODEL_OF_CAMERA_TYPE = {"sensing_gmsl": FISHEYE, "oak_d": PINHOLE}
+MODEL_OF_CAMERA_TYPE = {"sensing_gmsl": FISHEYE}
 
 #: The board last used on the station, beside its calibration files; hidden so nothing takes it for one.
 BOARD_FILE = ".calibration_board.json"
@@ -970,14 +969,6 @@ class CalibrationService:
         selected = self._stations.registry.selected
         return default_model(selected.camera_type if selected is not None else self._stored_camera_type)
 
-    def live_picture(self, camera: str | None) -> Any | None:
-        """The newest picture the backend holds of a camera, or None: no camera, one that reaches the page
-        over LiveKit, or a picture too old to call live."""
-        slot = self._monitor.preview.camera(camera) if camera is not None else None
-        if slot is None or self._monotonic() - slot.received_monotonic > _LIVE_SECONDS:
-            return None
-        return slot
-
     def _picture_notes(self, role: str, camera: str | None, lens: Intrinsics | None) -> dict[str, str | None]:
         """What Set up says before a take when ``camera`` sends another size of picture than its installed
         lens file was solved at: ``lens`` for a take that solves the lens, which would replace that file, and
@@ -999,10 +990,9 @@ class CalibrationService:
             "position": picture_size_note(lens, size, name, lens_solved=False) if role == HEAD_ROLE else None,
         }
 
-    def _cameras(self) -> list[tuple[str, str | None, bool]]:
-        """Every role with the camera filling it and whether that camera has a live picture."""
-        cameras = {role: self.camera_for(role) for role in ROLE_INTRINSICS}
-        return [(role, camera, self.live_picture(camera) is not None) for role, camera in cameras.items()]
+    def _cameras(self) -> list[tuple[str, str | None]]:
+        """Every role with the camera filling it."""
+        return [(role, self.camera_for(role)) for role in ROLE_INTRINSICS]
 
     # --- which take a tool means ---------------------------------------------------------------------------
 
@@ -1505,7 +1495,7 @@ class CalibrationService:
             return
         key, picture = self._newest_picture(recording.camera)
         if picture is None:
-            # Delivered by the capture server or fed to the take over LiveKit, no picture of it is young enough.
+            # Fed to the take over LiveKit, no frame of it is young enough.
             recording.guide_record = _no_guide(NO_LIVE_PICTURE)
             recording.preview = None
         new = picture if key != recording.seen else None
@@ -1526,14 +1516,10 @@ class CalibrationService:
         # Owned, so a poll that goes away cannot free the guide for a second thread while the first is in it.
         await self._owned(self._advance(recording, new, payload, arrived))
 
-    def _newest_picture(self, camera: str) -> tuple[tuple[Any, ...] | None, bytes | DecodedFrame | None]:
-        """The newest live picture of a camera and what tells it from the one before: the JPEG the capture
-        server delivered, else the newest frame the recorder was fed of a camera that arrives over LiveKit,
-        which it is only while a take records. Neither when the camera has no picture young enough to call
-        live. Answers from memory, on the event loop."""
-        slot = self.live_picture(camera)
-        if slot is not None:
-            return ("delivered", slot.sequence, slot.receive_time_ns), slot.jpeg
+    def _newest_picture(self, camera: str) -> tuple[tuple[Any, ...] | None, DecodedFrame | None]:
+        """The newest live picture of a camera and what tells it from the one before: the newest frame the
+        recorder was fed, which exists only while a take records. Neither when it is too old to call live.
+        Answers from memory, on the event loop."""
         frame = self._decoded_frames.newest(camera)
         if frame is None or self._monotonic() - frame.received_monotonic > _LIVE_SECONDS:
             return None, None
@@ -1542,7 +1528,7 @@ class CalibrationService:
     async def _advance(
         self,
         recording: _Recording,
-        picture: bytes | DecodedFrame | None,
+        picture: DecodedFrame | None,
         payload: bytes | None,
         arrived: Sequence[TrackingSlot] = (),
     ) -> None:
@@ -1565,14 +1551,14 @@ class CalibrationService:
     def _observe(
         self,
         recording: _Recording,
-        picture: bytes | DecodedFrame | None,
+        picture: DecodedFrame | None,
         payload: bytes | None,
         now: float,
         arrived: Sequence[TrackingSlot] = (),
     ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
         """Read the newest tracking and, when there is a new live picture, feed both to the take's guide;
         returns the guide's record and the picture with its overlay, or None without a new picture. The
-        picture is a delivered JPEG or a frame the recorder was fed decoded, and ``arrived`` the tracking
+        picture is a frame the recorder was fed, and ``arrived`` the tracking
         samples since the last look. Decoding, detection, drawing and JPEG encoding, all for a worker thread
         and never the event loop; one call at a time."""
         tracking = live_tracking(payload)
@@ -1584,10 +1570,8 @@ class CalibrationService:
             recording.polls_without_row += 1
         if picture is None:
             return None
-        # A decoded frame is the take's own array, so the guide is given a copy in its channel order.
-        frame = decoded_jpeg(picture) if isinstance(picture, bytes) else picture.bgr()
-        if frame is None:
-            return _no_guide("the live picture could not be decoded"), None
+        # The frame is the take's own array, so the guide is given a copy in its channel order.
+        frame = picture.bgr()
         if recording.request.tool == CAMERA_TOOL:
             record, shown = self._observe_board(recording, frame, tracking, now, arrived)
         else:
@@ -2130,7 +2114,7 @@ class CalibrationService:
         await self.refresh_roles()
         self.settle()
         directory, cameras = self.calibration_dir(), self._cameras()
-        roles = [(role, camera) for role, camera, _live in cameras]
+        roles = cameras
         files, ledger, board, lenses = await asyncio.to_thread(
             lambda: (
                 _installed_files(directory, self._outlived_position),
@@ -2151,7 +2135,6 @@ class CalibrationService:
                 {
                     "role": role,
                     "camera": camera,
-                    "live": live,
                     # Whether the camera reaches the backend through the LiveKit room, which the live check
                     # then joins while it runs; said on the page before a check is started.
                     "video_room": self._monitor.livekit_stream(camera) is not None,
@@ -2163,7 +2146,7 @@ class CalibrationService:
                     # Said before a take: the camera's picture is not the size its lens file was solved at.
                     "picture_notes": self._picture_notes(role, camera, lenses.get(role)),
                 }
-                for role, camera, live in cameras
+                for role, camera in cameras
             ],
             "board": board.to_record(),
             "recording": None if recording is None else self._status(recording),

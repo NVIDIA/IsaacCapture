@@ -10,7 +10,6 @@
  * useCaptureSession is mocked so each test controls phase/snapshot/tracking
  * directly rather than driving a real socket.
  */
-import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import App, { SourceStatusList, liveKitCamerasLine } from "./App";
@@ -47,7 +46,6 @@ function makeSnapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot
     error_message: null,
     binary_generation: 1,
     tracking: null,
-    cameras: [],
     visualization: null,
     ...overrides,
   };
@@ -140,101 +138,6 @@ function makeState(overrides: Partial<CaptureSessionState> = {}): CaptureSession
 function mockState(state: CaptureSessionState): void {
   (useCaptureSession as unknown as Mock).mockReturnValue(state);
 }
-
-describe("CameraTile retry outcome ordering", () => {
-  const camera = { stream_id: 1, name: "head_camera", url: "/stream1?a=1", sequence: "5", age_ms: 100, diagnostic: null };
-
-  /** Advances fake time and re-mocks the hook with a fresh
-   * receivedAtMonotonic, simulating the real ~1/s snapshot heartbeat that
-   * keeps the camera's effective sample age from growing unbounded --
-   * without this, CameraGrid's own staleness math would mark the camera
-   * stale partway through a multi-second retry sequence purely from the
-   * test's fake-timer advances, independent of anything under test. */
-  function advanceAndRefreshHeartbeat(rerender: (ui: ReactElement) => void, ms: number): void {
-    act(() => {
-      vi.advanceTimersByTime(ms);
-    });
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }), receivedAtMonotonic: performance.now() }));
-    rerender(<App />);
-  }
-
-  it("a final successful automatic retry does not leave Retry image visible", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    // Three failures, each scheduling the next automatic retry -- the
-    // third (final, budget-exhausting) retry's own request then succeeds.
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    // The third retry's request is now in flight -- its outcome isn't
-    // known yet, so the button must not appear just because the attempt
-    // count reached the limit. This is the actual window the premature-
-    // outcome bug showed through: a stale currentRequestFailed=true left
-    // over from the PREVIOUS (already-superseded) request's failure.
-    expect(screen.queryByText("Retry image")).toBeNull();
-
-    fireEvent.load(img);
-    expect(screen.queryByText("Retry image")).toBeNull();
-  });
-
-  it("shows Retry image once the budget is exhausted and a request is still failed", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    // The fourth (post-budget) request also fails -- no further automatic
-    // retry is scheduled, and the manual control must appear.
-    act(() => {
-      fireEvent.error(img);
-    });
-
-    expect(screen.getByText("Retry image")).toBeTruthy();
-  });
-
-  it("manual retry resets state and no stray automatic retry fires afterward", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    act(() => {
-      fireEvent.error(img);
-    });
-    const srcAfterExhaustion = img.src;
-
-    act(() => {
-      fireEvent.click(screen.getByText("Retry image"));
-    });
-    expect(screen.queryByText("Retry image")).toBeNull();
-
-    // No pending timer should still be armed from before the manual retry --
-    // advancing well past the retry interval must not change src again on
-    // its own (that would mean a stray automatic retry fired).
-    advanceAndRefreshHeartbeat(rerender, 5000);
-    img = screen.getByAltText("head_camera") as HTMLImageElement;
-    expect(img.src).not.toBe(srcAfterExhaustion);
-    const srcAfterWait = img.src;
-    advanceAndRefreshHeartbeat(rerender, 5000);
-    img = screen.getByAltText("head_camera") as HTMLImageElement;
-    expect(img.src).toBe(srcAfterWait);
-  });
-});
 
 /** Finds the `<summary>` for a named tree branch (e.g. "Left controller",
  * "Left hand") by its name span, which is unique per branch. */
@@ -459,7 +362,7 @@ describe("a hand whose glove delivers nothing", () => {
       reason,
       error: "",
     });
-    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], cameras: [], network_check: null };
+    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], network_check: null };
     const hands = makeTracking({ handLeft: handDisplay(syntheticHand("left")), handRight: handDisplay(syntheticHand("right")) });
     mockState(
       makeState({
@@ -496,26 +399,18 @@ describe("a hand whose glove delivers nothing", () => {
 });
 
 describe("the cameras of the session details", () => {
-  const cameraStatus = (name: string) => ({ name, stream_id: 1, status: DeviceState.CONNECTED, reason: StatusReason.NONE, error: "", intrinsics: null });
-  const statusWith = (cameras: unknown[]) => ({ status: { providers: [], devices: [], cameras } }) as unknown as CaptureStatusResponse;
+  const statusWith = () => ({ status: { providers: [], devices: [] } }) as unknown as CaptureStatusResponse;
   const camerasSection = () => screen.getByRole("heading", { name: "Cameras" }).closest("section") as HTMLElement;
   const overLiveKit = "3 cameras arrive over LiveKit: head, left_wrist, right_wrist. Their state is on the camera tiles and in the Devices checklist.";
 
   it("names the cameras that arrive over LiveKit and never says that none is selected beside them", () => {
-    render(<SourceStatusList response={statusWith([])} live freshnessLabel={null} liveKitCameras={["head", "left_wrist", "right_wrist"]} />);
+    render(<SourceStatusList response={statusWith()} live freshnessLabel={null} liveKitCameras={["head", "left_wrist", "right_wrist"]} />);
     expect(within(camerasSection()).getByText(overLiveKit)).toBeTruthy();
     expect(screen.queryByText("No cameras selected.")).toBeNull();
   });
 
-  it("lists the capture server's cameras and the LiveKit ones together", () => {
-    render(<SourceStatusList response={statusWith([cameraStatus("cam_head")])} live freshnessLabel={null} liveKitCameras={["left_wrist"]} />);
-    expect(within(camerasSection()).getByText("cam_head")).toBeTruthy();
-    expect(within(camerasSection()).getByText("1 camera arrives over LiveKit: left_wrist. Their state is on the camera tiles and in the Devices checklist.")).toBeTruthy();
-    expect(screen.queryByText("No cameras selected.")).toBeNull();
-  });
-
-  it("says no camera is selected only of a session with no camera of either kind", () => {
-    render(<SourceStatusList response={statusWith([])} live freshnessLabel={null} />);
+  it("says no camera is selected only of a session with no LiveKit camera", () => {
+    render(<SourceStatusList response={statusWith()} live freshnessLabel={null} />);
     expect(within(camerasSection()).getByText("No cameras selected.")).toBeTruthy();
     expect(liveKitCamerasLine([])).toBeNull();
   });

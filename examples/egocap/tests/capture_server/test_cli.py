@@ -10,12 +10,23 @@ from capture_server.__main__ import main
 from capture_server.server import _build_arg_parser
 
 
-def test_camera_option_is_rejected_with_mock(capsys):
-    """--camera configures real OAK-D devices; mock cameras keep their fixed settings."""
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--camera", "front=ABC"],
+        ["--camera-width", "640"],
+        ["--camera-height", "480"],
+        ["--camera-fps", "30"],
+        ["--camera-quality", "80"],
+        ["--camera-usb-speed", "super"],
+    ],
+)
+@pytest.mark.parametrize("mode", [["--mock"], []])
+def test_camera_options_are_unknown_options(capsys, mode, flags):
     with pytest.raises(SystemExit) as excinfo:
-        main(["--mock", "--camera", "front=ABC"])
+        main([*mode, *flags])
     assert excinfo.value.code == 2
-    assert "only applies to real" in capsys.readouterr().err
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 def test_mock_only_options_are_rejected_with_real_acquisition(capsys):

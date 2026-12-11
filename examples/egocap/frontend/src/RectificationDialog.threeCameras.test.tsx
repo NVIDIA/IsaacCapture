@@ -33,7 +33,7 @@ const RIGHT: RectificationCamera = {
   plan: null,
   applied: null,
   stream: { source_size_wh: [1280, 960], divisor: 2, published_size_wh: [640, 480] },
-  preview_source: "live",
+  preview_source: "take",
 };
 const THREE_BRIDGED: RectificationListing = { ...RECTIFICATION_FIXTURE, cameras: [{ ...HEAD, camera: "head" }, LEFT, RIGHT] };
 

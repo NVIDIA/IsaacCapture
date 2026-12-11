@@ -14,11 +14,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 
 import pytest
 import zarr
 
+from egocap_web import recording_session
+from egocap_web.calibration_frames import NewestFrames, WatchedLiveKitSource
 from egocap_web.recording_adapter import MANUS_GLOVE_SPEC, PICO_CONTROLLER_SPEC, RecordingIngress
 from egocap_web.recording_command import RecordingContext, handle_recording_command
 from egocap_web.recording_session import CoordinatorBusyError, RecordingSessionCoordinator
@@ -193,6 +196,64 @@ async def test_a_video_feed_that_fails_while_the_take_is_only_held_refuses_the_s
     await station.coordinator.close()
 
 
+class ManualClock:
+    """Stands in for the ``time`` module inside ``recording_session`` so a test drives ``monotonic`` alone."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.now = 1000.0
+        monkeypatch.setattr(recording_session, "time", self)
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+async def test_a_tracking_source_that_stops_while_video_keeps_arriving_interrupts_the_take_before_stop(
+    tmp_path, monkeypatch
+):
+    clock = ManualClock(monkeypatch)
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=WatchedLiveKitSource(source, NewestFrames()))
+    episode = await station.coordinator.start_episode("alex")
+    station.deliver(1.0)
+    assert source.on_frame is not None
+    source.on_frame()
+    assert station.coordinator.snapshot().service.phase is not RecordingPhase.RECOVERY_REQUIRED
+    # No tracking arrives from here on; the next video frame past the throttle interval runs the check.
+    station.ready = (False, "tracking source is stale or has no sample yet")
+    clock.now += recording_session._VIDEO_READINESS_INTERVAL_S
+    source.on_frame()
+    for _ in range(300):
+        if station.coordinator.snapshot().service.phase is RecordingPhase.RECOVERY_REQUIRED:
+            break
+        await asyncio.sleep(0.01)
+    assert [p.episode_id for p in station.coordinator.pending_episodes()] == [episode.episode_id]
+    await station.coordinator.close()
+
+
+async def test_many_video_frames_within_one_interval_run_the_readiness_check_once(tmp_path, monkeypatch):
+    clock = ManualClock(monkeypatch)
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=WatchedLiveKitSource(source, NewestFrames()))
+    await station.coordinator.start_episode("alex")
+    checks: list[int] = []
+    station.coordinator._readiness_check = lambda: (checks.append(1), (True, None))[1]
+    interval = recording_session._VIDEO_READINESS_INTERVAL_S
+    clock.now += interval
+    for _ in range(200):
+        source.on_frame()
+    assert len(checks) == 1
+    clock.now += interval / 2
+    source.on_frame()
+    assert len(checks) == 1
+    clock.now += interval / 2
+    source.on_frame()
+    assert len(checks) == 2
+    await station.coordinator.close()
+
+
 ECHO = "head: the recording ingress is no longer accepting frames"
 
 
@@ -259,7 +320,7 @@ async def test_a_refused_stop_leaves_the_take_recording_with_nothing_said_to_be_
 
 async def test_a_feed_that_cannot_be_started_refuses_the_start_and_holds_nothing(tmp_path, monkeypatch):
     class FeedCannotStart(FakeSource):
-        def start(self, ingress, on_failure) -> None:
+        def start(self, ingress, on_failure, on_frame=None) -> None:
             raise ValueError("no recording source for a stream")
 
     station = Station(tmp_path, monkeypatch, livekit_source=FeedCannotStart([]))

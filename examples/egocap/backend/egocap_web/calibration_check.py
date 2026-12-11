@@ -46,7 +46,7 @@ from egocap.calibration.files import (
 from egocap.calibration.live_check import LiveCheck
 from egocap.calibration.rectification_files import StreamsState
 
-from .calibration_check_pictures import DeliveredPictures, Picture, Pictures, VideoRoom
+from .calibration_check_pictures import Picture, Pictures, VideoRoom
 from .calibration_common import (
     HEAD_ROLE,
     ROLE_PHRASES,
@@ -234,21 +234,18 @@ class LiveCheckService:
             if streams_unknown(self._streams):
                 raise CalibrationRefusal(409, RECTIFIED_UNKNOWN)
             stream = None if self._room is None else self._room.stream(camera)
-            if stream is not None:
-                # Said before the room is joined: nothing that waiting in it could change.
-                unusable = self._room.refusal(stream)
-                if unusable is not None:
-                    raise CalibrationRefusal(409, bounded(unusable))
-            elif self._monitor.preview.camera(camera) is None:
+            if stream is None:
                 raise CalibrationRefusal(409, NO_LIVE_PICTURE)
+            # Said before the room is joined: nothing that waiting in it could change.
+            unusable = self._room.refusal(stream)
+            if unusable is not None:
+                raise CalibrationRefusal(409, bounded(unusable))
             lens, headset_camera, lag_s, corrected = await asyncio.to_thread(self._installed, camera)
             # A take may have started while the files were read.
             self._refuse_beside_a_take()
             # The check before this one leaves the room before this one joins it.
             await self._end(None)
-            pictures: Pictures = (
-                DeliveredPictures(self._monitor.preview, camera) if stream is None else self._room.pictures(stream)
-            )
+            pictures: Pictures = self._room.pictures(stream)
             pictures.open()
             now = self._monotonic()
             check = _Check(camera, board, lens, headset_camera, corrected, lag_s, now, pictures, now)

@@ -37,14 +37,15 @@ class Source:
         self.calls: list[str] = []
         self.ingress = None
         self.on_failure = None
+        self.on_frame = None
         self.stop_error: Exception | None = None
 
     async def prepare(self) -> None:
         self.calls.append("prepare")
 
-    def start(self, ingress, on_failure) -> None:
+    def start(self, ingress, on_failure, on_frame=None) -> None:
         self.calls.append("start")
-        self.ingress, self.on_failure = ingress, on_failure
+        self.ingress, self.on_failure, self.on_frame = ingress, on_failure, on_frame
 
     def timing_evidence(self):
         self.calls.append("timing_evidence")
@@ -159,6 +160,17 @@ async def test_the_watched_source_passes_every_call_on_and_notes_each_frame_on_i
     await watched.stop()
     # The frames were of a take that has ended: none of them guides the next one.
     assert source.calls[-1] == "stop" and frames.newest(HEAD) is None and frames.newest(WRIST) is None
+
+
+async def test_the_watched_source_hands_the_takes_per_frame_callback_to_the_source():
+    source = Source()
+    watched = WatchedLiveKitSource(source, NewestFrames())
+
+    def on_frame() -> None:
+        pass
+
+    watched.start(Ingress(), lambda reason: None, on_frame)
+    assert source.on_frame is on_frame
 
 
 async def test_the_frames_of_a_take_are_forgotten_also_when_leaving_the_room_fails():

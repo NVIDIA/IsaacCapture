@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from capture_server import protocol as p
 from capture_server.clock_exchange import ClockMapping
 from capture_server.livekit_receiver import ReceivedFrame
+from capture_server.server import ServerConfig
 from egocap.calibration.files import HEAD_EXTRINSICS, HEAD_INTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap_web import calibration_check as check_module
 from egocap_web import calibration_check_pictures as pictures_module
@@ -40,9 +41,11 @@ from egocap_web.calibration_check import (
     TAKE_RUNNING,
     LiveCheckService,
 )
-from egocap_web.calibration_check_pictures import WAITING, DeliveredPictures, RoomPictures, VideoRoom
+from egocap_web.calibration_check_pictures import WAITING, RoomPictures, VideoRoom
 from egocap_web.calibration_frames import NewestFrames, WatchedLiveKitSource
+from egocap_web.calibration_service import NO_LIVE_PICTURE
 from egocap_web.livekit_recording import CLOCK_MAPPING, FIRST_FRAME, JOINING, LiveKitRecordingSource
+from tests.backend.real_room import HEAD_STREAM, feed_the_room, livekit_room, wait_until_ready  # noqa: F401
 from tests.backend.test_calibration_check import BOARD, LOOK_S, POSE_S, World, board_at, refused, tree
 from tests.backend.test_calibration_service import CAMERA_TAKE
 from tests.backend.test_livekit_recording_source import FakeReceiver, livekit_stream
@@ -614,37 +617,16 @@ async def test_a_check_started_again_leaves_the_room_before_it_joins_it_again(wo
     FakeReceiver.start_gate.set()
 
 
-# --- a camera the capture server delivers, beside one that arrives over the room ------------------------------
+# --- a camera the room does not carry ---------------------------------------------------------------------------
 
 
-async def test_a_camera_the_capture_server_delivers_joins_no_room_and_has_no_lease(tmp_path):
+async def test_a_camera_the_room_does_not_carry_is_refused_a_check_and_joins_no_room(tmp_path):
     world = RoomWorld(tmp_path)
     # The head role is filled by a camera the room does not carry.
     world.service._room = VideoRoom(lambda camera: None, lambda name: "token", LOCAL_CAPTURE, lambda: world.now)
     world.show(0.25)
-    started = await world.service.start({"board": BOARD})
-    assert (started["video_room"], started["waiting"], started["note"]) == (False, None, READS_ONLY)
-    # Left alone for longer than a lease: it holds nothing, and goes on when the page asks again.
-    world.now += 3 * LEASE_SECONDS
-    await asyncio.sleep(0.05)
-    world.show(0.5)
-    assert (await world.service.poll())["available"] is True
+    assert await refused(world.service.start({"board": BOARD}), 409) == NO_LIVE_PICTURE
     assert FakeReceiver.instances == []
-    # A take ends it all the same: a check and a take never run together.
-    await world.service.yield_to_take()
-    assert await refused(world.service.poll(), 404) == ENDED_FOR_TAKE
-
-
-async def test_the_capture_servers_pictures_have_nothing_to_wait_for_and_nothing_to_give_up():
-    delivered = DeliveredPictures(SimpleNamespace(camera=lambda name: None), HEAD)
-    delivered.open()
-    assert (delivered.in_room, delivered.newest(), delivered.waiting(), delivered.failure()) == (
-        False,
-        None,
-        None,
-        None,
-    )
-    await delivered.close()
 
 
 async def test_the_rooms_pictures_hold_no_place_in_the_room_before_they_are_opened_or_after_they_are_closed():
@@ -663,15 +645,14 @@ async def test_the_rooms_pictures_hold_no_place_in_the_room_before_they_are_open
 def test_the_real_application_joins_the_room_for_a_check_leaves_it_for_a_take_and_leaves_it_at_shutdown(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    """The real application against the real CaptureServer in its mock mode. The mock offers its head camera as
-    JPEGs; the check is told the camera arrives over LiveKit, so that it goes to the room, which is the
-    recorder's tests' stand-in. Everything between the two is the application's."""
+    """The real application against the real CaptureServer in its mock mode, which offers the head camera over
+    LiveKit; the room is the recorder's tests' stand-in. Everything between the two is the application's."""
     from egocap_web import app as app_module
     from egocap_web.app import app as real_app
 
     camera, root = "head_human_camera", "/api/calibration"
     station_file = tmp_path / "station.yaml"
-    station_file.write_text(f"video_sources:\n- type: oak_camera\n  name: {camera}\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     calibration = tmp_path / "calibration"
     calibration.mkdir()
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
@@ -682,7 +663,10 @@ def test_the_real_application_joins_the_room_for_a_check_leaves_it_for_a_take_an
     monkeypatch.setenv("LIVEKIT_API_KEY", "key")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path / "recordings")
-    server = _ServerThread(unused_tcp_port)
+    stream = HEAD_STREAM
+    width, height = stream.width, stream.height
+    FakeReceiver.tracks = {STREAM_ID: HEAD_STREAM.track}
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(stream,)))
     try:
         with TestClient(real_app) as client:
             check, context, monitor = (
@@ -691,9 +675,7 @@ def test_the_real_application_joins_the_room_for_a_check_leaves_it_for_a_take_an
                 client.app.state.monitor,
             )
             auth = {"X-Control-Token": context.control_token}
-            _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.camera(camera) is not None)
-            width, height = monitor.camera_size(camera)
-            stream = dataclasses.replace(livekit_stream(STREAM_ID, width=width, height=height), name=camera)
+            _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
             lens = {
                 "model": "pinhole",
                 "K": [[0.7 * width, 0.0, width / 2], [0.0, 0.7 * width, height / 2], [0.0, 0.0, 1.0]],
@@ -706,23 +688,20 @@ def test_the_real_application_joins_the_room_for_a_check_leaves_it_for_a_take_an
             )
             roles = {"camera_roles": {"ego": camera}}
             assert client.put("/api/operator-settings", json=roles, headers=auth).status_code == 200
-            # The tool reads the overview when it opens, which is when the stored roles are read again; it says
-            # of this camera what the capture session says: delivered by the capture server.
-            assert client.get(root, headers=auth).json()["cameras"][0]["video_room"] is False
-            # The application asks the capture monitor which cameras arrive over LiveKit, and knows the capture
-            # server is this machine. The mock delivers this camera itself, so the monitor is made to say it
-            # arrives over LiveKit: the overview and the check both go by it.
-            assert check._room.stream(camera) is None and check._room._capture_server_url.startswith(
-                "ws://127.0.0.1:"
-            )
-            monitor.livekit_stream = lambda name: stream if name == camera else None
+            # The capture session offers this camera over LiveKit, and the capture server is this machine.
             assert client.get(root, headers=auth).json()["cameras"][0]["video_room"] is True
+            assert check._room._capture_server_url.startswith("ws://127.0.0.1:")
+
+            # The recorder stands in the room, and the pictures it takes are fed to it.
+            feed_the_room(client)
+            wait_until_ready(client)
+            standing = len(FakeReceiver.instances)
 
             started = client.post(f"{root}/check", json={"board": BOARD}, headers=auth)
             assert started.status_code == 200, started.json()
             assert (started.json()["video_room"], started.json()["waiting"]) == (True, WAITING[JOINING])
-            _poll_until_sync(lambda: len(FakeReceiver.instances) == 1)
-            joined = FakeReceiver.instances[0]
+            _poll_until_sync(lambda: len(FakeReceiver.instances) > standing)
+            joined = FakeReceiver.instances[-1]
             # A token the room would accept: signed, for the stream's room.
             assert joined.token.count(".") == 2 and [s.name for s in joined.streams] == [camera]
 
@@ -755,16 +734,15 @@ def test_the_real_application_joins_the_room_for_a_check_leaves_it_for_a_take_an
             # And none is started beside the take.
             beside = client.post(f"{root}/check", json={"board": BOARD}, headers=auth)
             assert (beside.status_code, beside.json()) == (409, {"detail": TAKE_RUNNING})
-            assert len(FakeReceiver.instances) == 1
             time.sleep(0.3)
             assert client.post(f"{root}/recording/cancel", json={}, headers=auth).status_code == 200
 
             # The take over, a check joins the room again, and the application leaves it when it shuts down.
             again = client.post(f"{root}/check", json={"board": BOARD}, headers=auth)
             assert again.status_code == 200, again.json()
-            _poll_until_sync(lambda: len(FakeReceiver.instances) == 2)
-            assert FakeReceiver.instances[1].stops == 0
-        assert FakeReceiver.instances[1].stops == 1
+            _poll_until_sync(lambda: FakeReceiver.instances[-1] is not joined)
+            assert FakeReceiver.instances[-1].stops == 0
+        assert FakeReceiver.instances[-1].stops == 1
     finally:
         server.stop()
 
@@ -778,7 +756,7 @@ def test_a_check_that_cannot_be_closed_does_not_cut_the_applications_shutdown_sh
     from egocap_web.app import app as real_app
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))

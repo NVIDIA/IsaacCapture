@@ -26,7 +26,7 @@ vi.mock("livekit-client", async () => {
   };
 });
 
-function snapshot(names: string[], offered: LiveKitStreamDescriptor[] = []): PreviewSnapshot {
+function snapshot(offered: LiveKitStreamDescriptor[] = []): PreviewSnapshot {
   return {
     version: 1,
     type: 3,
@@ -41,7 +41,6 @@ function snapshot(names: string[], offered: LiveKitStreamDescriptor[] = []): Pre
     error_message: null,
     binary_generation: 1,
     tracking: null,
-    cameras: names.map((name, i) => ({ stream_id: i + 1, name, url: `/stream${i + 1}?a=1`, sequence: null, age_ms: null, diagnostic: null })),
     visualization: null,
   } as PreviewSnapshot;
 }
@@ -65,27 +64,21 @@ afterEach(() => {
 });
 
 describe("CameraGrid with offered LiveKit streams", () => {
-  it("renders LiveKit tiles beside MJPEG tiles, with the MJPEG camera keeping the primary slot", async () => {
+  it("renders one tile per offered LiveKit stream, with no preview-only badge", async () => {
     stubFetch(200, { token: "tok" });
-    const { container } = render(
-      <CameraGrid snapshot={snapshot(["head_camera"], STREAMS)} live={true} receivedAtMonotonic={performance.now()} />,
-    );
+    const { container } = render(<CameraGrid snapshot={snapshot(STREAMS)} />);
     await settled();
-    expect(screen.getByText("head_camera")).not.toBeNull();
     expect(screen.getByText("Head left", { exact: false })).not.toBeNull();
     expect(screen.getByText("Head right", { exact: false })).not.toBeNull();
     expect(screen.queryByText(/Preview only/)).toBeNull();
     expect(container.querySelector(".camera-preview-badge")).toBeNull();
-    expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n3");
-    const primary = container.querySelectorAll(".camera-tile--primary");
-    expect(primary).toHaveLength(1);
-    expect(primary[0].textContent).toContain("head_camera");
+    expect(container.querySelectorAll(".camera-tile")).toHaveLength(STREAMS.length);
   });
 
-  it("shows only LiveKit tiles, the first as primary, when CaptureServer has no cameras", async () => {
+  it("shows the first LiveKit tile as primary", async () => {
     stubFetch(200, { token: "tok" });
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot(STREAMS)} />,
     );
     await settled();
     expect(screen.queryByText("No cameras selected.")).toBeNull();
@@ -95,7 +88,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
   it("gives two head tiles equal primary weight with the heads-only layout", async () => {
     stubFetch(200, { token: "tok" });
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot(STREAMS)} />,
     );
     await settled();
     const grid = container.querySelector<HTMLElement>(".camera-grid-items");
@@ -112,7 +105,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       { ...STREAMS[0], stream_id: 18, name: "Wrist left", track: "wrist" },
     ];
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot(offered)} />,
     );
     await settled();
     const grid = container.querySelector<HTMLElement>(".camera-grid-items");
@@ -136,7 +129,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       track: `sensing-${name}`,
     }));
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot(offered)} />,
     );
     await settled();
     const grid = container.querySelector<HTMLElement>(".camera-grid-items");
@@ -156,7 +149,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       track: `sensing-${name}`,
     }));
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot(offered)} />,
     );
     await settled();
     const grid = container.querySelector<HTMLElement>(".camera-grid-items");
@@ -168,7 +161,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
   it("keeps the single-tile layout when only one LiveKit tile is offered", async () => {
     stubFetch(200, { token: "tok" });
     const { container } = render(
-      <CameraGrid snapshot={snapshot([], [STREAMS[0]])} live={false} receivedAtMonotonic={null} />,
+      <CameraGrid snapshot={snapshot([STREAMS[0]])} />,
     );
     await settled();
     expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n1");
@@ -180,7 +173,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
   it("tells the backend what its LiveKit tiles see once it holds the control token, and nothing without it", async () => {
     const fetchFn = stubFetch(200, { token: "tok" });
     const reports = () => fetchFn.mock.calls.filter(([path]) => path === "/api/setup/livekit-preview").map(([, init]) => JSON.parse((init as RequestInit).body as string).streams);
-    const view = (controlToken: string | null) => <CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} controlToken={controlToken} />;
+    const view = (controlToken: string | null) => <CameraGrid snapshot={snapshot(STREAMS)} controlToken={controlToken} />;
     const { rerender } = render(view(null));
     await settled();
     await new Promise((r) => setTimeout(r, SIGHT_REPORT_MS + 200));
@@ -200,7 +193,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       { ...STREAMS[0], stream_id: 16, name: "Head", track: "head" },
       { ...STREAMS[0], stream_id: 19, name: "Wrist right", track: "wrist-right" },
     ];
-    const { container } = render(<CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} />);
+    const { container } = render(<CameraGrid snapshot={snapshot(offered)} />);
     await settled();
     expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n3");
     const primary = container.querySelectorAll(".camera-tile--primary");
@@ -217,7 +210,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       { ...STREAMS[0], stream_id: 18, name: "Cam B", track: "b" },
       { ...STREAMS[0], stream_id: 19, name: "Cam C", track: "c" },
     ];
-    const { container } = render(<CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} cameraRoles={{ ego: "Cam B", wrist_left: "Head", wrist_right: "Cam C" }} />);
+    const { container } = render(<CameraGrid snapshot={snapshot(offered)} cameraRoles={{ ego: "Cam B", wrist_left: "Head", wrist_right: "Cam C" }} />);
     await settled();
     const primary = container.querySelectorAll(".camera-tile--primary");
     expect(primary).toHaveLength(1);
@@ -230,7 +223,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
       { ...STREAMS[0], stream_id: 18, name: "Cam A", track: "a" },
       { ...STREAMS[0], stream_id: 19, name: "Cam B", track: "b" },
     ];
-    const { container } = render(<CameraGrid snapshot={snapshot([], offered)} live={false} receivedAtMonotonic={null} cameraRoles={{ ego: "offline_camera" }} />);
+    const { container } = render(<CameraGrid snapshot={snapshot(offered)} cameraRoles={{ ego: "offline_camera" }} />);
     await settled();
     expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n2");
     const primary = container.querySelectorAll(".camera-tile--primary");
@@ -238,22 +231,21 @@ describe("CameraGrid with offered LiveKit streams", () => {
     expect(primary[0].textContent).toContain("Cam A");
   });
 
-  it("does not contact the backend and keeps MJPEG behavior when no streams are offered", async () => {
+  it("does not contact the backend and shows the empty note when no streams are offered", async () => {
     const fetchFn = stubFetch(200, { token: "tok" });
-    const { container, rerender } = render(<CameraGrid snapshot={null} live={false} receivedAtMonotonic={null} />);
+    const { rerender } = render(<CameraGrid snapshot={null} />);
     await settled();
     expect(screen.getByText("No cameras selected.")).not.toBeNull();
     expect(screen.queryByText(/LiveKit preview unavailable/)).toBeNull();
-    rerender(<CameraGrid snapshot={snapshot(["a", "b"])} live={true} receivedAtMonotonic={performance.now()} />);
-    expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n2");
-    expect(screen.queryByText(/Preview only/)).toBeNull();
+    rerender(<CameraGrid snapshot={snapshot()} />);
+    expect(screen.getByText("No cameras selected.")).not.toBeNull();
     expect(FakeRoom.instances).toHaveLength(0);
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("shows the unavailable note with the backend detail when the token cannot be issued", async () => {
     stubFetch(503, { detail: "LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be set" });
-    render(<CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} />);
+    render(<CameraGrid snapshot={snapshot(STREAMS)} />);
     await settled();
     expect(screen.getByText(/LiveKit preview unavailable: LIVEKIT_API_KEY/)).not.toBeNull();
   });
@@ -265,7 +257,7 @@ describe("CameraGrid with offered LiveKit streams", () => {
         throw new TypeError("fetch failed");
       }),
     );
-    render(<CameraGrid snapshot={snapshot([], STREAMS)} live={false} receivedAtMonotonic={null} />);
+    render(<CameraGrid snapshot={snapshot(STREAMS)} />);
     await settled();
     expect(screen.getByText("LiveKit preview unavailable: Cannot reach the backend")).not.toBeNull();
   });
