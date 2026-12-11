@@ -17,11 +17,11 @@ from .readiness import readiness
 
 DESCRIPTOR = GateDescriptor(
     id="joint_quality",
-    version="1.0",
+    version="1.1",
     purpose="Can the recorded movement be mapped onto the benchmark robot as smooth commands within its limits?",
     members={cid: desc.version for cid, (desc, _) in sorted(MEMBERS.items())},
     gate_rule_id="joint_quality_gate_rule",
-    gate_rule_version="1.0",
+    gate_rule_version="1.1",
     scoring_rule=(
         "composite = the lowest score among the required members. Verdict via the shared readiness rule: "
         "Incomplete if a required member is unavailable or errored (the composite is then null); else "
@@ -62,10 +62,11 @@ def score(members: Mapping[str, dict[str, Any]], profile: Profile) -> dict[str, 
         gaps.append("no member could be measured: " + "; ".join(unassessed))
     levels = {c: m["level"] for c, m in required.items()}
     maxima = {c: CRITERIA[c][0].max_level for c in required}
-    verdict, failed, unmet = readiness(levels, maxima, profile.minimum_levels, incomplete=bool(gaps))
+    errors = [c for c, m in members.items() if m["status"] == "error"]
+    # An errored member, optional or not, cannot be assessed, so the gate is incomplete.
+    verdict, failed, unmet = readiness(levels, maxima, profile.minimum_levels, incomplete=bool(gaps or errors))
     verdict = verdict or "Incomplete"  # readiness has no verdict for zero criteria; none measured is incomplete
     result.update(verdict=verdict, failed_criteria=failed, must_have_unmet=unmet)
-    errors = [c for c, m in members.items() if m["status"] == "error"]
     if errors:
         reason = "; ".join(f"{c}: {members[c]['diagnostic']['reason']}" for c in errors)
         return {**result, "status": "error", "diagnostic": {"reason": reason}, "explanation": reason}

@@ -183,3 +183,12 @@ def test_tool_frame_and_matrix_and_file_errors(tmp_path):
         load_robot_profile(tmp_path / "list.yaml")
     with pytest.raises(sdk.ValidationError, match="cannot be read"):
         load_robot_profile(tmp_path / "absent.yaml")
+
+
+def test_parent_cycle_is_rejected(tmp_path):
+    """Two links naming each other as parents never reach the base, and are refused."""
+    cyclic = """<robot name="c"><link name="base"/>
+<joint name="a" type="fixed"><parent link="y"/><child link="x"/></joint>
+<joint name="b" type="fixed"><parent link="x"/><child link="y"/></joint></robot>"""
+    with pytest.raises(sdk.ValidationError, match="cycle"):
+        planar(tmp_path, cyclic).chain("base", "x")
