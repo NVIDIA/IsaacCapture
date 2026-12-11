@@ -243,6 +243,12 @@ bool EncodedDecoder::decode(EncodedEvent& event,
                                    SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
     if (!s.scale)
         throw std::runtime_error("Cannot convert decoded video to RGBA");
+    // A cached context does not track per-frame color metadata.
+    const int matrix = s.frame->colorspace == AVCOL_SPC_UNSPECIFIED ? SWS_CS_DEFAULT : s.frame->colorspace;
+    const int* coefficients = sws_getCoefficients(matrix);
+    if (sws_setColorspaceDetails(
+            s.scale, coefficients, s.frame->color_range == AVCOL_RANGE_JPEG, coefficients, 1, 0, 1 << 16, 1 << 16) < 0)
+        throw std::runtime_error("Cannot configure decoded video color conversion");
     auto pixels = std::make_shared<std::vector<std::uint8_t>>(std::size_t(w) * h * 4);
     output.width = w;
     output.height = h;
