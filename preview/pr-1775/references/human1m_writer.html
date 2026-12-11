@@ -571,7 +571,7 @@ warning.</p></li>
 <p>All episodes must be ended first. Returns <code class="docutils literal notranslate"><span class="pre">None</span></code>: the outcome is carried by findings (<code class="docutils literal notranslate"><span class="pre">effect</span></code> is
 <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> when the shard could not be published) and by the destination, which exists
 only when the shard was published. A blocked shard leaves <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> for
-<a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">discard()</span></code></a>. Do not call from a validation handler.</p>
+<a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">discard()</span></code></a>. Do not call from a validation handler or an <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> callback.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -582,7 +582,7 @@ only when the shard was published. A blocked shard leaves <code class="docutils 
 written, running callbacks finish, and only this handle’s <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> is removed, so the
 destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
 published shard raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> and never touches it. A cleanup failure is delivered as a
-<code class="docutils literal notranslate"><span class="pre">shard.discard</span></code> finding and raised as <code class="docutils literal notranslate"><span class="pre">WriterError</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">shard.discard</span></code> finding and raised as <code class="docutils literal notranslate"><span class="pre">WriterError</span></code>. Not callable from an <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> callback.</p>
 </dd></dl>
 
 </dd></dl>
@@ -955,7 +955,7 @@ the shard as verified.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>

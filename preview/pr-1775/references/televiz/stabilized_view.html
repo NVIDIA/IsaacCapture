@@ -487,8 +487,9 @@ camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age   
 pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
 </pre></div>
 </div>
-<p>Then run it in the headset, the default mode. On a Jetson Orin, first add <code class="docutils literal notranslate"><span class="pre">composition:</span>
-<span class="pre">builtin</span></code> under <code class="docutils literal notranslate"><span class="pre">render</span></code> in the config (<a class="reference internal" href="setup.html#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>):</p>
+<p>Then run it in the headset, the default mode. On a Jetson Orin, run
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/stabilized/synthetic_orin.yaml" rel="noopener noreferrer" target="_blank">configs/stabilized/synthetic_orin.yaml</a> in its place: it sets <code class="docutils literal notranslate"><span class="pre">composition:</span>
+<span class="pre">builtin</span></code> under <code class="docutils literal notranslate"><span class="pre">render</span></code> (<a class="reference internal" href="setup.html#televiz-jetson"><span class="std std-ref">On a Jetson</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/synthetic.yaml
 </pre></div>
 </div>
@@ -910,7 +911,7 @@ stage is done with it, and <code class="docutils literal notranslate"><span clas
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>

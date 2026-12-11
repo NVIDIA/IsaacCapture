@@ -491,7 +491,7 @@ exists for those platforms only.</p></li>
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>. The plugin is not part of the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>
 wheel.</p></li>
 <li><p>An <strong>OAK-D</strong> stereo camera on USB 3, attached to the machine that runs Pose Provider, and
-DepthAI 3 installed.</p></li>
+DepthAI 3 installed as <a class="reference internal" href="../device/cameras/oak.html#oak-camera-oak"><span class="std std-ref">the OAK camera page</span></a> describes.</p></li>
 <li><p>An <strong>OpenXR runtime</strong> for the poses to go through. This guide uses the
 <a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR service</span></a>. No headset is needed.</p></li>
 </ul>
@@ -521,13 +521,11 @@ it. Read “External materials” in the
 pose printer:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_POSE_PROVIDER<span class="o">=</span>ON<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-DPOSE_ENGINE_CUVSLAM<span class="o">=</span>ON<span class="w"> </span>-DCUVSLAM_ROOT<span class="o">=</span><span class="nv">$HOME</span>/cuvslam<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON
+<span class="w">    </span>-DBUILD_PLUGIN_CAMERA_OAK<span class="o">=</span>ON<span class="w"> </span>-DCMAKE_PREFIX_PATH<span class="o">=</span><span class="nv">$HOME</span>/depthai
 cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--target<span class="w"> </span>pose_provider_plugin<span class="w"> </span>camera_oak_plugin<span class="w"> </span>se3_printer
 </pre></div>
 </div>
-<p>CMake finds DepthAI through <code class="docutils literal notranslate"><span class="pre">depthai_DIR</span></code> or <code class="docutils literal notranslate"><span class="pre">CMAKE_PREFIX_PATH</span></code>; without it, the camera
-plugin is skipped with a warning at configuration.</p>
 </li>
 <li><p><strong>The OAK-D udev rule.</strong> Without it, DepthAI cannot open the device. Install it once, then
 unplug and reconnect the camera:</p>
@@ -576,9 +574,9 @@ Running
 ./build/examples/schemaio/se3_printer<span class="w"> </span>pose_run1
 </pre></div>
 </div>
-<p><strong>You should see</strong> about 30 lines a second, one per check for the newest pose: <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code>
-for the first ones, then positions in meters once the engine tracks. Move the camera and watch them
-change:</p>
+<p><strong>You should see</strong> about 30 lines a second, one per check for the newest pose, with positions in
+meters once the engine tracks; a printer that starts before then shows <code class="docutils literal notranslate"><span class="pre">[tracking</span> <span class="pre">lost]</span></code> first.
+Move the camera and watch them change:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Sample 429 pos=[-0.001, -0.000, -0.001] quat(xyzw)=[0.001, -0.000, 0.001, 1.000]
 </pre></div>
 </div>
@@ -681,12 +679,16 @@ end of exposure for the OAK-D.</p></li>
 <li><p><strong>Start-up.</strong> Samples are not valid until the engine reports that it tracks. Hold the camera
 still and aim it at a textured, well-lit scene while it starts.</p></li>
 <li><p><strong>Lost tracking can end the run.</strong> The run fails on an engine error, and on whatever else the
-adapter treats as one; the cuVSLAM adapter fails it when tracking is lost or a pose jumps faster
-than a camera moves. Nothing restarts a run; start a new one, which starts a new map.</p></li>
+adapter treats as one; the cuVSLAM adapter fails it when tracking is lost, when a pose jumps
+faster than a camera moves, and when a frame is captured more than 125 ms after the previous
+one, since its odometry can miss a turn made in a longer gap. A camera at 8 frames per second
+or slower therefore cannot be tracked with it. A single frame in which the engine finds nothing
+to track, as can happen with covered lenses, a blank surface or an over-exposed image, also ends
+the run. Nothing restarts a run; start a new one, which starts a new map.</p></li>
 <li><p><strong>A valid pose can still be wrong.</strong> An engine can keep reporting that it tracks when its poses
-are off, for example after a short gap in the frames or on a dark, noisy image, and they can stay
-off for the rest of the run. An application that must catch this needs its own check on the
-poses.</p></li>
+are off, for example after a gap in the frames during a fast turn, even one too short to end the
+run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
+that must catch this needs its own check on the poses.</p></li>
 <li><p><strong>Drift.</strong> Unless the engine closes loops, the pose drifts with the distance traveled. Move
 steadily: a blurred image tracks poorly.</p></li>
 </ul>
@@ -709,7 +711,15 @@ system yet. Right after <code class="docutils literal notranslate"><span class="
 device profile named <code class="docutils literal notranslate"><span class="pre">auto-*</span></code> has no system until a headset connects; use a fixed one, such as
 the default <code class="docutils literal notranslate"><span class="pre">Quest3</span></code>.</p></li>
 <li><p><strong>The printer shows only “[tracking lost]”</strong>, or <strong>“Run failed (Engine): … lost tracking”</strong> —
-see <a class="reference internal" href="#tracking">Tracking</a>: aim at a textured, well-lit scene, hold still at start, and start a new run.</p></li>
+see <a class="reference internal" href="#tracking">Tracking</a>: aim at a textured, well-lit scene, hold still at start, and start a new run. If
+the reason says an image group came too long after the previous one, frames were missing or the
+camera runs at 8 frames per second or slower. The <code class="docutils literal notranslate"><span class="pre">Finished</span></code> line that follows counts the
+frames lost and dropped, but not captures the camera skipped without numbering them. If the
+reason says the engine found no landmarks, the view had nothing to track: uncover the lenses, or
+aim away from a blank surface or a bright light.</p></li>
+<li><p><strong>“Run failed (Engine): … jumped farther from the previous one than a camera can move in
+that time”</strong> — this often happens when a lens is covered while the engine tracks. Uncover the
+lenses and start a new run.</p></li>
 <li><p><strong>camera_oak_plugin fails to start with “symbol lookup error: … undefined symbol: …”</strong> — a
 ROS 2 setup sourced in that terminal puts a DepthAI installed with ROS on <code class="docutils literal notranslate"><span class="pre">LD_LIBRARY_PATH</span></code>,
 ahead of the one the plugin was built with. Start the camera plugin in a terminal without ROS
@@ -857,7 +867,7 @@ sourced.</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>
