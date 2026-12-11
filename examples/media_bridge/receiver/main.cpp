@@ -367,7 +367,7 @@ int main(int argc, char** argv)
                 xr_display->present();
                 if (xr_display->closed())
                 {
-                    stopping = 1;
+                    stopped = true;
                     break;
                 }
             }
@@ -403,7 +403,7 @@ int main(int argc, char** argv)
         for (std::size_t i = 0; i < channels.size(); ++i)
         {
             const auto& c = channels[i];
-            if (!c.shown && !stopping)
+            if (!c.shown && !stopped)
                 throw std::runtime_error("No displayed frames: " + tracks[i]);
             logger->info("Finished: track={} received={} shown={} metadata={} pairing_dropped={}", tracks[i],
                          c.received, c.shown, c.metadata, c.pairing_dropped);
