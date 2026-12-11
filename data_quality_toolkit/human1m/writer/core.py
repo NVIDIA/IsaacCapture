@@ -15,6 +15,7 @@ import dataclasses
 import functools
 import logging
 import math
+import os
 import queue
 import re
 import shutil
@@ -154,7 +155,8 @@ class ShardWriter:
         self._inflight = 0
         self._inflight_cv = threading.Condition()
         self._lock = threading.Lock()
-        self.destination = destination
+        self.destination = Path(os.path.abspath(destination))
+        destination = self.destination
         self.max_open_rows = MAX_OPEN_ROWS
         self.failed = False
         self.published = False
@@ -383,14 +385,19 @@ class ShardWriter:
         All episodes must be ended first. Returns ``None``: the outcome is carried by findings (``effect`` is
         ``publication_blocked`` when the shard could not be published) and by the destination, which exists
         only when the shard was published. A blocked shard leaves ``<destination>.partial`` for
-        :meth:`discard`. Do not call from a validation handler.
+        :meth:`discard`. Do not call from a validation handler or an ``on_complete`` callback.
         """
+        self._refuse_on_writer_thread()
         with self._close_lock:
             done = self._close_admission()
             done.wait()
             self._thread.join()
             self._verifier.join()
             self._await_deliveries()
+
+    def _refuse_on_writer_thread(self) -> None:
+        if threading.current_thread() is self._thread:
+            raise UsageError("shutdown cannot be requested from an on_complete callback; signal another thread")
 
     @_admitted
     def _close_admission(self) -> threading.Event:
@@ -413,8 +420,9 @@ class ShardWriter:
         written, running callbacks finish, and only this handle's ``<destination>.partial`` is removed, so the
         destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
         published shard raises ``UsageError`` and never touches it. A cleanup failure is delivered as a
-        ``shard.discard`` finding and raised as ``WriterError``.
+        ``shard.discard`` finding and raised as ``WriterError``. Not callable from an ``on_complete`` callback.
         """
+        self._refuse_on_writer_thread()
         with self._close_lock:
             if not self._cancel_admission():
                 return
@@ -754,7 +762,7 @@ class EpisodeWriter:
                 "start": float(start),
                 "end": float(end),
                 "source_id": source_id,
-                "attributes": dict(attributes or {}),
+                "attributes": copy.deepcopy(dict(attributes or {})),
             }
         )
 

@@ -178,7 +178,8 @@ def test_ffprobe_timeout_blocks_the_interval_and_leaves_gop_unverified(tmp_path,
     monkeypatch.setattr(media, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
     world = make_world(tmp_path)
     episode = full_episode(world)
-    assert close(world, episode) is None
+    published = close(world, episode)
+    assert published is None
     intervals = world.of(code="video.interval")
     assert {f.video_id for f in intervals} == set(VIEW_IDS)
     assert all((f.severity, f.effect) == ("error", "publication_blocked") for f in intervals)

@@ -134,7 +134,8 @@ def test_later_episode_with_a_different_codec_is_inconsistent(tmp_path):
     second = world.shard.begin_episode(metadata("ep-2"), calibration())
     write_rows(second)
     add_videos(second, per_view={MAIN: {"codec": "libx265", "declared_codec": "h265"}})
-    assert close(world, second) is None
+    published = close(world, second)
+    assert published is None
     (finding,) = world.of(code="video.inconsistent")
     assert (finding.video_id, finding.severity, finding.effect, finding.phase) == (
         MAIN,
@@ -339,7 +340,8 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
         path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
         encode_mp4(path, [pattern(video_id, i) for i in range(2)])
         episode.submit_video_file(video_id, 2)
-    assert close(world, episode) is not None
+    published = close(world, episode)
+    assert published is not None
     data = read_shard(world.destination).data
     assert data.column("timestamp").to_pylist() == [np.float32(1.0), np.float32(1.001)]
     assert len(world.findings) == 1

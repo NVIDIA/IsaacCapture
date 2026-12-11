@@ -217,7 +217,8 @@ def test_repeated_discard_is_harmless(tmp_path):
     assert_gone(world)
     assert world.findings == []
     retry = make_world(tmp_path)  # the destination is reusable straight away
-    assert close(retry, add_episode(retry, "ep-1", N)) is not None
+    published = close(retry, add_episode(retry, "ep-1", N))
+    assert published is not None
     for _ in range(3):
         world.shard.discard()  # the old handle still does nothing, and does not touch the new shard
     assert (retry.destination / "meta" / "info.json").is_file()
@@ -225,7 +226,8 @@ def test_repeated_discard_is_harmless(tmp_path):
 
 def test_discard_after_publication_leaves_the_shard_intact(tmp_path):
     world = make_world(tmp_path)
-    assert close(world, add_episode(world, "ep-1", N)) is not None
+    published = close(world, add_episode(world, "ep-1", N))
+    assert published is not None
     before = snapshot(world.destination)
     for _ in range(3):
         with pytest.raises(UsageError):
@@ -239,7 +241,8 @@ def test_discard_after_a_blocked_end_shard_removes_the_leftover(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     for i in range(N):
         write_frame(episode, i)
-    assert close(world, episode) is None  # no videos: blocked
+    published = close(world, episode)
+    assert published is None  # no videos: blocked
     assert partial(world).is_dir()
     world.shard.discard()
     assert_gone(world)
