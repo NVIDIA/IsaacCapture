@@ -14,7 +14,7 @@ import jsonschema
 
 from .criteria import CRITERIA
 from .descriptors import CriterionDescriptor, GateDescriptor, validate_result
-from .discovery import ScanResult, scan
+from .discovery import ScanResult, scan, source_revision
 from .errors import EvidenceUnavailable, ValidationError
 from .gates import GATES
 from .profile import Profile
@@ -186,6 +186,21 @@ class Dataset:
         return matches[0]
 
 
+def _require_unchanged(ref: EpisodeRef) -> None:
+    """Refuse a reference whose source changed since it was frozen; the caller reopens the dataset."""
+    try:
+        current = source_revision(ref.path)
+    except OSError as exc:
+        raise ValidationError(
+            f"episode {ref.episode_id!r} can no longer be read: {exc}; reopen the dataset"
+        ) from exc
+    if current != ref.revision:
+        raise ValidationError(
+            f"episode {ref.episode_id!r} changed since the dataset was opened "
+            f"(revision {ref.revision} -> {current}); reopen the dataset"
+        )
+
+
 class _Runner:
     """What criteria and gates share: selection, bounded concurrency and the shard envelope."""
 
@@ -210,6 +225,8 @@ class _Runner:
         cancellation propagates to the caller.
         """
         selected = self.dataset.select(episode_id, shard_id)
+        for ref in [selected] if isinstance(selected, EpisodeRef) else selected:
+            _require_unchanged(ref)
         if isinstance(selected, EpisodeRef):
             return await asyncio.to_thread(self._one, selected)
         limit = asyncio.Semaphore(_SHARD_WORKERS)

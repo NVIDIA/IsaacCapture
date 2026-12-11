@@ -81,3 +81,25 @@ def test_process_schemas_and_revisions_name_the_current_result_version():
         assert registry.get(name).revision.startswith(f"{name}-{version}+")
     assert registry.get("timing").schema == "gate-result-v3"
     assert registry.get("timing").revision.startswith("timing-3.2+timing_gate_rule-3.0+")
+
+
+def test_joint_revisions_follow_the_robot_files_not_just_their_path(tmp_path):
+    """Editing the robot profile file changes joint process revisions and leaves the others alone."""
+    from data_quality_toolkit.batch_processing.processes.sdk import sdk_definitions
+    from data_quality_toolkit.sdk.profile import Profile
+    from joint_world import write_robot
+
+    write_robot(tmp_path)
+    robot = tmp_path / "robot.yaml"
+    profile = Profile(joint_quality={"robot_profile": str(robot)})
+    before = {d.name: d.revision for d in sdk_definitions(profile)}
+    robot.write_text(robot.read_text() + "\n# edited\n")
+    after = {d.name: d.revision for d in sdk_definitions(profile)}
+    changed = {n for n in before if before[n] != after[n]}
+    assert changed == {
+        "wrist_pose_fidelity",
+        "hand_articulation_fidelity",
+        "command_smoothness",
+        "joint_feasibility",
+        "joint_quality",
+    }
