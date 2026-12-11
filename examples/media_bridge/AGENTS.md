@@ -114,3 +114,5 @@ SPDX-License-Identifier: Apache-2.0
 
 - For helper-based receive, state that connection exports and viewer launch share
   one terminal, and that helper subscriptions must cover every viewer track.
+- Initial-frame and stereo-pair deadlines must allow the same startup window;
+  a steady-state pairing timeout must not shorten cold-start tolerance.

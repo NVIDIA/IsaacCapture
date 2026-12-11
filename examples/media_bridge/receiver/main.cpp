@@ -364,7 +364,9 @@ int main(int argc, char** argv)
                 else if (ended)
                     channel.ended = true;
                 if (Clock::now() - channel.last_frame > std::chrono::seconds(channel.received ? 15 : 60))
-                    throw std::runtime_error("No video frame for 15 seconds: " + tracks[i]);
+                    throw std::runtime_error((channel.received ? "No video frame for 15 seconds: " :
+                                                                 "No initial video frame for 60 seconds: ") +
+                                             tracks[i]);
                 finished = finished || channel.ended;
             }
             if (eyes)
@@ -405,9 +407,9 @@ int main(int argc, char** argv)
                         ++right.pairing_dropped;
                     }
                 }
-                if (Clock::now() - last_pair > std::chrono::seconds(15))
+                if (Clock::now() - last_pair > std::chrono::seconds(pairs ? 15 : 60))
                     throw std::runtime_error(
-                        "No matching stereo pair for 15 seconds; select eyes from the same camera group");
+                        "Timed out waiting for a matching stereo pair; select eyes from the same camera group");
             }
             auto record_submission = [&](std::uint64_t submit)
             {
@@ -436,13 +438,13 @@ int main(int argc, char** argv)
             // OpenXR must be serviced at headset cadence, even without a new camera pair.
             if (xr_display)
             {
-                if (changed)
-                    record_submission(latency::now());
                 if (xr_pair)
                 {
                     xr_display->upload(xr_pair->first, xr_pair->second);
                     xr_pair.reset();
                 }
+                if (changed)
+                    record_submission(latency::now());
                 xr_display->present();
                 if (xr_display->closed())
                 {
