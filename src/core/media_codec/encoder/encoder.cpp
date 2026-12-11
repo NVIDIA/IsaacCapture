@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-#include "encoder.hpp"
+#include "inc/media_codec/encoder.hpp"
 #ifdef MEDIA_BRIDGE_V4L2
 #    include "v4l2_encoder.hpp"
 #endif

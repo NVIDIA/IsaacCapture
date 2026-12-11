@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-#include "inc/livekit_decode/encoded_decoder.hpp"
+#include "inc/media_codec/decoder.hpp"
 
-#include <livekit_timing/timing.hpp>
+#include <media_profiling/video_timing.hpp>
 #ifdef MEDIA_BRIDGE_GPU
 #    include <cuda.h>
 #endif

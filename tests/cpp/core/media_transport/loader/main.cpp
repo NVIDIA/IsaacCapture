@@ -30,7 +30,21 @@ int main(int argc, char** argv)
 {
     try
     {
-        check(argc == 3);
+        check(argc == 4);
+        {
+            mt::Plugin provider(argv[3]);
+            check(provider.capabilities().has_value());
+            check(provider.capabilities()->supports(mt::Capability::HostRgbaReceive));
+            check(!provider.capabilities()->supports(mt::Capability::CudaNv12Receive));
+            rejects([&] { provider.publisher({}, {}); });
+            rejects([&] { provider.messages({}, {}); });
+            mt::Connection gpu;
+            gpu.gpu_decode = true;
+            rejects([&] { provider.subscriber(gpu, "publisher", "track"); });
+        }
+        check(setenv("MOCK_BAD_CAPS", "1", 1) == 0);
+        rejects([&] { mt::Plugin invalid(argv[3]); });
+        unsetenv("MOCK_BAD_CAPS");
         std::filesystem::remove(argv[2]);
         check(setenv("MOCK_DESTROYED", argv[2], 1) == 0);
         rejects([] { mt::Plugin invalid("relative.so"); });
@@ -63,6 +77,7 @@ int main(int argc, char** argv)
         std::shared_ptr<mt::MessageSession> messages;
         {
             mt::Plugin plugin(argv[1]);
+            check(!plugin.capabilities());
             rejects([&] { plugin.messages({}, {}); });
             messages = plugin.messages({}, { "peer", "topic" });
         }
@@ -82,6 +97,7 @@ int main(int argc, char** argv)
         std::shared_ptr<mt::Subscriber> subscriber;
         {
             mt::Plugin plugin(argv[1]);
+            check(!plugin.capabilities());
             rejects([&] { plugin.publisher({}, {}); });
             subscriber = plugin.subscriber({}, "publisher", "track");
         }

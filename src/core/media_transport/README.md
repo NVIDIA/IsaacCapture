@@ -28,8 +28,9 @@ the application process**. It has no camera endpoint, discovery loop or
 `plugin.yaml` process launcher. Both ends need compatible provider protocols and
 credentials; loading a library does not provision a server or establish trust.
 
-The current video boundary is Annex-B H.264 input and tightly packed CPU RGBA
-output. If an SDK only delivers compressed video, its provider must supply the
+The current video boundary is Annex-B H.264 input and owned host RGBA or CUDA
+NV12 output, depending on provider capabilities and the requested receive mode.
+If an SDK only delivers compressed video, its provider must supply the
 decode/conversion needed for this output contract. Capture, sender-side encoding,
 stereo matching, display and robot-control policy remain outside the provider.
 
@@ -70,7 +71,7 @@ There is no core reconnect loop or replay guarantee.
    topics map onto the provider's wire protocol. Provisioning/authentication is
    provider-specific; never log credentials. Keep server setup outside core.
 3. **Implement video sessions.** Consume complete access units, propagate encoder
-   feedback, and return owned RGBA images. Handle late join/keyframe recovery and
+   feedback, and return owned images in the requested memory type. Handle late join/keyframe recovery and
    terminal disconnects explicitly. Bound asynchronous input and decoded output;
    a slow consumer must not create an ever-growing backlog. Document any blocking
    SDK submission in the provider's operational guidance.
@@ -166,16 +167,62 @@ valid frames is not automatically equivalent in buffering or latency to another.
 
 ## Where an interface extension is needed
 
-The current factories have no capability-negotiation API. Do not silently substitute
-different formats or delivery guarantees for an unsupported operation; fail clearly
-and document the provider's limits.
+Capability discovery describes local support; it does not negotiate a wire protocol
+with the remote peer. Do not silently substitute different formats or delivery
+guarantees for an unsupported operation.
 
-GPU output, compressed receive, playout control, acknowledged encoder-control
-commands, additional codecs and clock-qualified timing require explicit interface
-work. A provider with those SDK features cannot expose them merely by implementing
-the current classes. Evolve the headers, loader entry/version, providers and tests
-together; a private experimental ABI is not interchangeable with the public one.
+Compressed receive as a public transport interface, acknowledged encoder-control
+commands and additional codecs still need explicit interface work. Evolve the
+headers, loader entry/version, providers and tests together when changing the
+vtable or frame layout; a private experimental ABI is not interchangeable with
+the public one.
 
 Small audio/tactile/control records can be application-defined message payloads.
 Continuous audio or tactile streaming needs its own media, timing and backpressure
 contract; opaque messages are not a substitute for such a streaming interface.
+
+## Shared components and provider capabilities
+
+`media_codec::encoder` supplies the `Encoder` interface and existing software
+(libx264) and Jetson V4L2 implementations. It consumes CameraReader image views;
+the application retains each camera lease until encoding completes or is cancelled.
+`media_codec::decoder` supplies `Decoder` and its FFmpeg implementation, returning
+host RGBA or CUDA NV12. These libraries live under `src/core/media_codec`, depend
+on no LiveKit SDK, and can also be used by a built-in transport. Applications
+still choose capture, processing and display; transport providers need not replace
+codecs that already meet their requirements.
+
+Enable shared libraries independently with `BUILD_MEDIA_CODEC_ENCODER` and
+`BUILD_MEDIA_CODEC_DECODER`. Encoder selection uses the existing
+`MEDIA_BRIDGE_SOFTWARE_ENCODER` / `MEDIA_BRIDGE_V4L2` build options; CUDA decode
+uses `MEDIA_BRIDGE_GPU`. Existing example/plugin builds enable the components
+they need automatically. Software encoding requires FFmpeg built with libx264.
+
+Providers may export `isaac_media_transport_capabilities_v1()` returning a static
+`ProviderCapabilities`. Declare only implemented features: H.264 publishing,
+host RGBA/CUDA NV12 reception, reliable/lossy messages, video timing metadata,
+and immediate playout. `Plugin::capabilities()` returns an optional declaration;
+absence means unknown for older providers, not unsupported. The loader rejects
+known-unsupported factory requests before opening a connection. Capabilities
+report compiled support; factories still validate devices, credentials and runtime
+resources. The transport vtable and v4 entry point are unchanged.
+
+The stock LiveKit provider declares publishing, host reception and messaging.
+Its RTP adapter declares reception only, including CUDA NV12 when built with
+CUDA. No audio or tactile streaming capability is implied by opaque messaging;
+those will need their own stream contracts.
+
+## Online profiling
+
+`media_profiling::video` exposes the existing frame timing wire format and shared
+clock qualification under `src/core/media_profiling`. PP2P keeps its original
+markers, frame identity, boot identity and clock uncertainty checks. Moving the
+code adds no pixel copies, telemetry traffic or extra per-frame callbacks.
+Missing metadata and unqualified clocks must remain unavailable measurements,
+not zero latency. The viewer owns aggregation and presentation.
+
+Clock qualification is modality independent; the video marker sequence and PP2P
+report are not. Future audio, tactile and control streams can reuse qualification
+while defining their own correlation IDs, stage names and meaningful totals.
+Timing capability means metadata can be carried, not that a cross-machine span
+is automatically valid or that display/camera optical latency has been measured.

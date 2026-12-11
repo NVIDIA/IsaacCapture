@@ -125,6 +125,39 @@ struct PluginApi
     void (*destroy)(Transport*);
 };
 using PluginEntry = const PluginApi* (*)();
+/// Optional capabilities export: isaac_media_transport_capabilities_v1().
+/// Flags describe compiled features, not device availability or a successful connection.
+/// Timing support does not qualify remote clocks or promise optical latency measurement.
+enum class Capability : std::uint64_t
+{
+    H264Publish = 1ULL << 0,
+    HostRgbaReceive = 1ULL << 1,
+    CudaNv12Receive = 1ULL << 2,
+    ReliableMessages = 1ULL << 3,
+    LossyMessages = 1ULL << 4,
+    VideoTimingPublish = 1ULL << 5,
+    VideoTimingReceive = 1ULL << 6,
+    ImmediatePlayout = 1ULL << 7
+};
+constexpr std::uint64_t operator|(Capability a, Capability b)
+{
+    return static_cast<std::uint64_t>(a) | static_cast<std::uint64_t>(b);
+}
+constexpr std::uint64_t operator|(std::uint64_t a, Capability b)
+{
+    return a | static_cast<std::uint64_t>(b);
+}
+struct ProviderCapabilities
+{
+    std::uint32_t version = 1;
+    std::uint32_t size = sizeof(ProviderCapabilities);
+    std::uint64_t flags = 0;
+    bool supports(Capability feature) const noexcept
+    {
+        return (flags & static_cast<std::uint64_t>(feature)) != 0;
+    }
+};
+using CapabilitiesEntry = const ProviderCapabilities* (*)();
 /// Loads a trusted absolute library path with RTLD_LOCAL and checks the factory ABI.
 /// Sessions and retained pixels keep the provider instance alive. DSOs stay mapped until exit
 /// so SDK threads, exit handlers and provider exception destructors retain executable code.
@@ -133,11 +166,17 @@ class Plugin
 {
 public:
     explicit Plugin(const std::string& library);
+    // Missing export means unknown capabilities, preserving existing provider compatibility.
+    const std::optional<ProviderCapabilities>& capabilities() const noexcept
+    {
+        return provider_capabilities;
+    }
     std::shared_ptr<MessageSession> messages(const Connection&, const MessageConfig&) const;
     std::shared_ptr<Publisher> publisher(const Connection&, const VideoConfig&) const;
     std::shared_ptr<Subscriber> subscriber(const Connection&, const std::string& publisher, const std::string& track) const;
 
 private:
+    std::optional<ProviderCapabilities> provider_capabilities;
     std::shared_ptr<Transport> transport;
 };
 }

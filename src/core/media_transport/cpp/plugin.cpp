@@ -61,6 +61,16 @@ Plugin::Plugin(const std::string& path)
         api = entry();
         if (!api || api->version != plugin_abi_version || !api->create || !api->destroy)
             throw std::runtime_error("Unsupported transport plugin ABI");
+        dlerror();
+        auto describe = reinterpret_cast<CapabilitiesEntry>(dlsym(raw, "isaac_media_transport_capabilities_v1"));
+        const auto capability_error = dlerror();
+        if (!capability_error && describe)
+        {
+            const auto* capabilities = describe();
+            if (!capabilities || capabilities->version != 1 || capabilities->size < sizeof(ProviderCapabilities))
+                throw std::runtime_error("Unsupported transport capabilities ABI");
+            provider_capabilities = *capabilities;
+        }
         instance = api->create();
     }
     catch (const std::exception& error)
@@ -77,6 +87,9 @@ Plugin::Plugin(const std::string& path)
 }
 std::shared_ptr<MessageSession> Plugin::messages(const Connection& c, const MessageConfig& config) const
 {
+    if (provider_capabilities && !provider_capabilities->supports(Capability::ReliableMessages) &&
+        !provider_capabilities->supports(Capability::LossyMessages))
+        throw std::runtime_error("Transport does not support opaque messaging");
     auto object = transport->messages(c, config);
     if (!object)
         throw std::runtime_error("Transport returned no message session");
@@ -84,6 +97,8 @@ std::shared_ptr<MessageSession> Plugin::messages(const Connection& c, const Mess
 }
 std::shared_ptr<Publisher> Plugin::publisher(const Connection& c, const VideoConfig& v) const
 {
+    if (provider_capabilities && !provider_capabilities->supports(Capability::H264Publish))
+        throw std::runtime_error("Transport does not support H.264 publishing");
     auto object = transport->publisher(c, v);
     if (!object)
         throw std::runtime_error("Transport returned no publisher");
@@ -153,6 +168,14 @@ private:
 }
 std::shared_ptr<Subscriber> Plugin::subscriber(const Connection& c, const std::string& p, const std::string& t) const
 {
+    if (provider_capabilities)
+    {
+        const auto memory = c.gpu_decode ? Capability::CudaNv12Receive : Capability::HostRgbaReceive;
+        if (!provider_capabilities->supports(memory))
+            throw std::runtime_error("Transport does not support the requested receive memory type");
+        if (c.immediate_playout && !provider_capabilities->supports(Capability::ImmediatePlayout))
+            throw std::runtime_error("Transport does not support immediate playout");
+    }
     auto object = transport->subscriber(c, p, t);
     if (!object)
         throw std::runtime_error("Transport returned no subscriber");
