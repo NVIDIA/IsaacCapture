@@ -70,9 +70,60 @@ public:
 private:
     std::vector<std::uint8_t> payload;
 };
-class Transport : public mt::Transport
+class StreamPub : public mt::StreamPublisher
 {
 public:
+    bool publish(mt::StreamBlock) override
+    {
+        return true;
+    }
+    void close() override
+    {
+        closed = true;
+    }
+    bool finished() override
+    {
+        return closed;
+    }
+    mt::StreamStats stats() override
+    {
+        return {};
+    }
+
+private:
+    bool closed = false;
+};
+class StreamSub : public mt::StreamSubscriber
+{
+public:
+    std::optional<mt::StreamBlock> take() override
+    {
+        mt::StreamBlock b;
+        b.data = { 0, 255, 42 };
+        return b;
+    }
+    bool finished() override
+    {
+        return false;
+    }
+    mt::StreamStats stats() override
+    {
+        return {};
+    }
+};
+class Transport : public mt::Transport, public mt::ContinuousTransport
+{
+public:
+    std::unique_ptr<mt::StreamPublisher> stream_publisher(const mt::Connection&, const mt::StreamConfig&) override
+    {
+        return std::make_unique<StreamPub>();
+    }
+    std::unique_ptr<mt::StreamSubscriber> stream_subscriber(const mt::Connection&,
+                                                            const std::string&,
+                                                            const mt::StreamConfig&) override
+    {
+        return std::make_unique<StreamSub>();
+    }
     std::unique_ptr<mt::MessageSession> messages(const mt::Connection&, const mt::MessageConfig& c) override
     {
         if (c.peer.empty())
@@ -103,5 +154,16 @@ extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
                               },
                               [](mt::Transport* p) { delete p; } };
     api.version = std::getenv("MOCK_BAD_ABI") ? 99 : 4;
+    return &api;
+}
+extern "C" const mt::StreamPluginApi* isaac_media_transport_streams_v1()
+{
+    static mt::StreamPluginApi api{ 1, sizeof(mt::StreamPluginApi),
+                                    [](mt::Transport* p) -> mt::ContinuousTransport*
+                                    {
+                                        fail_if_requested("MOCK_THROW_STREAM");
+                                        return dynamic_cast<mt::ContinuousTransport*>(p);
+                                    } };
+    api.version = std::getenv("MOCK_BAD_STREAM_ABI") ? 99 : 1;
     return &api;
 }

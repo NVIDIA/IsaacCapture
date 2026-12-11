@@ -105,9 +105,10 @@ struct Hub
                             const auto kind = r.get(1);
                             auto remote = r.text(256), target = r.text(256), channel = r.text(256);
                             r.end();
-                            if (target != identity || (kind != 1 && kind != 2))
+                            if (target != identity || (kind != 1 && kind != 2 && kind != 3))
                                 continue;
-                            const auto key = kind == 1 ? "v:" + channel :
+                            const auto key = kind == 3 ? "s:" + channel :
+                                             kind == 1 ? "v:" + channel :
                                                          "m:" + std::to_string(remote.size()) + ":" + remote + channel;
                             std::shared_ptr<Lane> lane;
                             {
@@ -152,7 +153,20 @@ struct Hub
         lanes[key] = lane;
     }
 };
-Socket connect(const Address& a, unsigned kind, const std::string& peer, const std::string& channel)
+w::Bytes stream_format(const StreamFormat& f)
+{
+    w::Bytes b;
+    w::text(b, f.media_type);
+    w::text(b, f.encoding);
+    w::put(b, f.sample_rate);
+    w::put(b, f.channels);
+    return b;
+}
+Socket connect(const Address& a,
+               unsigned kind,
+               const std::string& peer,
+               const std::string& channel,
+               const StreamFormat* format = nullptr)
 {
     name(peer, 256);
     name(channel, 256);
@@ -164,9 +178,13 @@ Socket connect(const Address& a, unsigned kind, const std::string& peer, const s
     w::text(hello, channel);
     if (!w::send(*s, w::Hello, hello))
         throw std::runtime_error("TCP handshake send failed");
-    auto ack = w::receive(*s, w::Ack, 0, 3s);
+    auto ack = w::receive(*s, w::Ack, format ? 1024 : 0, 3s);
     if (!ack)
         throw std::runtime_error("TCP handshake timed out; start the matching publisher/message listener first");
+    if (format && *ack != stream_format(*format))
+        throw std::runtime_error("Continuous stream format mismatch");
+    if (format && (!w::send(*s, w::Ack, {}) || !w::receive(*s, w::Ack, 0, 3s)))
+        throw std::runtime_error("Stream format confirmation failed");
     return s;
 }
 struct VideoLane final : Lane
@@ -538,7 +556,301 @@ public:
         return lane->ended;
     }
 };
-class TcpTransport final : public Transport
+// Sample blocks are independent. Unlike H.264, dropping a block needs no IDR recovery.
+struct StreamQueue
+{
+    StreamConfig config;
+    std::deque<StreamBlock> blocks;
+    StreamStats counts;
+    explicit StreamQueue(StreamConfig c) : config(std::move(c))
+    {
+        validate_stream_config(config);
+    }
+    bool push(StreamBlock b)
+    {
+        if (b.data.size() > config.max_queue_bytes)
+        {
+            ++counts.dropped;
+            return false;
+        }
+        while (blocks.size() >= config.capacity || counts.queued_bytes + b.data.size() > config.max_queue_bytes)
+        {
+            if (config.overflow == StreamOverflow::RejectNewest)
+            {
+                ++counts.dropped;
+                return false;
+            }
+            counts.queued_bytes -= blocks.front().data.size();
+            blocks.pop_front();
+            ++counts.dropped;
+        }
+        counts.queued_bytes += b.data.size();
+        blocks.push_back(std::move(b));
+        ++counts.accepted;
+        counts.queued = blocks.size();
+        return true;
+    }
+    StreamBlock pop()
+    {
+        auto b = std::move(blocks.front());
+        blocks.pop_front();
+        counts.queued_bytes -= b.data.size();
+        counts.queued = blocks.size();
+        return b;
+    }
+};
+struct StreamLane final : Lane
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    StreamQueue queue;
+    Socket socket;
+    bool connected = false, closing = false, ended = false;
+    std::string error;
+    std::optional<std::uint64_t> previous;
+    std::chrono::steady_clock::time_point deadline;
+    std::jthread worker;
+    explicit StreamLane(StreamConfig c) : queue(std::move(c))
+    {
+        worker = std::jthread(
+            [this](std::stop_token stop)
+            {
+                try
+                {
+                    while (!stop.stop_requested())
+                    {
+                        Socket peer;
+                        std::optional<StreamBlock> block;
+                        bool end = false;
+                        {
+                            std::unique_lock lock(mutex);
+                            cv.wait_for(
+                                lock, 100ms, [&] { return stop.stop_requested() || closing || !queue.blocks.empty(); });
+                            if (stop.stop_requested())
+                                return;
+                            if (closing && std::chrono::steady_clock::now() > deadline)
+                                throw std::runtime_error("Stream drain timed out");
+                            peer = socket;
+                            if (!queue.blocks.empty())
+                                block = queue.pop();
+                            else if (closing)
+                                end = true;
+                        }
+                        if (end)
+                        {
+                            if (peer && !w::send(*peer, w::Stream, {}))
+                                throw std::runtime_error("Stream end send failed");
+                            std::lock_guard lock(mutex);
+                            ended = true;
+                            return;
+                        }
+                        if (!block)
+                            continue;
+                        w::Bytes data;
+                        w::put(data, block->sequence, 8);
+                        w::put(data, block->capture_ns, 8);
+                        w::put(data, block->duration_ns, 8);
+                        w::put(data, block->clock_id, 8);
+                        w::put(data, block->publish_ns, 8);
+                        w::put(data, block->sample_count);
+                        data.insert(data.end(), block->data.begin(), block->data.end());
+                        if (!peer || !w::send(*peer, w::Stream, data))
+                            throw std::runtime_error("Continuous stream disconnected or stalled");
+                        std::lock_guard lock(mutex);
+                        ++queue.counts.transferred;
+                    }
+                }
+                catch (const std::exception& e)
+                {
+                    std::lock_guard lock(mutex);
+                    error = e.what();
+                    ended = true;
+                    if (socket)
+                        socket->shutdown();
+                }
+            });
+    }
+    ~StreamLane() override
+    {
+        worker.request_stop();
+        cv.notify_all();
+        {
+            std::lock_guard lock(mutex);
+            if (socket)
+                socket->shutdown();
+        }
+        if (worker.joinable())
+            worker.join();
+    }
+    bool attach(Socket peer) override
+    {
+        {
+            std::lock_guard lock(mutex);
+            if (connected || closing || ended)
+                return false;
+        }
+        // Negotiate the format outside the publication mutex; an unresponsive peer must not stall capture.
+        if (!w::send(*peer, w::Ack, stream_format(queue.config.format)))
+            return false;
+        if (!w::receive(*peer, w::Ack, 0, 500ms))
+            return false;
+        std::lock_guard lock(mutex);
+        if (closing || ended)
+            return false;
+        // Complete readiness while holding the lock: a successful subscribe must
+        // not race the first publication. This tiny ACK precedes all stream bytes.
+        if (!w::send(*peer, w::Ack, {}))
+            return false;
+        socket = std::move(peer);
+        connected = true;
+        return true;
+    }
+};
+class TcpStreamPublisher final : public StreamPublisher
+{
+    std::shared_ptr<Hub> hub;
+    std::shared_ptr<StreamLane> lane;
+
+public:
+    TcpStreamPublisher(std::shared_ptr<Hub> h, const StreamConfig& c)
+        : hub(std::move(h)), lane(std::make_shared<StreamLane>(c))
+    {
+        hub->add("s:" + c.name, lane);
+    }
+    bool publish(StreamBlock b) override
+    {
+        validate_stream_block(b);
+        b.publish_ns = timing::now();
+        b.receive_ns = 0;
+        if (b.capture_ns > b.publish_ns)
+            throw std::invalid_argument("Stream capture time is in the future");
+        std::lock_guard lock(lane->mutex);
+        if (!lane->error.empty())
+            throw std::runtime_error(lane->error);
+        if (lane->closing)
+            throw std::runtime_error("Continuous stream is closed");
+        if (lane->previous && b.sequence <= *lane->previous)
+            throw std::invalid_argument("Stream sequence must increase");
+        lane->previous = b.sequence;
+        if (!lane->socket)
+        {
+            ++lane->queue.counts.dropped;
+            return false;
+        }
+        const bool accepted = lane->queue.push(std::move(b));
+        lane->cv.notify_one();
+        return accepted;
+    }
+    void close() override
+    {
+        std::lock_guard lock(lane->mutex);
+        if (!lane->closing)
+        {
+            lane->closing = true;
+            lane->deadline = std::chrono::steady_clock::now() + 3s;
+            lane->cv.notify_one();
+        }
+    }
+    bool finished() override
+    {
+        std::lock_guard lock(lane->mutex);
+        if (!lane->error.empty())
+            throw std::runtime_error(lane->error);
+        return lane->ended;
+    }
+    StreamStats stats() override
+    {
+        std::lock_guard lock(lane->mutex);
+        return lane->queue.counts;
+    }
+};
+class TcpStreamSubscriber final : public StreamSubscriber
+{
+    Socket socket;
+    std::mutex mutex;
+    StreamQueue queue;
+    bool ended = false;
+    std::string error;
+    std::jthread worker;
+
+public:
+    TcpStreamSubscriber(const Address& a, const std::string& peer, const StreamConfig& c)
+        : socket(connect(a, 3, peer, c.name, &c.format)), queue(c)
+    {
+        worker = std::jthread(
+            [this](std::stop_token stop)
+            {
+                try
+                {
+                    std::optional<std::uint64_t> previous;
+                    while (!stop.stop_requested())
+                    {
+                        auto data = w::receive(*socket, w::Stream, max_stream_block_bytes + 44);
+                        if (!data)
+                            continue;
+                        if (data->empty())
+                        {
+                            std::lock_guard lock(mutex);
+                            ended = true;
+                            return;
+                        }
+                        StreamBlock b;
+                        b.receive_ns = timing::now();
+                        w::Reader r{ *data };
+                        b.sequence = r.get(8);
+                        b.capture_ns = r.get(8);
+                        b.duration_ns = r.get(8);
+                        b.clock_id = r.get(8);
+                        b.publish_ns = r.get(8);
+                        b.sample_count = r.get();
+                        b.data.assign(r.bytes.begin(), r.bytes.end());
+                        validate_stream_block(b);
+                        if (b.publish_ns < b.capture_ns || (previous && b.sequence <= *previous))
+                            throw std::runtime_error("Invalid continuous stream timing or sequence");
+                        std::lock_guard lock(mutex);
+                        if (previous)
+                            queue.counts.sequence_gaps += b.sequence - *previous - 1;
+                        previous = b.sequence;
+                        ++queue.counts.transferred;
+                        queue.push(std::move(b));
+                    }
+                }
+                catch (const std::exception& e)
+                {
+                    std::lock_guard lock(mutex);
+                    error = e.what();
+                    ended = true;
+                }
+            });
+    }
+    ~TcpStreamSubscriber() override
+    {
+        worker.request_stop();
+        socket->shutdown();
+        if (worker.joinable())
+            worker.join();
+    }
+    std::optional<StreamBlock> take() override
+    {
+        std::lock_guard lock(mutex);
+        if (!queue.blocks.empty())
+            return queue.pop();
+        if (!error.empty())
+            throw std::runtime_error(error);
+        return {};
+    }
+    bool finished() override
+    {
+        std::lock_guard lock(mutex);
+        return ended;
+    }
+    StreamStats stats() override
+    {
+        std::lock_guard lock(mutex);
+        return queue.counts;
+    }
+};
+class TcpTransport final : public Transport, public ContinuousTransport
 {
     std::mutex mutex;
     std::map<std::string, std::weak_ptr<Hub>> hubs;
@@ -557,6 +869,24 @@ class TcpTransport final : public Transport
     }
 
 public:
+    std::unique_ptr<StreamPublisher> stream_publisher(const Connection& c, const StreamConfig& config) override
+    {
+        validate_stream_config(config);
+        auto a = address(c);
+        if (!a.listen)
+            throw std::invalid_argument("Stream publisher requires tcp-listen://");
+        return std::make_unique<TcpStreamPublisher>(hub(c, a), config);
+    }
+    std::unique_ptr<StreamSubscriber> stream_subscriber(const Connection& c,
+                                                        const std::string& peer,
+                                                        const StreamConfig& config) override
+    {
+        validate_stream_config(config);
+        auto a = address(c);
+        if (a.listen)
+            throw std::invalid_argument("Stream subscriber requires tcp://");
+        return std::make_unique<TcpStreamSubscriber>(a, peer, config);
+    }
     std::unique_ptr<Publisher> publisher(const Connection& c, const VideoConfig& v) override
     {
         auto a = address(c);
@@ -590,7 +920,8 @@ ProviderCapabilities tcp_capabilities()
 {
     return { 1, sizeof(ProviderCapabilities),
              Capability::H264Publish | Capability::HostRgbaReceive | Capability::ReliableMessages |
-                 Capability::VideoTimingPublish | Capability::VideoTimingReceive | Capability::ImmediatePlayout
+                 Capability::VideoTimingPublish | Capability::VideoTimingReceive | Capability::ImmediatePlayout |
+                 Capability::ContinuousPublish | Capability::ContinuousReceive
 #ifdef MEDIA_BRIDGE_GPU
                  | Capability::CudaNv12Receive
 #endif

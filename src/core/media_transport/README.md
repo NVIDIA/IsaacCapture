@@ -178,8 +178,8 @@ vtable or frame layout; a private experimental ABI is not interchangeable with
 the public one.
 
 Small audio/tactile/control records can be application-defined message payloads.
-Continuous audio or tactile streaming needs its own media, timing and backpressure
-contract; opaque messages are not a substitute for such a streaming interface.
+Continuous sample blocks use the separate [streams.hpp](cpp/inc/media_transport/streams.hpp)
+contract described below; opaque messages are not a substitute.
 
 ## Shared components and provider capabilities
 
@@ -210,7 +210,7 @@ resources. The transport vtable and v4 entry point are unchanged.
 The stock LiveKit provider declares publishing, host reception and messaging.
 Its RTP adapter declares reception only, including CUDA NV12 when built with
 CUDA. No audio or tactile streaming capability is implied by opaque messaging;
-those will need their own stream contracts.
+neither LiveKit provider currently implements the continuous-stream extension.
 
 ## Online profiling
 
@@ -222,8 +222,8 @@ Missing metadata and unqualified clocks must remain unavailable measurements,
 not zero latency. The viewer owns aggregation and presentation.
 
 Clock qualification is modality independent; the video marker sequence and PP2P
-report are not. Future audio, tactile and control streams can reuse qualification
-while defining their own correlation IDs, stage names and meaningful totals.
+report are not. Continuous streams reuse qualification with sample sequence numbers and a
+source-block-to-consumer boundary; device playback and actuation remain outside it.
 Timing capability means metadata can be carried, not that a cross-machine span
 is automatically valid or that display/camera optical latency has been measured.
 
@@ -231,19 +231,20 @@ is automatically valid or that display/camera optical latency has been measured.
 
 Link `media_transport::providers` and construct `Provider` without a library path
 to use TCP; supplying a library delegates to the existing `Plugin` loader. The
-same video and message interfaces apply. `BUILD_MEDIA_TRANSPORT_TCP=ON` enables
+same video and message interfaces apply, alongside the optional stream extension. `BUILD_MEDIA_TRANSPORT_TCP=ON` enables
 the library independently; the media bridge example enables it automatically.
 
-A `tcp-listen://IP:PORT/identity` provider serves H.264 publishers and message
+A `tcp-listen://IP:PORT/identity` provider serves H.264/continuous publishers and message
 channels; a `tcp://IP:PORT/identity` provider connects subscribers and message
 channels. Numeric IPv4 and bracketed IPv6 addresses avoid unbounded DNS lookup.
 One provider shares its listener across track and topic registrations. Different
 processes must use different listening ports. Identity and channel matching are
 routing checks, not authentication. There is no TLS or token verification.
 
-Each track/message channel has its own socket. Records use `MBTC`, big-endian
+Each track, continuous stream and message channel has its own socket. Records use `MBTC`, big-endian
 version/type/length fields, bounded payloads and exact-length reads. Version 1
-supports hello, acknowledgment, H.264 access units and reliable binary messages.
+supports hello, acknowledgment, H.264 access units, reliable binary messages and
+continuous sample blocks (type 5; an empty body denotes end-of-stream).
 Access units carry frame ID, sender timestamp, keyframe flag and optional existing
 video timing metadata. Receivers validate sizes before allocation and preserve
 metadata through CPU or CUDA decode. Unknown records and partial/stalled records
@@ -256,4 +257,48 @@ replacing its newest-image slot. Socket stalls are bounded by the shared TCP
 socket implementation. Message send/inbox queues use `MessageConfig::capacity`;
 send overflow throws and inbox overflow rejects newest. Lossy delivery is rejected.
 These limits bound buffering but do not bound network latency or provide a robot
-control safety policy. Continuous audio/tactile streams remain separate future work.
+control safety policy. Continuous sample blocks have their own bounded queues.
+
+## Continuous sample streams
+
+`StreamPublisher` and `StreamSubscriber` in [streams.hpp](cpp/inc/media_transport/streams.hpp)
+carry independently usable, owned host-memory blocks. `StreamFormat` identifies
+media type, encoding, sample rate and channel count. Applications define the byte
+layout and units of custom encodings; the transport neither converts samples nor
+opens audio/tactile devices. Formats are fixed for a session. TCP compares the
+subscriber's expected format during the handshake and rejects mismatches.
+
+Each block carries a strictly increasing sequence number, capture-availability
+time, duration, sample count and sender boot identity. Publish and receive markers
+are assigned at local admission and complete wire reception. A gap may originate
+before publication or from queue overflow; it is not proof of network loss.
+Zero clock identity denotes unavailable clock correlation. Metadata alone does
+not synchronize clocks, schedule playback or synchronize modalities.
+
+`StreamConfig` bounds both block count and queued bytes. Blocks are limited to
+1 MiB; queues to 4096 blocks and 64 MiB. `RejectNewest` preserves queued FIFO data;
+`DropOldest` favors freshness. Either policy may discard data despite reliable
+TCP delivery. Publisher `false` means no subscriber or local queue rejection,
+not a delivery acknowledgment. Queue counters exclude the one in-flight send.
+Receiver statistics distinguish wire transfers, admitted blocks and local drops.
+Applications needing lossless recording must detect/retry admission failures or
+provide their own storage/backpressure policy; neither is implicit here.
+
+The TCP publisher serves one subscriber for the stream session. `close()` begins
+an asynchronous drain followed by end-of-stream; the drain has a three-second
+deadline checked between bounded socket sends. Destruction aborts instead of
+flushing. Drain subscriber data before ending; abrupt disconnects remain errors.
+There is no reconnection, replay, encryption or authentication in this baseline.
+Use separate connections for independent streams; within a stream TCP loss can
+still cause head-of-line blocking. Camera video and opaque messages retain their
+existing contracts.
+
+Providers can implement the optional `ContinuousTransport` side interface and
+export `isaac_media_transport_streams_v1()` returning a `StreamPluginApi`. Its
+`get(Transport*)` returns a borrowed interface owned by that transport instance;
+set the `ContinuousPublish`/`ContinuousReceive` capability bits as appropriate.
+The loader retains the provider for session lifetimes. Existing v4 transport
+vtables remain unchanged; missing extensions reject stream factories rather than
+silently tunneling large blocks through opaque messages. The same-toolchain C++
+ABI requirements still apply. TCP implements this extension; the current LiveKit
+and RTP providers do not.

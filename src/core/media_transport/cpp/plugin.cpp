@@ -71,7 +71,35 @@ Plugin::Plugin(const std::string& path)
                 throw std::runtime_error("Unsupported transport capabilities ABI");
             provider_capabilities = *capabilities;
         }
+        dlerror();
+        auto stream_entry = reinterpret_cast<StreamPluginEntry>(dlsym(raw, "isaac_media_transport_streams_v1"));
+        const auto stream_error = dlerror();
+        const StreamPluginApi* stream_api = nullptr;
+        if (!stream_error && stream_entry)
+        {
+            stream_api = stream_entry();
+            if (!stream_api || stream_api->version != 1 || stream_api->size < sizeof(StreamPluginApi) || !stream_api->get)
+                throw std::runtime_error("Unsupported continuous-stream plugin ABI");
+        }
         instance = api->create();
+        if (instance)
+        {
+            try
+            {
+                if (stream_api)
+                    streams = stream_api->get(instance);
+                if ((stream_api && !streams) || (!streams && provider_capabilities &&
+                                                 (provider_capabilities->supports(Capability::ContinuousPublish) ||
+                                                  provider_capabilities->supports(Capability::ContinuousReceive))))
+                    throw std::runtime_error("Continuous stream capability requires a valid extension");
+            }
+            catch (...)
+            {
+                api->destroy(instance);
+                instance = nullptr;
+                throw;
+            }
+        }
     }
     catch (const std::exception& error)
     {
@@ -180,5 +208,37 @@ std::shared_ptr<Subscriber> Plugin::subscriber(const Connection& c, const std::s
     if (!object)
         throw std::runtime_error("Transport returned no subscriber");
     return std::make_shared<BoundSubscriber>(transport, std::move(object));
+}
+std::shared_ptr<StreamPublisher> Plugin::stream_publisher(const Connection& c, const StreamConfig& config) const
+{
+    validate_stream_config(config);
+    if (!streams || (provider_capabilities && !provider_capabilities->supports(Capability::ContinuousPublish)))
+        throw std::runtime_error("Transport does not support continuous-stream publishing");
+    auto object = streams->stream_publisher(c, config);
+    if (!object)
+        throw std::runtime_error("Transport returned no stream publisher");
+    return std::shared_ptr<StreamPublisher>(object.release(),
+                                            [owner = transport](StreamPublisher* p) mutable
+                                            {
+                                                delete p;
+                                                owner.reset();
+                                            });
+}
+std::shared_ptr<StreamSubscriber> Plugin::stream_subscriber(const Connection& c,
+                                                            const std::string& peer,
+                                                            const StreamConfig& config) const
+{
+    validate_stream_config(config);
+    if (!streams || (provider_capabilities && !provider_capabilities->supports(Capability::ContinuousReceive)))
+        throw std::runtime_error("Transport does not support continuous-stream reception");
+    auto object = streams->stream_subscriber(c, peer, config);
+    if (!object)
+        throw std::runtime_error("Transport returned no stream subscriber");
+    return std::shared_ptr<StreamSubscriber>(object.release(),
+                                             [owner = transport](StreamSubscriber* p) mutable
+                                             {
+                                                 delete p;
+                                                 owner.reset();
+                                             });
 }
 }

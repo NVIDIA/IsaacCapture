@@ -18,7 +18,8 @@ enum Type : std::uint32_t
     Hello = 1,
     Video = 2,
     Message = 3,
-    Ack = 4
+    Ack = 4,
+    Stream = 5
 };
 inline void put(Bytes& b, std::uint64_t n, unsigned width = 4)
 {
