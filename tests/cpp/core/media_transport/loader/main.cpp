@@ -13,15 +13,16 @@ void check(bool condition)
         throw std::runtime_error("Transport loader invariant failed");
 }
 template <class F>
-void rejects(F f)
+void rejects(F f, const std::string& expected = "")
 {
     bool rejected = false;
     try
     {
         f();
     }
-    catch (const std::exception&)
+    catch (const std::exception& error)
     {
+        check(std::string(error.what()).find(expected) != std::string::npos);
         rejected = true;
     }
     check(rejected);
@@ -36,11 +37,12 @@ int main(int argc, char** argv)
             check(provider.capabilities().has_value());
             check(provider.capabilities()->supports(mt::Capability::HostRgbaReceive));
             check(!provider.capabilities()->supports(mt::Capability::CudaNv12Receive));
-            rejects([&] { provider.publisher({}, {}); });
-            rejects([&] { provider.messages({}, {}); });
+            rejects([&] { provider.publisher({}, {}); }, "does not support H.264 publishing");
+            rejects([&] { provider.messages({}, {}); }, "does not support opaque messaging");
             mt::Connection gpu;
             gpu.gpu_decode = true;
-            rejects([&] { provider.subscriber(gpu, "publisher", "track"); });
+            rejects([&] { provider.subscriber(gpu, "publisher", "track"); },
+                    "does not support the requested receive memory type");
         }
         check(setenv("MOCK_BAD_CAPS", "1", 1) == 0);
         rejects([&] { mt::Plugin invalid(argv[3]); });
