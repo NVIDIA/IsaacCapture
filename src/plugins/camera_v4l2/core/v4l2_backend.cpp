@@ -20,6 +20,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <poll.h>
@@ -354,7 +355,7 @@ public:
         m_fd = std::move(*fd);
         m_format = choose_format(device, named == FORMATS.end() ? nullptr : &*named);
         set_format(device, width, height);
-        const double frame_rate = set_frame_rate(fps);
+        const double frame_rate = set_frame_rate(device, fps);
         describe_group(config.id, frame_rate);
         start_streaming(device);
     }
@@ -486,25 +487,34 @@ private:
     // Asks for a frame rate: the one the camera names, of which a driver takes the closest it
     // has, or the highest the size has. Returns the rate the camera runs at: 0 for a driver
     // that does not say.
-    double set_frame_rate(std::uint32_t fps)
+    double set_frame_rate(const std::string& device, std::uint32_t fps)
     {
         v4l2_streamparm parameters{};
         parameters.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         const std::optional<v4l2_fract> frame_time =
             fps != 0 ? v4l2_fract{ 1, fps } : shortest_frame_time(m_fd.get(), m_format.fourcc, m_width, m_height);
+        std::string refused; // why the driver did not take the rate, when it did not
         if (frame_time)
         {
             parameters.parm.capture.timeperframe = *frame_time;
-            device_call(m_fd.get(), VIDIOC_S_PARM, &parameters);
+            if (device_call(m_fd.get(), VIDIOC_S_PARM, &parameters) != 0)
+            {
+                refused = error_text();
+            }
             parameters = {};
             parameters.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         }
-        if (device_call(m_fd.get(), VIDIOC_G_PARM, &parameters) != 0)
-        {
-            return 0.0;
-        }
+        const bool known = device_call(m_fd.get(), VIDIOC_G_PARM, &parameters) == 0 &&
+                           parameters.parm.capture.timeperframe.numerator != 0;
         const v4l2_fract& period = parameters.parm.capture.timeperframe;
-        return period.numerator == 0 ? 0.0 : static_cast<double>(period.denominator) / period.numerator;
+        // A driver that takes a rate gives the closest it has, and that is the camera's. One
+        // that refuses the rate a camera asked for leaves the device as it was: unless that
+        // happens to be the rate, the camera is left out rather than run at another.
+        if (fps != 0 && !refused.empty() && !(known && std::uint64_t{ period.numerator } * fps == period.denominator))
+        {
+            throw CameraNotThere(device + " does not take " + std::to_string(fps) + " frames a second: " + refused);
+        }
+        return known ? static_cast<double>(period.denominator) / period.numerator : 0.0;
     }
 
     void describe_group(const std::string& id, double frame_rate)
@@ -716,15 +726,51 @@ private:
     std::atomic<bool> m_lost{ false };
 };
 
-std::vector<OpenedCamera> open(std::span<const CameraConfig> cameras)
+// A name for a video node that stays the same when the kernel numbers its nodes anew: the
+// link udev keeps for the port the camera is plugged into and the node's place on the camera.
+// The node's own path where there is no such link.
+std::string lasting_path_of(const std::string& node)
+{
+    std::error_code ignored;
+    const std::filesystem::path target = std::filesystem::canonical(node, ignored);
+    std::vector<std::string> links;
+    for (const auto& entry : std::filesystem::directory_iterator("/dev/v4l/by-path", ignored))
+    {
+        if (!target.empty() && std::filesystem::canonical(entry.path(), ignored) == target)
+        {
+            links.push_back(entry.path().string());
+        }
+    }
+    return links.empty() ? node : *std::min_element(links.begin(), links.end());
+}
+
+// The device of each camera that named none, by the camera's id, from when it was first
+// opened: the camera stays that device while the plugin runs.
+using ChosenDevices = std::map<std::string, std::string>;
+
+std::vector<OpenedCamera> open(std::span<const CameraConfig> cameras, ChosenDevices& chosen)
 {
     // Each camera is a device of its own, so there is nothing to open once for them all.
     std::vector<OpenedCamera> opened;
-    for (const CameraConfig& camera : cameras)
+    for (const CameraConfig& given : cameras)
     {
+        // A camera that names no device is the default node when it is first opened. After
+        // that it is the device it was, under a name that lasts: a camera that comes back
+        // has to be the one that left, and another may have taken the node's number.
+        CameraConfig camera = given;
+        const bool names_device = camera.options.contains("device");
+        const auto kept = chosen.find(camera.id);
+        if (!names_device && kept != chosen.end())
+        {
+            camera.options["device"] = kept->second;
+        }
         try
         {
             opened.push_back({ std::make_unique<V4l2Source>(camera), {} });
+            if (!names_device && kept == chosen.end())
+            {
+                chosen[camera.id] = lasting_path_of(DEFAULT_DEVICE);
+            }
         }
         catch (const CameraNotThere& absent)
         {
@@ -735,7 +781,8 @@ std::vector<OpenedCamera> open(std::span<const CameraConfig> cameras)
 }
 
 // The video nodes that capture in a format the plugin reads, each a camera named after its
-// node: /dev/video2 is `v4l2-video2`.
+// node: /dev/video2 is `v4l2-video2`. The camera's device is the node under a name that
+// lasts, so that the camera that comes back after it was unplugged is the one that left.
 std::vector<CameraConfig> discover()
 {
     std::vector<std::pair<std::uint32_t, std::string>> nodes;
@@ -771,7 +818,8 @@ std::vector<CameraConfig> discover()
                         { return std::find(offered.begin(), offered.end(), format.fourcc) != offered.end(); });
         if (readable)
         {
-            found.push_back({ std::string(BACKEND_NAME) + "-" + name, BACKEND_NAME, { { "device", path } } });
+            found.push_back(
+                { std::string(BACKEND_NAME) + "-" + name, BACKEND_NAME, { { "device", lasting_path_of(path) } } });
         }
     }
     return found;
@@ -781,7 +829,9 @@ std::vector<CameraConfig> discover()
 
 Backend v4l2_backend()
 {
-    return { BACKEND_NAME, "cameras with a Linux video capture driver (V4L2), such as USB cameras", open, discover };
+    const auto chosen = std::make_shared<ChosenDevices>();
+    return { BACKEND_NAME, "cameras with a Linux video capture driver (V4L2), such as USB cameras",
+             [chosen](std::span<const CameraConfig> cameras) { return open(cameras, *chosen); }, discover };
 }
 
 void split_pixel_pairs(std::span<const std::byte> pairs,
