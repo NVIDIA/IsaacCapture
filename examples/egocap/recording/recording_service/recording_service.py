@@ -71,7 +71,6 @@ from egocap.recording.episode_layout import (
     LockFileNotPlain,
     SessionLock,
     destination_path,
-    discardable_pending,
     episode_dir_names,
     fsync_dir,
     manifest_path,
@@ -1976,7 +1975,7 @@ class RecordingService:
             # Asked first, changing nothing: a discard that is going to be refused (the take is already
             # published) must not leave a record saying one began, which would then refuse its recovery.
             try:
-                await self._call(take, discardable_pending, session_path, m)
+                await self._call(take, self._format.discardable_pending, session_path, m)
             except AlreadyPublished as exc:
                 # Nothing was tried and nothing can be: the take is saved and only its last record is missing.
                 logger.warning("discard of episode %s was refused: %s", m.episode_id, exc)

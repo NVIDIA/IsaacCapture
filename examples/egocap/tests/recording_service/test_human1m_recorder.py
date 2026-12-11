@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from egocap.recording.capture_qc import CaptureQcConfig
+from egocap.recording.capture_qc import CaptureQcConfig, QcDecision, decide
 from egocap.recording.dataset_check import Outcome
 from egocap.recording.episode_layout import (
     IDENTITY_ATTR,
@@ -609,16 +609,18 @@ def test_finalize_finishes_an_empty_container_left_after_the_marker_went(staged)
 def test_finalize_stops_when_the_marker_changes_between_cleanup_steps(staged, monkeypatch):
     session, pending = staged
     real = rec.shutil.rmtree
+    held = []
 
     def rmtree_then_hand_over(path, *args, **kwargs):
         real(path, *args, **kwargs)
         write_json_atomic(pending / IDENTITY_FILE, {IDENTITY_ATTR: "someone-else"})
+        held.extend(pending.iterdir())
 
     monkeypatch.setattr(rec.shutil, "rmtree", rmtree_then_hand_over)
     with pytest.raises(PermissionError, match="not owned"):
         fmt().finalize(session, manifest())
-    # Nothing was deleted after the owner changed: the foreign marker and the rest of its contents remain.
-    assert (pending / IDENTITY_FILE).exists() and (pending / "delivery.json").exists()
+    # Directory enumeration order differs by filesystem; preserve everything held at the ownership change.
+    assert held and all(path.exists() for path in held)
 
 
 def test_finalize_never_deletes_a_container_without_its_marker(staged):
@@ -743,3 +745,100 @@ def test_check_integrity_does_not_carry_the_exception_text_of_an_unreadable_tabl
     (tmp_path / rec.DELIVERY_FILE).write_text("{}")
     report = fmt().check_integrity(tmp_path, (), (), (), {})
     assert report.issues[0] == "the observation table cannot be read"
+
+
+@pytest.mark.parametrize("failure", [False, RuntimeError("release failed")])
+def test_a_failed_release_stays_unconfirmed_until_abandon_succeeds(tmp_path, monkeypatch, failure):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    encoder = CountingEncoder.instances[0]
+    calls = []
+
+    def release():
+        calls.append(1)
+        if len(calls) == 1:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return None
+
+    monkeypatch.setattr(encoder, "release", release)
+    assert recorder.abort() is False
+    assert recorder.abort() is False
+    assert not holder.shard.discarded
+    assert len(calls) == 1
+    assert recorder.abandon() is True
+    assert recorder.abort() is True
+    assert encoder.abandoned == 1
+
+
+def test_delivery_write_failure_after_publication_does_not_discard_the_shard(tmp_path, monkeypatch):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder)
+
+    def fail_delivery(ledger):
+        raise OSError("delivery write failed")
+
+    monkeypatch.setattr(recorder, "_write_delivery", fail_delivery)
+    with pytest.raises(OSError, match="delivery write failed"):
+        recorder.seal()
+    assert holder.shard.ended
+    assert recorder.abort() is True
+    assert recorder.abandon() is True
+    assert not holder.shard.discarded
+    assert [encoder.released for encoder in CountingEncoder.instances] == [1, 1]
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        CaptureQcConfig(camera_expected_fps=(("head", 30),)),
+        CaptureQcConfig(camera_parity=("head", "side")),
+        CaptureQcConfig(pose_streams=((PICO, "head_pose"),)),
+        CaptureQcConfig(avatar_hand_sources=(MANUS,)),
+        CaptureQcConfig(tracking_gap_sources=(PICO,), tracking_gap_marks_bad=True),
+    ],
+)
+def test_unmeasurable_capture_gates_are_errors_for_the_service_decision(tmp_path, policy):
+    report = fmt().check_capture(tmp_path, policy)
+    assert report.outcome is Outcome.ERROR
+    assert decide(report) is QcDecision.ERROR
+
+
+def test_an_unmeasurable_advisory_does_not_hold_the_take(tmp_path):
+    policy = CaptureQcConfig(tracking_gap_sources=(PICO,), tracking_gap_marks_bad=False)
+    assert decide(fmt().check_capture(tmp_path, policy)) is QcDecision.PASSED
+
+
+def test_a_sealed_container_can_be_validated_and_discarded(tmp_path):
+    pending = make_container(tmp_path)
+    sealed = manifest(storage_phase="SEALED")
+    assert fmt().discardable_pending(tmp_path, sealed) == pending
+    fmt().remove(tmp_path, sealed)
+    assert not pending.exists()
+
+
+def test_an_interrupted_discard_keeps_identity_until_the_data_is_gone(tmp_path, monkeypatch):
+    pending = make_container(tmp_path)
+    (pending / "data").mkdir()
+    (pending / "data" / "row").write_text("recorded")
+    removing = manifest(storage_phase="SEALED", discard_requested=True)
+    _fail_once(monkeypatch, rec.shutil, "rmtree")
+    with pytest.raises(OSError):
+        fmt().remove(tmp_path, removing)
+    assert (pending / IDENTITY_FILE).is_file()
+    assert fmt().discardable_pending(tmp_path, removing) == pending
+    fmt().remove(tmp_path, removing)
+    assert not pending.exists()
+
+
+def test_discard_never_follows_or_depends_on_an_unusable_final_destination(tmp_path):
+    pending = make_container(tmp_path)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "keep").write_text("untouched")
+    (tmp_path / "episode_0").symlink_to(foreign, target_is_directory=True)
+    fmt().remove(tmp_path, manifest(storage_phase="SEALED"))
+    assert not pending.exists()
+    assert (foreign / "keep").read_text() == "untouched"

@@ -19,6 +19,7 @@ from egocap.recording.dataset_check import QualityReport, check_episode
 from egocap.recording.episode_layout import (
     IDENTITY_ATTR,
     EpisodeManifest,
+    discardable_pending,
     finalize_episode_dir,
     locate_episode,
     remove_owned_episode,
@@ -131,6 +132,11 @@ class NativeFormat:
     def finalize(session_path: Path, manifest: EpisodeManifest) -> Path:
         """Publish the pending directory at its final place."""
         return finalize_episode_dir(session_path, manifest)
+
+    @staticmethod
+    def discardable_pending(session_path: Path, manifest: EpisodeManifest) -> Path | None:
+        """Validate native ownership before the service records a discard intent."""
+        return discardable_pending(session_path, manifest)
 
     @staticmethod
     def remove(session_path: Path, manifest: EpisodeManifest) -> None:

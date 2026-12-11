@@ -32,6 +32,7 @@ from test_human1m_recorder import (
     video_specs,
 )
 
+from egocap.recording.capture_qc import CaptureQcConfig
 from egocap.recording.episode_layout import MANIFEST_DIR
 from recording_service import (
     Disposition,
@@ -253,3 +254,28 @@ async def test_native_service_writes_only_native_output(tmp_path, own):
     assert (result.final_path / "zarr.json").exists()
     assert not (result.final_path / "meta").exists()
     assert not _marker(session.session_path).exists()
+
+
+@real_writer
+async def test_unmeasurable_human1m_gate_retains_a_discardable_take(tmp_path, own):
+    config = dataclasses.replace(
+        _h1m_config(tmp_path),
+        qc=QcConfig(
+            required_sources=(PICO, MANUS, "head", "side"),
+            capture=CaptureQcConfig(camera_expected_fps=(("head", 30.0),)),
+        ),
+    )
+    service = own(RecordingService(config, episode_format=Human1MFormat(lambda m: full_inputs())))
+    session = await service.open_session()
+    episode = await service.start_episode("t", "op")
+    for sample in samples(ROWS):
+        if isinstance(sample, VideoSample):
+            sample = dataclasses.replace(sample, intrinsics=np.eye(3))
+        assert service.submit_sample(episode.episode_id, sample).status.name == "ACCEPTED"
+    result = await service.stop_episode(episode.episode_id)
+    assert result.disposition is Disposition.RECOVERY_REQUIRED, result.issues
+    assert service.pending_episodes()[0].storage_phase == "SEALED"
+    assert not list(session.session_path.glob("episode_0"))
+    discarded = await service.discard_pending(episode.episode_id)
+    assert discarded.disposition is Disposition.DISCARDED, discarded.issues
+    assert not (session.session_path / "episode_0.pending").exists()
