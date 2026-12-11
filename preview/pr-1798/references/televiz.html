@@ -1,0 +1,832 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Televiz &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/televiz';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Setup" href="televiz/setup.html" />
+    <link rel="prev" title="Device provider monitoring" href="device_provider_monitoring.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Televiz</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="televiz/setup.html">Setup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="televiz/fixed_view.html">Fixed view</a></li>
+<li class="toctree-l2"><a class="reference internal" href="televiz/stabilized_view.html">Stabilized view</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Televiz</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="televiz">
+<h1>Televiz<a class="headerlink" href="#televiz" title="Link to this heading">#</a></h1>
+<p>Televiz is an example that shows cameras in an XR headset. It has two views, and one setup
+serves both.</p>
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Fixed view</div>
+<figure class="align-default">
+<img alt="Televiz with several camera feeds, one plane per camera" class="no-image-zoom" src="../_images/camera_viz_2d.gif" />
+</figure>
+<p class="sd-card-text">Any number of cameras, each on its own surface placed in front of you: single-view
+cameras, recordings, panoramas, and cameras streamed from a robot.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="televiz/fixed_view.html"><span class="doc">Fixed view</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Stabilized view</div>
+<figure class="align-default">
+<img alt="Televiz in a headset: a camera's picture that turns as the camera turns" class="no-image-zoom" src="../_images/televiz_headset.gif" />
+</figure>
+<p class="sd-card-text">One stereo camera. The picture stays where the camera is looking: when a robot turns
+its head the picture moves with it, and when you turn your own head it stays put.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="televiz/stabilized_view.html"><span class="doc">Stabilized view</span></a></div>
+</div>
+</div>
+</div>
+<section id="start-here">
+<h2>Start here<a class="headerlink" href="#start-here" title="Link to this heading">#</a></h2>
+<ol class="arabic simple">
+<li><p><a class="reference internal" href="televiz/setup.html"><span class="doc">Set up</span></a> the example. One environment runs both views.</p></li>
+<li><p>Run a view’s first example, which needs no camera:
+<a class="reference internal" href="televiz/fixed_view.html#recorded-camera-streaming"><span class="std std-ref">the fixed view</span></a> or
+<a class="reference internal" href="televiz/stabilized_view.html#televiz-first-run"><span class="std std-ref">the stabilized view</span></a>.</p></li>
+<li><p>Set up <a class="reference internal" href="televiz/setup.html#televiz-cameras"><span class="std std-ref">your camera</span></a>, then run it from the view’s page.</p></li>
+</ol>
+<div class="toctree-wrapper compound">
+</div>
+</section>
+<section id="which-view-a-config-runs">
+<span id="televiz-camera-lists"></span><h2>Which view a config runs<a class="headerlink" href="#which-view-a-config-runs" title="Link to this heading">#</a></h2>
+<p>One command runs both views, and the config file decides which:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 22.0%" />
+<col style="width: 39.0%" />
+<col style="width: 39.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"></th>
+<th class="head"><p>Fixed view</p></th>
+<th class="head"><p>Stabilized view</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Config</p></td>
+<td><p>A camera list, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">examples/televiz/configs/fixed/</a></p></td>
+<td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/stabilized" rel="noopener noreferrer" target="_blank">examples/televiz/configs/stabilized/</a></p></td>
+</tr>
+<tr class="row-odd"><td><p>Holds</p></td>
+<td><p>Any number of cameras under <code class="docutils literal notranslate"><span class="pre">cameras</span></code></p></td>
+<td><p>One stereo camera under <code class="docutils literal notranslate"><span class="pre">source.camera</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Needs cuVSLAM</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>Guide</p></td>
+<td><p><a class="reference internal" href="televiz/fixed_view.html"><span class="doc">Fixed view</span></a></p></td>
+<td><p><a class="reference internal" href="televiz/stabilized_view.html"><span class="doc">Stabilized view</span></a></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>One exception: a camera list that holds exactly one stereo camera is stabilized when cuVSLAM
+is installed, unless the file sets <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
+(<a class="reference internal" href="televiz/stabilized_view.html#televiz-stabilize-a-list"><span class="std std-ref">details</span></a>). <code class="docutils literal notranslate"><span class="pre">--check</span></code> says which view a file runs, and why.</p>
+<p>The example lives at <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz" rel="noopener noreferrer" target="_blank">examples/televiz/</a> and draws with the
+<a class="reference internal" href="../development/visualization.html"><span class="doc">visualization module</span></a>. It does not send robot commands or
+record demonstrations; see <a class="reference internal" href="#next-steps">Next steps</a> for those.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><strong>Coming from</strong> <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>? This example replaces it, and its fixed view is what
+<code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> showed. The script <code class="docutils literal notranslate"><span class="pre">examples/camera_viz/camera_viz.sh</span></code> is now
+<code class="docutils literal notranslate"><span class="pre">examples/televiz/televiz.sh</span></code>, the module <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">camera_</span><wbr><span class="pre">viz</span></code> is now
+<code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz</span></code>, and <code class="docutils literal notranslate"><span class="pre">deploy</span></code> copies the sender to <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code>
+on the robot, no longer <code class="docutils literal notranslate"><span class="pre">~/camera_viz</span></code>. Your configs are read as before.</p>
+</div>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-how-it-works">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">How it works</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">A stabilized run is a pipeline of stages, each on its own thread, that hand each other the newest
+result: <code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">-&gt;</span> <span class="pre">tracker</span> <span class="pre">-&gt;</span> <span class="pre">view</span></code>. A camera list is run by the camera package’s viewer.</p>
+<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>examples/televiz/
+├── configs/
+│   ├── fixed/             — the camera lists, one YAML per source kind
+│   └── stabilized/        — one YAML per camera, and an example calibration
+├── python/isaaccapture_examples/televiz/
+│   ├── app.py             — command line, CloudXR runtime, session, shutdown
+│   ├── fetch_cuvslam.py   — downloads, builds and installs cuVSLAM
+│   ├── pipeline/          — config, stage base, mailboxes, statistics
+│   ├── sources/           — the camera stage and its rectification
+│   ├── stages/            — the tracker stage and the corrections to its pose
+│   └── render/            — the plane, its placement and controls, recenter, the window
+├── televiz.sh             — setup / loopback / deploy / service-*
+└── cameras/               — the camera package
+    └── python/isaaccapture_examples/televiz_cameras/
+        ├── viewer.py          — the viewer of a camera list
+        ├── camera_streamer.py — robot-side RTP sender
+        ├── sources/           — V4L2 / OAK-D / ZED / Argus / video / synthetic / RTP
+        ├── transports/        — RTP sender and receiver
+        ├── placements/        — the lock modes
+        └── controls/          — controller bindings, shapes, the in-headset panel
+</pre></div>
+</div>
+<ul class="simple">
+<li><p class="sd-card-text"><strong>The camera stage</strong> opens <code class="docutils literal notranslate"><span class="pre">source.camera</span></code> through <code class="docutils literal notranslate"><span class="pre">build_stereo_camera</span></code> of the camera
+package and rectifies, on the camera’s GPU, images that the camera does not.</p></li>
+<li><p class="sd-card-text"><strong>The tracker stage</strong> runs cuVSLAM on the gray pair, downsampled to near VGA. The picture
+keeps its resolution.</p></li>
+<li><p class="sd-card-text"><strong>The view stage</strong> joins each image to the pose of the same timestamp and places one flat
+plane: a native OpenXR quad layer on a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> in the headset, drawn by the example in
+the window.</p></li>
+<li><p class="sd-card-text"><strong>The viewer</strong> adds one layer per enabled camera to a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> and submits each frame
+to it. Placement is application policy: the visualization module renders a layer at
+whatever pose the application sets.</p></li>
+</ul>
+</div>
+</details></section>
+<section id="next-steps">
+<h2>Next steps<a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="camera_streaming.html#split-mode"><span class="std std-ref">Stream cameras from a robot</span></a>.</p></li>
+<li><p><a class="reference internal" href="../development/visualization.html#sharing-the-xr-session"><span class="std std-ref">Share the XR session with teleoperation</span></a> and map inputs with
+the <a class="reference internal" href="retargeting/index.html"><span class="doc">retargeting interface</span></a>.</p></li>
+<li><p>Control a physical SO-101 and record demonstrations with
+<a class="reference internal" href="../integrations/lerobot/data_collection_real.html"><span class="doc">LeRobot</span></a>.</p></li>
+<li><p>Teleoperate a simulated SO-101 and record demonstrations with
+<a class="reference internal" href="../integrations/lerobot/data_collection_sim.html"><span class="doc">Isaac Lab</span></a>.</p></li>
+<li><p>Read about the compositor underneath in <a class="reference internal" href="../development/visualization.html"><span class="doc">Visualization Module</span></a>.</p></li>
+</ul>
+<script>
+(function () {
+  var moved =
+    {"a-camera-list-s-configuration": "televiz/fixed_view.html#televiz-list-configuration",
+    "aiming-an-equirect": "televiz/fixed_view.html#aiming-an-equirect",
+    "camera-cloudxr-runtime": "televiz/setup.html#camera-cloudxr-runtime",
+    "camera-streaming-controls": "televiz/fixed_view.html#camera-streaming-controls",
+    "camera-streaming-external-venv": "televiz/setup.html#camera-streaming-external-venv",
+    "camera-streaming-first-session": "televiz/fixed_view.html#camera-streaming-first-session",
+    "camera-streaming-jetson-cuda": "televiz/setup.html#camera-streaming-jetson-cuda",
+    "camera-streaming-live-camera": "televiz/fixed_view.html#camera-streaming-live-camera",
+    "camera-streaming-oakd-usb": "televiz/setup.html#camera-streaming-oakd-usb",
+    "camera-streaming-sources": "televiz/setup.html#camera-streaming-sources",
+    "camera-streaming-troubleshooting": "televiz/setup.html#camera-streaming-troubleshooting",
+    "camera-streaming-web-client": "televiz/setup.html#camera-streaming-web-client",
+    "cloudxr-runtime-flags": "televiz/setup.html#camera-cloudxr-runtime", "command-overview":
+    "televiz/setup.html#command-overview", "configuration":
+    "televiz/stabilized_view.html#televiz-configuration", "controller-bindings":
+    "televiz/fixed_view.html#camera-streaming-controls", "cuvslam":
+    "televiz/setup.html#televiz-cuvslam", "display-modes":
+    "televiz/setup.html#televiz-display-modes", "display-surfaces":
+    "televiz/fixed_view.html#televiz-untracked-view",
+    "first-run-a-drawn-room-no-camera-required":
+    "televiz/stabilized_view.html#televiz-first-run", "first-run-without-tracking-a-recording":
+    "televiz/fixed_view.html#recorded-camera-streaming", "how-it-works": "#televiz-how-it-works", "first-session-checklist":
+    "televiz/fixed_view.html#camera-streaming-first-session", "jetson-argus-gmsl-cameras":
+    "televiz/setup.html#jetson-argus-gmsl-cameras", "jetson-cuda-prerequisites":
+    "televiz/setup.html#camera-streaming-jetson-cuda", "oak-d": "televiz/setup.html#oak-d",
+    "oak-d-usb-permissions": "televiz/setup.html#camera-streaming-oakd-usb", "on-a-jetson":
+    "televiz/setup.html#televiz-jetson", "placement-and-lock-modes":
+    "televiz/fixed_view.html#televiz-fixed-placement", "recenter":
+    "televiz/stabilized_view.html#televiz-recenter", "recorded-camera-streaming":
+    "televiz/fixed_view.html#recorded-camera-streaming", "requirements":
+    "televiz/setup.html#requirements", "running-with-a-real-camera":
+    "televiz/stabilized_view.html#televiz-stabilized-cameras", "setup":
+    "televiz/setup.html#televiz-setup", "setup-flags":
+    "televiz/setup.html#televiz-cameras-setup", "statistics":
+    "televiz/stabilized_view.html#televiz-statistics", "status-panel":
+    "televiz/fixed_view.html#televiz-status-panel", "stereo-plane-distance":
+    "televiz/fixed_view.html#stereo-plane-distance", "supported-sources":
+    "televiz/setup.html#televiz-cameras", "televiz-cameras":
+    "televiz/setup.html#televiz-cameras", "televiz-cameras-setup":
+    "televiz/setup.html#televiz-cameras-setup", "televiz-configuration":
+    "televiz/stabilized_view.html#televiz-configuration", "televiz-controls":
+    "televiz/stabilized_view.html#televiz-controls", "televiz-cuvslam":
+    "televiz/setup.html#televiz-cuvslam", "televiz-cuvslam-from-source":
+    "televiz/setup.html#televiz-cuvslam-from-source", "televiz-display-modes":
+    "televiz/setup.html#televiz-display-modes", "televiz-first-run":
+    "televiz/stabilized_view.html#televiz-first-run", "televiz-headset-after-source-build":
+    "televiz/setup.html#televiz-headset-after-source-build", "televiz-jetson":
+    "televiz/setup.html#televiz-jetson", "televiz-list-configuration":
+    "televiz/fixed_view.html#televiz-list-configuration", "televiz-own-recording":
+    "televiz/stabilized_view.html#televiz-own-recording", "televiz-placement":
+    "televiz/stabilized_view.html#televiz-placement", "televiz-recenter":
+    "televiz/stabilized_view.html#televiz-recenter", "televiz-setup":
+    "televiz/setup.html#televiz-setup", "televiz-setup-own-environment":
+    "televiz/setup.html#televiz-setup-own-environment", "televiz-statistics":
+    "televiz/stabilized_view.html#televiz-statistics", "televiz-status-panel":
+    "televiz/fixed_view.html#televiz-status-panel", "televiz-tracker-modes":
+    "televiz/stabilized_view.html#televiz-tracker-modes", "televiz-troubleshooting":
+    "televiz/setup.html#televiz-troubleshooting", "televiz-untracked-view":
+    "televiz/fixed_view.html#televiz-untracked-view",
+    "tracked-or-untracked-which-one-a-config-runs": "#televiz-camera-lists", "tracker-modes":
+    "televiz/stabilized_view.html#televiz-tracker-modes", "troubleshooting":
+    "televiz/setup.html#televiz-troubleshooting", "untracked-usb-oak-d-zed-and-jetson-cameras":
+    "televiz/fixed_view.html#camera-streaming-live-camera",
+    "using-an-external-virtual-environment": "televiz/setup.html#televiz-setup-own-environment",
+    "web-client-for-camera-visualization": "televiz/setup.html#camera-streaming-web-client",
+    "your-own-recording": "televiz/stabilized_view.html#televiz-own-recording", "zed":
+    "televiz/setup.html#zed", "sharing-the-xr-session-with-teleopsession":
+    "../development/visualization.html#sharing-the-xr-session"};
+  var section = window.location.hash.slice(1);
+  if (Object.prototype.hasOwnProperty.call(moved, section)) {
+    window.location.replace(moved[section]);
+  }
+})();
+</script></section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="device_provider_monitoring.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Device provider monitoring</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="televiz/setup.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Setup</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#start-here">Start here</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#which-view-a-config-runs">Which view a config runs</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#next-steps">Next steps</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
