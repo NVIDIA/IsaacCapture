@@ -17,6 +17,7 @@ import yaml
 import zarr
 from synthetic import CAPTURE, changed, make_config, record, take_samples, tree
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.analytics.count_daily_trajectories import count_trajectories
 from egocap.recording.capture_qc import policy_to_dict
@@ -301,7 +302,7 @@ async def test_a_take_pending_with_the_quarantine_intent_can_still_be_discarded(
     root = tmp_path / "out"
     service, session = await _open(make_config(root, quarantine=True), own)
     earlier = await record(service, take_samples(frozen=True))
-    monkeypatch.setattr(impl, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error")))
+    monkeypatch.setattr(native, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error")))
     result = await record(service, take_samples(frozen=True))
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     before = tree(root)
@@ -331,7 +332,7 @@ async def test_a_sealed_take_recorded_under_the_other_switch_setting_is_finished
     service, session = await _open(make_config(root), own)
     # The capture check cannot run, so the take stays SEALED and is still to be judged.
     unreadable = dataclasses.replace(CAPTURE, pose_streams=(("tracker", "pose"),))
-    monkeypatch.setattr(impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
     result = await record(service, take_samples(frozen=True))
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     await service.close()
@@ -353,7 +354,7 @@ async def test_a_sealed_take_recorded_under_the_other_switch_setting_is_finished
 async def test_a_sealed_take_recorded_under_another_layout_is_still_refused(tmp_path, own, monkeypatch):
     root = tmp_path / "out"
     service, session = await _open(make_config(root), own)
-    monkeypatch.setattr(impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("unreadable")))
     result = await record(service, take_samples())
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     await service.close()

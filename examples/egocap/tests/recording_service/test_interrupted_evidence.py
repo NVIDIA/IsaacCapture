@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import zarr
 
-import recording_service.recording_service as impl
+import recording_service.native_recorder as native
 from egocap.recording.episode_layout import MANIFEST_SCHEMA_VERSION, read_manifest
 from recording_service import (
     Disposition,
@@ -65,7 +65,7 @@ async def _sealed_retained(tmp_path, monkeypatch, own, *, evidence: bool = True)
     def unavailable(*_args):
         raise OSError("checker unavailable")
 
-    monkeypatch.setattr(impl, "check_episode", unavailable)
+    monkeypatch.setattr(native, "check_episode", unavailable)
     result = await service.stop_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     monkeypatch.undo()
@@ -146,7 +146,7 @@ async def test_a_second_failed_recovery_keeps_the_restored_evidence_in_the_manif
     def unavailable(*_args):
         raise OSError("checker unavailable again")
 
-    monkeypatch.setattr(impl, "check_episode", unavailable)
+    monkeypatch.setattr(native, "check_episode", unavailable)
     assert (await fresh.recover_episode(pending.episode_id)).disposition is Disposition.RECOVERY_REQUIRED
     evidence = read_manifest(_manifest_file(session_path, episode)).evidence
     assert evidence["timing"] == TIMING

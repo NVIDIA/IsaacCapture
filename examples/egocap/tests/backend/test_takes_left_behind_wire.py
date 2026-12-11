@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import recording_service.native_recorder as native
 import recording_service.output_scan as output_scan
 import recording_service.recording_service as service_module
 from egocap.recording import episode_layout, route
@@ -206,14 +207,14 @@ async def test_where_no_lock_reaches_a_take_whose_checks_are_running_elsewhere_i
     theirs = _context(make_coordinator(root))
     ours = _context(make_coordinator(root, watch_seconds=WATCH))
     checking, finish = threading.Event(), threading.Event()
-    real_check = service_module.check_capture_quality
+    real_check = native.check_capture_quality
 
     def slow_check(*args):
         checking.set()
         finish.wait(20.0)
         return real_check(*args)
 
-    monkeypatch.setattr(service_module, "check_capture_quality", slow_check)
+    monkeypatch.setattr(native, "check_capture_quality", slow_check)
     started = await _send(theirs, "start_episode")
     live = started["snapshot"]["current_episode_id"]
     offer(theirs.coordinator, take_frames())
@@ -407,9 +408,7 @@ async def test_a_take_another_station_left_in_the_same_output_is_not_this_statio
 async def _a_good_take_stopped_between_its_checks_and_its_rename(root: Path, monkeypatch) -> str:
     context = _context(make_coordinator(root))
     with monkeypatch.context() as patched:
-        patched.setattr(
-            service_module, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error"))
-        )
+        patched.setattr(native, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io error")))
         snapshot = await _take(context)
     (left,) = snapshot["pending_takes"]
     assert (left["phase"], left["recoverable"]) == ("CHECKED", True)
@@ -758,7 +757,7 @@ async def test_a_disk_that_is_full_when_a_take_is_finished_is_named_and_recover_
     root = tmp_path / "out"
     context = _context(make_coordinator(root))
     with monkeypatch.context() as patched:
-        patched.setattr(service_module, "finalize_episode_dir", lambda *a, **k: (_ for _ in ()).throw(_full(root)))
+        patched.setattr(native, "finalize_episode_dir", lambda *a, **k: (_ for _ in ()).throw(_full(root)))
         snapshot = await _take(context)
     result = snapshot["last_result"]
     assert result["outcome"] == "interrupted"

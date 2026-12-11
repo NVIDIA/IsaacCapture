@@ -29,6 +29,7 @@ from real import (
     submit_all,
 )
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording.episode_layout import SessionLock
 from egocap.recording.episode_store import EpisodeStore
@@ -184,13 +185,13 @@ async def test_pending_episode_whose_manifest_vanished_cannot_be_recovered(tmp_p
 
 async def test_unreadable_staged_dataset_makes_the_check_error_and_retains_the_take(tmp_path, monkeypatch, own):
     """If the staged dataset cannot be opened by the real checker, the take is retained, never finalized."""
-    real_check = impl.check_episode
+    real_check = native.check_episode
 
     def break_root_then_check(pending_dir, *args):
         (pending_dir / "zarr.json").write_text("{not json")
         return real_check(pending_dir, *args)
 
-    monkeypatch.setattr(impl, "check_episode", break_root_then_check)
+    monkeypatch.setattr(native, "check_episode", break_root_then_check)
     service, session, episode = await _recording(own, tmp_path)
     result = await service.stop_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
@@ -202,12 +203,12 @@ async def test_unreadable_staged_dataset_makes_the_check_error_and_retains_the_t
 
 async def test_start_failures_after_and_before_the_manifest_exists(tmp_path, monkeypatch, own):
     """A store failure retains the started take; a manifest-write failure leaves the service idle and clean."""
-    real_store = impl.EpisodeStore
+    real_store = native.EpisodeStore
 
     def failing_store(*args, **kwargs):
         raise OSError("cannot open store")
 
-    monkeypatch.setattr(impl, "EpisodeStore", failing_store)
+    monkeypatch.setattr(native, "EpisodeStore", failing_store)
     service = own(RecordingService(make_config(tmp_path / "a")))
     await service.open_session()
     with pytest.raises(OSError, match="cannot open store"):
@@ -215,7 +216,7 @@ async def test_start_failures_after_and_before_the_manifest_exists(tmp_path, mon
     assert service.snapshot().phase is RecordingPhase.RECOVERY_REQUIRED and service.pending_episodes()
     (pending,) = service.pending_episodes()
     assert (await service.discard_pending(pending.episode_id)).disposition is Disposition.DISCARDED
-    monkeypatch.setattr(impl, "EpisodeStore", real_store)
+    monkeypatch.setattr(native, "EpisodeStore", real_store)
     assert (await service.start_episode("works now")).episode_index == 1
     await service.close()
 
@@ -230,7 +231,9 @@ async def test_start_failures_after_and_before_the_manifest_exists(tmp_path, mon
 
 async def test_discard_failure_retains_the_take(tmp_path, monkeypatch, own):
     """If removing the pending data fails, the take stays recoverable with the diagnostic."""
-    monkeypatch.setattr(impl, "remove_owned_episode", lambda *a, **k: (_ for _ in ()).throw(OSError("rm failed")))
+    monkeypatch.setattr(
+        native, "remove_owned_episode", lambda *a, **k: (_ for _ in ()).throw(OSError("rm failed"))
+    )
     service, session, episode = await _recording(own, tmp_path)
     result = await service.discard_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED and any("rm failed" in i for i in result.issues)
@@ -591,7 +594,7 @@ async def test_failed_new_session_setup_is_rolled_back_while_the_session_lock_is
 
 async def _fail_terminal_write_then_recover(tmp_path, monkeypatch, own, phase: str, corrupt: bool):
     """Stop a real take while its terminal manifest write fails; return (service, session, pending)."""
-    real_write, real_check, state = impl.write_manifest, impl.check_episode, {"fail": True}
+    real_write, real_check, state = impl.write_manifest, native.check_episode, {"fail": True}
 
     def failing_terminal_write(session_path, manifest):
         if manifest.storage_phase == phase and state["fail"]:
@@ -604,7 +607,7 @@ async def _fail_terminal_write_then_recover(tmp_path, monkeypatch, own, phase: s
 
     monkeypatch.setattr(impl, "write_manifest", failing_terminal_write)
     if corrupt:
-        monkeypatch.setattr(impl, "check_episode", corrupt_then_check)
+        monkeypatch.setattr(native, "check_episode", corrupt_then_check)
     service, session, episode = await _recording(own, tmp_path)
     result = await service.stop_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED and any(

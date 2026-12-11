@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import recording_service.recording_service as service_module
+import recording_service.native_recorder as native
 from egocap.calibration.files import HEAD_INTRINSICS
 from egocap.calibration.rectify_take import RECORD_NAME
 from egocap.recording import episode_layout
@@ -269,7 +269,7 @@ async def test_a_take_that_waits_to_be_recovered_is_no_take_under_its_pending_na
     kept = await _recorded(station)
     session = kept.split("/")[0]
     with monkeypatch.context() as stopped:
-        stopped.setattr(service_module, "finalize_episode_dir", _dies)
+        stopped.setattr(native, "finalize_episode_dir", _dies)
         waiting = (await _take(station.context))["last_result"]
     assert waiting["outcome"] == "interrupted" and (station.root / session / "episode_1.pending").is_dir()
     # The recordings browser does not list a take being written or waiting, so neither do the take tools.
@@ -283,7 +283,7 @@ async def test_a_take_renamed_and_not_yet_recorded_as_finished_is_no_take_until_
 ):
     kept = await _recorded(station)
     session = kept.split("/")[0]
-    finish = service_module.finalize_episode_dir
+    finish = native.finalize_episode_dir
 
     def renamed_and_then_stopped(session_path, manifest):
         # The recorder stops between the rename and its record of it: the directory looks finished.
@@ -291,7 +291,7 @@ async def test_a_take_renamed_and_not_yet_recorded_as_finished_is_no_take_until_
         raise OSError("the recorder stopped here")
 
     with monkeypatch.context() as stopped:
-        stopped.setattr(service_module, "finalize_episode_dir", renamed_and_then_stopped)
+        stopped.setattr(native, "finalize_episode_dir", renamed_and_then_stopped)
         waiting = (await _take(station.context))["last_result"]
     take = f"{session}/episode_1"
     assert waiting["outcome"] == "interrupted" and (station.root / take / "zarr.json").is_file()
@@ -330,7 +330,7 @@ async def test_a_take_marked_for_discard_is_no_take_while_its_data_is_still_ther
     kept = await _recorded(station)
     session = kept.split("/")[0]
     with monkeypatch.context() as stopped:
-        stopped.setattr(service_module, "finalize_episode_dir", _dies)
+        stopped.setattr(native, "finalize_episode_dir", _dies)
         waiting = (await _take(station.context))["last_result"]
     # The discard is recorded and its removal fails: the take is marked for discard and its data is there.
     with monkeypatch.context() as failing:
@@ -403,7 +403,7 @@ async def test_the_folder_of_copies_is_no_session_to_the_recorders_scan_and_hold
     session, copies = await _copied(station)
     # A take of the recorded session waits, so the list that is read is not an empty one.
     with monkeypatch.context() as stopped:
-        stopped.setattr(service_module, "finalize_episode_dir", _dies)
+        stopped.setattr(native, "finalize_episode_dir", _dies)
         waiting = (await _take(station.context))["last_result"]["episode_id"]
     made = tree(copies)
     rows = _rows(await _new_batch(station.context))

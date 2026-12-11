@@ -14,6 +14,7 @@ import threading
 import pytest
 from synthetic import make_config, record, submit_all, take_samples
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording.episode_layout import manifest_path, read_manifest
 from recording_service import Disposition, RecordingPhase, RecordingService, StateError
@@ -40,13 +41,13 @@ def _phase_on_disk(service, index):
 def checked(monkeypatch):
     """The episodes the real integrity check was run on, in the order it began."""
     seen = []
-    real = impl.check_episode
+    real = native.check_episode
 
     def watched(pending_dir, *args):
         seen.append(pending_dir.name)
         return real(pending_dir, *args)
 
-    monkeypatch.setattr(impl, "check_episode", watched)
+    monkeypatch.setattr(native, "check_episode", watched)
     return seen
 
 
@@ -175,12 +176,12 @@ async def test_closing_gives_the_waiting_takes_their_verdicts_first(tmp_path):
 
 async def test_a_take_whose_check_fails_waits_to_be_resolved_and_holds_the_next_start(tmp_path, own, monkeypatch):
     service = await _open(tmp_path, own)
-    real = impl.check_episode
+    real = native.check_episode
 
     def unreadable(*_args):
         raise OSError("the disk went away")
 
-    monkeypatch.setattr(impl, "check_episode", unreadable)
+    monkeypatch.setattr(native, "check_episode", unreadable)
     first, answered = await _stop_at_once(service)
     verdict = await service.episode_verdict(first.episode_id)
 
@@ -194,7 +195,7 @@ async def test_a_take_whose_check_fails_waits_to_be_resolved_and_holds_the_next_
     with pytest.raises(StateError, match="RECOVERY_REQUIRED"):
         await service.start_episode("t", "op")
     # Sealed, so the same step can be run again once the cause is gone.
-    monkeypatch.setattr(impl, "check_episode", real)
+    monkeypatch.setattr(native, "check_episode", real)
     assert (await service.recover_episode(first.episode_id)).disposition is Disposition.KEPT
     assert service.snapshot().phase is RecordingPhase.IDLE and service.snapshot().episode is None
 
@@ -203,7 +204,7 @@ async def test_a_take_left_waiting_while_the_next_is_recorded_holds_the_session_
     tmp_path, own, monkeypatch
 ):
     service = await _open(tmp_path, own)
-    real = impl.check_episode
+    real = native.check_episode
 
     def first_fails(pending_dir, *args):
         # Reached once the second take has stopped: the check stands aside until then.
@@ -212,7 +213,7 @@ async def test_a_take_left_waiting_while_the_next_is_recorded_holds_the_session_
             raise OSError("the disk went away")
         return real(pending_dir, *args)
 
-    monkeypatch.setattr(impl, "check_episode", first_fails)
+    monkeypatch.setattr(native, "check_episode", first_fails)
     first, _ = await _stop_at_once(service)
     second = await service.start_episode("t", "op")
     await submit_all(service, second.episode_id, take_samples(start=200.0))
@@ -224,7 +225,7 @@ async def test_a_take_left_waiting_while_the_next_is_recorded_holds_the_session_
     # The second take is filed; the first waits, as the current take, and holds the next start.
     snapshot = service.snapshot()
     assert snapshot.phase is RecordingPhase.RECOVERY_REQUIRED and snapshot.episode.episode_id == first.episode_id
-    monkeypatch.setattr(impl, "check_episode", real)
+    monkeypatch.setattr(native, "check_episode", real)
     assert (await service.recover_episode(first.episode_id)).disposition is Disposition.KEPT
     assert service.snapshot().phase is RecordingPhase.IDLE
 
@@ -237,7 +238,7 @@ async def test_a_take_that_cannot_be_sealed_is_answered_as_it_always_was(tmp_pat
     def fail():
         raise OSError("no room")
 
-    monkeypatch.setattr(service._take.store, "seal", fail)
+    monkeypatch.setattr(service._take.recorder, "seal", fail)
     answered = await service.stop_episode(episode.episode_id, wait_for_verdict=False)
 
     assert answered.disposition is Disposition.RECOVERY_REQUIRED
@@ -268,13 +269,13 @@ async def test_the_decode_of_a_take_handed_over_is_told_to_stand_aside_and_that_
     tmp_path, own, monkeypatch
 ):
     service = await _open(tmp_path, own)
-    real, told = impl.check_episode, []
+    real, told = native.check_episode, []
 
     def watched(*args):
         told.append(args[5] if len(args) > 5 else None)
         return real(*args)
 
-    monkeypatch.setattr(impl, "check_episode", watched)
+    monkeypatch.setattr(native, "check_episode", watched)
     episode, _ = await _stop_at_once(service)
     await service.episode_verdict(episode.episode_id)
     await record(service, take_samples(start=200.0))
@@ -284,14 +285,14 @@ async def test_the_decode_of_a_take_handed_over_is_told_to_stand_aside_and_that_
 
 async def test_the_decode_alone_stands_aside_for_a_take(tmp_path, own, monkeypatch):
     service = await _open(tmp_path, own)
-    real, decoded = impl.check_episode, threading.Event()
+    real, decoded = native.check_episode, threading.Event()
 
     def watched(*args):
         report = real(*args)
         decoded.set()
         return report
 
-    monkeypatch.setattr(impl, "check_episode", watched)
+    monkeypatch.setattr(native, "check_episode", watched)
     # The capture checks are let through at once, so only the decode can be what waits.
     aside = service._stand_aside
 
@@ -312,7 +313,7 @@ async def test_the_decode_alone_stands_aside_for_a_take(tmp_path, own, monkeypat
 
 async def test_the_capture_checks_alone_do_not_begin_beside_a_take(tmp_path, own, monkeypatch):
     service = await _open(tmp_path, own)
-    real_integrity, real_capture = impl.check_episode, impl.check_capture_quality
+    real_integrity, real_capture = native.check_episode, native.check_capture_quality
     decoded, judged = threading.Event(), threading.Event()
     held = threading.Event()
 
@@ -328,8 +329,8 @@ async def test_the_capture_checks_alone_do_not_begin_beside_a_take(tmp_path, own
         judged.set()
         return real_capture(*args)
 
-    monkeypatch.setattr(impl, "check_episode", integrity_at_once)
-    monkeypatch.setattr(impl, "check_capture_quality", capture)
+    monkeypatch.setattr(native, "check_episode", integrity_at_once)
+    monkeypatch.setattr(native, "check_capture_quality", capture)
     first, _ = await _stop_at_once(service)
     second = await service.start_episode("t", "op")
     await submit_all(service, second.episode_id, take_samples(start=200.0))
@@ -351,13 +352,13 @@ async def test_the_capture_checks_alone_do_not_begin_beside_a_take(tmp_path, own
 async def test_a_check_still_running_at_the_close_deadline_keeps_the_session_and_its_lock(tmp_path, monkeypatch):
     service = RecordingService(make_config(tmp_path / "out", close_deadline_seconds=0.2))
     await service.open_session()
-    real, may_check = impl.check_episode, threading.Event()
+    real, may_check = native.check_episode, threading.Event()
 
     def held(*args):
         assert may_check.wait(20)
         return real(*args)
 
-    monkeypatch.setattr(impl, "check_episode", held)
+    monkeypatch.setattr(native, "check_episode", held)
     first, _ = await _stop_at_once(service)
 
     closed = await service.close()

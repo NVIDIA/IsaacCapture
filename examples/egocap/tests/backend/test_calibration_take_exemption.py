@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 import zarr
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as service_module
 from egocap.calibration.take import CalibrationTake
 from egocap.recording import episode_layout
@@ -242,7 +243,7 @@ async def test_a_calibration_take_recovered_on_the_recording_page_is_finished_ex
     world, context = station, station.context
     # Finishing the take fails once it was written and sealed: it waits complete, and can be recovered.
     with monkeypatch.context() as patched:
-        patched.setattr(service_module, "check_episode", lambda *a, **k: (_ for _ in ()).throw(_full(world.root)))
+        patched.setattr(native, "check_episode", lambda *a, **k: (_ for _ in ()).throw(_full(world.root)))
         status = await _calibration_take(world, CAMERA_TAKE, take_frames(**TOO_FEW_FRAMES, frozen_head=True))
     assert (status["phase"], status["problem"]) == ("failed", TAKE_INTERRUPTED)
     snapshot = context.snapshot()
