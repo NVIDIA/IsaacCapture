@@ -111,30 +111,8 @@ devices:
           url: https://www.meta.com/quest/
 
   - id: pico-4-ultra
-    name: PICO 4 Ultra
+    name: PICO 4 Ultra / Space Pro
     url: https://www.picoxr.com/products/pico4-ultra
-    group: xr
-    modes: Motion controllers, hand tracking
-    since: v1.0.191
-    company:
-      name: PICO
-      logo: pico.svg
-      logo_dark: pico-dark.svg
-    details:
-      setup:
-        - label: How To Connect
-          ref: connect-quest-pico
-        - Isaac Teleop Web Client — runs in the headset browser
-      requirements:
-        - PICO OS 15.4.4U or newer
-      acquire:
-        - Veronica Li
-        - email: Veronica.li@bytedance.com
-        - phone: +1 (909) 569-2774
-
-  - id: pico-space-pro
-    name: PICO Space Pro
-    url: https://www.picoxr.com/global/products/pico-space-pro
     group: xr
     modes: Motion controllers, hand tracking
     since: main
@@ -147,6 +125,14 @@ devices:
         - label: How To Connect
           ref: connect-quest-pico
         - Isaac Teleop Web Client — runs in the headset browser
+      requirements:
+        - PICO OS 15.4.4U or newer for PICO 4 Ultra
+      acquire:
+        - label: PICO Space Pro
+          url: https://www.picoxr.com/global/products/pico-space-pro
+        - Veronica Li
+        - email: Veronica.li@bytedance.com
+        - phone: +1 (909) 569-2774
 
   - id: pico-motion-tracker
     name: PICO Motion Tracker
