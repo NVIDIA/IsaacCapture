@@ -46,6 +46,35 @@ describe('device profile refresh settings', () => {
     }
   );
 
+  it('applies the Space Pro streaming defaults on a fresh Space Pro browser', () => {
+    jest
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (Linux; Android 14; PICO Space Pro) Chrome/125.0.0.0 OculusBrowser/7.0 PicoBrowser/4.0'
+      );
+    ui.cleanup();
+    loadUI();
+
+    expect(ui.getConfiguration()).toMatchObject({
+      deviceProfileId: 'picospacepro',
+      deviceFrameRate: 90,
+      autoRefreshMode: 'never',
+    });
+  });
+
+  it('preserves a saved profile over an automatically detected Space Pro', () => {
+    change('deviceProfile', 'pico4ultra');
+    ui.cleanup();
+    ui = new CloudXR2DUI();
+    ui.initialize(undefined, 'picospacepro');
+
+    expect(ui.getConfiguration()).toMatchObject({
+      deviceProfileId: 'pico4ultra',
+      deviceFrameRate: 72,
+      autoRefreshMode: 'any',
+    });
+  });
+
   test.each([
     ['quest2', 'never'],
     ['quest3', 'never'],
