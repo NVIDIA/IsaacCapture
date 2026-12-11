@@ -315,3 +315,19 @@ def test_snapshot_refuses_asset_paths_outside_the_bundle(tmp_path, processor, lo
     snapshot["gates"] = {GATE: {**gate, "preprocessing": {**gate["preprocessing"], "model": logical}}}
     with pytest.raises(sdk.ValidationError, match="asset path|outside the benchmark directory"):
         Configuration.from_snapshot(snapshot, staged.root)
+
+
+def test_a_relative_bundle_path_loads_with_processor_assets(tmp_path, processor, monkeypatch):
+    write_bundle(tmp_path / "bundle")
+    monkeypatch.chdir(tmp_path)
+    assert Configuration.load("bundle").digest == Configuration.load(tmp_path / "bundle").digest
+
+
+def test_a_gate_view_digest_tracks_the_profile_id(tmp_path, processor):
+    root = write_bundle(tmp_path / "a", timing=TIMING)
+    renamed = write_bundle(tmp_path / "b", timing=TIMING)
+    profile_file = renamed / "profile.json"
+    profile_file.write_text(profile_file.read_text().replace("bench/v1", "bench/v2"))
+    a, b = Configuration.load(root), Configuration.load(renamed)
+    assert a.gates["timing"].digest == b.gates["timing"].digest
+    assert a.profile_for("timing").digest != b.profile_for("timing").digest

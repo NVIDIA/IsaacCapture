@@ -22,7 +22,7 @@ from .errors import EvidenceUnavailable, ValidationError
 from .gates import GATES
 from .preparation import PreparationCache
 from .profile import Profile
-from .readers import READERS
+from .readers import reader_for
 from .refs import EpisodeRef
 from .results import criterion_result
 
@@ -32,12 +32,7 @@ _SHARD_WORKERS = 4
 
 def _reader(ref: EpisodeRef):
     """The reader a reference names, or a validation error for a format this SDK does not ship."""
-    try:
-        return READERS[ref.reader]
-    except KeyError:
-        raise ValidationError(
-            f"episode {ref.episode_id!r} needs reader {ref.reader!r}, which is not available"
-        ) from None
+    return reader_for(ref)
 
 
 class _Once:
@@ -55,7 +50,7 @@ class _Once:
             if not self._done:
                 try:
                     self._value = self._call()
-                except BaseException as exc:  # noqa: BLE001 -- re-raised to every caller below
+                except Exception as exc:  # noqa: BLE001 -- re-raised to every caller below
                     self._error = exc
                 self._done = True
         if self._error is not None:
