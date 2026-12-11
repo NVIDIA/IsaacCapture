@@ -487,7 +487,7 @@ camera_argus</div>
 <li><p class="sd-card-text"><strong>For:</strong> MIPI CSI cameras, and GMSL cameras that have a V4L2 sensor driver</p></li>
 <li><p class="sd-card-text"><strong>Framework:</strong> Argus (libargus), from the Jetson Multimedia API</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> opened one by one; a camera that is missing leaves the others running</p></li>
-<li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Orin, JetPack 6.2</p></li>
+<li><p class="sd-card-text"><strong>JetPack:</strong> 6.x and 7.x</p></li>
 </ul>
 </div>
 <div class="sd-card-footer docutils">
@@ -505,7 +505,7 @@ camera_sipl</div>
 NITO tuning files</p></li>
 <li><p class="sd-card-text"><strong>Framework:</strong> SIPL, from the Jetson SIPL API package</p></li>
 <li><p class="sd-card-text"><strong>Cameras:</strong> brought up together; all of the plugin’s cameras wait for a missing one</p></li>
-<li><p class="sd-card-text"><strong>Tested on:</strong> Jetson AGX Thor, JetPack 7.2</p></li>
+<li><p class="sd-card-text"><strong>JetPack:</strong> 7.2 and later</p></li>
 </ul>
 </div>
 <div class="sd-card-footer docutils">
@@ -587,7 +587,8 @@ it converts nothing.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_argus_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-argus.sock</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>Needs</p></td>
-<td><p>Jetson Multimedia API (<code class="docutils literal notranslate"><span class="pre">nvidia-l4t-jetson-multimedia-api</span></code>), CUDA Toolkit</p></td>
+<td><p>JetPack 6.x or 7.x, Jetson Multimedia API (<code class="docutils literal notranslate"><span class="pre">nvidia-l4t-jetson-multimedia-api</span></code>),
+CUDA Toolkit</p></td>
 </tr>
 <tr class="row-even"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_argus" rel="noopener noreferrer" target="_blank">src/plugins/camera_argus</a></p></td>
@@ -699,9 +700,10 @@ the frame in dim light.</p></li>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_sipl_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-sipl.sock</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>Needs</p></td>
-<td><p>Jetson SIPL API package (<code class="docutils literal notranslate"><span class="pre">/usr/src/jetson_sipl_api</span></code>, or where <code class="docutils literal notranslate"><span class="pre">CAMERA_SIPL_ROOT</span></code>
-says), CUDA Toolkit, and from the camera’s vendor: its SIPL (UDDF) drivers, a SIPL
-query JSON file, and a NITO tuning file for each camera module</p></td>
+<td><p>JetPack 7.2 or later, the Jetson SIPL API package of the board’s release
+(<code class="docutils literal notranslate"><span class="pre">/usr/src/jetson_sipl_api</span></code>, or where <code class="docutils literal notranslate"><span class="pre">CAMERA_SIPL_ROOT</span></code> says), CUDA Toolkit, and
+from the camera’s vendor: its SIPL (UDDF) drivers, a SIPL query JSON file, and a NITO
+tuning file for each camera module</p></td>
 </tr>
 <tr class="row-even"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_sipl" rel="noopener noreferrer" target="_blank">src/plugins/camera_sipl</a></p></td>
@@ -993,7 +995,7 @@ beside it.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 08, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>
