@@ -168,7 +168,8 @@ public:
 
     // cuVSLAM 17.0.1 stereo odometry can bridge a longer step wrongly: it keeps Tracking without the turn made in the
     // step for the rest of the run, at times with the pose unchanged, which possible_step() cannot see. In replays the
-    // fastest turn was bridged at a 100 ms step and lost at 133 ms; live runs at 30-60 Hz never stepped over 50 ms.
+    // fastest turn was bridged at a 100 ms step and lost at 133 ms. Live runs at 30-60 Hz seldom stepped over 50 ms,
+    // though a ZED Mini once went 150 ms without an image.
     static constexpr int64_t kMaxStepNs = 125'000'000;
 
 private:
@@ -180,8 +181,8 @@ private:
     // At 30 Hz, starts with covered lenses passed runs of up to 11 groups, with the odometry restarted after each
     // failing group.
     static constexpr std::size_t kStartupGroups = 15;
-    // Hand-held and head-mounted runs at 30-60 Hz: the fastest smooth step was 2.9 m/s and the fastest turn 405 deg/s,
-    // while every pose jump seen was at least 9.3 m/s. The floor keeps a short time step from inflating a small one.
+    // Hand-held runs at 30-60 Hz: the fastest smooth step was 2.9 m/s and the fastest turn 405 deg/s, while every pose
+    // jump seen was at least 9.3 m/s. The floor keeps a short time step from inflating a small one.
     static constexpr double kMaxSpeedMps = 7.0;
     static constexpr double kMaxTurnRateDegPerS = 1000.0;
     static constexpr double kMinStepS = 0.005;

@@ -406,7 +406,7 @@ selects the GPU cases.
   run. The adapter turns on cuVSLAM's landmark export to count them; in replays the export left the
   poses unchanged and added a median of 0.03 to 0.17 ms per group. The run also fails on a pose that
   moved faster than 7 m/s or turned faster than 1000 degrees per second since the previous one, a
-  step under 5 ms counting as 5 ms: measured hand-held and head-mounted motion stays well under
+  step under 5 ms counting as 5 ms: measured hand-held motion stays well under
   that, and every jump seen was above. A group that is captured more than 125 ms after the previous
   one also fails the run as lost tracking, whatever left the gap: lost or skipped captures, or
   dropped frames or image groups. Across a longer gap cuVSLAM can miss the turn made in it and keep
