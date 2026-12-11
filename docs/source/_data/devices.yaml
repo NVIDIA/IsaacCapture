@@ -138,10 +138,6 @@ devices:
     group: xr
     modes: Motion controllers, hand tracking
     since: main
-    company:
-      name: PICO
-      logo: pico.svg
-      logo_dark: pico-dark.svg
     details:
       setup:
         - label: How To Connect

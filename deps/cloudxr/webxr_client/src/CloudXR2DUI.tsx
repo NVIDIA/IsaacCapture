@@ -246,7 +246,7 @@ export class CloudXR2DUI {
   /**
    * Initializes the CloudXR2DUI with all necessary components and event handlers
    */
-  public initialize(teleopPath?: string): void {
+  public initialize(teleopPath?: string, detectedProfileId = detectDeviceProfileId()): void {
     if (this.initialized) {
       return;
     }
@@ -262,8 +262,8 @@ export class CloudXR2DUI {
       this.applyTeleopPath();
 
       // Before URL seeds so explicit params still win: on a fresh load, default the
-      // device profile from the headset UA and apply its values.
-      this.applyDefaultDeviceProfileFromUserAgent();
+      // device profile from browser detection and apply its values.
+      this.applyDefaultDeviceProfile(detectedProfileId);
       // Re-apply a persisted non-custom profile so profile updates reach returning
       // clients: localStorage restores the values saved when the profile was picked,
       // which otherwise pins them forever. Safe because any manual edit of a
@@ -392,7 +392,7 @@ export class CloudXR2DUI {
 
   /**
    * On a fresh load (no stored device-profile choice), default the Device Profile from the
-   * headset user-agent and apply its values to the form. A stored 'deviceProfile' suppresses
+   * headset browser and apply its values to the form. A stored 'deviceProfile' suppresses
    * this — it is written whenever the user picks a profile or edits any profile-linked field
    * (setProfileToCustomIfNeeded), so we never override an explicit choice. Not persisted, so
    * detection re-runs each fresh load until the user makes a choice. Runs before applyUrlSeeds()
@@ -401,13 +401,12 @@ export class CloudXR2DUI {
    * Note: the IWER emulator emulates a headset via the WebXR API but does NOT change
    * navigator.userAgent, so under the emulator this resolves to 'custom' (no flip).
    */
-  private applyDefaultDeviceProfileFromUserAgent(): void {
+  private applyDefaultDeviceProfile(detected: DeviceProfileId): void {
     let stored: string | null = null;
     try {
       stored = localStorage.getItem('deviceProfile');
     } catch (_) {}
     if (stored != null) return;
-    const detected = detectDeviceProfileId();
     if (detected === 'custom') return;
     this.deviceProfileSelect.value = detected;
     this.applyDeviceProfileToForm(detected);

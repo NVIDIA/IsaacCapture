@@ -89,6 +89,7 @@ jest.mock('@helpers/LoadIWER', () => ({
   loadIWERIfNeeded: async () => ({ supportsImmersive: true, iwerLoaded: false }),
 }));
 jest.mock('@helpers/BrowserCapabilities', () => ({
+  ...jest.requireActual('@helpers/BrowserCapabilities'),
   checkCapabilities: async () => ({ success: true, failures: [], warnings: [] }),
 }));
 
@@ -130,6 +131,25 @@ describe('App panel error handling', () => {
     sessionStorage.clear();
     localStorage.clear();
     jest.restoreAllMocks();
+  });
+
+  test('selects Space Pro from the browser model hint during startup', async () => {
+    jest
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Linux; Android 14; K) Chrome/125.0.0.0 PicoBrowser/4.0');
+    Object.defineProperty(navigator, 'userAgentData', {
+      configurable: true,
+      value: { getHighEntropyValues: async () => ({ model: 'PICO Space Pro' }) },
+    });
+
+    try {
+      await mount();
+      expect((document.getElementById('deviceProfile') as HTMLSelectElement).value).toBe(
+        'picospacepro'
+      );
+    } finally {
+      Reflect.deleteProperty(navigator, 'userAgentData');
+    }
   });
 
   test('a recovered panel clears the restored panel error and its stored key after a reload', async () => {
