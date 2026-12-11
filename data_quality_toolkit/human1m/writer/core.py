@@ -162,6 +162,8 @@ class ShardWriter:
         self.published = False
         self._discarded = False
         self._cancelled = False
+        self._close_done: threading.Event | None = None
+        self._discard_done: threading.Event | None = None
         self._discard_error: Exception | None = None
         self._close_lock = threading.RLock()
         self._admit = threading.RLock()
@@ -249,11 +251,10 @@ class ShardWriter:
         if self._handler is not None:
             try:
                 self._handler(finding)
-            except Exception:  # noqa: BLE001 - a handler must not change files or verdicts
+            except BaseException:  # noqa: BLE001 - callbacks must not terminate a worker or strand delivery
                 logger.exception("validation handler raised for %s", finding.code)
 
-    # TODO(follow-up): if delivery of a detached batch is interrupted, settle the whole batch; the `finally`
-    # accounting must keep `_await_deliveries()` from hanging or delivering a finding twice.
+    # TODO(follow-up): settle a detached batch if an asynchronous signal interrupts delivery between callbacks.
     def _deliver_deferred(self) -> None:
         pending, self._local.pending = getattr(self._local, "pending", []), []
         for finding in pending:
@@ -413,7 +414,7 @@ class ShardWriter:
                 "shard.episode_open", "end the open episode before ending the shard", phase="shard_close"
             )
         self._closed = True
-        done = threading.Event()
+        done = self._close_done = threading.Event()
         self._tasks.put(("shard", done))
         return done
 
@@ -428,22 +429,30 @@ class ShardWriter:
         """
         self._refuse_on_writer_thread()
         with self._close_lock:
-            if not self._cancel_admission():
-                return
-            if self._thread.is_alive():
-                done = threading.Event()
-                self._tasks.put(("discard", done))
-                done.wait()
+            # A caller interrupted during a terminal wait must join that request, never enqueue behind it.
+            if self._close_done is not None:
+                self._close_done.wait()
                 self._thread.join()
                 self._verifier.join()
-            else:
-                # TODO(follow-up): a retry after a failed discard should verify ownership of the staging tree
-                # (a reservation token or identity) before deleting anything.
-                self._remove_staging()
+            if self._discard_done is None:
+                if not self._cancel_admission():
+                    return
+                if self._thread.is_alive():
+                    self._discard_done = threading.Event()
+                    self._tasks.put(("discard", self._discard_done))
+                else:
+                    # TODO(follow-up): verify staging ownership before retrying a failed cleanup.
+                    self._remove_staging()
+            if self._discard_done is not None:
+                self._discard_done.wait()
+                self._thread.join()
+                self._verifier.join()
             self._await_deliveries()
             if self._discard_error is not None:
                 error, self._discard_error = self._discard_error, None
+                self._discard_done = None
                 raise error
+            # Retain a successful request even if the caller is interrupted before observing completion.
             self._discarded = True
 
     @_admitted
@@ -881,11 +890,9 @@ class EpisodeWriter:
         for row in rows:
             callback = row["on_complete"]
             if ok and callback is not None:
-                # TODO(follow-up): an unexpected worker exit (e.g. SystemExit from `on_complete`) should be
-                # recorded as a publication-blocking outcome and wake close waiters.
                 try:
                     callback()
-                except Exception:  # noqa: BLE001
+                except BaseException:  # noqa: BLE001 - an application callback cannot own the worker lifetime
                     logger.exception("on_complete raised for frame %d", row["frame_index"])
 
 

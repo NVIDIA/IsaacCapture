@@ -263,8 +263,6 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
-    # TODO(follow-up): timestamps are stored as float32 but subtask bounds are float64; validate membership
-    # and coverage at float32 precision (may need a result-schema version bump).
     stored = stamps.astype(np.float32)
     if frames and not (np.isfinite(stored).all() and (np.diff(stored) > 0).all()):
         block("frame.timestamp.precision", "timestamps are not finite and strictly increasing as float32")
@@ -349,11 +347,13 @@ def _annotations(episode, stamps, err):
                 "subtask.coverage",
                 f"intervals must meet: {a['label']!r} ends {a['end']}, {b['label']!r} starts {b['start']}",
             )
-    if subs[0]["start"] > stamps[0] or subs[-1]["end"] <= stamps[-1]:
+    # Cover both the supplied clock and its delivered float32 representation; label the delivered values.
+    stored = stamps.astype(np.float32).astype(np.float64)
+    if subs[0]["start"] > min(stamps[0], stored[0]) or subs[-1]["end"] <= max(stamps[-1], stored[-1]):
         err("subtask.coverage", "intervals must cover the episode up to and including its last observation")
     starts = np.array([s["start"] for s in subs])
-    which = np.searchsorted(starts, stamps, side="right") - 1
-    if np.any(which < 0) or any(stamps[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
+    which = np.searchsorted(starts, stored, side="right") - 1
+    if np.any(which < 0) or any(stored[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
         err("subtask.coverage", "an observation lies outside every subtask interval")
     return "T1_T2", which
 
