@@ -105,3 +105,12 @@ SPDX-License-Identifier: Apache-2.0
 
 - Keep camera alternatives in ZED, OAK, then Argus/Sensing order in both build
   and startup instructions.
+
+- Profiling defaults must agree in CLI and YAML; off must suppress reporting and
+  sender marker attachment. Report unavailable timing explicitly, and do not
+  imply a missing stage or unqualified remote clock has zero latency.
+- Timed hardware trials must finish their sender before the next trial reuses
+  its listen port; a receiver exit does not stop a remote sender.
+
+- For helper-based receive, state that connection exports and viewer launch share
+  one terminal, and that helper subscriptions must cover every viewer track.

@@ -159,7 +159,7 @@ int main(int argc, char** argv)
         std::string url, token_file, plugin_path, publisher = "client-camera", stereo;
         std::vector<std::string> tracks;
         double seconds = 3600;
-        std::string clock_file;
+        std::string clock_file, profiling = "on";
         bool immediate = false;
         bool headless = false;
         std::string display_mode = "window";
@@ -171,7 +171,7 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_receiver --url tcp://IP:PORT/LOCAL_ID [--transport-plugin /absolute/plugin.so --token-file FILE]\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
-                       "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH]\n"
+                       "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH] [--profiling on|off|verbose]\n"
                        "GPU modes use NVDEC and device NV12; default window uses CPU RGBA. XR requires an XR-enabled build and exactly two stereo tracks.\n";
                 return 0;
             }
@@ -202,6 +202,8 @@ int main(int argc, char** argv)
                 stereo = value;
             else if (arg == "--display")
                 display_mode = value;
+            else if (arg == "--profiling")
+                profiling = value;
             else if (arg == "--clock-file")
                 clock_file = value;
             else if (arg == "--seconds")
@@ -214,6 +216,8 @@ int main(int argc, char** argv)
             else
                 throw std::invalid_argument("Unknown argument: " + arg);
         }
+        if (profiling != "on" && profiling != "off" && profiling != "verbose")
+            throw std::invalid_argument("--profiling must be on, off or verbose");
         if (tracks.empty())
             tracks.push_back("cam");
         if (tracks.size() > 8 || std::set<std::string>(tracks.begin(), tracks.end()).size() != tracks.size() ||
@@ -271,14 +275,12 @@ int main(int argc, char** argv)
         if (xr)
             xr_display = std::make_unique<XrDisplay>();
 #endif
-        if (headless && !clock_file.empty())
-            throw std::invalid_argument("Viewer-submit latency requires a visible window or XR display");
 #ifdef MEDIA_BRIDGE_GPU
         std::unique_ptr<GpuDisplay> gpu_display;
         if (gpu)
             gpu_display = std::make_unique<GpuDisplay>(tracks, display_mode == "gpu-ipc");
 #endif
-        latency::Report latency_report(clock_file);
+        latency::Report latency_report(clock_file, profiling != "off");
         mt::Provider plugin(plugin_path);
         struct Track
         {
@@ -295,8 +297,7 @@ int main(int argc, char** argv)
             channels.push_back({ plugin.subscriber({ url, token, immediate, gpu }, publisher, name) });
         Display display(!headless && !xr && !gpu, tracks);
         const auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.receiver");
-        logger->info(
-            "Receiving {} tracks: display={}; latency reporting={}", tracks.size(), display_mode, !clock_file.empty());
+        logger->info("Receiving {} tracks: display={}; latency reporting={}", tracks.size(), display_mode, profiling);
         const auto start = Clock::now();
         auto report = start, last_pair = start;
         std::uint64_t pairs = 0, previous_pairs = 0;
@@ -474,16 +475,29 @@ int main(int argc, char** argv)
                 if (eyes)
                     logger->info("Stereo pairs={} interval_fps={:.1f}", pairs,
                                  (pairs - previous_pairs) / std::chrono::duration<double>(now - report).count());
-                if (!clock_file.empty())
+                if (profiling != "off")
                 {
                     std::ostringstream text;
-                    const auto title = latency_report.print(text);
+                    const auto capabilities = plugin.capabilities();
+                    const std::string reason =
+                        headless ?
+                            "no viewer submission in headless mode" :
+                        capabilities && !capabilities->supports(mt::Capability::VideoTimingReceive) ?
+                            "selected transport does not provide receive timing; stock LiveKit requires the RTP receive adapter (no SDK patches needed)" :
+                            "";
+                    if (profiling == "verbose")
+                        text << "Path: display=" << display_mode << "; pair-ready -> submit includes display preparation"
+                             << (display_mode == "gpu-ipc" ?
+                                     " and CUDA IPC handoff; IPC sub-stages are not separately instrumented" :
+                                     "")
+                             << ". Stage means sum to TOTAL for the same qualified frames; p95 values do not.\n";
+                    const auto title = latency_report.print(text, profiling == "verbose", reason);
                     display.report_title(title);
 #ifdef MEDIA_BRIDGE_GPU
                     if (gpu_display)
                         gpu_display->report_title(title);
 #endif
-                    std::cout << text.str() << std::flush;
+                    logger->info("{}", text.str());
                 }
                 previous_pairs = pairs;
                 report = now;

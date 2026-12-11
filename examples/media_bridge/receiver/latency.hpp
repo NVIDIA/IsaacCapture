@@ -36,7 +36,7 @@ struct Observation
 class Report
 {
 public:
-    explicit Report(std::string path) : path(std::move(path))
+    explicit Report(std::string path, bool enabled = true) : path(std::move(path)), enabled(enabled)
     {
     }
     void add(const std::string& track,
@@ -45,13 +45,16 @@ public:
              std::uint64_t pair,
              std::uint64_t submit)
     {
-        if (path.empty())
+        if (!enabled)
             return;
         if (!frame.timing)
         {
             ++unqualified;
+            ++missing_timing;
             return;
         }
+        if (!enabled || path.empty())
+            return;
         auto& q = pending[track];
         if (q.size() == 256)
         {
@@ -64,7 +67,7 @@ public:
     }
     void update()
     {
-        if (path.empty())
+        if (!enabled || path.empty())
             return;
         const auto current = now();
         if (current < next_poll)
@@ -123,8 +126,10 @@ public:
                 q.pop_front();
             }
     }
-    std::string print(std::ostream& out)
+    std::string print(std::ostream& out, bool verbose = true, const std::string& unavailable = {})
     {
+        if (!enabled)
+            return {};
         static const std::array<const char*, 12> labels = {
             "SDK ready -> reader ready",         "reader ready -> encoder begin",
             "encoder begin -> encoded ready",    "encoded ready -> publish begin",
@@ -137,32 +142,48 @@ public:
         title << std::fixed << std::setprecision(1) << "Partial P2P: ";
         if (values.empty())
         {
-            out << "Partial P2P: UNQUALIFIED (waiting for frame timing and fresh clock brackets)\n";
+            out << "Partial P2P: UNQUALIFIED — "
+                << (!unavailable.empty() ?
+                        unavailable :
+                    path.empty() ?
+                        "supply --clock-file and keep clock_probe.py running" :
+                    missing_timing ?
+                        "frames lack sender timing; enable sender --profiling on and use a timing-capable transport" :
+                        "waiting for complete frame timing and fresh, matching clock brackets")
+                << "\n";
             return "Partial P2P: UNQUALIFIED";
         }
         for (auto& [track, rows] : values)
         {
-            out << "\n" << track << " (SDK available -> viewer submission; excludes optical endpoints)\n";
-            for (std::size_t col = 0; col < 12; ++col)
+            if (verbose)
+                out << "\n" << track << " (SDK available -> viewer submission; excludes optical endpoints)\n";
+            for (std::size_t col = verbose ? 0 : 11; col < 12; ++col)
             {
                 std::vector<double> v;
                 for (const auto& row : rows)
                     v.push_back(row[col]);
                 std::sort(v.begin(), v.end());
                 const double mean = std::accumulate(v.begin(), v.end(), 0.0) / v.size();
-                out << std::left << std::setw(41) << labels[col] << std::right << std::fixed << std::setprecision(2)
-                    << " mean=" << std::setw(7) << mean << " ms p95=" << std::setw(7)
-                    << v[std::min(v.size() - 1, static_cast<std::size_t>(std::ceil(.95 * v.size()) - 1))]
-                    << " ms n=" << v.size();
-                if (col == 5 || col == 11)
+                if (verbose)
+                    out << std::left << std::setw(41) << labels[col] << std::right << std::fixed << std::setprecision(2)
+                        << " mean=" << std::setw(7) << mean << " ms p95=" << std::setw(7)
+                        << v[std::min(v.size() - 1, static_cast<std::size_t>(std::ceil(.95 * v.size()) - 1))]
+                        << " ms n=" << v.size();
+                if (verbose && (col == 5 || col == 11))
                     out << " clock +/-" << uncertainty << " ms";
-                out << '\n';
+                if (verbose)
+                    out << '\n';
                 if (col == 11)
                     title << track << ' ' << mean << " ms | ";
             }
-            out << '\n';
+            if (verbose)
+                out << '\n';
         }
-        out << "Clock uncertainty budget +/-5 ms; unqualified=" << unqualified << "\n";
+        if (!verbose)
+            out << title.str() << "clock +/-" << uncertainty << " ms (SDK ready -> viewer submit)\n";
+        if (verbose)
+            out << "Clock uncertainty budget +/-5 ms; unqualified=" << unqualified
+                << "; missing timing=" << missing_timing << "\n";
         values.clear();
         uncertainty = 0;
         return title.str();
@@ -170,9 +191,10 @@ public:
 
 private:
     std::string path;
+    bool enabled;
     std::map<std::string, std::deque<Observation>> pending;
     std::map<std::string, std::vector<std::array<double, 12>>> values;
     double uncertainty = 0;
-    std::uint64_t unqualified = 0, next_poll = 0;
+    std::uint64_t unqualified = 0, missing_timing = 0, next_poll = 0;
 };
 }

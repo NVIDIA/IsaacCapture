@@ -78,7 +78,7 @@ int main(int argc, char** argv)
         bool all_streams = false, explicit_track = false;
         double seconds = 15, camera_timeout = 5;
         std::uint32_t bitrate = 4000000;
-        bool list = false, latency = false;
+        bool list = false, latency = true;
         for (int i = 1; i < static_cast<int>(args.size()); ++i)
         {
             const std::string arg = args[i];
@@ -93,7 +93,7 @@ int main(int argc, char** argv)
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
-                       "[--latency] adds SDK-ready through transport-submit timing metadata.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
+                       "[--profiling on|off|verbose] controls timing metadata (default on); --latency is a legacy enable alias.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
             }
             if (arg == "--check-config")
@@ -104,6 +104,13 @@ int main(int argc, char** argv)
             if (arg == "--segment-output")
             {
                 segment_output = true;
+                continue;
+            }
+            if (arg == "--profiling")
+            {
+                if (++i == static_cast<int>(args.size()) || (args[i] != "on" && args[i] != "off" && args[i] != "verbose"))
+                    throw std::invalid_argument("--profiling must be on, off or verbose");
+                latency = args[i] != "off";
                 continue;
             }
             if (arg == "--latency")
