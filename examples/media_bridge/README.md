@@ -956,6 +956,10 @@ DMA-BUF-only camera output needs a host-memory path before using this software
 backend. CPU encoding can be much slower than NVENC at high resolutions;
 this is a functional baseline, not a claim of equivalent latency.
 
+First update both checkouts to the same codec-capable revision. Rebuilding alone
+does not update source code. `media_bridge_sender --help` must list `--codec`;
+if it does not, check the client branch and executable path before continuing.
+
 On the **client**, enable the software backend in the existing build:
 
 ```bash
@@ -963,10 +967,17 @@ export IC_DIR="$HOME/IsaacCapture"
 cd $IC_DIR
 cmake -S . -B build-media-bridge -DMEDIA_BRIDGE_SOFTWARE_ENCODER=ON
 cmake --build build-media-bridge --parallel 4 --target media_bridge_sender
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" --help
+```
+
+Optionally install the separate FFmpeg command-line tool and list its encoders:
+
+```bash
+sudo apt-get install -y ffmpeg
 ffmpeg -hide_banner -encoders | grep -E 'libx264|libx265|libaom-av1'
 ```
 
-The command above retains the other options from one-time preparation. Both encoder
+The CMake command retains the other options from one-time preparation. Both encoder
 backends can coexist; `--encoder software` selects the new codecs. V4L2 currently
 rejects HEVC/AV1 explicitly. Hardware encoding support and LiveKit/Adamo codec
 integration are separate follow-ups; SDK support alone does not enable our plugin.

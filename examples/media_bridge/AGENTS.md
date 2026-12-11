@@ -43,7 +43,8 @@ SPDX-License-Identifier: Apache-2.0
 - Use a persistent checkout path in operator instructions; keep clone destinations
   and every fresh-terminal IC_DIR export consistent when changing that path.
   Keep the user's active host/client checkouts and builds current there before
-  handing off a feature tested in temporary worktrees.
+  handing off a feature tested in temporary worktrees. For new CLI options, verify
+  the executed client binary advertises them; a rebuild of an old branch is not deployment.
 - Pixel-format conversion belongs before encoding, not in transport providers.
   Retain camera leases until asynchronous device reads finish, including error paths.
 - CUDA sender builds require an explicit working nvcc path; an installed CUDA
