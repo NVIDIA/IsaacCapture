@@ -316,8 +316,8 @@ An unrecognized property carries its numeric ID and the name reported by the SDK
 
 ### Calibration Data
 
-`orbbec_ego_calibration/Calibration` stores the camera intrinsics, stereo extrinsics,
-IMU-to-left-camera extrinsics, and original alignment/IMU YAML in MCAP.
+`orbbec_ego_calibration/Calibration` stores each eye's intrinsics, the left-to-right
+transform, and both IMU-to-left-camera transforms in MCAP.
 
 Each eye's intrinsics include the calibration image dimensions, a named `model`,
 and `coefficients.k1` through `k6`, `p1`, and `p2`. The `pose` in each transform
@@ -325,11 +325,12 @@ uses meters and an `(x, y, z, w)` quaternion. `left_to_right` maps left camera
 coordinates to the right camera. `accel_to_left` and `gyro_to_left` map the
 respective IMU sensor to the left camera.
 
-Every intrinsics or transform has its own `source`. The plugin prefers `Sdk`,
-then fills missing stereo fields from `AlignmentYaml` and missing IMU transforms
-from `ImuYaml` (`cam0.T_cam_imu`). For YAML intrinsics, use the image dimensions
-in the calibration record. The plugin does not derive new intrinsics for other
-video resolutions.
+Each set of intrinsics and each transform has its own `source`. The plugin uses
+`Sdk` values when available. It reads the device's alignment YAML only for missing
+stereo fields (`AlignmentYaml`) and its IMU YAML only for missing IMU transforms
+(`ImuYaml`, `cam0.T_cam_imu`). Only the resulting values and their sources are
+recorded. For YAML intrinsics, use the image dimensions in the calibration
+record. The plugin does not derive new intrinsics for other video resolutions.
 
 SDK warnings about unavailable profile calibration can remain when the fallback
 has supplied all fields. Unsupported or invalid calibration remains missing and

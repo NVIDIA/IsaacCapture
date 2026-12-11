@@ -435,45 +435,31 @@ void EgoCamera::Impl::publish_calibration()
     {
         sdk_calibration_error = error.what();
     }
-    const auto read_yaml = [this](OBPropertyID property, const char* source)
-    {
-        try
-        {
-            return raw_data(device_, property);
-        }
-        catch (const std::exception& error)
-        {
-            detail::log_warning() << "Raw " << source << " calibration unavailable: " << error.what();
-            return std::string{};
-        }
-    };
-    value.raw_alignment_yaml = read_yaml(OB_RAW_DATA_ALIGN_CALIB_YAML, "alignment");
-    value.raw_imu_yaml = read_yaml(OB_RAW_DATA_IMU_CALIB_YAML, "IMU");
-
+    // Device YAML can exceed the calibration tensor's capacity. Keep it local to parsing.
     std::string alignment_error;
     const bool missing_intrinsics = !value.color_left || !value.color_right;
-    if ((missing_intrinsics || !value.left_to_right) && !value.raw_alignment_yaml.empty())
+    if (missing_intrinsics || !value.left_to_right)
     {
         try
         {
-            populate_stereo_calibration_from_yaml(value.raw_alignment_yaml, value);
+            populate_stereo_calibration_from_yaml(raw_data(device_, OB_RAW_DATA_ALIGN_CALIB_YAML), value);
             if (missing_intrinsics || value.left_to_right)
                 detail::log_info() << "Using raw alignment YAML for missing stereo calibration.";
         }
-        catch (const CalibrationYamlError& error)
+        catch (const std::exception& error)
         {
             alignment_error = error.what();
         }
     }
     std::string imu_error;
-    if ((!value.accel_to_left || !value.gyro_to_left) && !value.raw_imu_yaml.empty())
+    if (!value.accel_to_left || !value.gyro_to_left)
     {
         try
         {
-            populate_imu_calibration_from_yaml(value.raw_imu_yaml, value);
+            populate_imu_calibration_from_yaml(raw_data(device_, OB_RAW_DATA_IMU_CALIB_YAML), value);
             detail::log_info() << "Using raw IMU YAML for missing IMU-to-left-camera extrinsics.";
         }
-        catch (const CalibrationYamlError& error)
+        catch (const std::exception& error)
         {
             imu_error = error.what();
         }

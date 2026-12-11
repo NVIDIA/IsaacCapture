@@ -132,7 +132,6 @@ imu0:
   C_gyro_i: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 )";
     core::OrbbecEgoCalibrationT calibration;
-    calibration.raw_imu_yaml = yaml;
     calibration.color_left = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
     calibration.color_left->width = 1600;
     calibration.color_left->height = 1300;
@@ -180,7 +179,6 @@ imu0:
         CHECK(pose.position().z() == Catch::Approx(-0.02184));
     }
     CHECK(calibration.color_left == color_left);
-    CHECK(calibration.raw_imu_yaml == yaml);
 }
 
 TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[ego][calibration]")
@@ -253,7 +251,6 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
         yaml += "---\n" + yaml;
     }
     core::OrbbecEgoCalibrationT calibration;
-    calibration.raw_imu_yaml = yaml;
     calibration.color_left = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
     calibration.color_left->width = 1600;
     calibration.color_left->height = 1300;
@@ -266,7 +263,6 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
     CHECK(calibration.accel_to_left == accel);
     CHECK(calibration.accel_to_left->pose->position().x() == Catch::Approx(0.007));
     CHECK_FALSE(calibration.gyro_to_left);
-    CHECK(calibration.raw_imu_yaml == yaml);
 }
 
 namespace

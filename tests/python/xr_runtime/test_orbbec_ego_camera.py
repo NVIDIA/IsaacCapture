@@ -14,7 +14,12 @@ from datetime import datetime
 from pathlib import Path
 
 import isaaccapture.deviceio_trackers as deviceio_trackers
-from isaaccapture.deviceio_session import DeviceIOSession, McapRecordingConfig
+from isaaccapture.deviceio_session import (
+    DeviceIOSession,
+    McapRecordingConfig,
+    McapReplayConfig,
+    ReplaySession,
+)
 import isaaccapture.oxr as oxr
 import isaaccapture.plugin_manager as plugin_manager
 from install_tree import add_plugin_root_argument
@@ -54,6 +59,7 @@ def main() -> int:
         for name in ("Accel", "Gyro")
     }
     calibration = deviceio_trackers.OrbbecEgoCalibrationTracker(prefix + "/Calibration")
+    calibration_channel = (calibration, "orbbec_ego_calibration")
     state = deviceio_trackers.OrbbecEgoDeviceStateTracker(prefix + "/DeviceState")
     trackers = [*frames.values(), *imus.values(), calibration, state]
 
@@ -85,7 +91,7 @@ def main() -> int:
                     (tracker, f"orbbec_ego_imu_{name.lower()}")
                     for name, tracker in imus.items()
                 ),
-                (calibration, "orbbec_ego_calibration"),
+                calibration_channel,
                 (state, "orbbec_ego_device"),
             ],
         )
@@ -125,6 +131,15 @@ def main() -> int:
     for path in (mcap, out / f"left.{suffix}", out / f"right.{suffix}"):
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty recording output: {path}")
+    with ReplaySession.run(
+        McapReplayConfig(str(mcap), [calibration_channel])
+    ) as replay:
+        replay.update()
+        sample = calibration.get_data(replay)
+        if sample is None:
+            raise RuntimeError("No EGO calibration in the recorded MCAP")
+        if sample.raw_alignment_yaml or sample.raw_imu_yaml:
+            raise RuntimeError("Recorded EGO calibration contains raw device YAML")
     return 0
 
 
