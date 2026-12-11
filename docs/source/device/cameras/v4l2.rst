@@ -1,0 +1,192 @@
+.. SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+.. SPDX-License-Identifier: Apache-2.0
+
+V4L2 cameras
+============
+
+``camera_v4l2`` is the camera plugin for the cameras the Linux kernel has a video capture
+driver for: USB cameras, and any other device that shows up as ``/dev/video*``. It reads them
+through V4L2, the kernel's own interface, and needs no SDK. A grey camera publishes one image
+per capture. A stereo camera that delivers its left and right image in one frame publishes
+both as one frame set.
+
+.. list-table::
+   :widths: 28 72
+
+   * - Backend name
+     - ``v4l2``
+   * - Executable, socket
+     - ``camera_v4l2_plugin``, ``camera-v4l2.sock``
+   * - Needs
+     - Linux, and a user that may open the device (on most distributions, a member of the
+       ``video`` group)
+   * - Source
+     - :code-dir:`src/plugins/camera_v4l2`
+
+Build
+-----
+
+The plugin has no build option: it is built with the other plugins, and it ships in the
+Python package.
+
+.. code-block:: bash
+
+   cmake -B build
+   cmake --build build --target camera_v4l2_plugin --parallel
+
+Configure
+---------
+
+.. code-block:: yaml
+
+   # ~/.config/isaaccapture/cameras.yaml
+   cameras:
+     head:
+       backend: v4l2
+       device: /dev/video2
+       format: y8i
+       width: 1280
+       height: 720
+       fps: 30
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 30 54
+
+   * - Option
+     - Default
+     - Takes
+   * - ``device``
+     - ``/dev/video0``
+     - The camera's video node
+   * - ``format``
+     - ``y8i`` when the device has it, otherwise ``grey``
+     - ``grey`` or ``y8i``, the driver's names for the formats
+   * - ``width``, ``height``
+     - the largest size the device has in the format
+     - A size the device has in the format. The two go together.
+   * - ``fps``
+     - the highest rate the size has
+     - 1 to 1000. The driver takes the closest rate the size has.
+
+An option the plugin does not know is an error. To see what a device offers:
+
+.. code-block:: bash
+
+   v4l2-ctl --list-devices
+   v4l2-ctl --list-formats-ext -d /dev/video2
+
+.. dropdown:: Which video node is my camera?
+
+   - A camera with several sensors usually has several video nodes, one per kind of image,
+     and some nodes carry no images at all. ``v4l2-ctl --list-formats-ext`` shows which node
+     has the format you want.
+   - The number in ``/dev/videoN`` follows the order in which the kernel found the devices,
+     and can change with a reboot or when a camera is plugged in again. The links under
+     ``/dev/v4l/by-path`` name a camera by the port it is plugged into and stay the same.
+     ``device`` takes those as well.
+
+Run
+---
+
+.. code-block:: bash
+
+   ./build/src/plugins/camera_v4l2/app/camera_v4l2_plugin
+
+With ``--auto``, or with no configuration file and no ``--camera``, the plugin serves every
+video node that captures in a format it reads, each as a camera named after its node:
+``/dev/video2`` is ``v4l2-video2``. Such a camera is tied to the port it was found on:
+unplugged and plugged in again there, it is the same camera, whatever number the kernel
+gives it.
+
+What a camera publishes
+-----------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 44 40
+
+   * - ``format``
+     - Streams
+     - Pixels
+   * - ``grey``
+     - ``head/0``
+     - ``gray8``
+   * - ``y8i``
+     - ``head/left`` and ``head/right``
+     - ``gray8``, both of the same size
+
+- **Memory.** The frames are in host memory. The driver fills a buffer of its own, and the
+  plugin copies each frame once into the buffer readers look at.
+- **Frame number.** ``device_frame_id`` is the driver's count of the frames it captured, so
+  a frame the driver dropped leaves a gap.
+- **Times.** ``capture_ns`` is the driver's time for the frame. For a USB camera that is
+  when the frame began to arrive at the host, a little after the exposure, so
+  ``capture_moment`` is unknown. ``sdk_ready_ns`` is when the driver handed the frame over.
+- **Parameters.** A driver does not say where a lens looks or how the sensor exposes an
+  image, so a stream has no intrinsics and no pose, and its ``shutter`` is unknown.
+
+Stereo cameras
+--------------
+
+Two images belong together when the sensors exposed them at the same moment. The camera
+makes that so, with a trigger its sensors share. What is left to the host is to know which
+two images came from one trigger, and V4L2 cameras do that in one of two ways.
+
+.. grid:: 1 2 2 2
+   :gutter: 3
+
+   .. grid-item-card:: One device, both images in one frame
+
+      The camera puts the left and the right image into the same frame. The host gets them
+      in one buffer, with one frame number and one time, and cannot pair them wrongly
+      whatever it drops.
+      +++
+      ``format: y8i`` · the way to read a stereo camera
+
+   .. grid-item-card:: Two devices, one per sensor
+
+      Each sensor is a video node of its own, and the host pairs the frames by their times.
+      The pairing is as good as the cameras' trigger and the drivers' times, and a frame
+      one device drops leaves the other's without a partner.
+      +++
+      Each node is a camera of its own
+
+``y8i`` is the format of the first kind that the plugin reads: every pixel is two bytes,
+the left image's and the right image's. The infrared pair of an Intel RealSense D400 camera
+comes in it. The plugin takes the two images apart in the one copy it makes and publishes
+them as ``head/left`` and ``head/right`` of one frame set, so a reader has both images of a
+capture or neither:
+
+.. code-block:: cpp
+
+   CameraReader reader = CameraReader::open("head");
+   while (auto frames = reader.next(std::chrono::seconds(1)))
+   {
+       const ImageView left = frames->image(0);
+       const ImageView right = frames->image(1);
+   }
+
+The plugin does not pair two devices. Each video node it is given is a camera with frame
+sets of its own.
+
+.. dropdown:: A frame the driver is not sure of
+
+   A frame the driver marks as possibly damaged, which a USB camera's is when data was lost
+   on the way, is still published, with ``IMAGE_FLAG_SDK_WARNING`` on its images. A frame
+   that arrives with fewer bytes than an image has is dropped.
+
+.. dropdown:: When a camera is not there
+
+   - A device the plugin cannot open is logged once with the reason: a node that is
+     missing, one another program streams from, or one without the format, size or rate
+     the camera asked for. The plugin serves its other cameras and looks again every two
+     seconds.
+   - A camera that is unplugged, or that delivers no frame for two seconds, is opened again
+     when it is back. Readers stay connected and see ``generation`` go up.
+
+Reference
+---------
+
+Every detail and the tests are in :code-file:`src/plugins/camera_v4l2/README.md`, and the
+plugin's rules in :code-file:`src/plugins/camera_v4l2/AGENTS.md`.
