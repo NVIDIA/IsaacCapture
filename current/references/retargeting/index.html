@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../../_static/documentation_options.js?v=5165c444"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.9.x" />
+  <meta name="docsearch:version" content="1.8.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -391,9 +391,7 @@
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Retargeting Interface</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="sharpa.html">Retargeter: Manus to Sharpa</a></li>
 <li class="toctree-l2"><a class="reference internal" href="so101.html">Retargeters: SO-101 (5-DOF arm)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="dvrk.html">dVRK PSM retargeters</a></li>
 <li class="toctree-l2"><a class="reference internal" href="joint_space.html">Retargeter: Joint-Space Device</a></li>
-<li class="toctree-l2"><a class="reference internal" href="p7.html">RealHand P7 Dual-Arm Targets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="wuji.html">Retargeter: Wuji Glove to Wuji Hand</a></li>
 </ul>
 </details></li>
@@ -528,15 +526,6 @@ See <a class="reference internal" href="so101.html"><span class="doc">Retargeter
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">DVRKPSMClutchRetargeter / DVRKPSMGripperRetargeter</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">Simulated dVRK Patient Side Manipulator teleoperation primitives. The clutch
-maps controller grip pose to a squeeze-deadman, re-clutched 7-D tool target;
-the trigger maps to two mirrored PSM jaw targets. The simulator integration
-owns the per-arm IK solve. See <a class="reference internal" href="dvrk.html"><span class="doc">dVRK PSM retargeters</span></a> for the controller, frame, and
-safety contracts.</p>
-</div>
-</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-<summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">JointStateRetargeter</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text">Maps a name-keyed joint-state input (from <code class="docutils literal notranslate"><span class="pre">JointStateSource</span></code>) to an action for a generic
 joint-space device – leader arm, exoskeleton, etc. Two modes via <code class="docutils literal notranslate"><span class="pre">JointStateRetargeterConfig</span></code>:
@@ -558,7 +547,8 @@ tracking (26 joints) to robot-specific hand joint angles.</p>
 </ul>
 <p class="sd-card-text"><strong>Requirements:</strong></p>
 <ul class="simple">
-<li><p class="sd-card-text">The <code class="docutils literal notranslate"><span class="pre">retargeters</span></code> extra: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">'isaaccapture[retargeters]'</span></code></p></li>
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">dex-retargeting</span></code>: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">dex-retargeting</span></code></p></li>
+<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">scipy</span></code>: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">scipy</span></code></p></li>
 <li><p class="sd-card-text">Robot hand URDF file</p></li>
 <li><p class="sd-card-text">dex_retargeting YAML configuration file</p></li>
 </ul>
@@ -615,27 +605,14 @@ target joint names, type (e.g. <code class="docutils literal notranslate"><span 
 <span class="w">  </span><span class="nt">wrist_link_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hand_base_link</span>
 </pre></div>
 </div>
-<p class="sd-card-text"><strong>DexBiManualRetargeter:</strong> Combines the <code class="docutils literal notranslate"><span class="pre">hand_joints</span></code> outputs of a left and a right
-<code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> into one <code class="docutils literal notranslate"><span class="pre">hand_joints</span></code> vector ordered by <code class="docutils literal notranslate"><span class="pre">target_joint_names</span></code>.
-Create one <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> per hand, pass each hand’s joint names to
-<code class="docutils literal notranslate"><span class="pre">DexBiManualRetargeter</span></code>, and connect its <code class="docutils literal notranslate"><span class="pre">left_hand_joints</span></code> and <code class="docutils literal notranslate"><span class="pre">right_hand_joints</span></code>
-inputs:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeting_engine.deviceio_source_nodes</span><span class="w"> </span><span class="kn">import</span> <span class="n">HandsSource</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<p class="sd-card-text"><strong>DexBiManualRetargeter:</strong> Bimanual wrapper around two <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> instances. Create
+<code class="docutils literal notranslate"><span class="pre">DexHandRetargeterConfig</span></code> for left and right hands, then instantiate with
+<code class="docutils literal notranslate"><span class="pre">left_config</span></code>, <code class="docutils literal notranslate"><span class="pre">right_config</span></code>, and <code class="docutils literal notranslate"><span class="pre">target_joint_names</span></code> (combined left + right joint
+names):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">DexBiManualRetargeter</span><span class="p">,</span>
-    <span class="n">DexHandRetargeter</span><span class="p">,</span>
     <span class="n">DexHandRetargeterConfig</span><span class="p">,</span>
 <span class="p">)</span>
-
-<span class="n">left_hand_joints</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="s2">"L_thumb_proximal_yaw_joint"</span><span class="p">,</span>
-    <span class="s2">"L_thumb_proximal_pitch_joint"</span><span class="p">,</span>
-    <span class="s2">"L_index_proximal_joint"</span><span class="p">,</span>
-    <span class="s2">"L_middle_proximal_joint"</span><span class="p">,</span>
-    <span class="s2">"L_ring_proximal_joint"</span><span class="p">,</span>
-    <span class="s2">"L_pinky_proximal_joint"</span><span class="p">,</span>
-<span class="p">]</span>
-<span class="n">right_hand_joints</span> <span class="o">=</span> <span class="p">[</span><span class="n">name</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"L_"</span><span class="p">,</span> <span class="s2">"R_"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">left_hand_joints</span><span class="p">]</span>
 
 <span class="n">left_config</span> <span class="o">=</span> <span class="n">DexHandRetargeterConfig</span><span class="p">(</span>
     <span class="n">hand_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span><span class="p">,</span>
@@ -651,24 +628,12 @@ inputs:</p>
     <span class="n">hand_side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span>
 <span class="p">)</span>
 
-<span class="n">hands</span> <span class="o">=</span> <span class="n">HandsSource</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"hands"</span><span class="p">)</span>
-<span class="n">left</span> <span class="o">=</span> <span class="n">DexHandRetargeter</span><span class="p">(</span><span class="n">left_config</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"dex_hand_left"</span><span class="p">)</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span>
-    <span class="p">{</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">LEFT</span><span class="p">:</span> <span class="n">hands</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">LEFT</span><span class="p">)}</span>
-<span class="p">)</span>
-<span class="n">right</span> <span class="o">=</span> <span class="n">DexHandRetargeter</span><span class="p">(</span><span class="n">right_config</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"dex_hand_right"</span><span class="p">)</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span>
-    <span class="p">{</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">:</span> <span class="n">hands</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="n">HandsSource</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">)}</span>
-<span class="p">)</span>
-
 <span class="n">bimanual_retargeter</span> <span class="o">=</span> <span class="n">DexBiManualRetargeter</span><span class="p">(</span>
-    <span class="n">left_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span><span class="p">,</span>
-    <span class="n">right_joint_names</span><span class="o">=</span><span class="n">right_hand_joints</span><span class="p">,</span>
+    <span class="n">left_config</span><span class="o">=</span><span class="n">left_config</span><span class="p">,</span>
+    <span class="n">right_config</span><span class="o">=</span><span class="n">right_config</span><span class="p">,</span>
     <span class="n">target_joint_names</span><span class="o">=</span><span class="n">left_hand_joints</span> <span class="o">+</span> <span class="n">right_hand_joints</span><span class="p">,</span>
     <span class="n">name</span><span class="o">=</span><span class="s2">"dex_bimanual"</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="n">bimanual</span> <span class="o">=</span> <span class="n">bimanual_retargeter</span><span class="o">.</span><span class="n">connect</span><span class="p">({</span>
-    <span class="s2">"left_hand_joints"</span><span class="p">:</span> <span class="n">left</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"hand_joints"</span><span class="p">),</span>
-    <span class="s2">"right_hand_joints"</span><span class="p">:</span> <span class="n">right</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"hand_joints"</span><span class="p">),</span>
-<span class="p">})</span>
 </pre></div>
 </div>
 <p class="sd-card-text"><strong>Coordinate frame:</strong> The <code class="docutils literal notranslate"><span class="pre">handtracking_</span><wbr><span class="pre">to_</span><wbr><span class="pre">baselink_</span><wbr><span class="pre">frame_</span><wbr><span class="pre">transform</span></code> parameter is a 3x3
@@ -763,18 +728,7 @@ both hands with left and right VR controllers.</p>
 <p class="sd-card-text">For a complete hand retargeting example (e.g. <code class="docutils literal notranslate"><span class="pre">HandsSource</span></code> + <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> or
 <code class="docutils literal notranslate"><span class="pre">TriHandMotionControllerRetargeter</span></code>, connect and compute), see
 <code class="docutils literal notranslate"><span class="pre">g1_</span><wbr><span class="pre">trihand_</span><wbr><span class="pre">retargeting_</span><wbr><span class="pre">example.</span><wbr><span class="pre">py</span></code> and <code class="docutils literal notranslate"><span class="pre">dex_bimanual_example.py</span></code> in the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop" rel="noopener noreferrer" target="_blank">examples/teleop/python/isaaccapture_examples/teleop</a> directory. With
-<code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> installed as in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/teleop/README.md" rel="noopener noreferrer" target="_blank">examples/teleop/README.md</a>, run them from the
-repository root; each starts CloudXR if none is serving, and <code class="docutils literal notranslate"><span class="pre">--help</span></code> lists its options:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/teleop
-<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.g1_trihand_retargeting_example<span class="w"> </span>--accept-eula
-<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop.dex_bimanual_example<span class="w"> </span>--accept-eula
-</pre></div>
-</div>
-<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">dex_bimanual_example</span></code> defaults to the placeholder hand files in
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop/config/dex_retargeting" rel="noopener noreferrer" target="_blank">config/dex_retargeting</a>,
-whose joint values do not follow the hand. Pass your robot hand’s files with
-<code class="docutils literal notranslate"><span class="pre">--left-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--right-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--left-config</span></code>, and <code class="docutils literal notranslate"><span class="pre">--right-config</span></code>.</p>
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/teleop/python/isaaccapture_examples/teleop" rel="noopener noreferrer" target="_blank">examples/teleop/python/isaaccapture_examples/teleop</a> directory.</p>
 </div>
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
@@ -900,9 +854,7 @@ retargeter tuning UI.</p></li>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="sharpa.html">Retargeter: Manus to Sharpa</a></li>
 <li class="toctree-l1"><a class="reference internal" href="so101.html">Retargeters: SO-101 (5-DOF arm)</a></li>
-<li class="toctree-l1"><a class="reference internal" href="dvrk.html">dVRK PSM retargeters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="joint_space.html">Retargeter: Joint-Space Device</a></li>
-<li class="toctree-l1"><a class="reference internal" href="p7.html">RealHand P7 Dual-Arm Targets</a></li>
 <li class="toctree-l1"><a class="reference internal" href="wuji.html">Retargeter: Wuji Glove to Wuji Hand</a></li>
 </ul>
 </div>
@@ -1044,7 +996,7 @@ retargeter tuning UI.</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>

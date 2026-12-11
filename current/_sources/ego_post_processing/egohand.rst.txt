@@ -418,16 +418,6 @@ Command-line reference
      - Hosted assets
      - Local SOMA-X hand asset folder (see `Model weights`_ for the required
        files; the default checkpoint uses the MHR identity model).
-   * - ``--mhr_presorted_sparse`` / ``--no-mhr_presorted_sparse``
-     - on
-     - Temporary workaround: coalesce the MHR pose-corrective sparse matrix
-       once at model load instead of sorting it on every SOMA call, avoiding a
-       CCCL 3.0.1 ``cub::DeviceMergeSort`` race (``NVIDIA/cccl#5297``) on
-       ``sm_90+`` GPUs under PyTorch CUDA 13.0 builds. Intended to be removed
-       once fixed upstream in a later ``py-soma-x`` release (coalesced MHR
-       sparse weights) or a PyTorch build with CCCL ``>= 3.0.3`` / CUDA
-       ``13.1+``. Pass ``--no-mhr_presorted_sparse`` to retain the original
-       TorchScript forward.
    * - ``--no_save_videos``
      - off
      - Skip the ``.mp4`` overlays.

@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../../_static/documentation_options.js?v=5165c444"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -60,12 +60,12 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Device provider monitoring" href="../device_provider_monitoring.html" />
-    <link rel="prev" title="RealHand P7 Dual-Arm Targets" href="p7.html" />
+    <link rel="prev" title="Retargeter: Joint-Space Device" href="joint_space.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.9.x" />
+  <meta name="docsearch:version" content="1.8.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -391,9 +391,7 @@
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Retargeting Interface</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="sharpa.html">Retargeter: Manus to Sharpa</a></li>
 <li class="toctree-l2"><a class="reference internal" href="so101.html">Retargeters: SO-101 (5-DOF arm)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="dvrk.html">dVRK PSM retargeters</a></li>
 <li class="toctree-l2"><a class="reference internal" href="joint_space.html">Retargeter: Joint-Space Device</a></li>
-<li class="toctree-l2"><a class="reference internal" href="p7.html">RealHand P7 Dual-Arm Targets</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">Retargeter: Wuji Glove to Wuji Hand</a></li>
 </ul>
 </details></li>
@@ -543,18 +541,12 @@ real Wuji hand. Install it from the repository root, in a venv set up as in
 <span class="w">    </span>--mode<span class="w"> </span>replay<span class="w"> </span>--replay<span class="w"> </span>my_take.pkl<span class="w"> </span>--model<span class="w"> </span>wuji_hand_2<span class="w"> </span>--hand<span class="w"> </span>right
 
 <span class="gp"># </span>Drive<span class="w"> </span>real<span class="w"> </span>hardware<span class="w"> </span>and<span class="w"> </span><span class="nb">let</span><span class="w"> </span>TeleopSession<span class="w"> </span>launch<span class="w"> </span>the<span class="w"> </span>Wuji<span class="w"> </span>glove<span class="w"> </span>plugin
-<span class="gp">$ </span>./src/plugins/wuji_glove/install.sh
-<span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
-<span class="gp">$ </span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.retargeting.wuji_hand_retargeter_demo<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--mode<span class="w"> </span>drive<span class="w"> </span>--hand<span class="w"> </span>right<span class="w"> </span>--plugin-path<span class="w"> </span>build/src/plugins
 </pre></div>
 </div>
 <p>Drive mode needs a running CloudXR runtime, an OpenXR hand-tracking source, and
-a reachable Wuji hand. <code class="docutils literal notranslate"><span class="pre">install.sh</span></code> builds the glove plugin and stages its
-<code class="docutils literal notranslate"><span class="pre">plugin.yaml</span></code> under <code class="docutils literal notranslate"><span class="pre">build/src/plugins</span></code>, where <code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code> finds it;
-see <a class="reference internal" href="../../device/hand_tracking/wuji_glove.html"><span class="doc">Wuji Glove</span></a>. The demo does not start CloudXR
-itself, so load the service environment in the same shell.</p>
+a reachable Wuji hand.</p>
 <p><code class="docutils literal notranslate"><span class="pre">--model</span></code> can be omitted: the model is detected from the connected hand, and
 passing one that disagrees with it is an error. A hand whose reported side
 differs from <code class="docutils literal notranslate"><span class="pre">--hand</span></code> produces a mirrored-motion warning. Without
@@ -594,12 +586,12 @@ into a complete pipeline.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="p7.html"
+       href="joint_space.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">RealHand P7 Dual-Arm Targets</p>
+        <p class="prev-next-title">Retargeter: Joint-Space Device</p>
       </div>
     </a>
     <a class="right-next"
@@ -719,7 +711,7 @@ into a complete pipeline.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 10, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>
