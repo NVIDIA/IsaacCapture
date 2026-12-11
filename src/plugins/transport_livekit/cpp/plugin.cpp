@@ -681,6 +681,8 @@ public:
 private:
     std::shared_ptr<VideoRoom> video_room(const mt::Connection& c)
     {
+        if (c.immediate_playout)
+            throw std::runtime_error("Immediate playout is not supported by the stock C++ receive provider");
         std::lock_guard lock(mutex);
         const auto key = std::make_pair(c.url, c.token);
         for (auto it = rooms.begin(); it != rooms.end();)

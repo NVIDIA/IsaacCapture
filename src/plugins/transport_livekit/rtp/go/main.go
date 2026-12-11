@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	neturl "net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -88,12 +89,19 @@ type assembler struct {
 	timestamp uint32
 	next      uint16
 	have      bool
+	invalid   bool
 }
 
 func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	lost := a.have && p.SequenceNumber != a.next
 	if a.have && p.Timestamp != a.timestamp && len(a.data) > 0 {
 		lost = true
+	}
+	if p.Timestamp != a.timestamp {
+		a.invalid = false
+	}
+	if lost {
+		a.invalid = true
 	}
 	if lost || p.Timestamp != a.timestamp {
 		a.data = nil
@@ -105,6 +113,7 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	v, e := a.dep.Unmarshal(p.Payload)
 	if e != nil || len(a.data)+len(v) > maxAU {
 		a.data = nil
+		a.invalid = true
 		return nil, true, errors.New("invalid H264 partition")
 	}
 	a.data = append(a.data, v...)
@@ -113,6 +122,9 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	}
 	data := a.data
 	a.data = nil
+	if a.invalid {
+		return nil, true, nil
+	}
 	return data, lost, nil
 }
 
@@ -168,11 +180,11 @@ type bridge struct {
 	allowed   map[string]bool
 }
 
-func (b *bridge) deliver(name string, a accessUnit) {
+func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.sinks[name]
-	if s == nil {
+	if s == nil || b.tracks[name] != track {
 		return
 	}
 	if a.flags&2 != 0 {
@@ -189,8 +201,13 @@ func (b *bridge) deliver(name string, a accessUnit) {
 	case s.queue <- a:
 	default:
 		// Never resume a predictive stream after dropping an AU without an IDR.
-		for len(s.queue) > 0 {
-			<-s.queue
+	drain:
+		for {
+			select {
+			case <-s.queue:
+			default:
+				break drain
+			}
 		}
 		s.waitKey = true
 		if pli := b.plis[name]; pli != nil {
@@ -302,7 +319,8 @@ func (b *bridge) readTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPubl
 			lastPLI = time.Now()
 		}
 	}
-	sb := samplebuilder.New(1024, &codecs.H264Packet{}, 90000, samplebuilder.WithPacketDroppedHandler(func() { discontinuity = true; waiting = true; request() }))
+	var dropped bool
+	sb := samplebuilder.New(1024, &codecs.H264Packet{}, 90000, samplebuilder.WithPacketDroppedHandler(func() { dropped = true; discontinuity = true; waiting = true; request() }))
 	count := 0
 	report := time.Now()
 	lastComplete := time.Now()
@@ -343,6 +361,15 @@ func (b *bridge) readTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPubl
 			continue
 		}
 		for len(packets) > 0 {
+			if dropped {
+				// A forced pop may start at the last slice of a damaged IDR.
+				// Conservatively discard that timestamp, including later slices.
+				assembly.timestamp = packets[0].Timestamp
+				assembly.invalid = true
+				assembly.data = nil
+				assembly.dep = codecs.H264Packet{}
+				dropped = false
+			}
 			var data []byte
 			bad := false
 			for _, p := range packets {
@@ -391,7 +418,7 @@ func (b *bridge) readTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPubl
 				discontinuity = false
 			}
 			a.arrival = mono()
-			b.deliver(name, a)
+			b.deliver(name, track, a)
 			count++
 			if time.Since(report) > 5*time.Second {
 				log.Info("RTP access units", "track", name, "fps", float64(count)/time.Since(report).Seconds(), "metadata", a.flags&12 == 12)
@@ -400,6 +427,13 @@ func (b *bridge) readTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPubl
 			}
 		}
 	}
+}
+func validateURL(value string) error {
+	u, err := neturl.Parse(value)
+	if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return errors.New("LiveKit signaling requires a wss:// URL with a host and no userinfo or fragment")
+	}
+	return nil
 }
 func run() error {
 	logger.InitFromConfig(&logger.Config{Level: "info"}, "isaaccapture.transport.livekit.rtp.sdk")
@@ -413,6 +447,9 @@ func run() error {
 	flag.Parse()
 	if *url == "" || *tokenFile == "" || *socket == "" {
 		return errors.New("--url, --token-file and --socket are required")
+	}
+	if err := validateURL(*url); err != nil {
+		return err
 	}
 	token, e := os.ReadFile(*tokenFile)
 	if e != nil {
