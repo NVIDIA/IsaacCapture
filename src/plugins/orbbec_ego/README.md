@@ -34,8 +34,9 @@ first, then run from the Isaac Capture repository root:
 ```
 
 The installer downloads the EGO SDK specified in [`sdk-release.env`](sdk-release.env)
-and verifies the archive's SHA-256 checksum. It also installs the EGO system
-dependencies and the SDK's udev rules, then builds the plugin with CMake.
+and verifies the archive's SHA-256 checksum. It installs the EGO system
+dependencies, runs the SDK's udev installer on the host, and builds the plugin
+with CMake.
 Reconnect the camera after installation.
 Repeated runs reuse the verified download. Add `--preview` for SDL preview.
 
@@ -92,13 +93,11 @@ EGO uses USB VID `0x2bc5`, PID `0x1201`. The SDK's
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1201", MODE:="0666", OWNER:="root", GROUP:="video", SYMLINK+="Ego"
 ```
 
-Install the rules from the same SDK package, reload them, and reconnect the
-camera for non-root access:
+On the host, run the installer from the same SDK package and reconnect the
+camera for non-root access.
 
 ```bash
 sudo "$ORBBEC_SDK/shared/install_udev_rules.sh"
-sudo udevadm control --reload-rules
-sudo udevadm trigger
 ```
 
 For optional SDL preview, pass `--preview` to `install.sh` to install the

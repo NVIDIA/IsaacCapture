@@ -17,12 +17,14 @@ BUILD_LOG="$TMPDIR_TEST/build"
 MOCK_ARCHIVE="$TMPDIR_TEST/sdk.tar.gz"
 REAL_TAR="$(command -v tar)"
 REAL_SHA256SUM="$(command -v sha256sum)"
-export MOCK_LOG BUILD_LOG MOCK_ARCHIVE REAL_TAR REAL_SHA256SUM
+export TMPDIR_TEST MOCK_LOG BUILD_LOG MOCK_ARCHIVE REAL_TAR REAL_SHA256SUM
 unset ORBBEC_SDK_ROOT
-mkdir -p "$REPO/src/plugins/orbbec_ego" "$MOCK_BIN" "$TMPDIR_TEST/fixture/$SDK_NAME"
-cp "$SCRIPT" "$REPO/src/plugins/orbbec_ego/install.sh"
+mkdir -p "$REPO/src/plugins/orbbec_ego" "$MOCK_BIN" "$TMPDIR_TEST/fixture/$SDK_NAME" "$TMPDIR_TEST/installed-rules"
 touch "$REPO/CMakeLists.txt" "$MOCK_LOG" "$BUILD_LOG"
 INSTALLER="$REPO/src/plugins/orbbec_ego/install.sh"
+# Redirect system paths in the test checkout so host setup also runs in containerized CI.
+sed -e 's|/\.dockerenv|"$TMPDIR_TEST/.dockerenv"|' -e 's|/proc/1/cgroup|/dev/null|' \
+    -e 's|/etc/udev/rules\.d/|$TMPDIR_TEST/installed-rules/|g' "$SCRIPT" > "$INSTALLER"
 SDK_CACHE="$REPO/build/ego-sdk/$SDK_RELEASE"
 
 make_sdk() {
@@ -33,6 +35,14 @@ make_sdk() {
     cat > "$root/shared/99-obsensor-libusb.rules" <<'EOF'
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1201", MODE:="0666", OWNER:="root", GROUP:="video", SYMLINK+="Ego"
 EOF
+    cat > "$root/shared/install_udev_rules.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'sdk-udev %s\n' "$0" >> "$MOCK_LOG"
+if [[ "${MOCK_SKIP_RULE_COPY:-0}" == 0 ]]; then
+    cp "$(dirname "$0")/99-obsensor-libusb.rules" "$TMPDIR_TEST/installed-rules/"
+fi
+EOF
+    chmod +x "$root/shared/install_udev_rules.sh"
 }
 make_sdk "$TMPDIR_TEST/fixture/$SDK_NAME"
 "$REAL_TAR" -czf "$MOCK_ARCHIVE" -C "$TMPDIR_TEST/fixture" "$SDK_NAME"
@@ -140,6 +150,14 @@ grep -F 'Prerequisites and One time setup sections' "$TMPDIR_TEST/failure.log" >
 
 LOCAL_SDK="$TMPDIR_TEST/local SDK"
 make_sdk "$LOCAL_SDK"
+printf 'stale rules\n' > "$TMPDIR_TEST/installed-rules/99-obsensor-libusb.rules"
+expect_failure 'Could not verify' env MOCK_SKIP_RULE_COPY=1 "$INSTALLER" --sdk-root "$LOCAL_SDK" --skip-deps
+[[ ! -s "$BUILD_LOG" ]]
+: > "$MOCK_LOG"
+"$INSTALLER" --sdk-root "$LOCAL_SDK" --skip-deps >/dev/null
+[[ "$(grep -E '^(sdk-udev|install|udevadm) ' "$MOCK_LOG")" == "sdk-udev $LOCAL_SDK/shared/install_udev_rules.sh" ]]
+: > "$BUILD_LOG"
+: > "$MOCK_LOG"
 "$INSTALLER" --sdk-root "$LOCAL_SDK" --skip-deps --skip-udev --preset py3.12 \
     --jobs 2 --preview --install-prefix "install prefix" >/dev/null
 build_dir="$REPO/build-orbbec-ego-py3.12"
@@ -170,8 +188,8 @@ grep -F 'apt-get update' "$MOCK_LOG" >/dev/null
 grep -Fx 'apt-get install -y ca-certificates curl usbutils libsdl2-dev libavcodec-dev libavutil-dev libswscale-dev' \
     "$MOCK_LOG" >/dev/null
 grep -F 'Container: skipping host udev setup' "$TMPDIR_TEST/container.log" >/dev/null
-grep -F 'host for EGO USB 2bc5:1201, then reconnect' "$TMPDIR_TEST/container.log" >/dev/null
-if grep -Eq '^install |^udevadm |^sudo .*cmake|^curl ' "$MOCK_LOG"; then
+grep -F 'shared/install_udev_rules.sh with sudo on the host' "$TMPDIR_TEST/container.log" >/dev/null
+if grep -Eq '^sdk-udev |^install |^udevadm |^sudo .*cmake|^curl ' "$MOCK_LOG"; then
     echo 'Local container setup must avoid udev, download, and privileged build commands' >&2
     exit 1
 fi

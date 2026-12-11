@@ -85,6 +85,7 @@ esac
 SDK_ARCHIVE="$SDK_NAME.tar.gz"
 SDK_URL="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/download/$SDK_RELEASE/$SDK_ARCHIVE"
 SDK_CACHE="$SOURCE_ROOT/build/ego-sdk/$SDK_RELEASE"
+udev_rules=99-obsensor-libusb.rules
 
 if [[ -f /.dockerenv ]] || grep -qE '(docker|containerd|kubepods)' /proc/1/cgroup 2>/dev/null; then
     container=1
@@ -127,7 +128,7 @@ fi
 
 validate_sdk() {
     local root="$1" path
-    for path in include/libobsensor/ObSensor.hpp lib/OrbbecSDKConfig.cmake lib/libOrbbecSDK.so.2 shared/99-obsensor-libusb.rules; do
+    for path in include/libobsensor/ObSensor.hpp lib/OrbbecSDKConfig.cmake lib/libOrbbecSDK.so.2 "shared/$udev_rules"; do
         [[ -f "$root/$path" ]] || die "Invalid SDK root '$root': missing $path. Use the $SDK_RELEASE EGO package."
     done
     [[ -d "$root/lib/extensions" ]] || die "Invalid SDK root '$root': missing lib/extensions."
@@ -136,7 +137,7 @@ validate_sdk() {
         /ATTRS[{]idVendor[}][[:space:]]*==[[:space:]]*"2bc5"/ &&
         /ATTRS[{]idProduct[}][[:space:]]*==[[:space:]]*"1201"/ {found=1}
         END {exit !found}
-    ' "$root/shared/99-obsensor-libusb.rules" \
+    ' "$root/shared/$udev_rules" \
         || die "SDK udev rules lack the EGO USB device 2bc5:1201. Use the $SDK_RELEASE EGO package."
 }
 
@@ -178,17 +179,21 @@ else
     mv "$work/$SDK_NAME" "$sdk_root"
 fi
 
+udev_installer=shared/install_udev_rules.sh
 if (( container )); then
     echo "==> Container: skipping host udev setup."
-    echo "Install $sdk_root/shared/99-obsensor-libusb.rules on the host for EGO USB 2bc5:1201, then reconnect the camera."
+    echo "Run the SDK's $udev_installer with sudo on the host, then reconnect the EGO camera."
 elif (( skip_udev )); then
     echo "==> Keeping existing host udev rules (--skip-udev); EGO USB 2bc5:1201 must already be accessible."
 else
     command -v udevadm >/dev/null 2>&1 || die "udevadm is required for host setup; install udev or use --skip-udev after configuring the host."
+    [[ -x "$sdk_root/$udev_installer" ]] || die "Missing or non-executable SDK udev installer: $sdk_root/$udev_installer"
     echo "==> Installing EGO USB 2bc5:1201 udev rules."
-    run_as_root install -m 0644 "$sdk_root/shared/99-obsensor-libusb.rules" /etc/udev/rules.d/99-obsensor-libusb.rules
-    run_as_root udevadm control --reload-rules
-    run_as_root udevadm trigger --subsystem-match=usb --attr-match=idVendor=2bc5 --attr-match=idProduct=1201
+    run_as_root "$sdk_root/$udev_installer"
+    # The SDK installer can exit successfully after a failed copy.
+    installed_rules="/etc/udev/rules.d/$udev_rules"
+    run_as_root cmp -s "$sdk_root/shared/$udev_rules" "$installed_rules" \
+        || die "Could not verify $installed_rules against the selected SDK's rules."
     echo "Unplug and reconnect the EGO camera so the new udev rules take effect."
 fi
 
