@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from synthetic import changed, make_config, record, submit_all, take_samples, tree
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording import episode_layout
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME
@@ -72,13 +73,13 @@ async def test_a_camera_rejection_removes_the_rejected_takes_own_media_and_nothi
     root, service, session = await _populated(tmp_path, own)
     before_take = tree(root)
     seen = {}
-    real_remove = impl.remove_owned_episode
+    real_remove = native.remove_owned_episode
 
     def remove(session_path, manifest):
         seen["before_removal"] = tree(root)
         real_remove(session_path, manifest)
 
-    monkeypatch.setattr(impl, "remove_owned_episode", remove)
+    monkeypatch.setattr(native, "remove_owned_episode", remove)
     result = await record(service, REJECTED_TAKE)
     assert result.disposition is Disposition.REJECTED and result.qc_decision is QcDecision.REJECTED_CAMERA
     assert result.final_path is None and result.pending_path is None and result.quarantine_path is None
@@ -114,7 +115,7 @@ async def test_the_rejected_takes_reports_stay_in_its_manifest_after_its_media_i
 def _fail_removal_after(monkeypatch, deleted_directories: int):
     """Let a removal delete that many of the take's directories, then fail it; returns a function that lets
     later removals through. Only the removal itself is affected, not other uses of the same library call."""
-    real_remove, real_rmtree = impl.remove_owned_episode, shutil.rmtree
+    real_remove, real_rmtree = native.remove_owned_episode, shutil.rmtree
     state = {"failing": True}
 
     def remove(session_path, manifest):
@@ -135,7 +136,7 @@ def _fail_removal_after(monkeypatch, deleted_directories: int):
         finally:
             episode_layout.shutil.rmtree = real_rmtree
 
-    monkeypatch.setattr(impl, "remove_owned_episode", remove)
+    monkeypatch.setattr(native, "remove_owned_episode", remove)
     return lambda: state.update(failing=False)
 
 
@@ -409,7 +410,7 @@ async def test_a_discard_records_its_intent_before_it_deletes_anything(tmp_path,
     root, service, session = await _populated(tmp_path, own)
     interrupted = await _interrupted_take(service)
     seen = {}
-    real_remove = impl.remove_owned_episode
+    real_remove = native.remove_owned_episode
 
     def remove(session_path, manifest):
         # What is on disk at the moment the removal starts.
@@ -417,7 +418,7 @@ async def test_a_discard_records_its_intent_before_it_deletes_anything(tmp_path,
         seen["data"] = sorted(p.name for p in (session.session_path / "episode_2.pending").iterdir())
         return real_remove(session_path, manifest)
 
-    monkeypatch.setattr(impl, "remove_owned_episode", remove)
+    monkeypatch.setattr(native, "remove_owned_episode", remove)
     assert _manifest(session, 2).discard_requested is False
     assert (await service.discard_pending(interrupted.episode_id)).disposition is Disposition.DISCARDED
     assert seen["record"].discard_requested is True and seen["record"].storage_phase == "WRITING"
@@ -430,10 +431,10 @@ async def test_a_take_whose_discard_began_is_never_recovered_and_is_discarded_by
 ):
     """A sealed take: nothing but the intent on record says that its data may be partly gone."""
     root, service, session = await _populated(tmp_path, own)
-    real_check = impl.check_capture_quality
-    monkeypatch.setattr(impl, "check_capture_quality", lambda *_: (_ for _ in ()).throw(RuntimeError("busy")))
+    real_check = native.check_capture_quality
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(RuntimeError("busy")))
     sealed = await record(service)
-    monkeypatch.setattr(impl, "check_capture_quality", real_check)
+    monkeypatch.setattr(native, "check_capture_quality", real_check)
     assert sealed.disposition is Disposition.RECOVERY_REQUIRED and _manifest(session, 2).storage_phase == "SEALED"
     restore = _fail_removal_after(monkeypatch, 1)
     assert (await service.discard_pending(sealed.episode_id)).disposition is Disposition.RECOVERY_REQUIRED
@@ -457,12 +458,12 @@ async def test_after_a_restart_a_discard_stopped_after_the_last_file_is_finished
 ):
     """The state a kill leaves between deleting the ownership stamp and removing the directory."""
     root, service, session = await _populated(tmp_path, own)
-    real_check = impl.check_capture_quality
-    impl.check_capture_quality = lambda *_: (_ for _ in ()).throw(RuntimeError("busy"))
+    real_check = native.check_capture_quality
+    native.check_capture_quality = lambda *_: (_ for _ in ()).throw(RuntimeError("busy"))
     try:
         sealed = await record(service)
     finally:
-        impl.check_capture_quality = real_check
+        native.check_capture_quality = real_check
     await service.close()
     manifest = _manifest(session, 2)
     manifest.discard_requested = True

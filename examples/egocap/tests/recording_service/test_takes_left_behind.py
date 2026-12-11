@@ -30,6 +30,7 @@ import pytest
 import zarr
 from synthetic import changed, make_config, record, submit_all, take_samples, tree
 
+import recording_service.native_recorder as native
 import recording_service.output_scan as output_scan
 import recording_service.recording_service as impl
 from egocap.recording import episode_layout, episode_store, route
@@ -198,14 +199,14 @@ async def test_a_take_that_sits_sealed_while_its_checks_run_is_in_an_open_sessio
     other = own(RecordingService(_config(root)))
     other_session = await other.open_session()
     checking, finish = threading.Event(), threading.Event()
-    real_check = impl.check_capture_quality
+    real_check = native.check_capture_quality
 
     def slow_check(*args):
         checking.set()
         finish.wait(10.0)
         return real_check(*args)
 
-    monkeypatch.setattr(impl, "check_capture_quality", slow_check)
+    monkeypatch.setattr(native, "check_capture_quality", slow_check)
     episode = await other.start_episode("t", "op")
     await submit_all(other, episode.episode_id, take_samples())
     stopping = asyncio.ensure_future(other.stop_episode(episode.episode_id))
@@ -1386,7 +1387,7 @@ async def test_a_take_that_cannot_be_finished_because_the_disk_is_full_says_so_i
     await service.open_session()
     full = OSError(errno.ENOSPC, "No space left on device", str(root / "anywhere"))
     with monkeypatch.context() as patched:
-        patched.setattr(impl, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(full))
+        patched.setattr(native, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(full))
         result = await record(service)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     # The recorder's own word comes right after the kind of note, before anything the system said.
@@ -1464,7 +1465,7 @@ async def test_a_take_that_fails_on_something_outside_the_output_says_nothing_ab
     named = () if where is None else (str(tmp_path / where),)
     failure = OSError(number, "whatever the system says", *named)
     with monkeypatch.context() as patched:
-        patched.setattr(impl, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(failure))
+        patched.setattr(native, "finalize_episode_dir", lambda *_: (_ for _ in ()).throw(failure))
         result = await record(service)
     assert result.disposition is Disposition.RECOVERY_REQUIRED
     assert result.issues[-1].startswith("checked step failed: ") and "[storage" not in " ".join(result.issues)

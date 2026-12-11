@@ -17,8 +17,8 @@ import json
 
 import pytest
 
+import recording_service.native_recorder as native
 import recording_service.output_scan as output_scan
-import recording_service.recording_service as service_module
 from egocap.recording import episode_layout
 from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap.recording.episode_layout import read_manifest
@@ -328,7 +328,7 @@ async def test_discarding_the_pending_take_removes_only_it_and_returns_the_sessi
 
 def _fail_first_removal(monkeypatch):
     """Make the recording service's next removal of a rejected take fail after one directory is gone."""
-    real_remove, state = service_module.remove_owned_episode, {"failing": True}
+    real_remove, state = native.remove_owned_episode, {"failing": True}
 
     def remove(session_path, manifest):
         if not state["failing"]:
@@ -348,7 +348,7 @@ def _fail_first_removal(monkeypatch):
         finally:
             episode_layout.shutil.rmtree = real_rmtree
 
-    monkeypatch.setattr(service_module, "remove_owned_episode", remove)
+    monkeypatch.setattr(native, "remove_owned_episode", remove)
 
 
 async def test_a_rejection_whose_removal_failed_part_way_is_listed_and_recover_finishes_removing_only_it(
@@ -384,13 +384,13 @@ async def test_a_rejection_whose_removal_failed_part_way_is_listed_and_recover_f
 
 async def test_a_take_whose_checks_could_not_run_is_recovered_judged_and_counted(tmp_path, monkeypatch):
     context = _context(make_coordinator(tmp_path / "out"))
-    real_check = service_module.check_capture_quality
-    monkeypatch.setattr(service_module, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    real_check = native.check_capture_quality
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     snapshot = await _take(context, take_frames(frozen_head=True))
     (pending,) = snapshot["pending_takes"]
     assert (pending["phase"], pending["recoverable"]) == ("SEALED", True)
     assert pending["recover_note"] == "Recover runs the checks on this take and finishes it."
-    monkeypatch.setattr(service_module, "check_capture_quality", real_check)
+    monkeypatch.setattr(native, "check_capture_quality", real_check)
     reply = await _send(context, "recover_pending", episode_id=pending["episode_id"])
     after = reply["snapshot"]
     assert reply["outcome"] == "ok" and after["last_result"]["outcome"] == "quarantined"
@@ -467,7 +467,7 @@ async def _leave_like_a_killed_backend(context: RecordingContext) -> str:
     service = coordinator._service
     take = service._take
     take.worker.cancel()
-    await service._call(take, take.store.abort)
+    await service._call(take, take.recorder.abort)
     service._lock.release()
     return started["snapshot"]["current_episode_id"]
 
@@ -531,12 +531,12 @@ async def test_a_take_left_writing_by_a_killed_recorder_is_listed_after_a_restar
 async def test_a_sealed_take_of_an_earlier_session_is_recovered_and_judged_after_a_restart(tmp_path, monkeypatch):
     root = tmp_path / "out"
     first = _context(make_coordinator(root))
-    real_check = service_module.check_capture_quality
-    monkeypatch.setattr(service_module, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    real_check = native.check_capture_quality
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     left = await _take(first, take_frames(frozen_head=True))
     episode_id, session = left["pending_takes"][0]["episode_id"], _session_of(left)
     await first.coordinator.close()
-    monkeypatch.setattr(service_module, "check_capture_quality", real_check)
+    monkeypatch.setattr(native, "check_capture_quality", real_check)
 
     context = await _restart(root)
     (pending,) = context.snapshot()["pending_takes"]
@@ -559,11 +559,11 @@ async def test_a_healthy_sealed_take_of_an_earlier_session_is_recovered_as_kept_
 ):
     root = tmp_path / "out"
     first = _context(make_coordinator(root))
-    real_check = service_module.check_capture_quality
-    monkeypatch.setattr(service_module, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    real_check = native.check_capture_quality
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     left = await _take(first)
     await first.coordinator.close()
-    monkeypatch.setattr(service_module, "check_capture_quality", real_check)
+    monkeypatch.setattr(native, "check_capture_quality", real_check)
     context = await _restart(root)
     kept = []
     context.coordinator.on_episode_kept = kept.append
@@ -708,7 +708,7 @@ async def test_an_earlier_sessions_take_cannot_be_resolved_while_a_take_is_being
 async def test_whether_an_earlier_take_can_be_recovered_follows_the_cameras_accepted_by_now(tmp_path, monkeypatch):
     root = tmp_path / "out"
     first = _context(make_coordinator(root))
-    monkeypatch.setattr(service_module, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    monkeypatch.setattr(native, "check_capture_quality", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     left = await _take(first)
     await first.coordinator.close()
     monkeypatch.undo()

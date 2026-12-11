@@ -24,6 +24,7 @@ import zarr
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import recording_service.native_recorder as native_module
 import recording_service.recording_service as recorder_module
 from egocap.recording.episode_layout import ROUTE_ATTR, route_id
 from egocap_web import day_report_routes
@@ -99,7 +100,7 @@ async def _recorded_with_a_take_left_to_file(
     # given its group; without, before it is published in the session.
     step = step or ("assign_output" if routing is not None else "finalize_episode_dir")
     with monkeypatch.context() as stopped:
-        stopped.setattr(recorder_module, step, _dies)
+        stopped.setattr(native_module if hasattr(native_module, step) else recorder_module, step, _dies)
         waiting = await _take(service)
     await service.close()
     assert waiting.disposition is Disposition.RECOVERY_REQUIRED
