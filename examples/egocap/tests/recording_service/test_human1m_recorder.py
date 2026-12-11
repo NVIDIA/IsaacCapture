@@ -585,3 +585,16 @@ def test_check_integrity_names_a_missing_delivery_record_and_shard(tmp_path):
     assert report.outcome is Outcome.FAILED
     assert any("delivery record" in i for i in report.issues)
     assert any("not published" in i for i in report.issues)
+
+
+def test_check_capture_keeps_a_take_whose_camera_rate_check_is_disabled(tmp_path):
+    policy = CaptureQcConfig(camera_expected_fps=(("head", None),), camera_min_fps_enabled=False)
+    assert fmt().check_capture(tmp_path, policy).outcome is not Outcome.ERROR
+
+
+@real_writer
+def test_check_integrity_does_not_carry_the_exception_text_of_an_unreadable_table(tmp_path):
+    (tmp_path / SHARD_DIR).mkdir()
+    (tmp_path / rec.DELIVERY_FILE).write_text("{}")
+    report = fmt().check_integrity(tmp_path, (), (), (), {})
+    assert report.issues[0] == "the observation table cannot be read"

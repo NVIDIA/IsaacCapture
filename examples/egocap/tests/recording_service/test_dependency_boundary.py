@@ -119,7 +119,11 @@ def _scan_undeclared(files, package: str):
     """Undeclared-import violations across files, keyed by file name."""
     found = {}
     for f in files:
-        extra = _OPTIONAL_HUMAN1M_MODULES if f.name == _HUMAN1M_ADAPTER else frozenset()
+        extra = (
+            _OPTIONAL_HUMAN1M_MODULES
+            if package == "recording_service" and f.name == _HUMAN1M_ADAPTER
+            else frozenset()
+        )
         bad = _undeclared(_edges(f, package), extra)
         if bad:
             found[f.name] = bad
@@ -202,4 +206,8 @@ def test_optional_human1m_imports_are_confined_to_the_adapter(tmp_path):
     assert _scan_undeclared([adapter], "recording_service") == {}
     assert _scan_undeclared([other], "recording_service") == {
         "native_recorder.py": ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
+    }
+    # The adapter's filename in the wrapper package gets no exemption.
+    assert _scan_undeclared([adapter], "egocap.recording") == {
+        _HUMAN1M_ADAPTER: ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
     }

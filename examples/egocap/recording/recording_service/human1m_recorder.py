@@ -409,8 +409,8 @@ class Human1MFormat:
         shard = pending_dir / SHARD_DIR
         try:
             rows = pq.ParquetFile(shard / schema.DATA_PATH.format(chunk_index=0, file_index=0)).metadata.num_rows
-        except Exception as exc:  # noqa: BLE001
-            return [f"the observation table cannot be read: {exc}"]
+        except Exception:  # noqa: BLE001 - the exception text can carry a local path; operator lines must not
+            return ["the observation table cannot be read"]
         issues = []
         if rows != delivery.get("rows"):
             issues.append(f"the observation table has {rows} rows, delivery recorded {delivery.get('rows')}")
@@ -451,7 +451,8 @@ class Human1MFormat:
     @staticmethod
     def _unmeasurable(policy: CaptureQcConfig) -> list[str]:
         named = {
-            "camera_rate": bool(policy.camera_expected_fps),
+            # Follows the flag: a disabled rate check is skipped, as in native capture QC.
+            "camera_rate": policy.camera_min_fps_enabled and bool(policy.camera_expected_fps),
             "camera_parity": bool(policy.camera_parity),
             "pose_streams": bool(policy.pose_streams),
             "avatar_hands": bool(policy.avatar_hand_sources),

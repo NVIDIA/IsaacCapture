@@ -449,14 +449,12 @@ def test_random_cadences_keep_the_invariants(seed):
 
     aligner = Aligner(REF, rate, [SIDE], [TRK], max_samples=10_000, max_seconds=1e9)
     rows = []
-    try:
-        for _, _, sample in events:
-            rows += aligner.push(sample)
-            assert_ledgers_consistent(aligner)
-        rows += aligner.finish()
-    except AlignmentError as err:
-        assert err.code in {"align.view", "align.tracking"}
+    for _, _, sample in events:
+        rows += aligner.push(sample)
+        assert_ledgers_consistent(aligner)
+    rows += aligner.finish()
     assert_ledgers_consistent(aligner)
+    assert len(rows) == n
 
     assert [r.index for r in rows] == list(range(len(rows)))
     times = [r.time for r in rows]
