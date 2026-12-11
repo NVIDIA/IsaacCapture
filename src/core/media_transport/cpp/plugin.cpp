@@ -3,29 +3,63 @@
 #include "inc/media_transport/transport.hpp"
 
 #include <dlfcn.h>
+#include <limits>
 #include <stdexcept>
 namespace isaaccapture::media_transport
 {
+namespace
+{
+class BoundMessages final : public MessageSession
+{
+public:
+    BoundMessages(std::shared_ptr<Transport> owner, std::unique_ptr<MessageSession> backend)
+        : owner(std::move(owner)), backend(std::move(backend))
+    {
+    }
+    void send(const std::vector<std::uint8_t>& payload, Delivery delivery) override
+    {
+        validate_payload(payload, delivery);
+        backend->send(payload, delivery);
+    }
+    std::optional<Message> take() override
+    {
+        return backend->take();
+    }
+    MessageStats stats() override
+    {
+        return backend->stats();
+    }
+    bool finished() override
+    {
+        return backend->finished();
+    }
+
+private:
+    std::shared_ptr<Transport> owner;
+    std::unique_ptr<MessageSession> backend;
+};
+}
+
 Plugin::Plugin(const std::string& path)
 {
     if (path.empty() || path.front() != '/')
         throw std::invalid_argument("Transport plugin requires an absolute library path");
-    void* raw = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* raw = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     if (!raw)
         throw std::runtime_error(std::string("Cannot load transport plugin: ") + dlerror());
     auto library = std::shared_ptr<void>(raw, [](void* p) { dlclose(p); });
     dlerror();
-    auto entry = reinterpret_cast<PluginEntry>(dlsym(raw, "isaac_media_transport_plugin_v2"));
+    auto entry = reinterpret_cast<PluginEntry>(dlsym(raw, plugin_entry_name));
     const char* error = dlerror();
     if (error || !entry)
-        throw std::runtime_error("Transport plugin is missing isaac_media_transport_plugin_v2");
+        throw std::runtime_error(std::string("Transport plugin is missing ") + plugin_entry_name);
     const PluginApi* api = nullptr;
     Transport* instance = nullptr;
     // Destroy provider exceptions before dlclose: their what()/destructor may live in the DSO.
     try
     {
         api = entry();
-        if (!api || api->version != 2 || !api->create || !api->destroy)
+        if (!api || api->version != plugin_abi_version || !api->create || !api->destroy)
             throw std::runtime_error("Unsupported transport plugin ABI");
         instance = api->create();
     }
@@ -46,12 +80,7 @@ std::shared_ptr<MessageSession> Plugin::messages(const Connection& c, const Mess
     auto object = transport->messages(c, config);
     if (!object)
         throw std::runtime_error("Transport returned no message session");
-    return std::shared_ptr<MessageSession>(object.release(),
-                                           [owner = transport](MessageSession* p) mutable
-                                           {
-                                               delete p;
-                                               owner.reset();
-                                           });
+    return std::make_shared<BoundMessages>(transport, std::move(object));
 }
 std::shared_ptr<Publisher> Plugin::publisher(const Connection& c, const VideoConfig& v) const
 {
@@ -82,8 +111,13 @@ public:
     std::optional<DecodedFrame> take() override
     {
         auto frame = backend->take();
-        if (frame && frame->pixels)
+        if (frame)
         {
+            if (!frame->pixels || frame->width <= 0 || frame->height <= 0 ||
+                static_cast<std::size_t>(frame->width) >
+                    std::numeric_limits<std::size_t>::max() / 4 / static_cast<std::size_t>(frame->height) ||
+                frame->byte_size < static_cast<std::size_t>(frame->width) * frame->height * 4)
+                throw std::runtime_error("Transport returned an invalid RGBA frame");
             auto lease = std::make_shared<FrameLease>(FrameLease{ owner, frame->pixels });
             frame->pixels = std::shared_ptr<const std::uint8_t>(lease, lease->pixels.get());
         }

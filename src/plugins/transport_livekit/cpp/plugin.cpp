@@ -12,9 +12,11 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 namespace
 {
@@ -34,13 +36,22 @@ struct SdkLease
     {
         std::lock_guard lock(sdk_mutex);
         if (!--sdk_users)
-            livekit::shutdown();
+        {
+            try
+            {
+                livekit::shutdown();
+            }
+            catch (...)
+            {
+                isaaccapture::Logger::get("isaaccapture.transport.livekit")->warn("SDK shutdown failed");
+            }
+        }
     }
 };
 void validate(const mt::Connection& c)
 {
     if (c.url.rfind("wss://", 0) != 0 || c.token.empty())
-        throw std::invalid_argument("LiveKit requires a verified wss:// URL and token");
+        throw std::invalid_argument("LiveKit requires a wss:// URL (trusted TLS certificate) and token");
 }
 class Selection : public livekit::RoomDelegate
 {
@@ -142,7 +153,6 @@ public:
                     result->request(participant.get(), entry.second);
         return result;
     }
-    livekit::Room room;
 
 private:
     std::vector<std::shared_ptr<Selection>> snapshot()
@@ -186,6 +196,10 @@ private:
     std::mutex mutex;
     std::vector<std::weak_ptr<Selection>> selections;
     bool ended = false;
+
+public:
+    // Destroy the SDK room before callback state, including failed construction.
+    livekit::Room room;
 };
 class Reader
 {
@@ -215,6 +229,11 @@ public:
                 {
                     std::lock_guard guard(mutex);
                     error = e.what();
+                }
+                catch (...)
+                {
+                    std::lock_guard guard(mutex);
+                    error = "LiveKit reader failed with a non-standard exception";
                 }
                 std::lock_guard guard(mutex);
                 ended = true;
@@ -263,7 +282,7 @@ public:
         : config(v), connection(std::move(room_connection))
     {
         if (v.track.empty() || !v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps || v.fps > 120 ||
-            !v.bitrate)
+            !v.bitrate_bps)
             throw std::invalid_argument("Invalid H.264 video configuration");
         source = std::make_shared<livekit::EncodedVideoSource>(livekit::VideoCodec::H264, v.width, v.height);
         track = livekit::LocalVideoTrack::createLocalVideoTrack(v.track, source);
@@ -272,7 +291,7 @@ public:
         publish.video_codec = livekit::VideoCodec::H264;
         publish.video_encoder = livekit::VideoEncoderBackend::PreEncoded;
         publish.simulcast = false;
-        publish.video_encoding = livekit::VideoEncodingOptions{ v.bitrate, static_cast<double>(v.fps) };
+        publish.video_encoding = livekit::VideoEncodingOptions{ v.bitrate_bps, static_cast<double>(v.fps) };
         publish.frame_metadata_features = livekit::FrameMetadataFeatures{ true, true, true };
         auto participant = connection->room.localParticipant().lock();
         if (!participant)
@@ -475,10 +494,15 @@ public:
     }
     std::unique_ptr<mt::Publisher> publisher(const mt::Connection& c, const mt::VideoConfig& v) override
     {
+        if (v.track.empty() || !v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps || v.fps > 120 ||
+            !v.bitrate_bps)
+            throw std::invalid_argument("Invalid H.264 video configuration");
         return std::make_unique<Publisher>(video_room(c), v);
     }
     std::unique_ptr<mt::Subscriber> subscriber(const mt::Connection& c, const std::string& p, const std::string& t) override
     {
+        if (p.empty() || t.empty())
+            throw std::invalid_argument("Select a publisher and track");
         return std::make_unique<Subscriber>(video_room(c), p, t);
     }
 

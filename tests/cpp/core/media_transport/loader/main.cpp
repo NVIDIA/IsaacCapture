@@ -67,6 +67,9 @@ int main(int argc, char** argv)
             messages = plugin.messages({}, { "peer", "topic" });
         }
         check(!std::filesystem::exists(argv[2]));
+        rejects([&] { messages->send({}, mt::Delivery::Reliable); });
+        rejects([&] { messages->send(std::vector<std::uint8_t>(mt::max_message_bytes + 1), mt::Delivery::Reliable); });
+        rejects([&] { messages->send({ 1 }, static_cast<mt::Delivery>(99)); });
         messages->send({ 0, 255, 42 }, mt::Delivery::Reliable);
         auto message = messages->take();
         std::weak_ptr<mt::MessageSession> observer = messages;
@@ -83,6 +86,9 @@ int main(int argc, char** argv)
             subscriber = plugin.subscriber({}, "publisher", "track");
         }
         check(!std::filesystem::exists(argv[2]));
+        setenv("MOCK_SHORT_FRAME", "1", 1);
+        rejects([&] { subscriber->take(); });
+        unsetenv("MOCK_SHORT_FRAME");
         auto frame = subscriber->take();
         check(frame && frame->pixels.get()[0] == 42);
         subscriber.reset();
