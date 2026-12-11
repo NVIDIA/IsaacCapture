@@ -99,3 +99,6 @@ SPDX-License-Identifier: Apache-2.0
 - GPU display tests must use the active X11 display and its authorization; do not assume :0.
 - Initial-frame and stereo-pair deadlines must allow the same startup window;
   a steady-state pairing timeout must not shorten cold-start tolerance.
+
+- When extracting shared components from experimental work, compile their tests
+  against the public interface; do not carry test calls to unmerged codec APIs.
