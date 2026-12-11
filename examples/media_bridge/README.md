@@ -1029,7 +1029,8 @@ keep the existing provider for publishing and opaque messages.
 
 Install [Go 1.27.5 or newer](https://go.dev/doc/install), and the host SDK/build
 prerequisites above, plus `libavcodec-dev libavutil-dev libswscale-dev libglew-dev`
-and the NVIDIA CUDA Toolkit. The Go module pins the unmodified SDK revision and
+and the NVIDIA CUDA Toolkit. Older Go installations require automatic toolchain
+downloads to satisfy the module minimum. The Go module pins the unmodified SDK revision and
 checksums; no vendor source patches are applied. Build in a separate directory:
 
 ```bash
