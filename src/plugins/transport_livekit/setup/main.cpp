@@ -109,7 +109,7 @@ Cert certificate(EVP_PKEY* public_key, const std::string& name, EVP_PKEY* issuer
     std::unique_ptr<BIGNUM, decltype(&BN_free)> number(BN_bin2bn(serial, sizeof serial, nullptr), BN_free);
     require(number && BN_to_ASN1_INTEGER(number.get(), X509_get_serialNumber(cert.get())),
             "Certificate serial conversion failed");
-    require(X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0) &&
+    require(X509_gmtime_adj(X509_getm_notBefore(cert.get()), -3600) &&
                 X509_gmtime_adj(X509_getm_notAfter(cert.get()), 7 * 86400),
             "Certificate validity failed");
     require(X509_set_pubkey(cert.get(), public_key) == 1, "Certificate public key failed");
@@ -152,11 +152,11 @@ std::string token(const std::string& key_id,
 {
     auto boolean = [](bool v) { return v ? "true" : "false"; };
     const auto now = std::time(nullptr);
-    const std::string claims = "{\"iss\":\"" + key_id + "\",\"sub\":\"" + identity +
-                               "\",\"nbf\":" + std::to_string(now) + ",\"exp\":" + std::to_string(now + hours * 3600) +
-                               ",\"video\":{\"roomJoin\":true,\"room\":\"" + room +
-                               "\",\"canPublish\":" + boolean(publish) + ",\"canSubscribe\":" + boolean(subscribe) +
-                               ",\"canPublishData\":" + boolean(data) + "}}";
+    const std::string claims =
+        "{\"iss\":\"" + key_id + "\",\"sub\":\"" + identity + "\",\"nbf\":" + std::to_string(now - 60) +
+        ",\"exp\":" + std::to_string(now + hours * 3600) + ",\"video\":{\"roomJoin\":true,\"room\":\"" + room +
+        "\",\"canPublish\":" + boolean(publish) + ",\"canSubscribe\":" + boolean(subscribe) +
+        ",\"canPublishData\":" + boolean(data) + "}}";
     const auto signed_data = base64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + base64(claims);
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int size = 0;
@@ -293,9 +293,17 @@ void generate(const fs::path& output, const std::string& address, int hours, boo
         fs::remove_all(temp, ignored);
         throw;
     }
-    fs::remove_all(temp);
+    std::error_code cleanup_error;
+    fs::remove_all(temp, cleanup_error);
+    if (cleanup_error)
+        std::cerr << "Bundle is ready; cannot remove staging directory: " << cleanup_error.message() << '\n';
     if (moved_old)
-        fs::remove_all(old);
+    {
+        fs::remove_all(old, cleanup_error);
+        if (cleanup_error)
+            std::cerr << "Bundle is ready; remove previous credentials at " << old << ": " << cleanup_error.message()
+                      << '\n';
+    }
 }
 }
 int main(int argc, char** argv)

@@ -57,7 +57,8 @@ def test_matched_credentials_permissions_and_tls(tmp_path):
             assert claims["video"]["canSubscribe"] == (
                 kind == "video" and role == "host"
             )
-            assert claims["exp"] - claims["nbf"] == 86400
+            # nbf includes skew tolerance; expiry remains relative to generation.
+            assert claims["exp"] - claims["nbf"] == 86400 + 60
         assert not list((bundle / role).glob("*.key"))
     assert len(rooms) == 1
     compose = yaml.safe_load((bundle / "host/compose.yaml").read_text())
