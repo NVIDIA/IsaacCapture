@@ -631,10 +631,12 @@ struct StreamQueue
             }
             counts.queued_bytes -= blocks.front().data.size();
             blocks.pop_front();
+            counts.queued = blocks.size();
             ++counts.dropped;
         }
-        counts.queued_bytes += b.data.size();
+        const auto bytes = b.data.size();
         blocks.push_back(std::move(b));
+        counts.queued_bytes += bytes;
         ++counts.accepted;
         counts.queued = blocks.size();
         return true;
@@ -780,13 +782,15 @@ public:
             throw std::runtime_error("Continuous stream is closed");
         if (lane->previous && b.sequence <= *lane->previous)
             throw std::invalid_argument("Stream sequence must increase");
-        lane->previous = b.sequence;
+        const auto sequence = b.sequence;
         if (!lane->socket)
         {
             ++lane->queue.counts.dropped;
             return false;
         }
         const bool accepted = lane->queue.push(std::move(b));
+        if (accepted)
+            lane->previous = sequence;
         lane->cv.notify_one();
         return accepted;
     }
