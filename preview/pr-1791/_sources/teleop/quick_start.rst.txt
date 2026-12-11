@@ -225,10 +225,10 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    Update your headset's OS and browser to the latest versions before connecting.
    An older OS may ship with an outdated browser engine that can prevent WebXR from connecting.
 
-   A teleop example that starts CloudXR also prints the URL of its matching web client,
-   ``https://<your-ip>:48322/client/``. You can use either URL. Pass ``--no-host-client`` to
-   disable local hosting. See :ref:`whitelist-firewall-ports` for port 48322 and
-   :doc:`/references/cloudxr` for hosting and existing-service behavior.
+   When a teleop example starts CloudXR with client hosting enabled, open the local client URL
+   printed by the launcher. The default proxy port is 48322. Pass ``--no-host-client`` to disable
+   local hosting and use the GitHub Pages URL above. See :ref:`whitelist-firewall-ports` for
+   firewall setup and :doc:`/references/cloudxr` for hosting and existing-service behavior.
 
    .. tab-set::
       .. tab-item:: CloudXR web client
@@ -280,7 +280,8 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
       The streaming defaults are 72 FPS and 25 Mbps for Quest, 72 FPS and 100 Mbps for
       PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro. Adjust either value under
       **Advanced settings**. Higher bitrates can saturate a typical 5 GHz Wi-Fi link and
-      cause reprojection judder.
+      cause reprojection judder. If your Space Pro browser does not report the headset model,
+      select **PICO Space Pro** under **Advanced settings → Device Profile**.
 
       The client remembers your settings between sessions. Saved device profiles pick up
       recommended defaults on the next load. Switch to ``Custom`` to keep your manual values.

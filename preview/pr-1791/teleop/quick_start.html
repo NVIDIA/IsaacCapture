@@ -642,10 +642,10 @@ emulates a Meta Quest 3 headset.</p>
 <p class="sd-card-text">For a real headset, open the same URL in your <strong>Meta Quest or PICO browser</strong>.
 Update your headset’s OS and browser to the latest versions before connecting.
 An older OS may ship with an outdated browser engine that can prevent WebXR from connecting.</p>
-<p class="sd-card-text">A teleop example that starts CloudXR also prints the URL of its matching web client,
-<code class="docutils literal notranslate"><span class="pre">https://&lt;your-ip&gt;:48322/client/</span></code>. You can use either URL. Pass <code class="docutils literal notranslate"><span class="pre">--no-host-client</span></code> to
-disable local hosting. See <a class="reference internal" href="#whitelist-firewall-ports"><span class="std std-ref">4. Whitelist ports for Firewall</span></a> for port 48322 and
-<a class="reference internal" href="../references/cloudxr.html"><span class="doc">CloudXR Service</span></a> for hosting and existing-service behavior.</p>
+<p class="sd-card-text">When a teleop example starts CloudXR with client hosting enabled, open the local client URL
+printed by the launcher. The default proxy port is 48322. Pass <code class="docutils literal notranslate"><span class="pre">--no-host-client</span></code> to disable
+local hosting and use the GitHub Pages URL above. See <a class="reference internal" href="#whitelist-firewall-ports"><span class="std std-ref">4. Whitelist ports for Firewall</span></a> for
+firewall setup and <a class="reference internal" href="../references/cloudxr.html"><span class="doc">CloudXR Service</span></a> for hosting and existing-service behavior.</p>
 <div class="sd-tab-set docutils">
 <input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
 <label class="sd-tab-label" for="sd-tab-item-0">
@@ -705,7 +705,8 @@ Use the small <strong>Show</strong> control to reopen it in XR. See <a class="re
 <p class="sd-card-text">The streaming defaults are 72 FPS and 25 Mbps for Quest, 72 FPS and 100 Mbps for
 PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro. Adjust either value under
 <strong>Advanced settings</strong>. Higher bitrates can saturate a typical 5 GHz Wi-Fi link and
-cause reprojection judder.</p>
+cause reprojection judder. If your Space Pro browser does not report the headset model,
+select <strong>PICO Space Pro</strong> under <strong>Advanced settings → Device Profile</strong>.</p>
 <p class="sd-card-text">The client remembers your settings between sessions. Saved device profiles pick up
 recommended defaults on the next load. Switch to <code class="docutils literal notranslate"><span class="pre">Custom</span></code> to keep your manual values.</p>
 </div>
