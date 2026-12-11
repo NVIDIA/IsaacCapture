@@ -6,6 +6,7 @@
 #include <viz/session/viz_session.hpp>
 
 #include <array>
+#include <chrono>
 #include <cuda_runtime.h>
 #include <stdexcept>
 #include <string>
@@ -97,9 +98,13 @@ void XrDisplay::upload(const isaaccapture::media_transport::DecodedFrame& left,
 {
     impl_->upload(left, right);
 }
-void XrDisplay::present()
+std::uint64_t XrDisplay::present()
 {
-    impl_->session->render();
+    const auto info = impl_->session->begin_frame();
+    const auto submit =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    impl_->session->end_frame();
+    return info.should_render ? static_cast<std::uint64_t>(submit) : 0;
 }
 bool XrDisplay::closed() const
 {
