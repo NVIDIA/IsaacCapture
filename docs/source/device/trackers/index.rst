@@ -278,10 +278,10 @@ reads the PICO ``XR_BD_body_tracking`` extension directly.
 - Examples:
 
   - :code-file:`examples/schemaio/full_body_printer.cpp`
-  - :code-file:`examples/mcap_record_replay/cpp/record_full_body.cpp`
-  - :code-file:`examples/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/live_full_body.py`
-  - :code-file:`examples/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/record_full_body.py`
-  - :code-file:`examples/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/replay_full_body.py`
+  - :code-file:`examples/api/mcap_record_replay/cpp/record_full_body.cpp`
+  - :code-file:`examples/api/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/live_full_body.py`
+  - :code-file:`examples/api/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/record_full_body.py`
+  - :code-file:`examples/api/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/replay_full_body.py`
 
 .. note::
 
@@ -297,10 +297,10 @@ started first; the Python modules start it themselves):
    python -m isaaccapture.cloudxr.service start --accept-eula   # runs in the background
    source ~/.cloudxr/run/cloudxr.env
    ./install/examples/schemaio/full_body_printer
-   ./install/examples/mcap_record_replay/cpp/record_full_body 5 recordings/
+   ./install/examples/api/mcap_record_replay/cpp/record_full_body 5 recordings/
 
    # Python
-   uv pip install -e ./examples/mcap_record_replay --no-sources
+   uv pip install -e ./examples/api/mcap_record_replay --no-sources
    python -m isaaccapture_examples.mcap_record_replay.live_full_body --accept-eula
    python -m isaaccapture_examples.mcap_record_replay.record_full_body --accept-eula
    python -m isaaccapture_examples.mcap_record_replay.replay_full_body

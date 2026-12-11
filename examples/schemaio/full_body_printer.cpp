@@ -11,7 +11,7 @@
  * does not support body tracking the tracker runs in limp mode and no samples are printed.
  *
  * To record a full-body session to MCAP from C++, see
- * examples/mcap_record_replay/cpp/record_full_body.cpp.
+ * examples/api/mcap_record_replay/cpp/record_full_body.cpp.
  */
 
 #include "common_utils.hpp"
