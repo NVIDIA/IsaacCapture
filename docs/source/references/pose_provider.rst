@@ -189,6 +189,7 @@ the ZED camera plugin with a camera called ``head`` at 1280x720 and 60 frames a 
 
 The frames stay on the GPU, the plugin's default, and Pose Provider copies each one to host
 memory, so it must see that GPU: give both plugins the same ``CUDA_VISIBLE_DEVICES``, or none.
+Set it on the plugin commands only: the CloudXR service can fail to start with it set.
 
 **Terminal 2.** Track the group ``head`` of the ``zed`` camera plugin:
 
@@ -287,9 +288,9 @@ What a sample means:
   carry an identity pose. A valid pose can still be wrong; see `Tracking`_.
 - **Time:** a recorded sample's time is its left image's capture time as the camera gives it. For
   the OAK-D that is the end of exposure, and the ``Ready:`` line says capture moment
-  ``EXPOSURE_END``. For the ZED Mini it is the SDK's time for the image, which marks no moment of
-  the exposure, and the ``Ready:`` line says capture moment ``UNKNOWN``; see
-  :doc:`/device/cameras/zed`.
+  ``EXPOSURE_END``. For the ZED Mini it is the SDK's time for the image, which the ZED camera
+  plugin does not tie to a moment of the exposure, so the ``Ready:`` line says capture moment
+  ``UNKNOWN``.
 
 Tracking
 --------
