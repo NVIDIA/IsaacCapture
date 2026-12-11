@@ -59,7 +59,7 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Body Tracking" href="../body_tracking/index.html" />
+    <link rel="next" title="RealHand FFG Glove" href="realhand_ffg_glove.html" />
     <link rel="prev" title="Haptikos Exoskeletons" href="haptikos.html" />
 
 
@@ -357,7 +357,7 @@
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../development/build_from_source/index.html">Build from Source</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../development/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development/visualization.html">Visualization Module</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/contributing.html">Contributing</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../development/license.html">License</a></li>
@@ -378,6 +378,7 @@
 <li class="toctree-l2"><a class="reference internal" href="sharpa_avatar.html">Sharpa AvatarExo Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="haptikos.html">Haptikos Exoskeletons</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">RevoHuman Glove</a></li>
+<li class="toctree-l2"><a class="reference internal" href="realhand_ffg_glove.html">RealHand FFG Glove</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
@@ -398,11 +399,14 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/generated_trackers.html">Generated Tracker Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/retargeting/index.html">Retargeting Interface</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/remote_device_bridge.html">Remote Device Bridge</a></li>
 </ul>
 </div>
 </nav></div>
@@ -461,8 +465,8 @@
 <h1>RevoHuman Glove<a class="headerlink" href="#revohuman-glove" title="Link to this heading">#</a></h1>
 <p>A Linux-only plugin for BrainCo RevoHuman exoskeleton gloves. It reads each
 glove’s 21 encoder angles and its tactile forces through the RevoHuman C SDK,
-maps the SDK’s hand points to the 26 OpenXR hand joints and injects them into
-the OpenXR hand-tracking layer. It also pushes the encoder angles as joint
+drives an anatomical hand skeleton with the SDK’s hand points to give the 26
+OpenXR hand joints and injects them into the OpenXR hand-tracking layer. It also pushes the encoder angles as joint
 states and the forces with the common tactile contract, laid out with the SDK’s
 taxel layout.</p>
 <nav class="contents local" id="on-this-page">
@@ -486,9 +490,12 @@ Optical hand / controller ─────────────────┘
                                                 wrist-pose fusion)   tactile forces)
 </pre></div>
 </div>
-<p>The plugin computes no kinematics of its own: the SDK turns the angles into hand
-points for the glove’s mechanical model, and the plugin maps those points to
-OpenXR order with corrections reviewed for that model. No URDF is loaded.</p>
+<p>The SDK turns the angles into hand points for the glove’s mechanical model. The
+plugin maps them with one anatomical hand skeleton: each bone keeps one length
+and turns with the exoskeleton link that rides it. The skeleton’s fitted
+constants are built into the plugin for the hand models it pins; the rest of its
+geometry is read from the SDK hand model when the plugin starts. No URDF is
+loaded.</p>
 </section>
 <section id="outputs">
 <h2><a class="toc-backref" href="#id2" role="doc-backlink">Outputs</a><a class="headerlink" href="#outputs" title="Link to this heading">#</a></h2>
@@ -593,9 +600,9 @@ status as degraded with the reason.</p>
 (<code class="docutils literal notranslate"><span class="pre">kStartupHoldNs</span></code> in the plugin’s pipeline), the plugin injects that hand with
 no valid joints. A client reading OpenXR hand tracking then gets no joints while the
 gloves open, not the headset’s optical hand followed by the glove’s.</p>
-<p>Each glove’s mechanical model follows the product the SDK identifies: a PTV1
-glove uses the DV1 model and a P1 glove the P model. A P1 glove has no tactile
-sensors, so it streams the hand and joint states without tactile outputs. A
+<p>Each glove’s SDK hand model follows the product the SDK identifies (PTV1 or
+P1). A P1 glove has no tactile sensors, so it streams the hand and joint states
+without tactile outputs. A
 glove of the wrong product, with incompatible firmware or with a hand model the
 plugin is not fitted to is reported as failed; the plugin keeps running. The
 plugin is fitted to the models of the C SDK release that its CMake pins.</p>
@@ -637,9 +644,9 @@ end at the glove’s wrist point. Verify the alignment for the wearer.</p>
 <h2><a class="toc-backref" href="#id7" role="doc-backlink">Tactile layout</a><a class="headerlink" href="#tactile-layout" title="Link to this heading">#</a></h2>
 <p>When a glove opens, the plugin builds its hand’s <code class="docutils literal notranslate"><span class="pre">TactileMetadata</span></code> from the C
 SDK’s taxel layout for the glove’s model (<code class="docutils literal notranslate"><span class="pre">rh_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">model_</span><wbr><span class="pre">taxel_</span><wbr><span class="pre">layout</span></code>); there
-is no layout file or option. Each taxel is bound rigidly to the OpenXR joint its
-SDK link moves with, with its +Z along the outward normal. That joint is rigid
-on the link, so the skinned taxels stay on the SDK’s taxels as the fingers bend.
+is no layout file or option. Each taxel is bound rigidly to the OpenXR joint at
+the base of the bone its SDK link rides, at a fixed offset per link, with its +Z
+along the outward normal.
 The log names the taxel count and whether the metadata was built; the debug log
 names the SDK’s layout source. When the SDK has no layout for the glove’s taxel
 count, the plugin warns why, pushes no tactile data and reports the hand’s
@@ -713,11 +720,11 @@ the reason a sample was not pushed.</p></td>
       </div>
     </a>
     <a class="right-next"
-       href="../body_tracking/index.html"
+       href="realhand_ffg_glove.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Body Tracking</p>
+        <p class="prev-next-title">RealHand FFG Glove</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -832,7 +839,7 @@ the reason a sample was not pushed.</p></td>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
       <br/>
     
   </p>
