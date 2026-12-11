@@ -297,6 +297,17 @@ func (b *bridge) readTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPubl
 	old := b.tracks[name]
 	b.tracks[name] = track
 	b.plis[name] = pli
+	if s := b.sinks[name]; s != nil {
+		s.waitKey = true
+	drainOld:
+		for {
+			select {
+			case <-s.queue:
+			default:
+				break drainOld
+			}
+		}
+	}
 	b.mu.Unlock()
 	if old != nil {
 		old.SetReadDeadline(time.Now())
@@ -468,15 +479,30 @@ func run() error {
 		b.allowed[t] = true
 	}
 	cb := lksdk.NewRoomCallback()
+	subscribe := func(p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
+		if r.Identity() == b.publisher && b.allowed[p.Name()] {
+			if err := p.SetSubscribed(true); err != nil {
+				log.Error("Cannot subscribe", "track", p.Name(), "error", err)
+			}
+		}
+	}
+	cb.OnTrackPublished = subscribe
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
 		go b.readTrack(t, p, r)
 	}
 	cb.OnDisconnected = func() { stop() }
-	room, e := lksdk.ConnectToRoomWithToken(*url, strings.TrimSpace(string(token)), cb, lksdk.WithCapabilities(livekit.ClientInfo_CAP_PACKET_TRAILER))
+	room, e := lksdk.ConnectToRoomWithToken(*url, strings.TrimSpace(string(token)), cb, lksdk.WithAutoSubscribe(false), lksdk.WithCapabilities(livekit.ClientInfo_CAP_PACKET_TRAILER))
 	if e != nil {
 		return e
 	}
 	defer room.Disconnect()
+	for _, participant := range room.GetRemoteParticipants() {
+		for _, publication := range participant.TrackPublications() {
+			if remote, ok := publication.(*lksdk.RemoteTrackPublication); ok {
+				subscribe(remote, participant)
+			}
+		}
+	}
 	go func() { <-ctx.Done(); listener.Close() }()
 	log.Info("RTP adapter ready", "socket", *socket, "publisher", *publisher)
 	for {
