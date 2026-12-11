@@ -15,6 +15,7 @@ import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk import preparation as preparation_module
 from data_quality_toolkit.sdk.errors import EvidenceUnavailable
+from data_quality_toolkit.sdk.readers import READERS
 from gate_config_support import GATE, TOTAL, install, write_bundle
 from sdk_support import CAM, clean_times, make_episode
 
@@ -325,3 +326,12 @@ def test_read_only_evaluation_creates_no_temporary_directory(tmp_path, monkeypat
         dataset = sdk.open_dataset(episode, config)
         out = asyncio.run(dataset.get_gate("timing").run(episode_id=dataset.episodes[0].episode_id))
         assert out["status"] in ("completed", "unavailable")
+
+
+def test_a_reader_revision_bump_changes_the_preparation_identity(tmp_path, processor, episode, monkeypatch):
+    dataset = open_at(episode, write_bundle(tmp_path / "b"), tmp_path / "w")
+    ref = dataset.episodes[0]
+    preparation = dataset.configuration.preparation_for(GATE)
+    before = preparation.identity(ref)
+    monkeypatch.setattr(type(READERS[ref.reader]), "revision", "bumped")
+    assert preparation.identity(ref) != before
