@@ -286,6 +286,7 @@ TEST_CASE("the numbers of the protocol are the ones it was published with", "[un
     REQUIRE(IMAGE_FLAG_SDK_WARNING == 1u);
     REQUIRE(core::CameraPixelFormat_Bgra8 == 1);
     REQUIRE(core::CameraPixelFormat_Gray8 == 4);
+    REQUIRE(core::CameraPixelFormat_Yuyv == 5);
     REQUIRE(core::CameraMemoryKind_Host == 1);
     REQUIRE(core::CameraMemoryKind_Dmabuf == 3);
     REQUIRE(core::CameraDmabufLayout_Rows == 1);
@@ -416,6 +417,28 @@ TEST_CASE("a description is decoded as it was sent; whether it makes sense is ch
         REQUIRE_FALSE(problem_with(response.groups[0].group).empty());
     }
     REQUIRE(problem_with(round_trip(encoder, response_with({ stereo_group() })).groups[0].group).empty());
+}
+
+TEST_CASE("a stream of luma and chroma pairs is described as it was sent", "[unit][camera]")
+{
+    MessageEncoder encoder;
+    GroupDescription group = gray_group();
+    StreamDescription& stream = group.streams[0];
+    stream.pixel_format = PixelFormat::YUYV;
+    stream.planes[0].stride_bytes = 640 * 2;
+    stream.slot_bytes = 640 * 2 * 480;
+    stream.color_range = ColorRange::LIMITED;
+    stream.color_matrix = ColorMatrix::BT601;
+    const HandshakeResponse response = round_trip(encoder, response_with({ group }));
+    REQUIRE(response.groups.size() == 1);
+    REQUIRE(response.groups[0].unsupported.empty());
+    const StreamDescription& read = response.groups[0].group.streams[0];
+    REQUIRE(read.pixel_format == PixelFormat::YUYV);
+    REQUIRE(read.plane_count == 1);
+    REQUIRE(read.planes[0].stride_bytes == 640 * 2);
+    REQUIRE(read.color_range == ColorRange::LIMITED);
+    REQUIRE(read.color_matrix == ColorMatrix::BT601);
+    REQUIRE(problem_with(response.groups[0].group).empty());
 }
 
 TEST_CASE("a stream in CUDA memory is described with its device", "[unit][camera]")

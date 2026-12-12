@@ -32,6 +32,10 @@ enum class PixelFormat : std::uint32_t
     RGBA8 = 2,
     NV12 = 3,
     GRAY8 = 4,
+    // Luma for every pixel and chroma for every two side by side, in one plane: Y0 U Y1 V.
+    // What USB cameras deliver uncompressed, also known as YUY2. A row of an odd width ends
+    // with a whole pair.
+    YUYV = 5,
 };
 
 // NV12 has two planes (luma, then interleaved chroma); the other formats have one.
@@ -67,6 +71,9 @@ constexpr PlaneSize plane_size_of(PixelFormat format, std::uint32_t width, std::
         return { columns * 4, rows };
     case PixelFormat::GRAY8:
         return { columns, rows };
+    case PixelFormat::YUYV:
+        // Four bytes for every two pixels.
+        return { (columns + 1) / 2 * 4, rows };
     case PixelFormat::NV12:
         // Luma at full size, then one interleaved chroma pair per two by two pixels.
         return plane == 0 ? PlaneSize{ columns, rows } : PlaneSize{ (columns + 1) / 2 * 2, (rows + 1) / 2 };
@@ -121,7 +128,7 @@ struct Intrinsics
     std::vector<double> distortion; // the model's coefficients, in OpenCV's order
 };
 
-// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// How the values of a luma and chroma format such as NV12 or YUYV are to be read: which values are
 // black and white. They mean nothing for an RGB or a gray format.
 enum class ColorRange : std::uint32_t
 {
