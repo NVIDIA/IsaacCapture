@@ -57,6 +57,7 @@ struct DecodedFrame
     // Keep shared ownership while reading pixels, including after session/Plugin destruction.
     // Missing IDs/timestamps remain absent; remote monotonic time is not local-clock qualified.
     std::optional<FrameTiming> timing;
+    // Receiver CLOCK_MONOTONIC nanoseconds; zero means unavailable. FrameTiming uses the sender clock.
     std::uint64_t transport_available_ns = 0, decode_begin_ns = 0, decode_ready_ns = 0;
     std::uint64_t consumer_take_ns = 0;
     // pixels owns either tightly packed host RGBA or synchronized device NV12.

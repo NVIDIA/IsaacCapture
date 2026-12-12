@@ -332,39 +332,29 @@ public:
 class Reader
 {
 public:
-    explicit Reader(const std::shared_ptr<livekit::Track>& track, bool gpu)
+    explicit Reader(const std::shared_ptr<livekit::Track>& track)
     {
         livekit::VideoStream::Options options;
         options.capacity = 1;
         options.format = livekit::VideoBufferType::RGBA;
         stream = livekit::VideoStream::fromTrack(track, options);
         worker = std::thread(
-            [this, gpu]
+            [this]
             {
                 try
                 {
                     livekit::VideoFrameEvent event{};
-                    if (gpu)
-                        throw std::runtime_error("GPU decode requires the LiveKit RTP receive provider");
                     while (stream->read(event))
                     {
                         mt::DecodedFrame out;
-                        auto begin = timing::now();
-                        std::uint64_t arrival = 0; // Stock decoded callbacks cannot identify encoded arrival.
-                        const auto ready = timing::now();
-                        if (!gpu)
-                        {
-                            if (event.frame.type() != livekit::VideoBufferType::RGBA)
-                                throw std::runtime_error("Unexpected pixel format");
-                            auto pixels = std::make_shared<livekit::VideoFrame>(std::move(event.frame));
-                            out.width = pixels->width();
-                            out.height = pixels->height();
-                            out.byte_size = pixels->dataSize();
-                            out.pixels = std::shared_ptr<const std::uint8_t>(pixels, pixels->data());
-                        }
-                        out.transport_available_ns = arrival;
-                        out.decode_begin_ns = begin;
-                        out.decode_ready_ns = ready;
+                        if (event.frame.type() != livekit::VideoBufferType::RGBA)
+                            throw std::runtime_error("Unexpected pixel format");
+                        auto pixels = std::make_shared<livekit::VideoFrame>(std::move(event.frame));
+                        out.width = pixels->width();
+                        out.height = pixels->height();
+                        out.byte_size = pixels->dataSize();
+                        out.pixels = std::shared_ptr<const std::uint8_t>(pixels, pixels->data());
+                        // Stock callbacks expose neither encoded arrival nor decode boundaries; leave them unset.
                         const auto& metadata = event.metadata;
                         if (metadata)
                         {
@@ -561,8 +551,10 @@ class Subscriber final : public mt::Subscriber
 {
 public:
     Subscriber(std::shared_ptr<VideoRoom> connection, const std::string& publisher, const std::string& track, bool gpu)
-        : connection(std::move(connection)), gpu(gpu)
+        : connection(std::move(connection))
     {
+        if (gpu)
+            throw std::invalid_argument("GPU decode requires the LiveKit RTP receive provider");
         if (publisher.empty() || track.empty())
             throw std::invalid_argument("Select a publisher and track");
         selection = this->connection->select(publisher, track);
@@ -576,7 +568,7 @@ public:
     {
         if (!reader)
             if (auto track = selection->selected())
-                reader = std::make_unique<Reader>(track, gpu);
+                reader = std::make_unique<Reader>(track);
         if (!reader)
             return {};
         return reader->take();
@@ -614,7 +606,6 @@ public:
 private:
     std::shared_ptr<VideoRoom> connection;
     std::shared_ptr<Selection> selection;
-    bool gpu;
     std::unique_ptr<Reader> reader;
     bool stats_requested = false;
     std::string decoder;

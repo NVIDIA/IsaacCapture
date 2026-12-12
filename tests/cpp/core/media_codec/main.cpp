@@ -23,6 +23,9 @@ int main(int argc, char** argv)
         const auto offset = qualify(probes, 1050000000);
         check(offset && offset->value == 10000000 && offset->uncertainty < 2000000);
         check(!qualify(probes, 1200000000)); // Never extrapolate without a later probe.
+        auto with_invalid = probes;
+        with_invalid.push_back({});
+        check(qualify(with_invalid, 1050000000).has_value());
         auto bad = probes;
         bad[1].remote += 100000000;
         check(!qualify(bad, 1050000000));

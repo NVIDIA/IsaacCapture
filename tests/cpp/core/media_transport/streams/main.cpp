@@ -113,8 +113,10 @@ int main()
         wait([&] { return sub->stats().transferred == 2; });
         check(sub->stats().sequence_gaps == 1);
         pub->close();
-        wait([&] { return pub->finished() && sub->finished(); });
+        wait([&] { return pub->finished(); });
+        check(!sub->finished());
         check(sub->take()->sequence == 3);
+        wait([&] { return sub->finished(); });
         check(!sub->take());
         rejects([&] { pub->publish(block(4)); });
         pub.reset();
@@ -137,6 +139,7 @@ int main()
             check(s->stats().queued == 2 && s->stats().queued_bytes == 7680 && s->stats().dropped == 8);
             check(s->take()->sequence == (policy == mt::StreamOverflow::RejectNewest ? 0 : 8));
             p->close();
+            check(s->take().has_value());
             wait([&] { return s->finished(); });
         }
         c.name = "bytes";

@@ -88,6 +88,7 @@ for line in sys.stdin: print(time.monotonic_ns(),flush=True)
                         temporary.unlink(missing_ok=True)
                 time.sleep(0.5)
         except KeyboardInterrupt:
+            # Operator shutdown still runs remote-process cleanup below.
             pass
         finally:
             remote.stdin.close()
