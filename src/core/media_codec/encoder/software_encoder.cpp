@@ -49,7 +49,7 @@ struct SoftwareEncoder::Impl
     int width, height, fps;
     std::uint32_t bitrate;
     EncoderOptions options;
-    bool copied = false;
+    bool copied = false, key = false;
     Impl(std::uint32_t w, std::uint32_t h, std::uint32_t rate, std::uint32_t b, EncoderOptions opts)
         : width(static_cast<int>(w)), height(static_cast<int>(h)), fps(static_cast<int>(rate)), bitrate(b), options(opts)
     {
@@ -63,9 +63,25 @@ struct SoftwareEncoder::Impl
     }
     void open()
     {
-        const auto* codec = avcodec_find_encoder_by_name("libx264");
+        using isaaccapture::media_transport::VideoCodec;
+        const char* name = nullptr;
+        switch (options.codec)
+        {
+        case VideoCodec::H264:
+            name = "libx264";
+            break;
+        case VideoCodec::HEVC:
+            name = "libx265";
+            break;
+        case VideoCodec::AV1:
+            name = "libaom-av1";
+            break;
+        default:
+            throw std::invalid_argument("Unknown encoder codec");
+        }
+        const auto* codec = avcodec_find_encoder_by_name(name);
         if (!codec)
-            throw std::runtime_error("Software encoding requires an FFmpeg installation with libx264 enabled");
+            throw std::runtime_error(std::string("Software encoding requires FFmpeg with ") + name);
         avcodec_free_context(&context);
         context = avcodec_alloc_context3(codec);
         if (!context)
@@ -83,11 +99,33 @@ struct SoftwareEncoder::Impl
         context->colorspace = options.bt709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
         context->max_b_frames = 0;
         context->thread_count = 1;
-        check(av_opt_set(context->priv_data, "preset", "ultrafast", 0), "x264 preset");
-        check(av_opt_set(context->priv_data, "tune", "zerolatency", 0), "x264 tune");
-        check(av_opt_set(context->priv_data, "profile", "baseline", 0), "x264 profile");
-        check(av_opt_set_int(context->priv_data, "forced-idr", 1, 0), "x264 forced IDR");
-        check(av_opt_set(context->priv_data, "x264-params", "annexb=1:repeat-headers=1:scenecut=0", 0), "x264 framing");
+        if (options.codec == VideoCodec::H264)
+        {
+            check(av_opt_set(context->priv_data, "preset", "ultrafast", 0), "x264 preset");
+            check(av_opt_set(context->priv_data, "tune", "zerolatency", 0), "x264 tune");
+            check(av_opt_set(context->priv_data, "profile", "baseline", 0), "x264 profile");
+            check(av_opt_set_int(context->priv_data, "forced-idr", 1, 0), "x264 forced IDR");
+            check(av_opt_set(context->priv_data, "x264-params", "annexb=1:repeat-headers=1:scenecut=0", 0),
+                  "x264 framing");
+        }
+        else if (options.codec == VideoCodec::HEVC)
+        {
+            check(av_opt_set(context->priv_data, "preset", "ultrafast", 0), "x265 preset");
+            check(av_opt_set(context->priv_data, "tune", "zerolatency", 0), "x265 tune");
+            check(av_opt_set_int(context->priv_data, "forced-idr", 1, 0), "x265 forced IDR");
+            check(av_opt_set(
+                      context->priv_data, "x265-params",
+                      "annexb=1:repeat-headers=1:open-gop=0:bframes=0:rc-lookahead=0:scenecut=0:frame-threads=1:pools=none",
+                      0),
+                  "x265 framing");
+        }
+        else
+        {
+            check(av_opt_set_int(context->priv_data, "usage", 1, 0), "AV1 realtime");
+            check(av_opt_set_int(context->priv_data, "cpu-used", 8, 0), "AV1 speed");
+            check(av_opt_set_int(context->priv_data, "lag-in-frames", 0, 0), "AV1 no lookahead");
+            check(av_opt_set_int(context->priv_data, "auto-alt-ref", 0, 0), "AV1 no hidden references");
+        }
         check(avcodec_open2(context, codec, nullptr), "Open software encoder");
     }
 };
@@ -114,6 +152,8 @@ void SoftwareEncoder::set_bitrate(std::uint32_t bitrate)
         throw std::invalid_argument("Bitrate must be positive");
     if (impl->bitrate != bitrate)
     {
+        if (impl->options.codec != isaaccapture::media_transport::VideoCodec::H264)
+            throw std::invalid_argument("Dynamic bitrate changes are not supported by this software codec");
         impl->bitrate = bitrate;
         // FFmpeg's libx264 wrapper reconfigures ABR/VBV from these fields per frame.
         impl->context->bit_rate = bitrate;
@@ -173,16 +213,25 @@ std::vector<std::uint8_t> SoftwareEncoder::encode(std::uint64_t timestamp_us, bo
     check(avcodec_send_frame(impl->context, impl->frame), "Encode software frame");
     impl->copied = false;
     std::vector<std::uint8_t> result;
+    impl->key = false;
     for (;;)
     {
         const int status = avcodec_receive_packet(impl->context, impl->packet);
         if (status == AVERROR(EAGAIN))
             break;
         check(status, "Receive software access unit");
+        if (!result.empty() || impl->packet->pts != static_cast<std::int64_t>(timestamp_us))
+            throw std::runtime_error("Software codec violated the one-frame, no-reordering contract");
+        impl->key = impl->key || (impl->packet->flags & AV_PKT_FLAG_KEY);
         result.insert(result.end(), impl->packet->data, impl->packet->data + impl->packet->size);
         av_packet_unref(impl->packet);
     }
     if (result.empty())
         throw std::runtime_error("Software encoder unexpectedly buffered a frame");
     return result;
+}
+
+bool SoftwareEncoder::keyframe(const std::vector<std::uint8_t>&) const
+{
+    return impl->key;
 }

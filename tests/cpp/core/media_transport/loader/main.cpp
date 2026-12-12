@@ -38,7 +38,12 @@ void exercise(char** argv)
         check(provider.capabilities().has_value());
         check(provider.capabilities()->supports(mt::Capability::HostRgbaReceive));
         check(!provider.capabilities()->supports(mt::Capability::CudaNv12Receive));
-        rejects([&] { provider.publisher({}, {}); }, "does not support H.264 publishing");
+        rejects([&] { provider.publisher({}, {}); }, "does not support h264 publishing");
+        mt::VideoConfig hevc;
+        hevc.codec = mt::VideoCodec::HEVC;
+        rejects([&] { provider.publisher({}, hevc); }, "does not support hevc publishing");
+        hevc.codec = mt::VideoCodec::AV1;
+        rejects([&] { provider.publisher({}, hevc); }, "does not support av1 publishing");
         rejects([&] { provider.messages({}, {}); }, "does not support opaque messaging");
         mt::Connection gpu;
         gpu.gpu_decode = true;

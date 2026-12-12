@@ -207,7 +207,8 @@ Socket connect(const Address& a,
                unsigned kind,
                const std::string& peer,
                const std::string& channel,
-               const StreamFormat* format = nullptr)
+               const StreamFormat* format = nullptr,
+               VideoCodec* codec = nullptr)
 {
     name(peer, 256);
     name(channel, 256);
@@ -219,9 +220,16 @@ Socket connect(const Address& a,
     w::text(hello, channel);
     if (!w::send(*s, w::Hello, hello))
         throw std::runtime_error("TCP handshake send failed");
-    auto ack = w::receive(*s, w::Ack, format ? 1024 : 0, 3s);
+    auto ack = w::receive(*s, w::Ack, format ? 1024 : codec ? 1 : 0, 3s);
     if (!ack)
         throw std::runtime_error("TCP handshake timed out; start the matching publisher/message listener first");
+    if (codec)
+    {
+        w::Reader r{ *ack };
+        *codec = static_cast<VideoCodec>(r.get(1));
+        codec_name(*codec); // Validate the announced codec before constructing a decoder.
+        r.end();
+    }
     if (format && *ack != stream_format(*format))
         throw std::runtime_error("Continuous stream format mismatch");
     if (format && (!w::send(*s, w::Ack, {}) || !w::receive(*s, w::Ack, 0, 3s)))
@@ -237,7 +245,8 @@ struct VideoLane final : Lane
     bool key_requested = true, waiting_key = true;
     std::string error;
     std::jthread worker;
-    VideoLane()
+    VideoCodec codec;
+    explicit VideoLane(VideoCodec c) : codec(c)
     {
         worker = std::jthread(
             [this](std::stop_token stop)
@@ -317,7 +326,7 @@ struct VideoLane final : Lane
         if (!error.empty())
             return false;
         // A replacement viewer supersedes the previous subscriber on this track.
-        if (!w::send(*peer, w::Ack, {}))
+        if (!w::send(*peer, w::Ack, { static_cast<std::uint8_t>(codec) }))
             return false;
         if (socket)
             socket->shutdown();
@@ -331,10 +340,11 @@ struct VideoLane final : Lane
 class TcpPublisher final : public Publisher
 {
     std::shared_ptr<Hub> hub;
-    std::shared_ptr<VideoLane> lane = std::make_shared<VideoLane>();
+    std::shared_ptr<VideoLane> lane;
 
 public:
-    TcpPublisher(std::shared_ptr<Hub> h, const VideoConfig& v) : hub(std::move(h))
+    TcpPublisher(std::shared_ptr<Hub> h, const VideoConfig& v)
+        : hub(std::move(h)), lane(std::make_shared<VideoLane>(v.codec))
     {
         name(v.track, 256);
         hub->add("v:" + v.track, lane);
@@ -351,7 +361,7 @@ public:
     bool publish(EncodedFrame frame) override
     {
         if (frame.data.empty() || frame.data.size() > w::max_frame)
-            throw std::invalid_argument("Invalid TCP H.264 access unit size");
+            throw std::invalid_argument("Invalid TCP encoded frame size");
         if (frame.timing)
             frame.timing->sender_ns[5] = timing::now();
         std::lock_guard lock(lane->mutex);
@@ -377,6 +387,7 @@ public:
 };
 class TcpSubscriber final : public Subscriber
 {
+    VideoCodec codec = VideoCodec::H264;
     Socket socket;
     std::mutex mutex;
     std::optional<DecodedFrame> latest;
@@ -387,15 +398,15 @@ class TcpSubscriber final : public Subscriber
 
 public:
     TcpSubscriber(const Address& a, const std::string& peer, const std::string& track, bool gpu)
-        : socket(connect(a, 1, peer, track))
+        : socket(connect(a, 1, peer, track, nullptr, &codec))
     {
-        counts.decoder = gpu ? "TCP + NVDEC CUDA NV12" : "TCP + FFmpeg CPU H264";
+        counts.decoder = std::string(gpu ? "TCP + NVDEC CUDA NV12 " : "TCP + FFmpeg CPU ") + codec_name(codec);
         worker = std::jthread(
             [this, gpu](std::stop_token stop)
             {
                 try
                 {
-                    EncodedDecoder decoder(gpu);
+                    EncodedDecoder decoder(gpu, codec);
                     while (!stop.stop_requested())
                     {
                         bool complete = false;
@@ -948,6 +959,7 @@ public:
             throw std::invalid_argument("TCP publisher requires tcp-listen://");
         if (!v.width || !v.height || v.width > 8192 || v.height > 8192 || !v.fps)
             throw std::invalid_argument("Invalid TCP video configuration");
+        codec_name(v.codec);
         return std::make_unique<TcpPublisher>(hub(c, a), v);
     }
     std::unique_ptr<Subscriber> subscriber(const Connection& c, const std::string& p, const std::string& t) override
@@ -973,9 +985,9 @@ std::unique_ptr<Transport> make_tcp_transport()
 ProviderCapabilities tcp_capabilities()
 {
     return { 1, sizeof(ProviderCapabilities),
-             Capability::H264Publish | Capability::HostRgbaReceive | Capability::ReliableMessages |
-                 Capability::VideoTimingPublish | Capability::VideoTimingReceive | Capability::ImmediatePlayout |
-                 Capability::ContinuousPublish | Capability::ContinuousReceive
+             Capability::H264Publish | Capability::HevcPublish | Capability::Av1Publish | Capability::HostRgbaReceive |
+                 Capability::ReliableMessages | Capability::VideoTimingPublish | Capability::VideoTimingReceive |
+                 Capability::ImmediatePlayout | Capability::ContinuousPublish | Capability::ContinuousReceive
 #ifdef MEDIA_BRIDGE_GPU
                  | Capability::CudaNv12Receive
 #endif

@@ -47,16 +47,6 @@ std::uint64_t now_ns()
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-bool keyframe(const std::vector<std::uint8_t>& bytes)
-{
-    for (std::size_t i = 0; i + 4 < bytes.size(); ++i)
-        if (bytes[i] == 0 && bytes[i + 1] == 0 &&
-            ((bytes[i + 2] == 1 && (bytes[i + 3] & 31) == 5) ||
-             (bytes[i + 2] == 0 && bytes[i + 3] == 1 && (bytes[i + 4] & 31) == 5)))
-            return true;
-    return false;
-}
-
 }
 int main(int argc, char** argv)
 {
@@ -87,13 +77,13 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_sender --config FILE [--check-config] [CLI overrides]\n"
                        "media_bridge_sender --list\n"
-                       "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software]\n"
+                       "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software] [--codec h264|hevc|av1]\n"
                        "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
                        "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
-                       "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
-                       "[--profiling on|off|verbose] controls timing metadata (default on; verbose equals on in sender); --latency is a legacy enable alias.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
+                       "  [--transport-plugin /absolute/plugin.so] [--output FILE] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
+                       "[--profiling on|off|verbose] controls timing metadata (default on; verbose equals on in sender); --latency is a legacy enable alias.\nOne encoded track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
             }
             if (arg == "--check-config")
@@ -133,6 +123,8 @@ int main(int argc, char** argv)
             const std::string value = args[i];
             if (arg == "--encoder")
                 encoder_backend = value;
+            else if (arg == "--codec")
+                encoder_options.codec = mt::parse_codec(value);
             else if (arg == "--group")
                 groups.push_back(value);
             else if (arg == "--stream")
@@ -406,8 +398,8 @@ int main(int argc, char** argv)
                     encoded = &track.processor->description();
 #endif
                 if (plugin)
-                    track.source = plugin->publisher(
-                        connection, { track.name, encoded->width, encoded->height, track.fps, bitrate });
+                    track.source = plugin->publisher(connection, { track.name, encoded->width, encoded->height,
+                                                                   track.fps, bitrate, encoder_options.codec });
             }
         std::unique_ptr<ClockResponder> clock;
         if (!clock_peers.empty())
@@ -563,7 +555,7 @@ int main(int argc, char** argv)
                     const auto encoder_begin = now_ns();
                     timed("encode", track.name, [&] { payload = track.encoder->encode(stamp, key); });
                     const auto encoder_end = now_ns();
-                    if (keyframe(payload))
+                    if (track.encoder->keyframe(payload))
                         logger->debug(
                             "Encoded keyframe: track={} frame_id={} bytes={}", track.name, frame_id, payload.size());
                     if (file && std::fwrite(payload.data(), 1, payload.size(), file.get()) != payload.size())
@@ -572,7 +564,7 @@ int main(int argc, char** argv)
                     if (track.source)
                     {
                         mt::EncodedFrame frame;
-                        frame.keyframe = keyframe(payload);
+                        frame.keyframe = track.encoder->keyframe(payload);
                         frame.timestamp_us = stamp;
                         frame.frame_id = frame_id;
                         frame.data = std::move(payload);

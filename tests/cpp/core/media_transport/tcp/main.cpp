@@ -39,10 +39,46 @@ void wait(F condition)
         std::this_thread::sleep_for(5ms);
     }
 }
-int main()
+// A peer must announce a supported protocol and codec before any decoder is opened.
+void reject_video_ack(std::uint8_t version, std::uint8_t codec)
+{
+    auto listener = core::TcpSocket::listen({ "127.0.0.1", 0 }, 1);
+    const auto port = listener.local_port();
+    std::exception_ptr worker_error;
+    std::jthread worker(
+        [&]
+        {
+            try
+            {
+                auto socket = listener.accept(2s);
+                check(socket.valid(), "Test connection");
+                std::uint8_t hello_header[12];
+                check(socket.recv_all(hello_header, sizeof hello_header, 2s) == core::RecvResult::Ok, "Test hello");
+                const auto length = (unsigned(hello_header[8]) << 24) | (unsigned(hello_header[9]) << 16) |
+                                    (unsigned(hello_header[10]) << 8) | hello_header[11];
+                check(length <= 1024, "Bounded hello");
+                std::vector<std::uint8_t> hello(length);
+                check(socket.recv_all(hello.data(), hello.size(), 2s) == core::RecvResult::Ok, "Test hello body");
+                const std::uint8_t ack[] = { 'M', 'B', 'T', 'C', 0, version, 0, 4, 0, 0, 0, 1, codec };
+                check(socket.send_all(ack, sizeof ack), "Test ack");
+            }
+            catch (...)
+            {
+                worker_error = std::current_exception();
+            }
+        });
+    mt::Provider sink;
+    rejects([&] { sink.subscriber({ "tcp://127.0.0.1:" + std::to_string(port) + "/viewer", {} }, "camera", "cam"); });
+    worker.join();
+    if (worker_error)
+        std::rethrow_exception(worker_error);
+}
+int main(int argc, char** argv)
 {
     try
     {
+        reject_video_ack(1, 1);
+        reject_video_ack(2, 255);
         auto reserve = core::TcpSocket::listen({ "127.0.0.1", 0 }, 8);
         const auto port = reserve.local_port();
         reserve.close();
@@ -54,9 +90,14 @@ int main()
         check(!source.capabilities()->supports(mt::Capability::LossyMessages), "No false lossy claim");
         rejects([&] { source.publisher({ "tcp://localhost:1/a", {} }, { "left", 64, 48 }); });
         rejects([&] { source.publisher({ server.url, "secret" }, { "left", 64, 48 }); });
-        auto left = source.publisher(server, { "left", 64, 48 });
-        auto right =
-            source.publisher({ "tcp-listen://127.0.0.1:0" + std::to_string(port) + "/camera", {} }, { "right", 64, 48 });
+        const auto codec = argc > 1 ? mt::parse_codec(argv[1]) : mt::VideoCodec::H264;
+        rejects(
+            [&] {
+                source.publisher(server, { "invalid", 64, 48, 30, 1000000, static_cast<mt::VideoCodec>(255) });
+            });
+        auto left = source.publisher(server, { "left", 64, 48, 30, 1000000, codec });
+        auto right = source.publisher({ "tcp-listen://127.0.0.1:0" + std::to_string(port) + "/camera", {} },
+                                      { "right", 64, 48, 30, 1000000, codec });
         rejects([&] { source.publisher(server, { "left", 64, 48 }); });
         rejects([&] { sink.subscriber(client, "wrong-identity", "left"); });
         // An incomplete Hello must not serialize every subsequent handshake.
@@ -87,12 +128,15 @@ int main()
         core::camera::ImageView image;
         image.stream = &stream;
         image.data = pixels;
-        auto encoder = make_encoder("software", 64, 48, 30, 1000000);
+        EncoderOptions options;
+        options.codec = codec;
+        auto encoder = make_encoder("software", 64, 48, 30, 1000000, false, options);
         encoder->prepare_input(image);
         auto data = encoder->encode(1234, true);
         mt::EncodedFrame frame;
         frame.data = data;
-        frame.keyframe = true;
+        frame.keyframe = encoder->keyframe(data);
+        check(frame.keyframe, "Encoder random-access frame");
         frame.frame_id = 7;
         frame.timestamp_us = 1234;
         const auto now = timing::now();
@@ -115,7 +159,7 @@ int main()
         // Malformed/oversized handshake must not poison existing channels.
         {
             auto bad = core::TcpSocket::connect({ "127.0.0.1", port }, 1s);
-            const std::uint8_t header[]{ 'M', 'B', 'T', 'C', 0, 1, 0, 1, 255, 255, 255, 255 };
+            const std::uint8_t header[]{ 'M', 'B', 'T', 'C', 0, 2, 0, 1, 255, 255, 255, 255 };
             bad.send_all(header, sizeof header);
         }
         left->publish(frame);
@@ -145,7 +189,7 @@ int main()
             put32(hello, name.size());
             hello.insert(hello.end(), name.begin(), name.end());
         }
-        std::vector<std::uint8_t> header{ 'M', 'B', 'T', 'C', 0, 1, 0, 1 };
+        std::vector<std::uint8_t> header{ 'M', 'B', 'T', 'C', 0, 2, 0, 1 };
         put32(header, hello.size());
         check(stalled.send_all(header.data(), header.size()) && stalled.send_all(hello.data(), hello.size()),
               "Slow handshake");
@@ -182,6 +226,8 @@ int main()
     }
     catch (const std::exception& e)
     {
+        if (argc > 1 && std::string(e.what()).starts_with("Software encoding requires FFmpeg with "))
+            return 77;
         std::cerr << e.what() << '\n';
         return 1;
     }

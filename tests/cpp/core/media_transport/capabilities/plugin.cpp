@@ -39,9 +39,9 @@ public:
         return std::make_unique<Messages>();
     }
 };
-extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
+extern "C" const mt::PluginApi* isaac_media_transport_plugin_v5()
 {
-    static const mt::PluginApi api{ 4, []() -> mt::Transport* { return new Provider; },
+    static const mt::PluginApi api{ 5, []() -> mt::Transport* { return new Provider; },
                                     [](mt::Transport* p) { delete p; } };
     return &api;
 }

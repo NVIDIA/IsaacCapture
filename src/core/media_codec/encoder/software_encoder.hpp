@@ -13,6 +13,7 @@ public:
     ~SoftwareEncoder() override;
     void prepare_input(const core::camera::ImageView&) override;
     std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) override;
+    bool keyframe(const std::vector<std::uint8_t>&) const override;
     void set_bitrate(std::uint32_t bitrate) override;
 
 private:

@@ -143,17 +143,17 @@ public:
         return std::make_unique<Sub>();
     }
 };
-extern "C" const mt::PluginApi* isaac_media_transport_plugin_v4()
+extern "C" const mt::PluginApi* isaac_media_transport_plugin_v5()
 {
     fail_if_requested("MOCK_THROW_ENTRY");
-    static mt::PluginApi api{ 4,
+    static mt::PluginApi api{ 5,
                               []() -> mt::Transport*
                               {
                                   fail_if_requested("MOCK_THROW_CREATE");
                                   return new Transport;
                               },
                               [](mt::Transport* p) { delete p; } };
-    api.version = std::getenv("MOCK_BAD_ABI") ? 99 : 4;
+    api.version = std::getenv("MOCK_BAD_ABI") ? 99 : 5;
     return &api;
 }
 extern "C" const mt::StreamPluginApi* isaac_media_transport_streams_v1()

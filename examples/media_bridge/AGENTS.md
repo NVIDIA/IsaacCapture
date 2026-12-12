@@ -43,7 +43,8 @@ SPDX-License-Identifier: Apache-2.0
 - Use a persistent checkout path in operator instructions; keep clone destinations
   and every fresh-terminal IC_DIR export consistent when changing that path.
   Keep the user's active host/client checkouts and builds current there before
-  handing off a feature tested in temporary worktrees.
+  handing off a feature tested in temporary worktrees. For new CLI options, verify
+  the executed client binary advertises them; a rebuild of an old branch is not deployment.
 - Pixel-format conversion belongs before encoding, not in transport providers.
   Retain camera leases until asynchronous device reads finish, including error paths.
 - CUDA sender builds require an explicit working nvcc path; an installed CUDA
@@ -86,7 +87,8 @@ SPDX-License-Identifier: Apache-2.0
 - Keep operator setup in the example README and interface contracts beside their C++ declarations;
   keep provider-author workflow in the core README, linking to those declarations.
   Do not duplicate API reference manuals or camera-specific startup guides.
-- Desktop configure commands must reset optional XR display flags when reusing a build tree.
+- Baseline host configure commands must reset optional XR, GPU processing and RTP
+  flags when reusing a build tree; disabling GPU alone leaves dependent cached options enabled.
 - Test subprocess calls must explicitly choose whether nonzero exits raise or are inspected.
 
 - GPU receiver paths must preserve explicit memory-space and frame-lease contracts.
