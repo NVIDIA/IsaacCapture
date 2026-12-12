@@ -895,7 +895,8 @@ public:
     bool finished() override
     {
         std::lock_guard lock(mutex);
-        return ended;
+        // EOS must not hide blocks already admitted to the application queue.
+        return ended && queue.blocks.empty();
     }
     StreamStats stats() override
     {

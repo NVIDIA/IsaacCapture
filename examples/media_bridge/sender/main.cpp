@@ -225,9 +225,12 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (groups.empty() || (output.empty() && url.empty()) ||
-            (!url.empty() && !plugin_path.empty() && token_file.empty()))
-            throw std::invalid_argument("Supply --group and --output and/or --url with --token-file");
+        if (groups.empty() || (output.empty() && url.empty()))
+            throw std::invalid_argument("Supply --group and --output and/or --url");
+        if (!token_file.empty() && url.empty())
+            throw std::invalid_argument("--token-file requires --url");
+        if (!url.empty() && !plugin_path.empty() && token_file.empty())
+            throw std::invalid_argument("The selected transport plugin requires --token-file");
         if (!clock_peers.empty() && url.empty())
             throw std::invalid_argument("--clock-peer requires a transport connection");
         if (clock_peers.size() > 8 ||
