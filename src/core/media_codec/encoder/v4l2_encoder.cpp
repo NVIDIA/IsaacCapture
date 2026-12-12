@@ -83,14 +83,15 @@ V4L2Encoder::V4L2Encoder(
             ->info("GPU encoder: staging DMA-BUF CUDA rows through pinned input memory");
     }
 #endif
-    check(encoder->setOutputPlaneFormat(
-              V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
-          "NV12 input");
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
-    // This control must follow both plane formats and precede requestBuffers.
+    // Thor's installed MMAPI rejects setCudaMemType after setOutputPlaneFormat,
+    // despite the published ordering guidance; keep this before output format setup.
     if (!direct_dmabuf)
         configure_input_memory(*encoder);
 #endif
+    check(encoder->setOutputPlaneFormat(
+              V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
+          "NV12 input");
     check(encoder->setProfile(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE), "baseline profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
     frame_rate = fps;
