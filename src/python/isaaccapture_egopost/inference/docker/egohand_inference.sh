@@ -60,7 +60,7 @@ usage: inference/docker/egohand_inference.sh <build|run> [args]
   run --image <name> --input <path> --intrinsics_json <path> [--ckpt <path>] [options]
       Run EgoHand hand inference through the image entrypoint,
       inference/scripts/run_egohand_inference_pipeline.py — hand bbox detection
-      feeding inference/pipeline/pipeline.py:EgoHandInferencePipeline.
+      feeding inference/inference-v1-mono/pipeline.py:EgoHandInferencePipeline.
 
       --image <name>          Docker image name/tag to run. Required.
       --ckpt                  EgoHand hand checkpoint (.ckpt), mounted read-only.

@@ -184,7 +184,16 @@ def draw_hand_mesh(
 def _open_video_writer(path, width, height, fps):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    return cv2.VideoWriter(str(path), fourcc, float(fps), (int(width), int(height)))
+    writer = cv2.VideoWriter(str(path), fourcc, float(fps), (int(width), int(height)))
+    if not writer.isOpened():
+        writer.release()
+        raise OSError(f"Cannot open overlay video writer: {path}")
+    return writer
+
+
+def _write_image(path, frame):
+    if not cv2.imwrite(str(path), frame):
+        raise OSError(f"Cannot write overlay image: {path}")
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +257,7 @@ def render_clip(
     else:
         no_mesh = no_mesh or camera_fullimg.model_name != "PINHOLE"
         K_fullimg = camera_fullimg.K
-    Renderer = _get_renderer_class()
+    Renderer = _get_renderer_class() if not no_mesh or save_crop_overlays else None
     # Overlays are composited at W x H -- the raster inference ran on -- and
     # resized once at write time. Rendering into the output size instead
     # would mean projecting through a K that does not describe these frames.
@@ -290,7 +299,7 @@ def render_clip(
                         )
                 vis = _to_display(vis)
                 if save_images:
-                    cv2.imwrite(str(bbox_viz_dir / f"{frame_names[fi]}_bbox.jpg"), vis)
+                    _write_image(bbox_viz_dir / f"{frame_names[fi]}_bbox.jpg", vis)
                 if bbox_writer is not None:
                     bbox_writer.write(vis)
         finally:
@@ -318,15 +327,12 @@ def render_clip(
             if save_crop_images:
                 crop_out_dir.mkdir(parents=True, exist_ok=True)
             crop_writer = None
-            if save_crop_videos and len(results) > 1:
-                crop_writer = _open_video_writer(
-                    out_dir / f"crop_overlay_{h}.mp4",
-                    IMG_SIZE,
-                    IMG_SIZE,
-                    fps,
-                )
             renderer = Renderer(focal_length=1.0, faces=faces_by_hand[h])
             try:
+                if save_crop_videos and len(results) > 1:
+                    crop_writer = _open_video_writer(
+                        out_dir / f"crop_overlay_{h}.mp4", IMG_SIZE, IMG_SIZE, fps
+                    )
                 for fi, (result, img_crop, bbx, K) in enumerate(
                     zip(results, crops, bbxs_viz, Ks_viz)
                 ):
@@ -346,9 +352,8 @@ def render_clip(
                     )
                     overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
                     if save_crop_images:
-                        cv2.imwrite(
-                            str(crop_out_dir / f"{frame_names[fi]}_crop.jpg"),
-                            overlay_bgr,
+                        _write_image(
+                            crop_out_dir / f"{frame_names[fi]}_crop.jpg", overlay_bgr
                         )
                     if crop_writer is not None:
                         crop_writer.write(overlay_bgr)
@@ -371,14 +376,14 @@ def render_clip(
         )
         full_out_dir = out_dir / "fullimg_overlay"
         full_writer = None
-        if save_images:
-            full_out_dir.mkdir(parents=True, exist_ok=True)
-        if save_videos and len(frames) > 1:
-            full_writer = _open_video_writer(
-                out_dir / "fullimg_overlay.mp4", out_W, out_H, fps
-            )
         skel_colors = {"left": (0, 255, 0), "right": (0, 0, 255)}
         try:
+            if save_images:
+                full_out_dir.mkdir(parents=True, exist_ok=True)
+            if save_videos and len(frames) > 1:
+                full_writer = _open_video_writer(
+                    out_dir / "fullimg_overlay.mp4", out_W, out_H, fps
+                )
             for fi, frame in enumerate(frames):
                 full_img_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 for h in hands:
@@ -405,9 +410,8 @@ def render_clip(
                         )
                 overlay_bgr = _to_display(cv2.cvtColor(full_img_rgb, cv2.COLOR_RGB2BGR))
                 if save_images:
-                    cv2.imwrite(
-                        str(full_out_dir / f"{frame_names[fi]}_fullimg.jpg"),
-                        overlay_bgr,
+                    _write_image(
+                        full_out_dir / f"{frame_names[fi]}_fullimg.jpg", overlay_bgr
                     )
                 if full_writer is not None:
                     full_writer.write(overlay_bgr)

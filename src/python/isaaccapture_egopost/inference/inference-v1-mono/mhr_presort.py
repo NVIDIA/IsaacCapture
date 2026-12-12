@@ -314,7 +314,7 @@ def apply_mhr_presort(model: nn.Module, device: str | torch.device) -> dict[str,
         raise RuntimeError(
             f"{problem}. With {exposed} the per-call merge sort of that layer can "
             "fault (NVIDIA/cccl#5297). Update _KNOWN_CODE in "
-            "inference/pipeline/mhr_presort.py for this py-soma-x / PyTorch, or "
+            "inference/inference-v1-mono/mhr_presort.py for this py-soma-x / PyTorch, or "
             "pass --no-mhr_presorted_sparse with a PyTorch built with CCCL >= 3.0.3."
         )
     log.warning("%s; keeping the TorchScript forward.", problem)

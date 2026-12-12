@@ -70,7 +70,7 @@ _RELEASE_HELP = {
         "Accepted for compatibility; this image never writes .mp4 files."
     ),
     "frame_batch_size": (
-        "Stream video in batches of this many frames to cap peak RAM. Recommended "
+        "Limit decoded-image memory by processing this many frames at a time. Recommended "
         "for long videos (default: disabled). The default detector config smooths "
         "boxes over the whole clip (bbox_smoothing: true), which this flag rejects: "
         "use saved boxes (detector_backend: saved_bboxes) or set bbox_smoothing: "

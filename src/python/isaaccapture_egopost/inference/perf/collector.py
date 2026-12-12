@@ -2,9 +2,23 @@
 # SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
 
 import json
+import uuid
 from enum import Enum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+
+
+def write_json_atomic(path, payload, **options):
+    """Publish a complete report without sharing temporary paths across workers."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temp.open("x") as fh:
+            json.dump(payload, fh, **options)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 class PerfStage(Enum):
@@ -163,6 +177,5 @@ class LocalPerfWriter:
             "frames": self._frames,
             "stages": stages,
         }
-        self._output_path.parent.mkdir(parents=True, exist_ok=True)
-        self._output_path.write_text(json.dumps(record, indent=2))
+        write_json_atomic(self._output_path, record, indent=2)
         return self._output_path

@@ -92,3 +92,13 @@ def test_empty_metadata(tmp_path):
 
     record = json.loads(out.read_text())
     assert record["metadata"] == {}
+
+
+def test_report_serialization_failure_does_not_truncate_existing_json(tmp_path):
+    out = tmp_path / "perf.json"
+    out.write_text('{"previous": true}')
+    writer = LocalPerfWriter(output_path=out, metadata={"bad": object()})
+    with pytest.raises(TypeError):
+        writer.write()
+    assert json.loads(out.read_text()) == {"previous": True}
+    assert list(tmp_path.iterdir()) == [out]

@@ -3,19 +3,55 @@
 
 """2D hand bbox detector Protocol, coordinate wrapper, and bbox padding utility."""
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
-__all__ = ["HandBBoxDetector", "pad_hand_bboxes"]
+__all__ = [
+    "HandBBoxDetector",
+    "WholeClipDetector",
+    "allows_frame_batching",
+    "pad_hand_bboxes",
+]
 
 
 class HandBBoxDetector(Protocol):
-    """Interface for detectors that run a hand-detection model."""
+    """Set requires_full_clip=False only if run() finalizes independent chunks.
+
+    Backends requiring a ``frame_times`` keyword on run() additionally declare
+    ``requires_frame_times``. A whole-clip dependency alone need not use time.
+    """
+
+    writes_bbox_json: bool
+    requires_full_clip: bool
 
     def run(self, image_ids, images_bgr, hands, output_paths_per_hand=None) -> dict:
         """Return padded square hand boxes indexed by image ID and then hand."""
         ...
+
+
+@runtime_checkable
+class WholeClipDetector(Protocol):
+    """Optional split interface for detectors whose final boxes depend on time."""
+
+    def detect_frames(self, images_bgr) -> list:
+        """Return one raw detection entry per frame in decode order."""
+        ...
+
+    def finalize_detections(
+        self, image_ids, detections, hands, image_size, *, frame_times, images_bgr
+    ) -> dict:
+        """Return {hand: {image_id: box}}. Request pixels via requires_images_for_finalize."""
+        ...
+
+
+def allows_frame_batching(detector) -> bool:
+    """Legacy callers may explicitly restart tracking at each frame batch."""
+    return getattr(
+        detector,
+        "allows_frame_batching",
+        not getattr(detector, "requires_full_clip", False),
+    )
 
 
 class SquarePixelFrameBBoxDetector:

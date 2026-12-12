@@ -34,6 +34,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from math import log1p
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 
@@ -155,9 +156,7 @@ def boxes_from_tracks(
         ``never_detected``, and ``rescued`` / ``label_overridden`` / ``crossed``
         are clip totals across both hands (the tracker counts them globally).
 
-    This function does no logging -- ``RTDetrHandBBoxDetector.run`` reports the
-    whole clip at once, so the numbers appear before the conclusions drawn
-    from them.
+    ``RTDetrHandBBoxDetector.finalize_detections`` reports the whole clip at once.
     """
     if smoothing is not None:
         frame_times = validate_frame_times(frame_times, len(image_ids))
@@ -375,8 +374,60 @@ class RTDetrHandBBoxDetector:
 
     @property
     def requires_full_clip(self) -> bool:
-        """Offline bbox smoothing must run before cropping a complete clip."""
-        return self.smoothing is not None
+        """Tracking needs the next real detection to fill gaps across chunks."""
+        return self.use_tracker
+
+    @property
+    def requires_frame_times(self) -> bool:
+        return (
+            self.smoothing is not None or getattr(self, "track_boxes", None) is not None
+        )
+
+    @property
+    def allows_frame_batching(self) -> bool:
+        """Explicit batches may restart native tracking, but not offline filters."""
+        return not self.requires_frame_times
+
+    @property
+    def requires_images_for_finalize(self) -> bool:
+        """Only a cleanup tracker with a verifier needs access to decoded frames."""
+        return (
+            self.use_tracker
+            and getattr(self, "track_boxes", None) is not None
+            and getattr(self, "verifier", None) is not None
+        )
+
+    @property
+    def default_device(self) -> str:
+        """Use the active ORT provider, which may have fallen back to CPU."""
+        providers = getattr(self.detector, "providers", ()) or ()
+        if "CUDAExecutionProvider" not in providers:
+            return "cpu"
+        try:
+            options = self.detector.session.get_provider_options()
+            device_id = int(
+                options.get("CUDAExecutionProvider", {}).get("device_id", 0)
+            )
+        except (AttributeError, TypeError, ValueError):
+            device_id = 0
+        return f"cuda:{device_id}"
+
+    def warmup(self) -> list:
+        """Time ORT's first run for each full or partial batch before decoding."""
+        if not hasattr(self.detector, "_run"):
+            return []
+        from .onnx_model import INPUT_SIZE
+
+        warm = []
+        for batch in range(1, self.batch_size + 1):
+            start = perf_counter()
+            self.detector._run(
+                np.zeros((batch, 3, INPUT_SIZE, INPUT_SIZE), np.float32),
+                np.full((batch, 2), INPUT_SIZE, np.int64),
+            )
+            self._ort_batch_sizes_run.add(batch)
+            warm.append({"batch": batch, "s": perf_counter() - start})
+        return warm
 
     @property
     def mode_name(self) -> str:
@@ -389,12 +440,9 @@ class RTDetrHandBBoxDetector:
     def detect_frames(self, images_bgr) -> list:
         """Raw per-frame detections, no aggregation and no left/right assignment.
 
-        ``run`` is the whole-clip entry point and needs every frame in RAM at
-        once. This one exists for callers that decode a long video in chunks:
-        detections are tiny next to frames, so accumulating them chunk by chunk
-        and aggregating once at the end -- via ``boxes_from_detections`` or
-        ``boxes_from_tracks`` -- is equivalent to a single ``run`` call while
-        holding only one chunk of pixels at a time.
+        For tracking, concatenate detections across chunks before calling
+        ``finalize_detections``. Frames can be discarded unless
+        ``requires_images_for_finalize`` is true.
         """
         return self._detect_per_frame(images_bgr)
 
@@ -504,6 +552,68 @@ class RTDetrHandBBoxDetector:
                 pending = submit(chunks[index + 1])
         return detections
 
+    def _tracking_times(self, image_ids, frame_times) -> np.ndarray | None:
+        if getattr(self, "track_boxes", None) is not None:
+            operation = "track_cleanup"
+        elif self.smoothing is not None:
+            operation = "BBox smoothing"
+        else:
+            return None
+        if frame_times is None or any(i not in frame_times for i in image_ids):
+            raise ValueError(f"{operation} requires frame_times for every image ID")
+        return validate_frame_times([frame_times[i] for i in image_ids], len(image_ids))
+
+    def finalize_detections(
+        self,
+        image_ids,
+        detections,
+        hands,
+        image_size: tuple[int, int],
+        *,
+        frame_times: dict[str, float] | None = None,
+        images_bgr=None,
+    ) -> dict[str, dict[str, np.ndarray]]:
+        """Return ``{hand: {image_id: bbox}}`` from aligned raw detections.
+
+        ``image_size`` is (width, height). Smoothing and cleanup require a
+        complete clip and ``frame_times`` mapping each image ID to seconds.
+        """
+        if len(detections) != len(image_ids):
+            raise ValueError("detections must have one entry per image ID")
+        if not self.use_tracker:
+            return boxes_from_detections(image_ids, detections, hands)
+
+        times = self._tracking_times(image_ids, frame_times)
+        if not image_ids:
+            return {hand: {} for hand in hands}
+        track_boxes = getattr(self, "track_boxes", None)
+        if track_boxes is not None:
+            if self.requires_images_for_finalize and images_bgr is None:
+                raise ValueError("track_cleanup with a verifier requires images_bgr")
+            bbox_per_hand, info = track_boxes(
+                image_ids,
+                detections,
+                hands,
+                image_size,
+                frame_times=times,
+                images_bgr=images_bgr,
+            )
+        else:
+            bbox_per_hand, info = boxes_from_tracks(
+                image_ids,
+                detections,
+                hands,
+                image_width=image_size[0],
+                enforce_lr_order=self.enforce_lr_order,
+                drop_gap_filled=self.drop_gap_filled,
+                smoothing=self.smoothing,
+                frame_times=times,
+            )
+        self.log_tracking(info, hands)
+        if track_boxes is not None and hasattr(self, "log_cleanup"):
+            self.log_cleanup(info)
+        return bbox_per_hand
+
     def run(
         self,
         image_ids,
@@ -522,33 +632,28 @@ class RTDetrHandBBoxDetector:
             hands: Hand sides to detect, usually ``["left", "right"]``.
             output_paths_per_hand: Optional destination bbox JSON path keyed by
                 hand side. When ``None``, no JSON files are written.
-            frame_times: Image ID to timestamp in seconds. Required for bbox
-                smoothing; each run must contain a complete clip.
+            frame_times: Image ID to timestamp in seconds. Smoothing and cleanup
+                require timestamps and a complete clip.
 
         Returns:
             ``{image_id: {hand: np.array([cx, cy, size])}}``. Image IDs with no
             bbox for a given hand are absent from that hand's entry.
         """
         image_ids = [str(image_id) for image_id in image_ids]
-        times = None
-        if self.smoothing is not None:
-            if frame_times is None or any(i not in frame_times for i in image_ids):
-                raise ValueError(
-                    "BBox smoothing requires frame_times for every image ID"
-                )
-            times = validate_frame_times(
-                [frame_times[i] for i in image_ids], len(image_ids)
-            )
+        if self.use_tracker:
+            # Fail before inference; streaming callers enter finalize_detections directly.
+            self._tracking_times(image_ids, frame_times)
         if not image_ids:
             return {}
+        if len(images_bgr) != len(image_ids):
+            raise ValueError("images_bgr must have one frame per image ID")
         log.info(
             "[RTDetr] %d image(s), hands=%s, mode=%s",
             len(images_bgr),
             ",".join(hands),
             self.mode_name,
         )
-        detections = self._detect_per_frame(images_bgr)
-
+        height, width = images_bgr[0].shape[:2]
         if self.use_tracker:
             widths = {image.shape[1] for image in images_bgr}
             if len(widths) > 1:
@@ -556,21 +661,17 @@ class RTDetrHandBBoxDetector:
                     "[RTDetr] mixed frame widths %s; the tracker's minimum box size "
                     "uses the first (%d px)",
                     sorted(widths),
-                    images_bgr[0].shape[1],
+                    width,
                 )
-            bbox_per_hand, info = boxes_from_tracks(
-                image_ids,
-                detections,
-                hands,
-                image_width=images_bgr[0].shape[1],
-                enforce_lr_order=self.enforce_lr_order,
-                drop_gap_filled=self.drop_gap_filled,
-                smoothing=self.smoothing,
-                frame_times=times,
-            )
-            self.log_tracking(info, hands)
-        else:
-            bbox_per_hand = boxes_from_detections(image_ids, detections, hands)
+        detections = self.detect_frames(images_bgr)
+        bbox_per_hand = self.finalize_detections(
+            image_ids,
+            detections,
+            hands,
+            (width, height),
+            frame_times=frame_times,
+            images_bgr=images_bgr,
+        )
 
         bboxes_per_image: dict[str, dict[str, np.ndarray]] = {
             image_id: {} for image_id in image_ids
