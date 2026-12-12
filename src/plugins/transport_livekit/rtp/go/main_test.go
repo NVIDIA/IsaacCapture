@@ -175,3 +175,22 @@ func TestRetiredTrackCannotEnqueue(t *testing.T) {
 		t.Fatal("current reader rejected")
 	}
 }
+
+// A PLI callback may need bridge state; it must never run under the delivery mutex.
+func TestOverflowPLIOutsideLock(t *testing.T) {
+	s := &sink{queue: make(chan accessUnit, 1)}
+	b := &bridge{sinks: map[string]*sink{"left": s}, plis: map[string]func(){}}
+	called := false
+	b.plis["left"] = func() {
+		if !b.mu.TryLock() {
+			t.Fatal("PLI called while bridge mutex held")
+		}
+		b.mu.Unlock()
+		called = true
+	}
+	b.deliver("left", nil, accessUnit{data: []byte{1}})
+	b.deliver("left", nil, accessUnit{data: []byte{2}})
+	if !called {
+		t.Fatal("missing recovery request")
+	}
+}
