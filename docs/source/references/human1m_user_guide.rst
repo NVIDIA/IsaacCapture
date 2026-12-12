@@ -4,4 +4,4 @@
 .. include:: ../../../data_quality_toolkit/human1m/USER_GUIDE.md
    :parser: myst_parser.sphinx_
 
-For method signatures, accepted values and exceptions, see :doc:`human1m_writer`.
+For method signatures, accepted values and exceptions, see :doc:`human1m_writer`. For validation levels and findings, see :doc:`human1m_validation`; for every rule, see :doc:`human1m_validation_rules`.

@@ -157,7 +157,7 @@ def test_discard_waits_for_an_outstanding_handler_call(tmp_path):
 
     def handler(finding):
         seen.append(finding.code)
-        if finding.code == "video.frame_count":
+        if finding.code == "video.frame_count_mismatch":
             entered.set()
             assert gate.wait(TIMEOUT)
 
@@ -517,7 +517,7 @@ def test_worker_handler_calling_producer_apis_during_end_shard_does_not_deadlock
     box = {}
 
     def handler(finding):
-        if finding.code != "video.frame_count" or gate.is_set():
+        if finding.code != "video.frame_parity" or gate.is_set():
             return
         entered.set()
         assert gate.wait(TIMEOUT)

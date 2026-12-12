@@ -76,6 +76,20 @@ def _packets(path: Path, entries: str) -> str | None:
     return run.stdout if run.returncode == 0 else None
 
 
+def presentation_times(path: Path) -> tuple[float, ...] | None:
+    """Presentation times of the first video stream's packets in seconds, sorted, or ``None`` when unreadable."""
+    output = _packets(path, "pts_time")
+    if output is None:
+        return None
+    try:
+        values = [float(line.strip().split(",")[0]) for line in output.splitlines() if line.strip()]
+    except ValueError:
+        return None
+    if not values or not all(math.isfinite(v) for v in values):
+        return None
+    return tuple(sorted(values))
+
+
 def _interval(packets: str | None, frames: int) -> tuple[float | None, float | None]:
     """Presentation start and exclusive end in seconds, or ``(None, None)`` unless every one of ``frames``
     packets has a readable time and duration."""

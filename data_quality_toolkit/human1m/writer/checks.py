@@ -85,6 +85,20 @@ def _shape_of(name: str) -> tuple[int, ...]:
     return ()
 
 
+def shape_evidence(name: Any, value: Any, declared: Mapping[str, Any]) -> dict[str, Any]:
+    """``observed``/``expected`` shape and ``unit`` for a value of the wrong shape, else no evidence."""
+    spec = field_spec(name, declared) if isinstance(name, str) else None
+    if spec is None:
+        return {}
+    try:
+        shape = np.shape(value)
+    except Exception:  # noqa: BLE001 - ragged or opaque values have no shape
+        return {}
+    if tuple(shape) == spec[0]:
+        return {}
+    return {"observed": list(shape), "expected": list(spec[0]), "unit": "shape"}
+
+
 def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarray | str:
     """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused."""
     spec = field_spec(name, declared)

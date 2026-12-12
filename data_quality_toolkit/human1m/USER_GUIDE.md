@@ -109,3 +109,7 @@ print(rows.slice(0, 3))
 A validation callback can run on any thread while the shard is open or closing. The queue in this example lets the application handle findings on its workflow thread. Route each finding by its `code` and `effect`. Use `episode_index`, `frame_index`, `field` and `video_id` to locate the problem. An advisory permits recording to continue. A rejected input can be corrected. A publication-blocking finding tells the workflow to hold the shard.
 
 If an encoder fails, close it and report the reason on the reserved video. For example, `episode.submit_video_file(camera, failure_reason="Encoder stopped: disk full")` sends that exact reason in the validation finding’s message. To abandon the entire open shard, stop producers, close their encoders and call `shard.discard()`. After successful cleanup you can open the same destination again.
+
+## Choose how much to validate
+
+By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (`writer/validator/README.md`, published as "Human-1M validation API guide"). Every rule, with its level, thresholds and example evidence, is in the rule reference (`writer/validator/checks.md`, published as "Human-1M validation rules").

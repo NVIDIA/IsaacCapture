@@ -150,7 +150,7 @@ def test_failing_verification_blocks_publication_and_end_shard_returns(tmp_path,
     encode_episode_videos(episode, 4)
     episode.end_episode()
     world.shard.end_shard()  # returns instead of hanging
-    (finding,) = world.of(code="storage.write")
+    (finding,) = world.of(code="writer.io_failed")
     assert (finding.severity, finding.effect, finding.episode_index) == ("error", "publication_blocked", 0)
     assert "verifier crashed" in finding.message
     assert not world.destination.exists() and world.destination.with_name("shard.partial").is_dir()
@@ -232,13 +232,13 @@ def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp
     assert len(seen) == 2
     assert world.shard._inflight == 0
     write_rows(episode, 1)
-    episode.end_episode()  # Missing videos also exercises the handler on the verification worker.
+    episode.end_episode()  # Unsubmitted videos also exercise the handler on the verification worker.
     done = threading.Event()
     closer = threading.Thread(target=lambda: (world.shard.end_shard(), done.set()), daemon=True)
     closer.start()
     assert done.wait(5), "the callback stranded close or killed verification"
     closer.join()
-    assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "video.missing"}
+    assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "episode.required_source"}
     world.shard.discard()
 
 

@@ -80,9 +80,11 @@ def test_missing_video(tmp_path):
         good_videos(episode, skip=(WRIST_L,))
 
     world, ereport, path = run_one(tmp_path, build)
-    assert not ereport.ok and "video.missing" in ereport_rules(ereport)
+    assert not ereport.ok and "episode.required_source" in ereport_rules(ereport)
     assert [
-        f.video_id for f in ereport.findings if f.code == "video.missing" and f.effect == "publication_blocked"
+        f.video_id
+        for f in ereport.findings
+        if f.code == "episode.required_source" and f.effect == "publication_blocked"
     ] == [WRIST_L]
     assert_not_published(world, path)
 
@@ -96,7 +98,10 @@ def test_reserved_but_never_encoded_video(tmp_path):
             episode.submit_video_file(WRIST_L, N)
 
     world, ereport, path = run_one(tmp_path, build)
-    assert "video.missing" in ereport_rules(ereport)
+    assert "episode.required_source" in ereport_rules(
+        ereport
+    )  # never submitted; the refused submit: video.missing
+    assert "video.missing" in world.rules()
     assert_not_published(world, path)
 
 
@@ -109,7 +114,8 @@ def test_submitted_count_differs_from_observations(tmp_path):
             episode.submit_video_file(video_id, N - 1 if video_id == MAIN else N)
 
     world, ereport, path = run_one(tmp_path, build)
-    assert [f.video_id for f in ereport.findings if f.code == "video.frame_count"] == [MAIN]
+    assert [f.video_id for f in ereport.findings if f.code == "video.frame_count_mismatch"] == [MAIN]
+    assert not [f for f in ereport.findings if f.code == "video.frame_parity"]  # decoded count equals the rows
     assert not ereport.ok
     assert_not_published(world, path)
 
@@ -123,7 +129,8 @@ def test_encoded_file_shorter_than_reported(tmp_path):
             episode.submit_video_file(video_id, N)
 
     world, ereport, path = run_one(tmp_path, build)
-    assert [f.video_id for f in ereport.findings if f.code == "video.frame_count"] == [WRIST_L]
+    assert [f.video_id for f in ereport.findings if f.code == "video.frame_count_mismatch"] == [WRIST_L]
+    assert [f.video_id for f in ereport.findings if f.code == "video.frame_parity"] == [WRIST_L]
     assert_not_published(world, path)
 
 
@@ -142,7 +149,7 @@ def test_corrupt_or_truncated_mp4(tmp_path, damage):
 
     world, ereport, path = run_one(tmp_path, build)
     assert not ereport.ok
-    assert ereport_rules(ereport) & {"video.unreadable", "video.frame_count"}
+    assert ereport_rules(ereport) & {"video.unreadable", "video.frame_count_mismatch", "video.frame_parity"}
     assert_not_published(world, path)
 
 
@@ -257,7 +264,7 @@ def test_subtask_coverage(tmp_path, intervals):
 def test_zero_frame_episode(tmp_path):
     world, ereport, path = run_one(tmp_path, lambda world, episode: None)
     assert not ereport.ok
-    assert "episode.empty" in ereport_rules(ereport)
+    assert "episode.required_source" in ereport_rules(ereport)
     assert_not_published(world, path)
 
 

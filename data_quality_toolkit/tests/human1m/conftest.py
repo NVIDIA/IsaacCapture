@@ -11,6 +11,7 @@ import shutil
 
 import pytest
 import support
+from data_quality_toolkit.human1m.writer.validator import RULES
 
 REQUIRED_MODULES = ("pyarrow", "cv2")
 REQUIRED_TOOLS = ("ffmpeg", "ffprobe")
@@ -46,8 +47,11 @@ def finding_contract():
         for f in world.findings:
             assert f.destination == world.destination
             assert f.severity in ("warning", "error")
+            if f.code in RULES:  # every registered finding is emitted with its registered severity and outcome
+                assert f.severity == RULES[f.code].severity, f
+                assert (f.phase, f.effect) in RULES[f.code].outcomes, f
             assert f.phase in ("declaration", "observation", "video", "episode_close", "shard_close")
-            assert f.rule_version == 1
+            assert f.rule_version == (RULES[f.code].version if f.code in RULES else 1)
             if f.severity == "warning":
                 assert f.effect == "continues", f
             else:

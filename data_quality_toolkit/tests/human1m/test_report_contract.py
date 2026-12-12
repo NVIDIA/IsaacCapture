@@ -155,8 +155,12 @@ def test_close_failure_blocks_publication(tmp_path):
         episode.submit_video_file(video_id, N)
     published = close(world, episode)
     assert published is None
-    (finding,) = world.of(code="video.frame_count")
+    (finding,) = world.of(code="video.frame_count_mismatch")
     assert (finding.video_id, finding.effect, finding.severity) == (MAIN, "publication_blocked", "error")
+    assert finding.observed == N - 1 and finding.expected == N and finding.unit == "frames"
+    (parity,) = world.of(code="video.frame_parity")
+    assert (parity.video_id, parity.effect) == (MAIN, "publication_blocked")
+    assert (parity.observed, parity.expected) == (N - 1, N)
     assert "shard.incomplete" in world.blocked()
     assert not world.destination.exists()
     assert world.destination.with_name("shard.partial").is_dir()
@@ -314,7 +318,7 @@ def test_end_shard_blocks_until_every_callback_returned(tmp_path):
     waited = time.monotonic() - begin
     assert world.published is None
     assert len(started) == len(finished) > n_before
-    assert "video.frame_count" in finished
+    assert "video.frame_parity" in finished
     assert waited >= 0.2
     assert not world.shard._thread.is_alive()
 
@@ -380,6 +384,7 @@ def test_storage_failure_skips_on_complete_and_blocks_publication(tmp_path, monk
         frame.end(on_complete=lambda i=i: called.append(i))
     path = close(world, episode)
     assert path is None and called == []
-    storage = world.of(code="storage.write")
+    storage = world.of(code="writer.io_failed")
     assert storage and all(f.effect == "publication_blocked" and f.episode_index == 0 for f in storage)
+    assert all(f.path is not None for f in storage)
     assert "disk full" in storage[0].message

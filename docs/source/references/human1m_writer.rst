@@ -49,6 +49,17 @@ Reference
 
 .. autoclass:: data_quality_toolkit.human1m.types.ViewGeometry
 
+.. autoclass:: data_quality_toolkit.human1m.types.Measured
+
+.. autoclass:: data_quality_toolkit.human1m.types.Interpolated
+
+.. autoclass:: data_quality_toolkit.human1m.types.ClockSegment
+
+.. autoclass:: data_quality_toolkit.human1m.types.VideoTiming
+
+.. autoclass:: data_quality_toolkit.human1m.writer.validator.CapturePolicy
+   :no-index:
+
 .. autoclass:: data_quality_toolkit.human1m.types.ValidationFinding
 
 .. autoexception:: data_quality_toolkit.human1m.writer.WriterError
