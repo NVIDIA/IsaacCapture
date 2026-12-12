@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -340,7 +341,7 @@ Backend rig_backend(Rig& rig)
         std::vector<CameraConfig> found;
         for (const std::string& id : rig.plugged())
         {
-            found.push_back({ id, "rig", {} });
+            found.push_back({ .id = id, .backend = "rig" });
         }
         return found;
     };
@@ -717,6 +718,93 @@ TEST_CASE("a camera that goes away and comes back goes on for its readers", "[un
     REQUIRE(next_generation(head, 2s) == *before + 1);
     REQUIRE(next_generation(wrist, 2s).has_value());
     REQUIRE(plugin.stop() == 0);
+}
+
+TEST_CASE("a plugin publishes the calibration a camera's file gives, whichever the backend", "[unit][camera]")
+{
+    // The stand-in's cameras say nothing of their lenses, as a camera whose SDK has no
+    // calibration. Each publishes one stream, `<id>/0`, of 64 by 48 pixels.
+    const UserDirectories user;
+    const std::string lens =
+        "streams:\n"
+        "  '0':\n"
+        "    width: 64\n"
+        "    height: 48\n"
+        "    intrinsics:\n"
+        "      fx: 50.5\n"
+        "      fy: 50.25\n"
+        "      cx: 31.5\n"
+        "      cy: 23.5\n"
+        "      distortion_model: opencv\n"
+        "      distortion: [0.1, -0.2, 0.0, 0.0]\n"
+        "    pose:\n"
+        "      position: [0.1, 0.0, -0.02]\n"
+        "      orientation: [0.0, 0.0, 0.0, 1.0]\n";
+    user.write("config/isaaccapture/head.yaml", lens);
+    user.write("config/isaaccapture/cameras.yaml",
+               "cameras:\n"
+               "  head:\n"
+               "    backend: rig\n"
+               "    calibration: head.yaml\n"
+               "  wrist:\n"
+               "    backend: rig\n");
+    Rig rig;
+    rig.plug("head");
+    rig.plug("wrist");
+    {
+        PluginRun plugin(rig_backend(rig), {});
+        REQUIRE(eventually([] { return published().size() == 2; }));
+        CameraReader head = CameraReader::open("head");
+        const StreamDescription& stream = head.group().streams[0];
+        REQUIRE(stream.intrinsics.has_value());
+        REQUIRE(stream.intrinsics->fx == 50.5);
+        REQUIRE(stream.intrinsics->cy == 23.5);
+        REQUIRE(stream.intrinsics->distortion_model == DistortionModel::OPENCV);
+        REQUIRE(stream.intrinsics->distortion == std::vector<double>{ 0.1, -0.2, 0.0, 0.0 });
+        REQUIRE(stream.pose.has_value());
+        REQUIRE(stream.pose->position == std::array<double, 3>{ 0.1, 0.0, -0.02 });
+        // A camera without a file stays as its backend described it.
+        REQUIRE_FALSE(CameraReader::open("wrist").group().streams[0].intrinsics.has_value());
+
+        // The camera that comes back has the lens it left with.
+        const std::optional<std::uint32_t> before = next_generation(head, 2s);
+        REQUIRE(before.has_value());
+        rig.unplug("head");
+        REQUIRE(eventually([&head] { return !next_generation(head, 300ms).has_value(); }));
+        rig.plug("head");
+        REQUIRE(eventually([&head] { return next_generation(head, 300ms).has_value(); }));
+        REQUIRE(CameraReader::open("head").group().streams[0].intrinsics->fx == 50.5);
+        REQUIRE(plugin.stop() == 0);
+    }
+
+    // On the command line the file is named as an option is. The backend is not shown it.
+    Opened opened;
+    const Backend backend = standin_backend("rig", opened);
+    {
+        PluginRun plugin(backend, { "--camera=head:calibration=" + user.file("config/isaaccapture/head.yaml") });
+        const std::vector<GroupListing> groups = list_when_served();
+        REQUIRE(groups.size() == 1);
+        REQUIRE(groups[0].group.streams[0].intrinsics->fx == 50.5);
+        REQUIRE(opened.calls().back()[0].options.empty());
+        REQUIRE(plugin.stop() == 0);
+    }
+
+    // A file that cannot be used is a mistake in the configuration: the plugin does not run,
+    // and finds out before it opens a camera.
+    const std::size_t opens = opened.calls().size();
+    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + user.file("missing.yaml") }).exit_code == 1);
+    const std::string misspelt = user.write("misspelt.yaml", "streams:\n  '0':\n    pose:\n      positoin: [0, 0, 0]\n");
+    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + misspelt }).exit_code == 1);
+    REQUIRE(opened.calls().size() == opens);
+
+    // So is a file that is not for the camera's streams, or whose numbers are not a lens or a pose.
+    const std::string other_stream =
+        user.write("other_stream.yaml",
+                   "streams:\n  left:\n    pose:\n      position: [0, 0, 0]\n      orientation: [0, 0, 0, 1]\n");
+    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + other_stream }).exit_code == 1);
+    const std::string no_rotation = user.write(
+        "no_rotation.yaml", "streams:\n  '0':\n    pose:\n      position: [0, 0, 0]\n      orientation: [0, 0, 0, 0]\n");
+    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + no_rotation }).exit_code == 1);
 }
 
 TEST_CASE("a plugin that serves what it finds also finds what is plugged in later", "[unit][camera]")

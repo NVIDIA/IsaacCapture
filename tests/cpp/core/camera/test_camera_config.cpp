@@ -116,6 +116,32 @@ TEST_CASE("a configuration file names cameras, their backends and options", "[un
     REQUIRE(load_config_file(directory.write("cameras: {}\n"), "synthetic").cameras.empty());
 }
 
+TEST_CASE("a camera's calibration file is not an option of its backend", "[unit][camera][config]")
+{
+    TemporaryDirectory directory;
+    const std::string file = directory.write(
+        "cameras:\n"
+        "  head:\n"
+        "    backend: rig\n"
+        "    serial: 1234\n"
+        "    calibration: lenses/head.yaml\n"
+        "  wrist:\n"
+        "    backend: rig\n"
+        "    calibration: /etc/cameras/wrist.yaml\n"
+        "  chest:\n"
+        "    backend: rig\n");
+    const PluginConfig config = load_config_file(file, "rig");
+    REQUIRE(config.cameras.size() == 3);
+    // A file named by a relative path is looked for from the configuration that names it.
+    REQUIRE(config.cameras[0].calibration ==
+            (std::filesystem::path(file).parent_path() / "lenses" / "head.yaml").string());
+    REQUIRE(config.cameras[0].options.size() == 1);
+    REQUIRE(config.cameras[0].options.contains("serial"));
+    REQUIRE(config.cameras[1].calibration == "/etc/cameras/wrist.yaml");
+    REQUIRE(config.cameras[1].options.empty());
+    REQUIRE(config.cameras[2].calibration.empty());
+}
+
 TEST_CASE("a plugin takes its backend's cameras from a file it shares with other plugins", "[unit][camera][config]")
 {
     TemporaryDirectory directory;

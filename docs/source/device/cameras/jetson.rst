@@ -78,8 +78,8 @@ Both plugins publish the same thing.
 - **Times.** ``capture_ns`` is the sensor's start of frame, read on the board's counter and
   placed on the host's monotonic clock. A gap in a sensor's ``device_frame_id`` is a frame
   that was lost before publication.
-- **No lens and no pose.** Neither framework gives them, and neither plugin publishes an
-  inertial sensor.
+- **No lens and no pose.** Neither framework gives them. A calibration file gives a camera
+  both: see :doc:`calibration`. Neither plugin publishes an inertial sensor.
 
 .. list-table::
    :header-rows: 1

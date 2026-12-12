@@ -983,7 +983,9 @@ std::vector<CameraConfig> discover()
     std::vector<CameraConfig> found;
     for (const dai::DeviceInfo& info : dai::Device::getAllAvailableDevices())
     {
-        found.push_back({ "oak-" + info.getDeviceId(), BACKEND_NAME, { { "device", info.getDeviceId() } } });
+        found.push_back({ .id = "oak-" + info.getDeviceId(),
+                          .backend = BACKEND_NAME,
+                          .options = { { "device", info.getDeviceId() } } });
     }
     return found;
 }

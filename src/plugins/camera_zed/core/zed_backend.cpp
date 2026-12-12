@@ -580,7 +580,7 @@ std::vector<CameraConfig> discover()
         if (device.camera_state == sl::CAMERA_STATE::AVAILABLE)
         {
             const std::string serial = std::to_string(device.serial_number);
-            found.push_back({ "zed-" + serial, BACKEND_NAME, { { "serial", serial } } });
+            found.push_back({ .id = "zed-" + serial, .backend = BACKEND_NAME, .options = { { "serial", serial } } });
         }
     }
     return found;

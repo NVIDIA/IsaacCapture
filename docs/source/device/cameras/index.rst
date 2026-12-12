@@ -398,6 +398,7 @@ on the device, still without a copy.
 
    - ``intrinsics``: a pinhole in pixels and the lens's distortion, in OpenCV's order.
    - ``pose``: where the sensor is in the camera's reference frame, in metres.
+   - A camera that has neither gets them from a calibration file: see :doc:`calibration`.
    - ``shutter``, ``capture_moment``, ``color_range``, ``color_matrix``: how the sensor
      exposes, and how a luma and chroma image is to be read.
    - ``frames.imu``: the inertial samples since the frame set before, in SI units, on the
@@ -425,7 +426,11 @@ One file serves all the camera plugins of a user. Each plugin takes the cameras 
      wrist:
        backend: oak          # served by camera_oak_plugin
        sensor: color
+       calibration: wrist.yaml   # optional: the camera's lens and pose
    slots: 8                  # frames kept per stream
+
+A camera's ``calibration`` names a file with the lens and the pose of its streams, for a
+camera that has none of its own; see :doc:`calibration`.
 
 A plugin takes its cameras from the first of these that is given:
 
@@ -535,4 +540,5 @@ files. To add camera input to an application, paste this into a coding agent:
    jetson
    zed
    oak
+   calibration
    add_camera

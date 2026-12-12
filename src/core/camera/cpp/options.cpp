@@ -95,9 +95,18 @@ CameraConfig parse_camera_argument(std::string_view argument, std::string_view b
         {
             fail("'" + std::string(pair) + "' is not KEY=VALUE");
         }
-        if (!config.options.emplace(pair.substr(0, equals), pair.substr(equals + 1)).second)
+        const std::string_view key = pair.substr(0, equals);
+        if (key == "calibration" ? !config.calibration.empty() : config.options.contains(std::string(key)))
         {
-            fail("option '" + std::string(pair.substr(0, equals)) + "' is given twice");
+            fail("option '" + std::string(key) + "' is given twice");
+        }
+        if (key == "calibration")
+        {
+            config.calibration = pair.substr(equals + 1);
+        }
+        else
+        {
+            config.options.emplace(key, pair.substr(equals + 1));
         }
         rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
     }
