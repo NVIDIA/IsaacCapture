@@ -93,7 +93,7 @@ int main(int argc, char** argv)
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE.h264] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
-                       "[--profiling on|off|verbose] controls timing metadata (default on); --latency is a legacy enable alias.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
+                       "[--profiling on|off|verbose] controls timing metadata (default on; verbose equals on in sender); --latency is a legacy enable alias.\nOne H.264 track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
             }
             if (arg == "--check-config")
