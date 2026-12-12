@@ -1295,24 +1295,32 @@ processing work from the camera computer to the host. It does not reduce network
 bandwidth; use pre-encoding processing when that is the goal. Choose either hook,
 or deliberately combine them with calibration appropriate to each input.
 
-On the **host**, enable the shared processing kernels in your existing GPU build.
+On the **host**, first load the receiver connection environment from step 5 in
+this terminal. Then enable processing in that receiver's build directory below.
 This requires the CUDA toolkit including `nvcc`, in addition to the GPU receiver
 prerequisites above:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
-cmake -S "$IC_DIR" -B "$IC_DIR/build-media-bridge" \
+export RECEIVER_BUILD="$(dirname "$(dirname "$(dirname "$(dirname "${MEDIA_BRIDGE_RECEIVER:?Complete step 5 first}")")")")"
+cmake -S "$IC_DIR" -B "$RECEIVER_BUILD" \
   -DMEDIA_BRIDGE_GPU=ON -DMEDIA_BRIDGE_HOST_PROCESSING=ON \
   -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
-cmake --build "$IC_DIR/build-media-bridge" --target media_bridge_receiver --parallel 4
-export MEDIA_BRIDGE_RECEIVER="$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver"
+cmake --build "$RECEIVER_BUILD" --target media_bridge_receiver --parallel 4
+export MEDIA_BRIDGE_RECEIVER="$RECEIVER_BUILD/examples/media_bridge/receiver/media_bridge_receiver"
 ```
 
-Use the receiver connection environment from step 5 in **this same terminal**.
+Keep these connection variables and the receiver export in **this same terminal**.
+Do not repeat step 5 after selecting the processing-enabled executable.
 TCP GPU receive and the patch-free LiveKit RTP helper both support this hook.
 The stock LiveKit CPU receiver, ordinary CPU window and XR path do not currently
 support it; selecting an incompatible display gives an error rather than silently
 copying images through the CPU.
+
+Processing is synchronous and retains source pixels until GPU reads finish. Each
+track has a bounded pool of eight output leases. Exhausting that pool is an explicit
+error rather than permission to overwrite a frame; the synchronous viewer normally
+holds only its prior output and the current result.
 
 To try host downsampling without calibration, this complete stereo command applies
 `box-downscale=2` to both eyes and displays them through CUDA IPC:

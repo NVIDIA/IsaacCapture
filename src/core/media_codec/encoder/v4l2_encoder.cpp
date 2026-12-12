@@ -78,19 +78,21 @@ V4L2Encoder::V4L2Encoder(
     // Thor's GPU encoder cannot import the SURFACE_ARRAY buffers used by the
     // processing hook. Stage CUDA rows through its supported pinned input instead;
     // keep Orin's native DMA-BUF path intact.
-    if (direct_dmabuf && gpu_enabled(*encoder))
+    if (direct_dmabuf && options.processed_dmabuf && gpu_enabled(*encoder))
     {
         direct_dmabuf = false;
         isaaccapture::Logger::get("isaaccapture.media_bridge.encoder")
             ->info("GPU encoder: staging DMA-BUF CUDA rows through pinned input memory");
     }
-    // Thor's default device allocation cannot be written with host memcpy.
-    if (!direct_dmabuf)
-        configure_input_memory(*encoder);
 #endif
     check(encoder->setOutputPlaneFormat(
               V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
           "NV12 input");
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // This control must follow both plane formats and precede requestBuffers.
+    if (!direct_dmabuf)
+        configure_input_memory(*encoder);
+#endif
     check(encoder->setProfile(hevc ? static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H265_PROFILE_MAIN) :
                                      static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE)),
           "8-bit codec profile");

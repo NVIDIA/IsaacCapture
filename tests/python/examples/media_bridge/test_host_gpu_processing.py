@@ -111,3 +111,46 @@ int main(int argc, char** argv) {
         check=True,
     )
     subprocess.run([str(binary), str(tmp_path)], check=True, timeout=30)
+
+
+def test_shared_step_selection(tmp_path):
+    root = repo_root()
+    source = tmp_path / "step_selection.cpp"
+    source.write_text(r"""
+#include <gpu_ops/gpu_step_spec.hpp>
+#include <cassert>
+using namespace camera_bridge;
+int main() {
+    auto left = parse_gpu_step_option("head/left:rectify=/tmp/map:a=b");
+    assert(left && left->stream == "head/left" && left->spec == "rectify=/tmp/map:a=b");
+    assert(!parse_gpu_step_option(":rectify=x"));
+    assert(!parse_gpu_step_option("head/left:"));
+    std::vector<GpuStepOption> options{*left, *parse_gpu_step_option("box-downscale=2")};
+    const std::vector<std::string> tracks{"head/left", "head/right"};
+    assert(!gpu_step_for_unknown_stream(options, tracks));
+    assert(!gpu_step_shared_between_cameras(options, tracks.size()));
+    assert(gpu_steps_for_stream(options, "head/left").size() == 2);
+    assert(gpu_steps_for_stream(options, "head/right").size() == 1);
+    options.push_back(*parse_gpu_step_option("rectify=/tmp/right"));
+    assert(gpu_step_shared_between_cameras(options, 2));
+    assert(!gpu_step_shared_between_cameras(options, 1));
+    options.push_back(*parse_gpu_step_option("missing:box-downscale=2"));
+    assert(gpu_step_for_unknown_stream(options, tracks)->stream == "missing");
+}
+""")
+    binary = tmp_path / "step_selection"
+    subprocess.run(
+        [
+            "c++",
+            "-std=c++20",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I" + str(root / "examples/camera_livekit_bridge/gpu_ops/inc"),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
+    subprocess.run([str(binary)], check=True)

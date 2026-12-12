@@ -371,10 +371,14 @@ int main(int argc, char** argv)
                     track.name = alias->second;
                 else if (track_count == 1)
                     track.name = track_name;
+                auto track_options = encoder_options;
+#ifdef MEDIA_BRIDGE_V4L2
+                track_options.processed_dmabuf = bool(track.processor);
+#endif
                 track.encoder = make_encoder(encoder_backend, encoded->width, encoded->height, track.fps, bitrate,
                                              encoded->memory == core::camera::MemoryKind::DMABUF &&
                                                  encoded->pixel_format == core::camera::PixelFormat::NV12,
-                                             encoder_options);
+                                             track_options);
             }
         names.clear();
         for (const auto& input : inputs)
