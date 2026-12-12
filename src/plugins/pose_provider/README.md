@@ -25,8 +25,8 @@ reference.
 | `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory or copied there from a GPU |
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, the lens check, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
-| `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
-| `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only trust rules of the cuVSLAM adapter and its SlamWorld anchoring, on plain values; needs no cuVSLAM SDK, so every build has it |
+| `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM adapter: stereo visual odometry, optionally with SLAM; user-built only |
+| `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only settings, trust rules, map-correction check and SlamWorld anchoring of the cuVSLAM adapter, on plain values; needs no cuVSLAM SDK, so every build has it |
 | `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
 | `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names and the `CameraReader` camera input. Its manifest is [`plugin.yaml`](plugin.yaml) |
 
@@ -64,15 +64,15 @@ To use an engine adapter instead of the stub, also pass
 adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
 scripted camera input and the `CameraReader` input against the camera input contract, the
 latter against a `Publisher` and an `Endpoint` in the test process, the undistortion on
-synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses, covariances
-and landmark counts, and runs `PoseProvider` on a scripted camera input with the stub and with
-a scripted engine, with an output that records what it would publish and a run log it reads
-back; the `pose_engine_*` tests check adapter registration. `pose_provider_tests` also runs
-`pose_provider_plugin` to check its command-line options, so building it builds the plugin
-too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
-`build/src/plugins/pose_provider/`, so `build/src/plugins` works as a `PluginManager` search
-path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
-stops at configuration.
+synthetic lenses and the cuVSLAM adapter's settings, trust rules and map-correction check on
+hand-written text, poses, covariances and landmark counts, and runs `PoseProvider` on a
+scripted camera input with the stub and with a scripted engine, with an output that records
+what it would publish and a run log it reads back; the `pose_engine_*` tests check adapter
+registration. `pose_provider_tests` also runs `pose_provider_plugin` to check its
+command-line options, so building it builds the plugin too. The build places
+`pose_provider_plugin` beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`,
+so `build/src/plugins` works as a `PluginManager` search path. No target here has install
+rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
 
 The `gpu` cases of `pose_provider_tests`, which read a camera in CUDA memory, are skipped in
 a build without the CUDA Toolkit or where no CUDA device is visible, as in CI; run them with
@@ -235,6 +235,10 @@ image's capture time as the camera gives it. The left stream's capture moment, i
 `Ready:` log line and the run log, says which moment of the exposure that is; a camera may
 leave it unknown.
 
+An engine that corrects its map, such as the cuVSLAM adapter with `mode=slam`, can move the
+pose within the map frame in one step that the camera did not make. A sample does not mark
+such a step; the run log's `estimate` record gives its size.
+
 With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
 [`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
 while it prepares and once it has finished, `CONNECTED` from Ready until the run ends, and
@@ -263,12 +267,12 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, memory, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, whether it was staged to host memory (`staged_to_host`, true for a stream on a GPU), gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, memory, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, whether it was staged to host memory (`staged_to_host`, true for a stream on a GPU), gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The settings the engine reports running with once initialized, `engine_resolved_settings`: each value that changes how it runs, defaults and queue capacities included, but no seed, environment or build identity, in the adapter's own text, or the engine settings unchanged from an adapter that reports none. The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
-| `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time |
-| `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates and the last one's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
+| `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time; how far a map correction moved the pose since the previous `Tracking` estimate, in meters and degrees, or `null` when none did |
+| `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates, how many a map correction moved, and the last published estimate's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
 
 A frame or loss report that fails its checks gets no record; the run fails with
 `InputPreparation`, and the `summary` gives the reason. Each message's sequence number
@@ -330,7 +334,9 @@ no records if the run was killed before its first chunk of records was written.
    [`engine_api` headers](engine_api/inc/pose_engine_api/), starting with
    [`pose_engine.hpp`](engine_api/inc/pose_engine_api/pose_engine.hpp).
    Geometry and calibration come from `ResolvedPoseSetup`; engine-specific settings come
-   from its opaque `engine_settings`. Prepared image storage is a fixed set
+   from its opaque `engine_settings`, and `resolved_settings()` can state for the run log
+   the defaults, queue capacities and fixed values that change how the engine runs, but no
+   seeds, environment or build identity. Prepared image storage is a fixed set
    (`ProviderStatus::prepared_image_groups`): release each hold after the image's last
    read, and copy any image kept longer. While the engine holds every group, the provider
    drops new frames and counts them in `frames_dropped`. Give `wait_fd()` a descriptor, as
@@ -344,10 +350,11 @@ no records if the run was killed before its first chunk of records was written.
 ## cuVSLAM adapter
 
 `engines/cuvslam/` is the worked in-process adapter. It runs
-[cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) stereo visual odometry on the caller's host
-images. It is `user-built-only`: build it locally; nothing installs or packages it. It runs on
-x86_64 only, the platform that `build_cuvslam.sh` fetches the SDK for. Pose Provider reads
-frames from a camera plugin on its own host, so the camera must be connected to that host.
+[cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) stereo visual odometry, optionally with SLAM,
+on the caller's host images. It is `user-built-only`: build it locally; nothing installs or
+packages it. It runs on x86_64 only, the platform that `build_cuvslam.sh` fetches the SDK for.
+Pose Provider reads frames from a camera plugin on its own host, so the camera must be
+connected to that host.
 
 ```bash
 src/plugins/pose_provider/engines/cuvslam/build_cuvslam.sh --accept-license --prefix=$HOME/cuvslam
@@ -377,16 +384,16 @@ selects the GPU cases.
   `none`; the plugin undistorts a stream with any other lens to `none`.
 - **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
   first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
-  +Y down, at that pose).
+  +Y down, at that pose). With `mode=slam`, SLAM's map corrections move later poses within it.
 - **Start-up:** cuVSLAM can return a pose for a view it cannot track, such as covered lenses,
   so the adapter reports `Initializing` until 15 consecutive image groups have at least one
   landmark and a finite pose whose covariance diagonal is finite and non-negative and whose x, y
   and z variances sum to at most 25 square meters, half a second at 30 Hz. An all-zero diagonal
   after a fresh odometry's first group fails this check, and a group that fails it restarts
-  cuVSLAM's odometry for the next group. Each restart builds the new odometry on the adapter's
-  worker thread. Under load that can take longer than a frame period, and a group that arrives
-  while `image_capacity` groups are pending is dropped, so the 15 consecutive groups are the ones
-  the adapter accepted and can span more than 15 frames.
+  cuVSLAM's odometry, and with `mode=slam` its SLAM, for the next group. Each restart builds them
+  on the adapter's worker thread. Under load that can take longer than a frame period, and a
+  group that arrives while `image_capacity` groups are pending is dropped, so the 15 consecutive
+  groups are the ones the adapter accepted and can span more than 15 frames.
   A start with covered lenses can still reach `Tracking` before they are uncovered when cuVSLAM
   finds a few landmarks in the covered images; in replays the checks under Lost tracking then
   ended the run within about a second.
@@ -399,13 +406,34 @@ selects the GPU cases.
   run. The adapter turns on cuVSLAM's landmark export to count them; in replays the export left the
   poses unchanged and added a median of 0.03 to 0.17 ms per group. The run also fails on a pose that
   moved faster than 7 m/s or turned faster than 1000 degrees per second since the previous one, a
-  step under 5 ms counting as 5 ms: measured hand-held and head-mounted motion stays well under
+  step under 5 ms counting as 5 ms: measured hand-held motion stays well under
   that, and every jump seen was above. A group that is captured more than 125 ms after the previous
   one also fails the run as lost tracking, whatever left the gap: lost or skipped captures, or
   dropped frames or image groups. Across a longer gap cuVSLAM can miss the turn made in it and keep
   reporting `Tracking`, off by that turn for the rest of the run. The limit passes two lost frames
   in a row at 30 Hz and six at 60 Hz; a camera at 8 Hz or slower cannot be tracked by this adapter.
-- **`engine_settings`:** `image_capacity=<n>` (default 2: one group in flight, one waiting) and
-  `pose_capacity=<n>` (default 16), separated by `;` or newlines, set with `--engine-settings`,
-  for example `--engine-settings='image_capacity=8;pose_capacity=32'`; without it the defaults
-  apply.
+  With `mode=slam`, these rules judge the odometry's pose, so no map correction fails the run; a
+  SLAM pose that is not finite does, and so does SLAM having no keyframe by the first `Tracking`
+  pose.
+- **SLAM:** with `mode=slam`, the adapter also runs cuVSLAM's SLAM on the odometry's results and
+  publishes its pose: the odometry's, moved by the map corrections that SLAM makes when it closes
+  a loop. Its world is the odometry's, and the start-up check and the lost-tracking rules judge
+  the odometry's pose, which SLAM's follows between corrections. SLAM closes loops on its own
+  thread, at most one a second, and keeps a map of at most 40 keyframes in memory; nothing is
+  saved or loaded. In cuVSLAM 17.0.1, tracking waits while SLAM optimizes its map after a loop
+  closure, and a group that arrives while `image_capacity` groups are pending is dropped: one in
+  about 10,000 in a 5-minute hand-held OAK-D walk at 1280x800 and 30 Hz (December 2026), where a
+  larger `image_capacity` leaves more room. A correction moves the pose in one step; the run log
+  records each one that moved it by more than 1 mm or 0.01 degrees, which float rounding stays far
+  below. A false loop closure that cuVSLAM accepts moves the pose like a true one, and loop
+  closures depend on the SLAM thread's timing, so two runs on the same images can differ. SLAM's
+  host memory grows with the run's length, by about 40 MB a minute in that walk, while the
+  odometry's stays flat.
+- **`engine_settings`:** `mode=odometry` (default) or `mode=slam`, `image_capacity=<n>` (default 2:
+  one group in flight, one waiting) and `pose_capacity=<n>` (default 16), separated by `;` or
+  newlines, set with `--engine-settings`, for example `--engine-settings='mode=slam'`; without it
+  the defaults apply. The run log's `engine_resolved_settings` gives the mode and the queue
+  capacities in effect, defaults included, and with `mode=slam` also SLAM's fixed configuration:
+  `mode=odometry;image_capacity=2;pose_capacity=16` by default, and
+  `mode=slam;image_capacity=2;pose_capacity=16;slam_execution=async;max_map_size=40;throttling_time_ms=1000`
+  with `--engine-settings='mode=slam'`.

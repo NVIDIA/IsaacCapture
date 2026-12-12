@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// In-process adapter for cuVSLAM stereo visual odometry on packed host Gray8 images. One worker thread calls
-// Odometry::Track() per accepted group in admission order; CuvslamTrust decides what each result reports.
+// In-process adapter for cuVSLAM stereo visual odometry, optionally with SLAM, on packed host Gray8 images. One worker
+// thread calls Odometry::Track() per accepted group in admission order, and in SLAM mode passes each tracked group to
+// Slam; CuvslamTrust decides what each result reports.
 #pragma once
 
 #include <cuvslam/cuvslam2.h>
 #include <pose_engine_api/pose_engine.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_settings.hpp>
 #include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <condition_variable>
@@ -22,19 +24,6 @@
 namespace pose_provider
 {
 
-/**
- * @brief Settings parsed from ResolvedPoseSetup::engine_settings: `key=value` entries separated by `;` or
- * newlines. An empty payload keeps every default.
- */
-struct CuvslamSettings
-{
-    std::size_t image_capacity = 2; //!< Accepted image groups not yet finished, including the one in flight.
-    std::size_t pose_capacity = 16; //!< Queued estimates.
-};
-
-/** @brief Parses @p text into @p out; returns the reason on failure. */
-std::string parse_cuvslam_settings(const std::string& text, CuvslamSettings& out);
-
 class CuvslamPoseEngine final : public IPoseEngine
 {
 public:
@@ -48,6 +37,7 @@ public:
     EngineIdentity identity() const override;
     std::string validate_configuration(const ResolvedPoseSetup& setup) const override;
     void initialize(const ResolvedPoseSetup& setup) override;
+    std::string resolved_settings(const ResolvedPoseSetup& setup) const override;
     void start() override;
     EnqueueResult on_image_group(EngineImageGroup group) override;
     EnqueueResult on_imu(const EngineImuSample& sample) override;
@@ -83,8 +73,11 @@ private:
 
     // Worker thread only, after start().
     std::unique_ptr<cuvslam::Odometry> odometry_;
+    std::unique_ptr<cuvslam::Slam> slam_; // SLAM mode only; after odometry_, so that it is destroyed first.
+    bool slam_has_keyframe_ = false; // Whether the current Slam has taken a keyframe.
     CuvslamTrust trust_;
-    Transform T_cuvslamworld_slamworld_; // Body at the first Tracking pose, in cuVSLAM's world.
+    CuvslamMapCorrections corrections_;
+    Transform T_cuvslamworld_slamworld_; // Body at the first Tracking pose, in cuVSLAM's world (SLAM's in SLAM mode).
 
     mutable std::mutex mutex_;
     std::condition_variable input_ready_;
