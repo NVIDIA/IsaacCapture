@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -395,9 +396,10 @@ def test_code_version_follows_the_sources(monkeypatch, tmp_path, driver):
 
 
 def test_setup_compile_env(monkeypatch, tmp_path, driver):
-    for key in (*driver.COMPILE_ENV, "TORCHINDUCTOR_CACHE_DIR"):
+    for key in driver.COMPILE_ENV:
         monkeypatch.setenv(key, "placeholder")  # records the original for teardown
         monkeypatch.delenv(key)
+    monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path / "env"))
     import torch._inductor.config as config
 
     # config.patch restores the attributes; monkeypatch.setattr would delattr
@@ -420,6 +422,44 @@ def test_setup_compile_env(monkeypatch, tmp_path, driver):
     # Applied to the already imported config too.
     assert applied == {"dynamic_scale_rblock": False, "deterministic": True}
     assert {attr: getattr(config, attr) for attr in attrs} == attrs
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_inductor_cache_reuses_private_tree(monkeypatch, tmp_path, driver, configured):
+    monkeypatch.setattr(driver.tempfile, "gettempdir", lambda: str(tmp_path))
+    if configured:
+        root = tmp_path / "runs" / "compiler"
+        monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(root))
+    else:
+        root = tmp_path / f"torchinductor_uid_{os.geteuid()}"
+        monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+    version = "a" * 64
+    cache = root / f"egopost_{version[:16]}"
+    for _ in range(2):
+        assert driver._inductor_cache_dirs(None, version) == (str(root), str(cache))
+    for path in (root, cache):
+        assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("shared", ["parent", "root", "version"])
+def test_inductor_cache_private_fallback(monkeypatch, tmp_path, driver, shared):
+    monkeypatch.setattr(driver.tempfile, "gettempdir", lambda: str(tmp_path))
+    parent = tmp_path / "runs"
+    root = parent / "job" / "compiler"
+    version = "b" * 64
+    cache = root / f"egopost_{version[:16]}"
+    for path in (parent, root.parent, root, cache):
+        path.mkdir(mode=0o700)
+    directory = {"parent": parent, "root": root, "version": cache}[shared]
+    mode = 0o770 if shared == "parent" else 0o755
+    directory.chmod(mode)
+
+    fallback, selected = map(Path, driver._inductor_cache_dirs(str(root), version))
+    assert fallback.parent == tmp_path
+    assert selected == fallback / cache.name
+    for path in (fallback, selected):
+        assert path.stat().st_mode & 0o777 == 0o700
+    assert directory.stat().st_mode & 0o777 == mode
 
 
 def test_compile_env_maps_to_inductor_config(driver):

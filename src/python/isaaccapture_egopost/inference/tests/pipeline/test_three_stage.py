@@ -8,6 +8,8 @@ stream hand-off test."""
 
 import os
 import threading
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -872,14 +874,13 @@ def _make_rtdetr_detection(
 class _FakeStreamRTDetr(RTDetrHandBBoxDetector):
     """Use the real detector's finalization with synthetic detections."""
 
-    writes_bbox_json = True
-    batch_size = 4
-    enforce_lr_order = True
-    drop_gap_filled = False
-    smoothing = None
-
     def __init__(self, *, use_tracker: bool, with_cleanup_mediapipe: bool = False):
-        self.use_tracker = use_tracker
+        with patch(
+            "inference.hand_detector_2d.rtdetr.onnx_model.HandDetector", SimpleNamespace
+        ):
+            super().__init__(
+                weights="fake.onnx", device="cpu", batch_size=4, use_tracker=use_tracker
+            )
         self.verifier = object() if with_cleanup_mediapipe else None
         self.track_images_types: list[type] = []
         self.verified_pixels: list[tuple[int, int]] = []

@@ -9,6 +9,10 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from inference.hand_detector_2d.configs import (
+    DetectorConfigError,
+    validate_detector_config,
+)
 from inference.hand_detector_2d.rtdetr.bbox_smoothing import BBoxSmoothingConfig
 from inference.hand_detector_2d.rtdetr.detector import (
     RTDetrHandBBoxDetector,
@@ -28,6 +32,21 @@ _DETS = [
     [],
     [Detection("right_hand", 2, 0.9, (26, 10, 46, 30))],
 ]
+
+
+@pytest.mark.parametrize("params", [[], False, 0, ""])
+def test_rtdetr_config_rejects_falsy_non_mappings(params):
+    cfg = {"detector_backend": "rtdetr", "rtdetr_config": params}
+    with pytest.raises(
+        DetectorConfigError, match="rtdetr_config must be a YAML mapping"
+    ):
+        validate_detector_config(cfg)
+
+
+@pytest.mark.parametrize("params", [{}, None])
+def test_rtdetr_config_accepts_empty_mapping_or_null(params):
+    cfg = {"detector_backend": "rtdetr", "rtdetr_config": params}
+    assert validate_detector_config(cfg) == []
 
 
 def _detector(mode):

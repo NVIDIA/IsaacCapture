@@ -3,9 +3,11 @@
 
 """Three-stage exports and clip lifetimes with a CPU-only split model."""
 
+import errno
 import gc
 import json
 import weakref
+from functools import partial
 
 import numpy as np
 import pytest
@@ -119,6 +121,35 @@ def test_no_detections_reports_qc_before_failing(tmp_path):
     report = json.loads((tmp_path / "clip0/quality_control.json").read_text())
     assert report["drop"] is True
     assert report["missing_frames"] == {"left": [0], "right": [0]}
+
+
+def test_shared_crops_publish_only_complete_clips(tmp_path, monkeypatch):
+    prepare, *_ = _stages()
+    store = partial(ts._write_shared_crops, str(tmp_path))
+    write_header = np.lib.format.write_array_header_1_0
+
+    def out_of_space(output, header):
+        write_header(output, header)
+        output.write(b"partial crop")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(np.lib.format, "write_array_header_1_0", out_of_space)
+        failed = prepare.run(_request(tmp_path, 0, 4), crops_out=store)
+    assert failed.error_stage == "prepare" and "No space left" in failed.error
+    assert failed.crops_path is None
+    empty = prepare.run(_request(tmp_path, 1, 1), crops_out=store)
+    assert empty.error is None and empty.crops_path is None
+    assert not list(tmp_path.glob("*.npy"))
+
+    request = _request(tmp_path, 2, 4)
+    request.frames[3].fill(42)
+    expected = prepare.run(request).crops
+    clip = prepare.run(request, crops_out=store)
+    assert clip.error is None and clip.crops is None
+    pixels = np.load(clip.crops_path, mmap_mode="r")
+    assert pixels.dtype == np.uint8 and len(pixels) == len(clip.records) == 2
+    np.testing.assert_array_equal(pixels, expected)
 
 
 def test_writer_failure_releases_geometry_and_stage_is_reusable(tmp_path):

@@ -36,6 +36,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -137,6 +138,8 @@ class PreparedClip:
     error_stage: str | None = None
     error_traceback: str | None = None
     began: bool = False
+    calibration: dict | list | None = None
+    calibration_size: tuple[int, int] | None = None
 
     def fail(self, stage: str, exc: BaseException) -> None:
         if self.error is None:
@@ -163,6 +166,8 @@ class PreparedClip:
             frame_times=None,
             bboxes_per_image={},
             intrinsics_per_image={},
+            calibration=None,
+            calibration_size=None,
         )
 
 
@@ -249,20 +254,17 @@ def check_video_decodable(video_path, meta: dict) -> None:
 
 
 def resolve_clip_camera(clip: "PreparedClip", use_perspective_cropping: bool):
-    """The camera stage 1 resolved for ``clip`` (same JSON, same ``resolve_K`` call)."""
+    """Use the same calibration snapshot for cropping and source projection."""
     from inference.camera.intrinsics import resolve_K
 
     request = clip.request
-    if request.camera is not None:
+    if clip.calibration_size is None and request.camera is not None:
         return request.camera
-    calibration = None
-    if request.intrinsics:
-        with open(request.intrinsics) as fh:
-            calibration = json.load(fh)
+    width, height = clip.calibration_size or (clip.width, clip.height)
     camera, _ = resolve_K(
-        clip.width,
-        clip.height,
-        calibration,
+        width,
+        height,
+        clip.calibration,
         perspective_cropping=use_perspective_cropping,
         calibration_source=(
             f"calibration {request.intrinsics}" if request.intrinsics else None
@@ -479,7 +481,6 @@ class PrepareStage:
         return clip
 
     def _run(self, clip: PreparedClip, crops_out) -> None:
-        from inference.camera.intrinsics import resolve_K
         from inference.camera.square_pixel import compute_square_pixel_resize_params
         from inference.postprocessing.adaptive_smoothing import validate_frame_times
 
@@ -495,22 +496,15 @@ class PrepareStage:
         clip.stem = video_path.stem
         num_frames_est = 0
         if request.frames is None:
-            calibration = None
             if request.intrinsics:
                 with open(request.intrinsics) as fh:
-                    calibration = json.load(fh)
+                    clip.calibration = json.load(fh)
             meta = video_meta(str(video_path))
             check_video_decodable(video_path, meta)
-            K_original, _ = resolve_K(
-                meta["width"],
-                meta["height"],
-                calibration,
-                perspective_cropping=pc,
-                calibration_source=(
-                    f"calibration {request.intrinsics}" if request.intrinsics else None
-                ),
-            )
             clip.width, clip.height = meta["width"], meta["height"]
+            # The first decoded frame can later update the clip dimensions.
+            clip.calibration_size = (clip.width, clip.height)
+            K_original = resolve_clip_camera(clip, pc)
             fps = meta["fps"] or FPS_FALLBACK
             num_frames_est = int(meta.get("num_frames") or 0)
         else:
@@ -1202,6 +1196,9 @@ class HeadStage:
             if (self.cuda and own_stream)
             else None
         )
+        if self.stream is not None:
+            # Order the first forward after model setup, even without warmup.
+            self.stream.wait_stream(torch.cuda.current_stream(self.device))
 
     @torch.no_grad()
     def run(
@@ -1626,26 +1623,31 @@ class ThreadedThreeStage:
 
     def _prepare_loop(self, requests: Iterable[ClipRequest], q12: queue.Queue) -> None:
         try:
-            for request in requests:
+            pending = iter(requests)
+            while not self._stop.is_set():
+                # Advancing the iterator can claim a video for this worker.
+                request = next(pending, None)
+                if request is None:
+                    self._put(q12, _END)
+                    return
+                claimed = PreparedClip(request=request)
+                with self._lock:
+                    self.in_flight[request.index] = claimed
                 if self._stop.is_set():
                     return
                 try:
                     clip = self.prepare.run(request)
-                except (
-                    BaseException
-                ) as exc:  # fatal (CUDA): report this clip as aborted
-                    lost = PreparedClip(request=request)
-                    lost.fail("prepare", exc)
-                    with self._lock:
-                        self.in_flight[request.index] = lost
+                except BaseException as exc:
+                    claimed.fail("prepare", exc)
                     raise
                 with self._lock:
+                    if request.index not in self.in_flight:
+                        return  # already reported after a timed-out join
                     self.in_flight[request.index] = clip
                 taken = threading.Event()
                 self._put(q12, (clip, taken))
                 if self.prepare_ahead <= 1:
                     self._wait(taken.wait)
-            self._put(q12, _END)
         except _Stopped:
             return
         except BaseException as exc:  # noqa: BLE001
@@ -1780,7 +1782,10 @@ class ThreadedThreeStage:
             if wp_restore is not None:
                 wp_restore()
         if self.fatal is not None:
-            for clip in list(self.in_flight.values()):
+            with self._lock:
+                unfinished = list(self.in_flight.values())
+                self.in_flight.clear()
+            for clip in unfinished:
                 if clip.error is None:
                     clip.error = f"aborted: {type(self.fatal).__name__}: {self.fatal}"[
                         :2000
@@ -1789,7 +1794,6 @@ class ThreadedThreeStage:
                     clip.error_stage = "run"
                 clip.times.setdefault("failed_at", time.time())
                 on_record(clip_record(clip, status="aborted"))
-            self.in_flight.clear()
 
 
 def _enable_warp_mempool(device: torch.device):
@@ -2244,6 +2248,35 @@ def _proc_setup(settings: dict) -> None:
         sys.setswitchinterval(float(settings["switch_interval"]))
 
 
+def _write_shared_crops(shm_dir: str, clip: PreparedClip, crops: list) -> None:
+    """Publish a read-only mmap input to P2 only after all writes succeed."""
+    if not crops:
+        return
+    path = Path(shm_dir) / f"{clip.request.index:05d}_{clip.stem}.u8.npy"
+    shape = crops[0].shape
+    header = {
+        "descr": np.dtype(np.uint8).str,
+        "fortran_order": False,
+        "shape": (len(crops), *shape),
+    }
+    # Buffered writes report ENOSPC to PrepareStage. A writable mmap can
+    # instead kill P1 with SIGBUS when tmpfs runs out of space mid-clip.
+    output = path.open("xb")
+    try:
+        with output:
+            np.lib.format.write_array_header_1_0(output, header)
+            for crop in crops:
+                if crop.shape != shape:
+                    raise ValueError(f"Expected crop shape {shape}, got {crop.shape}")
+                output.write(np.ascontiguousarray(crop, dtype=np.uint8))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise
+    clip.crops_path = str(path)
+    crops.clear()
+
+
 def _p1_main(settings, requests, camera_mode, q12, taken, ctrl, stop):
     """proc mode, process P1: decode + detect + crop; crops to shared memory."""
     _proc_setup(settings)
@@ -2254,6 +2287,7 @@ def _p1_main(settings, requests, camera_mode, q12, taken, ctrl, stop):
 
             wp.init()
         except ImportError:
+            # CPU-only crop paths do not require Warp.
             pass
         t = time.perf_counter()
         make = _factory(settings, "detector")
@@ -2279,32 +2313,7 @@ def _p1_main(settings, requests, camera_mode, q12, taken, ctrl, stop):
         ctrl.put(
             ("ready", "prepare", os.getpid(), (time.perf_counter() - t) * 1000.0, warm)
         )
-        shm_dir = settings["shm_dir"]
-
-        def to_shm(clip, crops):
-            path = os.path.join(shm_dir, f"{clip.request.index:05d}_{clip.stem}.u8.npy")
-            if crops:
-                array = None
-                try:
-                    array = np.lib.format.open_memmap(
-                        path,
-                        mode="w+",
-                        dtype=np.uint8,
-                        shape=(len(crops), *crops[0].shape),
-                    )
-                    for index, crop in enumerate(crops):
-                        array[index] = crop
-                    array.flush()
-                    del array
-                    array = None
-                    clip.crops_path = path
-                except BaseException:
-                    del array
-                    with contextlib.suppress(OSError):
-                        os.unlink(path)
-                    raise
-            crops.clear()
-
+        to_shm = partial(_write_shared_crops, settings["shm_dir"])
         claimed = 0
         for request in claim_requests(requests, settings.get("claim_dir")):
             claimed += 1
@@ -2573,15 +2582,30 @@ def run_process_pipeline(
     info: dict = {"ready": {}, "done": {}, "fatal": None, "exitcodes": {}}
     recorded: set = set()
     claimed_total = None
+    reporting_failed = False
+
+    def abort(exc: BaseException) -> None:
+        info.setdefault("abort", f"{type(exc).__name__}: {exc}")
+        stop.set()
+
+    def report(callback, value) -> None:
+        nonlocal reporting_failed
+        if callback is None or reporting_failed:
+            return
+        try:
+            callback(value)
+        except BaseException as exc:  # noqa: BLE001 - keep draining without callbacks
+            reporting_failed = True
+            abort(exc)
 
     def handle(message) -> None:
         nonlocal claimed_total
         kind = message[0]
-        if on_event is not None:
-            on_event(message)
+        report(on_event, message)
         if kind == "record":
-            recorded.add(message[1]["i"])
-            on_record(message[1])
+            report(on_record, message[1])
+            if not reporting_failed:
+                recorded.add(message[1]["i"])
         elif kind == "ready":
             stage = message[1]
             entry: dict[str, Any] = {
@@ -2614,19 +2638,47 @@ def run_process_pipeline(
                 "traceback": message[3],
             }
 
-    def poll(timeout: float) -> bool:
+    def poll(timeout: float, *, draining: bool = False) -> bool:
         try:
-            handle(ctrl.get(timeout=timeout))
-            return True
+            message = ctrl.get(timeout=timeout)
         except queue.Empty:
             return False
+        handle(message)
+        if reporting_failed and not draining:
+            raise _Stopped()
+        return True
 
     def drain_ctrl() -> None:
-        while poll(0.05):
+        while poll(0.05, draining=True):
             pass
 
     def dead() -> list:
         return [n for n, p in procs.items() if p.exitcode not in (None, 0)]
+
+    def join_workers() -> None:
+        # Drain between joins so a child's queue feeder cannot block on a full pipe.
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            alive = [p for p in procs.values() if p.pid is not None and p.is_alive()]
+            if not alive:
+                break
+            drain_ctrl()
+            for proc in alive:
+                proc.join(timeout=0.05)
+        drain_ctrl()
+
+    def reap_workers() -> None:
+        for name, proc in procs.items():
+            try:
+                if proc.pid is not None and proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=10)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=5)
+                info["exitcodes"][name] = proc.exitcode
+            except BaseException as exc:  # noqa: BLE001 - still reap the other workers
+                abort(exc)
 
     prev_sigterm = None
     in_main_thread = threading.current_thread() is threading.main_thread()
@@ -2682,38 +2734,21 @@ def run_process_pipeline(
                     f"proc mode stage failed: soma exited {procs['soma'].exitcode} without done"
                 )
     except BaseException as exc:  # noqa: BLE001
-        info["abort"] = f"{type(exc).__name__}: {exc}"
-        stop.set()
+        abort(exc)
     finally:
-        # Interleave draining ctrl with short joins so a child writing to ctrl
-        # cannot deadlock on a full OS pipe buffer while we wait for it to exit.
-        deadline = time.time() + 60
-        while time.time() < deadline:
-            alive = [p for p in procs.values() if p.pid is not None and p.is_alive()]
-            if not alive:
-                break
-            drain_ctrl()
-            for proc in alive:
-                proc.join(timeout=0.05)
-        drain_ctrl()
-        for name, proc in procs.items():
-            if proc.pid is None:
-                info["exitcodes"][name] = None
-                continue
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(timeout=10)
-            if proc.is_alive():
-                proc.kill()
-                proc.join(timeout=5)
-            info["exitcodes"][name] = proc.exitcode
-        if created_shm_dir:
-            shutil.rmtree(shm_dir, ignore_errors=True)
-        if in_main_thread and prev_sigterm is not None:
-            signal.signal(signal.SIGTERM, prev_sigterm)
+        try:
+            join_workers()
+        except BaseException as exc:  # noqa: BLE001
+            abort(exc)
+        finally:
+            reap_workers()
+            if created_shm_dir:
+                shutil.rmtree(shm_dir, ignore_errors=True)
+            if in_main_thread and prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
     info["claimed"] = claimed_total
     info["recorded"] = sorted(recorded)
-    if "abort" in info:
+    if "abort" in info and not reporting_failed:
         # Clips this worker claimed (all, without a claim dir) and did not
         # finish are lost with the failed process.
         claim_dir = settings.get("claim_dir")
@@ -2732,7 +2767,8 @@ def run_process_pipeline(
                     continue
                 if owner != p1_pid:
                     continue
-            on_record(
+            report(
+                on_record,
                 {
                     "i": request.index,
                     "name": request.name,
@@ -2742,6 +2778,8 @@ def run_process_pipeline(
                     "error": info["abort"],
                     "t_start_epoch": None,
                     "t_end_epoch": time.time(),
-                }
+                },
             )
+            if reporting_failed:
+                break
     return info

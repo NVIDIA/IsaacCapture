@@ -1,20 +1,29 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
 
-"""Video prefixes and per-clip saved boxes in the prepare stage."""
+"""Video inputs, camera handoff and head stream setup in the three-stage pipeline."""
 
 import json
+import pickle
 from contextlib import closing
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 pytest.importorskip("cv2")
 
+from inference.camera.intrinsics import estimate_K  # noqa: E402
 from inference.hand_detector_2d.saved_bbox import SavedBBoxDetector  # noqa: E402
 from inference.media import _pyav_video  # noqa: E402
 from inference.pipeline import pipeline_three_stage as ts  # noqa: E402
-from inference.tests.pipeline.test_three_stage import _write_test_video  # noqa: E402
+from inference.tests.pipeline.test_three_stage import (  # noqa: E402
+    _K,
+    _PINHOLE_JSON,
+    _frames,
+    _write_test_video,
+)
 
 
 def _request(tmp_path, index, name):
@@ -185,3 +194,76 @@ def test_saved_boxes_validate_only_requested_hand_and_processed_frames(tmp_path)
     stage.config.max_seconds = None
     invalid = stage.run(request)
     assert invalid.error_stage == "prepare" and "000005" in invalid.error
+
+
+def _queue_clip(request):
+    clip = _stage(_ChunkDetector()).run(request)
+    assert clip.error is None, clip.error_traceback
+    camera = clip.intrinsics_per_image[clip.image_ids[0]]
+    queued = pickle.loads(pickle.dumps(clip.without_pixels()))
+    assert not queued.intrinsics_per_image
+    queued.width += 1
+    queued.height += 1
+    return queued, camera
+
+
+@pytest.mark.parametrize("change", ["delete", "replace"])
+def test_queued_camera_is_independent_of_calibration_file(tmp_path, change):
+    request = _request(tmp_path, 0, "calibrated")
+    path = tmp_path / "intrinsics.json"
+    path.write_text(json.dumps(_PINHOLE_JSON))
+    request.intrinsics = str(path)
+    queued, camera = _queue_clip(request)
+    np.testing.assert_array_equal(camera, _K)
+    if change == "delete":
+        path.unlink()
+    else:
+        path.write_text(json.dumps(estimate_K(queued.width, queued.height).tolist()))
+    np.testing.assert_array_equal(ts.resolve_clip_camera(queued, False), camera)
+
+
+def test_queued_camera_uses_original_video_metadata(tmp_path):
+    request = _request(tmp_path, 0, "uncalibrated")
+    # Decoded frames can overwrite the dimensions recorded on the clip.
+    meta = ts.video_meta(request.video)
+    meta["width"] *= 2
+    meta["height"] *= 2
+    expected = estimate_K(meta["width"], meta["height"]).numpy()
+    with patch.object(ts, "video_meta", return_value=meta):
+        queued, camera = _queue_clip(request)
+    np.testing.assert_array_equal(camera, expected)
+    np.testing.assert_array_equal(ts.resolve_clip_camera(queued, False), camera)
+
+
+def test_queued_camera_preserves_explicit_in_memory_camera(tmp_path):
+    request = ts.ClipRequest(
+        0, "memory", "memory.mp4", None, str(tmp_path), frames=_frames(0, 1), camera=_K
+    )
+    queued, camera = _queue_clip(request)
+    restored = ts.resolve_clip_camera(queued, False)
+    assert restored is queued.request.camera
+    np.testing.assert_array_equal(restored, camera)
+
+
+@pytest.mark.parametrize(
+    ("device", "own_stream"), [("cuda", True), ("cuda", False), ("cpu", True)]
+)
+def test_head_stream_waits_for_model_setup(device, own_stream):
+    config = _stage(_ChunkDetector()).config
+    predictor = SimpleNamespace(device=device)
+    with patch.object(ts.torch, "cuda") as cuda:
+        cuda.current_device.return_value = 1
+        head = ts.HeadStage(predictor, config, own_stream=own_stream)
+
+    cuda.synchronize.assert_not_called()
+    if device == "cuda" and own_stream:
+        assert head.device == ts.torch.device("cuda", 1)
+        cuda.Stream.assert_called_once_with(device=head.device)
+        cuda.current_stream.assert_called_once_with(head.device)
+        head.stream.wait_stream.assert_called_once_with(
+            cuda.current_stream.return_value
+        )
+    else:
+        assert head.stream is None
+        cuda.Stream.assert_not_called()
+        cuda.current_stream.assert_not_called()

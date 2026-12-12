@@ -16,8 +16,9 @@ __all__ = [
 
 
 class HandBBoxDetector(Protocol):
-    """Set requires_full_clip=False only if run() finalizes independent chunks.
+    """``run()`` returns padded square hand boxes indexed by image ID, then hand.
 
+    Set ``requires_full_clip=False`` only if ``run()`` finalizes independent chunks.
     Backends requiring a ``frame_times`` keyword on run() additionally declare
     ``requires_frame_times``. A whole-clip dependency alone need not use time.
     """
@@ -25,24 +26,23 @@ class HandBBoxDetector(Protocol):
     writes_bbox_json: bool
     requires_full_clip: bool
 
-    def run(self, image_ids, images_bgr, hands, output_paths_per_hand=None) -> dict:
-        """Return padded square hand boxes indexed by image ID and then hand."""
-        ...
+    def run(self, image_ids, images_bgr, hands, output_paths_per_hand=None) -> dict: ...
 
 
 @runtime_checkable
 class WholeClipDetector(Protocol):
-    """Optional split interface for detectors whose final boxes depend on time."""
+    """Optional split interface for detectors whose final boxes depend on time.
 
-    def detect_frames(self, images_bgr) -> list:
-        """Return one raw detection entry per frame in decode order."""
-        ...
+    ``detect_frames()`` returns one raw detection entry per frame in decode order.
+    ``finalize_detections()`` returns ``{hand: {image_id: box}}``. Set
+    ``requires_images_for_finalize`` to request decoded pixels.
+    """
+
+    def detect_frames(self, images_bgr) -> list: ...
 
     def finalize_detections(
         self, image_ids, detections, hands, image_size, *, frame_times, images_bgr
-    ) -> dict:
-        """Return {hand: {image_id: box}}. Request pixels via requires_images_for_finalize."""
-        ...
+    ) -> dict: ...
 
 
 def allows_frame_batching(detector) -> bool:

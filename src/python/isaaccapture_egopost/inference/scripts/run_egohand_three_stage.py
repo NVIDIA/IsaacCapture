@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 import time
@@ -374,6 +375,53 @@ COMPILE_ENV = {
 }
 
 
+def _prepare_cache_tree(parent: Path, uid: int, *private_dirs: Path) -> bool:
+    """Check each parent before descending; Inductor loads code from this tree."""
+    try:
+        for path in (*reversed(parent.parents), parent, *private_dirs):
+            try:
+                st = path.lstat()
+            except FileNotFoundError:
+                path.mkdir(mode=0o700, exist_ok=True)
+                st = path.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid not in (0, uid):
+                return False
+            if path in private_dirs:
+                if st.st_uid != uid or st.st_mode & 0o777 != 0o700:
+                    return False
+            elif st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX:
+                # Shared parents such as /tmp must protect user-owned entries.
+                return False
+        destination = private_dirs[-1] if private_dirs else parent
+        return os.access(destination, os.W_OK | os.X_OK)
+    except OSError:
+        return False
+
+
+def _inductor_cache_dirs(requested_root: str | None, code_hash: str) -> tuple[str, str]:
+    name = f"egopost_{code_hash[:16]}"
+    temp = Path(tempfile.gettempdir())
+    if hasattr(os, "geteuid"):
+        uid = os.geteuid()
+        configured = requested_root or os.environ.get("TORCHINDUCTOR_CACHE_DIR")
+        root = (
+            Path(os.path.abspath(configured))
+            if configured
+            else temp / f"torchinductor_uid_{uid}"
+        )
+        if _prepare_cache_tree(root.parent, uid, root, root / name):
+            return str(root), str(root / name)
+        if not _prepare_cache_tree(temp, uid):
+            temp = Path("/tmp")
+            if not _prepare_cache_tree(temp, uid):
+                raise PermissionError("No protected temporary directory for Inductor")
+
+    # Never reuse a cache if ownership or permissions could not be verified.
+    root = Path(tempfile.mkdtemp(prefix="egopost_inductor_", dir=temp))
+    (root / name).mkdir(mode=0o700)
+    return str(root), str(root / name)
+
+
 def setup_compile_env(opt, scope: str) -> dict:
     """Process environment for a compiled backbone (inherited by proc-mode children).
 
@@ -390,42 +438,9 @@ def setup_compile_env(opt, scope: str) -> dict:
         os.environ[var] = value
         if config is not None:
             setattr(config, attr, attr_value)
-    import stat
 
     version = code_version()
-    uid = os.getuid() if hasattr(os, "getuid") else None
-
-    def _is_safe_dir(path: str) -> bool:
-        try:
-            st = os.lstat(path)
-        except OSError:
-            return False
-        if not stat.S_ISDIR(st.st_mode):
-            return False
-        if uid is not None and st.st_uid != uid:
-            return False
-        return (st.st_mode & 0o022) == 0
-
-    default_root = os.path.join(
-        tempfile.gettempdir(),
-        f"torchinductor_uid_{uid}" if uid is not None else "torchinductor",
-    )
-    root = (
-        opt.inductor_cache_root
-        or os.environ.get("TORCHINDUCTOR_CACHE_DIR")
-        or default_root
-    )
-    if os.path.lexists(root):
-        if not _is_safe_dir(root):
-            root = tempfile.mkdtemp(prefix="egopost_inductor_")
-    else:
-        os.makedirs(root, mode=0o700, exist_ok=True)
-    cache_dir = os.path.join(root, f"egopost_{version['hash'][:16]}")
-    if os.path.lexists(cache_dir):
-        if not _is_safe_dir(cache_dir):
-            cache_dir = tempfile.mkdtemp(prefix="egopost_inductor_cache_")
-    else:
-        os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+    root, cache_dir = _inductor_cache_dirs(opt.inductor_cache_root, version["hash"])
     stamp = os.path.join(cache_dir, "egopost_code_version.json")
     if not os.path.exists(stamp):
         tmp = f"{stamp}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
@@ -457,6 +472,7 @@ def proc_mem() -> dict:
                     key, value = line.split(":", 1)
                     out[key.lower() + "_kb"] = int(value.split()[0])
     except OSError:
+        # procfs is optional; retain any counters read before it became unavailable.
         pass
     return out
 
@@ -668,6 +684,7 @@ def main():
 
             wp.init()  # once, on this thread, before any stage thread uses Warp
         except ImportError:
+            # Cropping can run without Warp and checks explicit Warp requests itself.
             pass
         t = time.perf_counter()
         try:
