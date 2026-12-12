@@ -32,7 +32,6 @@ export const MAX_RECORDING_COMMAND_BYTES = 8 * 1024;
 
 export const BINARY_HEADER_SIZE = 32;
 export const BINARY_KIND_TRACKING = 1;
-export const BINARY_KIND_IMAGE = 2;
 
 export const WireDType = { UINT8: 1, FLOAT32_LE: 2, FLOAT64_LE: 3 } as const;
 export type WireDTypeValue = (typeof WireDType)[keyof typeof WireDType];

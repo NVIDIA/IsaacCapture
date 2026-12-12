@@ -369,7 +369,10 @@ class LiveKitRecordingFeed:
                 self._fail(f"{stream.name}: the recording ingress is no longer accepting frames")
                 return
             if self._on_frame is not None:
-                self._on_frame()
+                try:
+                    self._on_frame()
+                except Exception:  # noqa: BLE001 -- a readiness-hook bug must not stop this stream's feed
+                    logger.exception("%s: the on-frame readiness hook raised", stream.name)
 
 
 def recordable_livekit_streams(started: Any) -> tuple[p.LiveKitCameraStream, ...]:

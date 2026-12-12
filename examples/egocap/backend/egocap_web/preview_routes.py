@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""WS /api/session and GET /stream{stream_id} routes. Split out of app.py
+"""The WS /api/session route. Split out of app.py
 for readability -- this module owns viewer task lifetime and transport
 details; app.py keeps the FastAPI app object, lifespan and static hosting.
 """

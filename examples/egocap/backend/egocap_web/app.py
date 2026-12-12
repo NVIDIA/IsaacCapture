@@ -525,10 +525,10 @@ def _recording_config_factory(
     return factory
 
 
-#: How old a backend-local-received tracking/camera sample may be and still
-#: count as "ready" -- matches preview_routes.py's own staleness threshold
-#: for the same preview slots (that constant isn't exported, so this is a
-#: local equivalent, not a second, differently-tuned policy).
+#: How old a backend-local-received tracking sample may be and still count as
+#: "ready" -- matches preview_routes.py's own staleness threshold for the same
+#: preview slots (that constant isn't exported, so this is a local equivalent,
+#: not a second, differently-tuned policy).
 _READINESS_STALE_SECONDS = 2.0
 
 
@@ -549,7 +549,7 @@ def _recording_readiness_check(
     RecordingSessionCoordinator._check_still_ready_while_recording), so a
     source that goes stale or becomes incompatible at any of those points
     is caught. Requires a tracking descriptor this adapter can actually
-    decode, capture running, and a tracking/camera sample actually
+    decode, capture running, and a tracking sample actually
     received within the staleness window -- not merely "ever arrived
     once."
 

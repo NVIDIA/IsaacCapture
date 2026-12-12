@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The live pictures a calibration check looks at, wherever the camera's video reaches the backend.
+"""The live pictures a calibration check looks at.
 
-A camera the capture server delivers has a JPEG in the backend at all times. A camera that arrives over LiveKit
-has none outside a take. For the length of a check, and only then, the backend therefore joins the video room
-as a subscriber of that one camera's track, through the recorder's own source (``LiveKitRecordingSource``): the
-same join, the same first-frame and size check, the same wait for the publisher's clock mapping, and the same
-placing of each frame's time on this machine's clock as for a take. The frames are noted the way a take's are
-(``NewestFrames``) by an ingress that offers them no further, so nothing is recorded.
+Every camera arrives over LiveKit, and the backend has no picture of it outside a take. For the length of a
+check, and only then, the backend therefore joins the video room as a subscriber of that one camera's track,
+through the recorder's own source (``LiveKitRecordingSource``): the same join, the same first-frame and size
+check, the same wait for the publisher's clock mapping, and the same placing of each frame's time on this
+machine's clock as for a take. The frames are noted the way a take's are (``NewestFrames``) by an ingress that
+offers them no further, so nothing is recorded.
 
 This is an operator's action for a bounded time. Nothing here keeps the backend in the room between checks.
 """
@@ -81,7 +81,8 @@ class Picture:
     capture_time_ns: int
     #: When it reached the backend, on the monotonic clock live pictures are aged by.
     received_monotonic: float
-    #: The picture itself: a JPEG the capture server delivered, or a frame the video room's feed decoded.
+    #: The picture itself: a frame the video room's feed decoded. A JPEG is also accepted, which only tests
+    #: supply.
     content: bytes | DecodedFrame
 
 
@@ -242,7 +243,7 @@ class VideoRoom:
         self._monotonic = monotonic
 
     def stream(self, camera: str) -> p.LiveKitCameraStream | None:
-        """The LiveKit stream a camera arrives as; None for a camera the capture server delivers."""
+        """The LiveKit stream a camera arrives as; None for a camera the session does not offer."""
         return self._stream_named(camera)
 
     def refusal(self, stream: p.LiveKitCameraStream) -> str | None:

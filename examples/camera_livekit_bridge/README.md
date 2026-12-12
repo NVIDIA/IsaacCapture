@@ -128,19 +128,16 @@ The settings that must agree for a 60 fps recording; each is configured, none is
   station `video_encoder` (for example `ffmpeg_h264_nvenc` with `crf: 12`).
 
 One recording invocation with the egocap launcher. It needs a station file of your own, copied from
-`egocap/recording/egocap/stations/ego_stations.example.yaml`, with `record_fps: 60`, a `video_encoder` (for example
-`ffmpeg_h264_nvenc` with `crf: 12` under `video_encoder_options`) and the cameras you record. Every camera under
-`video_sources` is opened by CaptureServer, so each one needs a matching `--capture-camera NAME=DEVICE_ID`; the
-launcher refuses to start otherwise. `--orin` takes `user@IPv4` (a hostname is rejected) and the paths are as in
-`egocap/README.md`:
+`egocap/recording/egocap/stations/ego_stations.bridged.example.yaml`, with `record_fps: 60`, a `video_encoder` (for
+example `ffmpeg_h264_nvenc` with `crf: 12` under `video_encoder_options`) and `index_source` set to your head
+stream's id. The cameras are the bridged streams the sender profile publishes, so the file lists no `video_sources`
+and the launcher takes no per-camera option. `--orin` takes `user@IPv4` (a hostname is rejected) and the paths are as
+in `egocap/README.md`:
 
 ```bash
 uv run python tools/start_system.py --orin user@192.0.2.10 --livekit-server PATH --bridge PATH \
-  --station-config PATH/my_station.yaml --capture-camera NAME=DEVICE_ID \
-  --fps 60 --bridge-scale-div 1 --bridge-bitrate-mbps 50
+  --station-config PATH/my_station.yaml --fps 60 --bridge-scale-div 1 --bridge-bitrate-mbps 50
 ```
-
-Repeat `--capture-camera` for each camera in the station file.
 
 `--bridge-scale-div 1` publishes the full source size (the streams file's dimensions follow it); the launcher's
 default stays 2. `--bridge-bitrate-mbps` is the bridge's per-track H.264 ceiling, separate from the sender's

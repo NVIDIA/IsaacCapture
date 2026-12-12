@@ -34,7 +34,6 @@ export const StopReason = {
   SERVER_SHUTDOWN: 6,
   IC_ERROR: 7,
   IC_EXITED: 8,
-  CAMERA_ERROR: 9,
 } as const;
 export type StopReasonValue = (typeof StopReason)[keyof typeof StopReason];
 

@@ -61,27 +61,21 @@ pytest fixture; the rest of `tests/backend` needs no Node/npm.
 
 ## Quickstart (mock data, no hardware)
 
-Three processes, each in its own terminal, from `egocap/`:
+Camera video reaches the backend only through LiveKit (see [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md)), so a take
+needs a camera stream even with no hardware. The launcher's `--mock` supplies synthetic tracking and a local mock
+sender in place of the Orin; it needs the LiveKit server and the camera bridge (built separately, see
+[One command for the whole stack](#one-command-for-the-whole-stack)) and a built frontend. From `egocap/`:
 
 ```bash
-# 1. A standalone mock CaptureServer -- synthetic tracking, no hardware. Camera video reaches the
-#    backend only through LiveKit (see LIVEKIT_PREVIEW.md).
-#    This starts with no synthetic delay (--controller-delay-ms/--glove-delay-ms/--delay-jitter-ms add
-#    one).
-uv run capture-server --mock
-
-# 2. The backend, connecting to CaptureServer and serving both frontends -- note the
-#    "Recording control token for this run: ..." line it prints to stderr at startup.
-#    EGOCAP_STATION_CONFIG points at the shipped example station file. The template ships with an empty operator name.
-EGOCAP_STATION_CONFIG=recording/egocap/stations/ego_stations.example.yaml \
-  uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
-
-# 3. The frontend's dev server (first: cd frontend && npm install)
-cd frontend && npm run dev
+(cd frontend && npm install && npm run build)
+uv run python tools/start_system.py --mock --livekit-server PATH --bridge PATH --open
 ```
 
-Open the URL `npm run dev` prints. Enter an operator name and paste in the control token the
-backend printed at startup — both are required before any recording command is accepted. See
+It starts every process, serves both frontends and prints the page's address and the
+"recording control token" line. The shipped example station file (the launcher's default) has an empty operator name.
+
+Open the page's address. Enter an operator name and paste in the control token the
+launcher printed — both are required before any recording command is accepted. See
 [Configuration](#configuration) and
 [`frontend/README.md`](frontend/README.md) for the full station-file and environment-variable
 reference.
@@ -232,13 +226,11 @@ The two buttons are the commands `recover_pending` and `discard_pending` on `WS 
 
 ### Seeing each outcome without hardware
 
-The mock CaptureServer of the [Quickstart](#quickstart-mock-data-no-hardware) records a healthy take, which is
-kept. Two named faults show the others; start the backend after the capture server each time.
+The `--mock` launch of the [Quickstart](#quickstart-mock-data-no-hardware) records a healthy take, which is kept.
+The launcher takes no fault option. To inject one, start the mock CaptureServer yourself with the LiveKit streams
+and emulator of [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md), then the backend after it:
 
 ```bash
-uv run capture-server --mock --fault camera_stall   # every camera delivers for 1.0 s, then withholds frames for
-                                                    # 1.5 s, and repeats: a take of a few seconds is rejected and
-                                                    # its media removed
 uv run capture-server --mock --fault sample_freeze  # every tracking pose stops changing: the take is quarantined,
                                                     # or flagged where the station sets quarantine: false
 ```
@@ -817,8 +809,8 @@ is mocked throughout. `tests/recording`'s default video encoder needs a real `ff
 
 ## Troubleshooting
 
-- **No camera preview** — the LiveKit streams are not offered (`--livekit-streams`), or the receiver
-  extra (`--extra livekit`) is not installed; see [`backend/README.md`](backend/README.md).
+- **No camera preview** — the LiveKit streams are not offered (`--livekit-streams`), or the backend has no
+  `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET` to sign the viewer's token; see [`backend/README.md`](backend/README.md).
 - **Backend can't reach CaptureServer** — confirm a CaptureServer (mock or real) is already
   listening at `EGOCAP_CAPTURE_SERVER_URL` *before* starting the backend; the backend makes one
   connection attempt at startup and does not retry a server that wasn't there yet.

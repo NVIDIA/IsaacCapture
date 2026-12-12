@@ -2208,8 +2208,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="have CaptureServer test camera delivery before recording is allowed (starting limits, unvalidated)",
     )
     parser.add_argument("--open", action="store_true", help="open the page in a browser once it is up")
-    args = parser.parse_args(argv)
-    return args
+    return parser.parse_args(argv)
 
 
 def deploy_orin(

@@ -42,12 +42,13 @@ stations:
       # operator" before any recording command is accepted.
       auto_fill_operator_name: false
     # Each kept episode is time-aligned in the background on index_source's frames; with no index_source nothing
-    # is aligned, and enabled: false also turns it off. Alignment needs every recorded camera, the index
-    # included, to have a sensor capture time (a LiveKit stream with timestamp_basis capture_monotonic_us); the
-    # plain CaptureServer cameras of the mock do not, so episodes recorded with them are not aligned.
+    # is aligned, and enabled: false also turns it off. index_source is the id of a bridged stream, and alignment
+    # needs every recorded camera, the index included, to have a sensor capture time (a LiveKit stream with
+    # timestamp_basis capture_monotonic_us); the launcher's --mock sender stamps frame-ready time instead, so
+    # episodes recorded with it are not aligned.
     alignment:
       enabled: true
-      index_source: head_human_camera
+      index_source: head
       # Estimated device-to-host delay in seconds for each tracking source; it is taken off that source's host
       # poll time when recorded, and a source not listed is not time-aligned. Measure it on the station and
       # uncomment; no value is assumed. While a source the station records is not listed, no data take is
@@ -64,7 +65,7 @@ stations:
     #   guardrails:
     #     gloves_expected: true                           # gloves are recorded here: judged and required
     #     quarantine: false                               # keep a take marked bad with its session, flagged
-    #     camera_expected_fps: {head_human_camera: 60}    # a camera's rate, where the declared one is wrong
+    #     camera_expected_fps: {head: 60}    # a camera's rate, where the declared one is wrong
     video_sources: []
     numeric_sources:
     - type: pico

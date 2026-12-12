@@ -60,7 +60,7 @@ instead of typed: `tools/measure_camera_latency.py` reads a take in which the ca
 time code and installs `camera_latency.json` into the calibration directory, which every later
 session copies (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-latency)). See
 `egocap/config/data_recording/pico_manus_config.yaml` and
-`egocap/stations/ego_stations.example.yaml` for populated templates.
+`egocap/stations/ego_stations.example.yaml` for templates.
 
 ## Studio / task-library lookups — `egocap/studio/`
 

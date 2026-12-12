@@ -894,11 +894,10 @@ class CalibrationService:
         read at each use: it is an environment setting. ``stored_roles`` and ``stored_camera_type`` read the
         operator settings' camera roles and camera type from their file, for when no station is in use.
         ``streams`` is what the launcher did to each camera's stream in this run; none means it reported
-        nothing, and no camera's video is taken for corrected. ``session_files`` are the files every session
-        of a run that corrects a camera carries, looked for before a take; ``decoded_frames`` holds the newest
-        decoded picture of each camera the recorder is fed over LiveKit, which the live guide looks at for a
-        camera the capture server does not deliver. Without one the service keeps its own, which nothing
-        feeds."""
+        nothing, and no camera's video is taken for corrected. ``session_files`` are the files every session of
+        a run that corrects a camera carries, looked for before a take; ``decoded_frames`` holds the newest
+        decoded picture of each camera the recorder is fed over LiveKit, which the live guide looks at. Without
+        one the service keeps its own, which nothing feeds."""
         self._context = context
         self._monitor = monitor
         self._stations = stations

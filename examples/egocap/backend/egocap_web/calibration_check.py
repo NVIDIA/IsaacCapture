@@ -353,8 +353,7 @@ class LiveCheckService:
             now = self._monotonic()
             if now - check.started > MAX_CHECK_SECONDS:
                 reason = ENDED_LONG
-            # The lease is for what a forgotten check would hold: a check of a camera the capture server
-            # delivers holds nothing between two polls.
+            # The lease is for what a forgotten check would hold: the backend's place in the video room.
             elif check.pictures.leased and now - check.asked > LEASE_SECONDS:
                 reason = ENDED_UNASKED
             # Capture that the backend restarts comes back as another session: the check does not carry what
@@ -472,9 +471,10 @@ class LiveCheckService:
         """One picture through the library's check: its record, and the picture with the corners seen and
         the corners predicted drawn on it. For a picture the installed calibration does not describe, the
         reason in words and the picture as it came. None for a picture that does not decode. ``content`` is
-        a JPEG the capture server delivered or a frame the video room's feed decoded. Decoding and detection,
+        a frame the video room's feed decoded (a JPEG only in tests). Decoding and detection,
         for a worker thread; one call at a time."""
         # A decoded frame is the feed's own array, so the check is given a copy in the order OpenCV takes.
+        # TODO(follow-up): no producer supplies JPEG bytes now; drop this branch with the tests' JPEG fake.
         frame = decoded_jpeg(content) if isinstance(content, bytes) else content.bgr()
         if frame is None:
             return None
