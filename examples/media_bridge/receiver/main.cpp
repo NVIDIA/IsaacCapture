@@ -12,6 +12,9 @@
 #    include "xr_display.hpp"
 #endif
 
+#ifdef MEDIA_BRIDGE_HOST_PROCESSING
+#    include <gpu_ops/gpu_step_spec.hpp>
+#endif
 #include <log_bridge/logger.hpp>
 #include <media_transport/provider.hpp>
 
@@ -248,26 +251,24 @@ int main(int argc, char** argv)
         if (!gpu_steps.empty())
             throw std::invalid_argument("Configure MEDIA_BRIDGE_HOST_PROCESSING=ON for host --gpu-step");
 #else
-        std::vector<std::vector<std::string>> selected_steps(tracks.size());
+        std::vector<camera_bridge::GpuStepOption> options;
         for (const auto& spec : gpu_steps)
         {
-            const auto colon = spec.find(':');
-            const auto equals = spec.find('=');
-            const bool scoped = colon != std::string::npos && (equals == std::string::npos || colon < equals);
-            if (scoped)
-            {
-                const auto track = std::find(tracks.begin(), tracks.end(), spec.substr(0, colon));
-                if (track == tracks.end())
-                    throw std::invalid_argument("Unknown GPU processing track: " + spec.substr(0, colon));
-                selected_steps[track - tracks.begin()].push_back(spec.substr(colon + 1));
-            }
-            else
-                for (auto& steps : selected_steps)
-                    steps.push_back(spec);
+            auto option = camera_bridge::parse_gpu_step_option(spec);
+            if (!option)
+                throw std::invalid_argument("Invalid GPU processing step: " + spec);
+            options.push_back(std::move(*option));
         }
+        if (const auto* unknown = camera_bridge::gpu_step_for_unknown_stream(options, tracks))
+            throw std::invalid_argument("Unknown GPU processing track: " + unknown->stream);
+        if (const auto* shared = camera_bridge::gpu_step_shared_between_cameras(options, tracks.size()))
+            throw std::invalid_argument("Per-camera GPU step must name a track: " + shared->spec);
         std::vector<std::unique_ptr<GpuProcessor>> processors;
-        for (auto& steps : selected_steps)
+        for (const auto& track : tracks)
+        {
+            auto steps = camera_bridge::gpu_steps_for_stream(options, track);
             processors.push_back(steps.empty() ? nullptr : std::make_unique<GpuProcessor>(std::move(steps)));
+        }
 #endif
         if (headless && gpu)
             throw std::invalid_argument("GPU display requires a visible window");
@@ -344,7 +345,14 @@ int main(int argc, char** argv)
             if (processors[i])
             {
                 processing_begin[i] = latency::now();
-                channels[i].pending.front() = processors[i]->process(channels[i].pending.front());
+                try
+                {
+                    channels[i].pending.front() = processors[i]->process(channels[i].pending.front());
+                }
+                catch (const std::exception& error)
+                {
+                    throw std::runtime_error("GPU processing track '" + tracks[i] + "': " + error.what());
+                }
                 processing_end[i] = latency::now();
             }
 #endif

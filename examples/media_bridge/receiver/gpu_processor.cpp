@@ -15,6 +15,7 @@ void checked(cudaError_t status)
     if (status != cudaSuccess)
         throw std::runtime_error(std::string("Host GPU processing: ") + cudaGetErrorString(status));
 }
+// Pitched NV12 storage shared by the processor and downstream frame leases.
 struct Buffer
 {
     std::uint8_t* data = nullptr;
@@ -26,6 +27,7 @@ struct Buffer
     }
 };
 }
+// Rebuilt when the decoded dimensions or range change; old output leases remain valid.
 struct GpuProcessor::State
 {
     camera_bridge::GpuPipeline pipeline;
@@ -79,6 +81,7 @@ mt::DecodedFrame GpuProcessor::process(const mt::DecodedFrame& frame)
         state = std::make_unique<State>(size, frame.full_range, steps);
     const auto output = state->pipeline.output_size();
     std::shared_ptr<Buffer> buffer;
+    // Only the pool owning this allocation means no consumer can still read it.
     for (const auto& candidate : state->buffers)
         if (candidate.use_count() == 1)
         {
@@ -87,6 +90,8 @@ mt::DecodedFrame GpuProcessor::process(const mt::DecodedFrame& frame)
         }
     if (!buffer)
     {
+        // The synchronous viewer normally retains only the prior result plus this one.
+        // Exhaustion is a lifetime/backpressure error, not permission to overwrite a lease.
         if (state->buffers.size() == 8)
             throw std::runtime_error("Host GPU processing output leases exhausted");
         buffer = std::make_shared<Buffer>();

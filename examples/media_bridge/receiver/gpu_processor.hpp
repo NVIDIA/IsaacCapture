@@ -12,8 +12,12 @@
 class GpuProcessor
 {
 public:
+    /// Validate ordered step names; dimension-dependent preparation occurs on the first frame.
     explicit GpuProcessor(std::vector<std::string> steps);
     ~GpuProcessor();
+    /// Synchronous, single-threaded NV12 processing; retains source pixels until GPU reads finish.
+    /// Throws invalid_argument for invalid input and runtime_error if all eight output leases are held.
+    /// Returned pixels own a pool lease and may outlive this processor.
     isaaccapture::media_transport::DecodedFrame process(const isaaccapture::media_transport::DecodedFrame& frame);
 
 private:

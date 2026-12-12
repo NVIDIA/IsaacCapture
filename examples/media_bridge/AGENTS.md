@@ -133,3 +133,6 @@ SPDX-License-Identifier: Apache-2.0
 - Public operator documentation identifies related pipelines by project name, not
   individual contributors. Remap examples must distinguish colour from stereo
   and state input-format limitations alongside the applicable command.
+
+- Host processing uses the shared GPU step parser and per-camera calibration guard.
+  Optional-feature build instructions must retain the receiver selected by connection setup.

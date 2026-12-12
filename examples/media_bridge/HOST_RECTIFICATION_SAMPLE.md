@@ -97,7 +97,7 @@ README's step 7 clock probe running for qualified PP2P measurements.
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
-export MEDIA_BRIDGE_RECEIVER="$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver"
+: "${MEDIA_BRIDGE_RECEIVER:?Select and build the processing-enabled receiver from the README first}"
 
 "$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
   --publisher client-camera --track head/left --track head/right \
