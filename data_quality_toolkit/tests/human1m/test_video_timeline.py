@@ -67,7 +67,7 @@ def publish_one(tmp_path, per_view=None, name="shard"):
 # -- presentation interval ------------------------------------------------------------------------------------
 def test_interval_follows_the_files_presentation_times(tmp_path):
     world, path = publish_one(tmp_path, {MAIN: {"pts_offset": 1.0}})
-    assert path is not None and world.findings == []
+    assert path is not None and world.settle() == []
     eps = read_shard(path).episodes
     assert eps.column(f"videos/{MAIN}/from_timestamp").to_pylist() == pytest.approx([1.0], abs=1e-4)
     assert eps.column(f"videos/{MAIN}/to_timestamp").to_pylist() == pytest.approx([1.0 + N / FPS], abs=1e-4)
@@ -145,7 +145,7 @@ def test_later_episode_with_a_different_codec_is_inconsistent(tmp_path):
     )
     assert (finding.episode_index, finding.episode_id) == (1, "ep-2")
     assert not world.destination.exists() and world.destination.with_name("shard.partial").is_dir()
-    assert not any(f.code == "video.codec" for f in world.findings)  # each file matches its own declaration
+    assert not any(f.code == "video.codec" for f in world.settle())  # each file matches its own declaration
 
 
 def test_matching_episodes_are_consistent(tmp_path):
@@ -171,37 +171,33 @@ def test_unrecognized_codec_blocks_publication(tmp_path, monkeypatch):
     assert all(f.effect == "publication_blocked" and f.episode_index == 0 for f in unrecognized)
 
 
-# -- end_shard / discard wait for producer-thread handler calls --------------------------------------------------
+# -- end_shard / discard wait for a queued handler call ------------------------------------------------------
 def parked_handler():
     entered, gate = threading.Event(), threading.Event()
 
     def handler(finding):
-        if finding.code == "video.unknown" and threading.current_thread().name == "producer" and not gate.is_set():
+        if finding.code == "video.unknown" and not gate.is_set():
             entered.set()
             assert gate.wait(30)
 
     return handler, entered, gate
 
 
-def start_refused_call_parked_in_handler(world, episode, entered):
-    def refused():
-        with pytest.raises(Exception, match="not a declared view"):
-            episode.reserve_video_path("observation.images.nope", (WIDTH, HEIGHT), "h264")
-
-    thread = threading.Thread(target=refused, name="producer")
-    thread.start()
-    assert entered.wait(30)  # the refusal is queued and its handler call is held on the producer thread
-    return thread
+def refuse_a_call_parked_in_handler(episode, entered):
+    """The refusal raises at once; its finding then reaches the handler on the findings thread and parks there."""
+    with pytest.raises(Exception, match="not a declared view"):
+        episode.reserve_video_path("observation.images.nope", (WIDTH, HEIGHT), "h264")
+    assert entered.wait(30)
 
 
 @pytest.mark.parametrize("closer", ["end_shard", "discard"])
-def test_close_waits_for_a_deferred_handler_call(tmp_path, closer):
+def test_close_waits_for_a_queued_handler_call(tmp_path, closer):
     handler, entered, gate = parked_handler()
     world = make_world(tmp_path, handler=handler)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_rows(episode)
     add_videos(episode)
-    producer = start_refused_call_parked_in_handler(world, episode, entered)
+    refuse_a_call_parked_in_handler(episode, entered)
     episode.end_episode() if closer == "end_shard" else None
     finished = threading.Event()
     errors = []
@@ -218,7 +214,6 @@ def test_close_waits_for_a_deferred_handler_call(tmp_path, closer):
     thread.start()
     assert not finished.wait(0.5)  # still waiting for the in-flight handler call
     gate.set()
-    producer.join(30)
     thread.join(30)
     assert finished.is_set() and errors == []
     if closer == "end_shard":
@@ -246,7 +241,7 @@ def test_caller_can_reuse_calibration_after_begin_episode(tmp_path):
         write_rows(episode)
         add_videos(episode)
         path = close(world, episode)
-        assert path is not None, world.findings
+        assert path is not None, world.settle()
         return read_shard(path).episodes
 
     untouched, reused = run("untouched", False), run("reused", True)
@@ -327,7 +322,7 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
     write_frame_at(episode, 0, 1.0)
     with pytest.raises(WriterError):
         episode.begin_frame(1, stamp)
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert (finding.code, finding.severity, finding.effect, finding.phase) == (
         "frame.timestamp",
         "error",
@@ -344,7 +339,7 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
     assert published is not None
     data = read_shard(world.destination).data
     assert data.column("timestamp").to_pylist() == [np.float32(1.0), np.float32(1.001)]
-    assert len(world.findings) == 1
+    assert len(world.settle()) == 1
 
 
 def test_overflowing_first_timestamp_is_refused(tmp_path):
@@ -352,7 +347,7 @@ def test_overflowing_first_timestamp_is_refused(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     with pytest.raises(WriterError):
         episode.begin_frame(0, 1e39)
-    assert [(f.code, f.effect, f.frame_index) for f in world.findings] == [
+    assert [(f.code, f.effect, f.frame_index) for f in world.settle()] == [
         ("frame.timestamp", "input_rejected", 0)
     ]
     write_frame_at(episode, 0, 0.0)  # a valid timestamp is still accepted at the same index
@@ -363,4 +358,4 @@ def test_valid_timestamp_pair_at_float32_resolution_works(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_frame_at(episode, 0, 1.0)
     write_frame_at(episode, 1, 1.0000002)  # one float32 step above 1.0
-    assert world.findings == []
+    assert world.settle() == []

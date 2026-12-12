@@ -59,9 +59,31 @@ The callback receives one `ValidationFinding` per occurrence. Fields that do not
 
 ### Threads and close guarantees
 
-The callback can run repeatedly and concurrently on any thread, from entry into `begin_shard()` until `end_shard()` or `discard()` returns. Keep it brief and do not call `end_shard()` or `discard()` from it. A video finding can arrive after its episode ends. An exception the callback raises is logged and otherwise ignored.
+The callback runs on one writer-owned delivery thread, one finding at a time and in the order they were raised, from entry into `begin_shard()` until the shard is finished. Your capture thread never runs it and never waits for it, so a slow or paused callback delays no frame call. Keep it brief and do not call `end_shard()` or `discard()` from it. A finding about a refused call is therefore delivered shortly after that call raises `WriterError`, not before it. A video finding can arrive after its episode ends. An exception the callback raises is logged and otherwise ignored.
 
-`end_shard()` and `discard()` drain pending work first: queued row writes, verification, the capture-level helper threads (video analysis and file monitoring) and every callback. When either returns, no further call to your callback will happen. Frame calls from your capture thread never wait for file monitoring, `ffprobe` or readback; that work runs on writer threads.
+Calls on your capture thread do bounded work: argument checks, a copy of the supplied values and a queue hand-off. File probes, `ffprobe`, Parquet readback and the tracking, timing and audit rules run on writer threads. Row batches are released to the capture thread as soon as they are written. At `capture` and above the tracking rules read from a bounded in-memory backlog that spills to the shard's staging directory when the rules fall behind, so no check is skipped and no capture slot is held. The backlog is drained before the episode's close checks run. `begin_shard()` itself checks the destination and, at `capture` and above, its free space before it returns.
+
+`end_shard()` waits until every queued row write, verification, rule and callback has finished and the shard is published or failed. When it returns, no further call to your callback will happen. `discard()` behaves the same way.
+
+### Waiting for validation
+
+By default the end calls do not wait for rules or handlers, so the capture thread stays free. When a caller needs the verdict at a boundary, it can ask each end call to wait:
+
+```python
+ok = frame.end(wait_for_validation=True)  # row stored, rules run, findings delivered; False if a check failed
+ok = episode.end_episode(wait_for_validation=True)  # rows, video and stored-data checks done
+ok = shard.end_shard()  # waits by default; end_shard(wait_for_validation=False) closes without waiting
+```
+
+Each wait covers the frame, episode or shard it is called on and returns after every finding raised so far has reached your callback, so you can read the verdict without polling. The call returns `False` only when it waited and a check failed, meaning a finding with effect `publication_blocked` for that frame, episode or shard (for the shard, one that was not published as verified), or the shard was discarded. Warnings and refused inputs do not make it `False`. Without waiting it returns `True`. The defaults keep the original timing: `frame.end()` and `end_episode()` return at once, and `end_shard()` waits. Waiting from the callback, `on_complete` or a writer thread raises `UsageError`. A refused call raises before any wait. A wait ends early when the shard is discarded.
+
+For a recording path that must not wait, pass `on_complete`:
+
+```python
+shard.end_shard(on_complete=lambda: done.set())
+```
+
+This closes admission and returns at once (pass `wait_for_validation=True` as well to also wait). A background thread then calls `on_complete()` exactly once, after every accepted write, rule and callback has finished and publication has succeeded or failed. Every finding, including a failure, is delivered before it, and none follows it. Completion marks a terminal outcome, not success: read the findings (`publication_blocked`) or check that the destination exists. An exception the callback raises is logged.
 
 A common pattern is to queue findings and handle them on your workflow thread:
 

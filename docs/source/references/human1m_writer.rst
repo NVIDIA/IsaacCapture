@@ -25,7 +25,9 @@ Call sequence
    :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.discard` to abandon an unpublished shard.
 
 Every call returns immediately except ``end_shard`` and ``discard``, which wait for queued work and for
-pending validation callbacks. A full observation buffer raises ``BlockingIOError`` from
+pending validation callbacks. ``end_shard(on_complete=callback)`` does not wait: it closes admission, returns at
+once and calls ``callback`` once on a background thread after the shard is published or failed and every
+finding has been delivered. Validation callbacks run on a writer-owned thread, never on the capture thread. A full observation buffer raises ``BlockingIOError`` from
 ``begin_frame`` and consumes nothing. All other outcomes are reported as
 :class:`~data_quality_toolkit.human1m.types.ValidationFinding` values: ``input_rejected`` findings also raise
 :class:`~data_quality_toolkit.human1m.writer.WriterError`, ``publication_blocked`` findings stop the shard from

@@ -65,7 +65,7 @@ def test_intrinsics_length_must_match_the_declared_shape(tmp_path):
     world = make_world(tmp_path, calibration_features={"camera_intrinsics/main": {"shape": [6]}})
     with pytest.raises(WriterError):
         world.shard.begin_episode(metadata("ep-1"), calibration())  # four values for a declared six
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert (finding.severity, finding.effect, finding.phase) == ("error", "input_rejected", "declaration")
     assert "declared shape" in finding.message and "6" in finding.message
     cal = calibration()
@@ -103,7 +103,7 @@ def test_subtask_attribute_value_of_the_wrong_type_is_refused(tmp_path, attribut
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     with pytest.raises(WriterError):
         episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes=attributes)
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert (finding.code, finding.effect) == ("subtask.invalid", "input_rejected")
     assert episode.subtasks == []  # nothing was recorded
 
@@ -152,7 +152,7 @@ def test_declared_descriptor_keys_do_not_override_the_real_dtype_or_leak(tmp_pat
                 f.write(name, value)
     encode_episode_videos(episode, N)
     path = close(world, episode)
-    assert path is not None, world.findings
+    assert path is not None, world.settle()
     features = read_shard(path).info["features"]
     assert (features[EXTR_FRAME]["dtype"], features[EXTR_FRAME]["shape"]) == ("float64", [16])
     assert (features["camera_intrinsics/main"]["dtype"], features["camera_intrinsics/main"]["shape"]) == (
@@ -200,7 +200,7 @@ def test_subtask_membership_matches_delivered_float32_timestamps(tmp_path, times
     episode.write_subtask("after", start=boundary, end=1.0, source_id="s1")
     encode_episode_videos(episode, 1)
     path = close(world, episode)
-    assert path is not None, world.findings
+    assert path is not None, world.settle()
     files = read_shard(path)
     stored = files.data.column("timestamp")[0].as_py()
     label_id = files.data.column("subtask_index")[0].as_py()

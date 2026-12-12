@@ -9,21 +9,27 @@ state. See ``README.md`` for the API and ``checks.md`` for every rule.
 
 from __future__ import annotations
 
+import itertools
+import logging
 import shutil
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from . import closing
+from .backlog import Backlog
 from .policy import CapturePolicy
 from .rules import DEFAULT_LEVEL, LEVELS, RULES, Rule, level_rank
-from .tracking import EpisodeTracking
+from .tracking import EpisodeTracking, compact_row
 from .video import VideoWorker, check_timing
 
 if TYPE_CHECKING:
     from ..core import EpisodeWriter, ShardWriter
     from ..tables import ShardSink
+
+logger = logging.getLogger("isaaccapture.human1m.writer")
 
 __all__ = [
     "DEFAULT_LEVEL",
@@ -46,6 +52,10 @@ class Validator:
         self.capture = self.rank >= 1
         self.audit = self.rank >= 2
         self._worker: VideoWorker | None = None
+        self._backlog: Backlog | None = None
+        self._marks: dict[int, threading.Event] = {}
+        self._mark_ids = itertools.count()
+        self._tracker: threading.Thread | None = None
         #: ``(episode index, field)`` pairs already reported by the numeric readback.
         self.numeric_reported: set[tuple[int, str]] = set()
 
@@ -57,6 +67,33 @@ class Validator:
     def start(self) -> None:
         if self.capture:
             self._worker = VideoWorker(self.shard, self.policy)
+            # Tracking rules run behind the row writer; a bounded backlog spills to staging when they lag.
+            self._backlog = Backlog(self.shard.staging / ".rows")
+            self._tracker = threading.Thread(target=self._track, name="human1m-validator-tracking", daemon=True)
+            self._tracker.start()
+
+    @property
+    def peak_backlog(self) -> int:
+        """Most rows ever waiting for the tracking rules."""
+        return 0 if self._backlog is None else self._backlog.peak
+
+    def _track(self) -> None:
+        backlog = self._backlog
+        while (item := backlog.get()) is not None:
+            owner, payload = item  # an episode index and a row, or None and a mark id (both picklable)
+            try:
+                if owner is None:
+                    self._marks.pop(payload).set()
+                    continue
+                try:
+                    if not self.shard._cancelled:
+                        self.shard.episodes[owner].tracking.observe(payload)
+                finally:
+                    self.shard._frame_validated(owner, payload["frame_index"])
+            except Exception:  # noqa: BLE001 - a rule must never break recording
+                logger.exception("tracking rules failed")
+                if owner is None and payload in self._marks:
+                    self._marks.pop(payload).set()
 
     # -- setup -------------------------------------------------------------------------------------------------
     def free_gib(self, parent: Path) -> float | None:
@@ -80,10 +117,25 @@ class Validator:
 
         return emit
 
-    def rows_written(self, episode: EpisodeWriter, rows: list[dict[str, Any]]) -> None:
-        if episode.tracking is not None:
-            for row in rows:
-                episode.tracking.observe(row)
+    def rows_written(self, episode: EpisodeWriter, rows: list[dict[str, Any]]) -> bool:
+        """Hand stored rows to the tracking rules without waiting; False when no rule will read them."""
+        if episode.tracking is None or self._backlog is None:
+            return False
+        for row in rows:
+            self._backlog.put((episode.index, compact_row(row)))
+        return True
+
+    def await_tracking(self, episode: EpisodeWriter) -> None:
+        """Wait, off the producer path, until the rules have seen every row handed over for ``episode``."""
+        if self._backlog is None or episode.tracking is None:
+            return
+        mark = threading.Event()
+        key = next(self._mark_ids)
+        self._marks[key] = mark
+        self._backlog.put((None, key))
+        while not mark.wait(0.1):
+            if self.shard._cancelled:
+                return
 
     # -- video -------------------------------------------------------------------------------------------------
     def video_reserved(self, episode: EpisodeWriter, video_id: str, path: Path) -> None:
@@ -115,6 +167,7 @@ class Validator:
     # -- episode close -----------------------------------------------------------------------------------------
     def episode_verified(self, episode: EpisodeWriter, stamps: np.ndarray, decoded: dict[str, int]) -> None:
         if self.capture:
+            self.await_tracking(episode)
             closing.close_capture(self.shard, episode, stamps, decoded)
 
     def audit_episode(self, episode: EpisodeWriter, rows_path: Path) -> None:
@@ -126,5 +179,11 @@ class Validator:
             closing.audit_shard(self.shard, sink)
 
     def stop(self, *, cancel: bool = False) -> None:
+        """Finish queued rules (or drop them when ``cancel``), then end the helper threads."""
+        if self._backlog is not None:
+            self._backlog.close()
+            if self._tracker is not None and threading.current_thread() is not self._tracker:
+                self._tracker.join()
+            self._backlog.release()
         if self._worker is not None:
             self._worker.stop(cancel=cancel)

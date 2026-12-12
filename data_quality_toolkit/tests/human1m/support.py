@@ -187,12 +187,19 @@ class World:
     shard: Any
     findings: list[ValidationFinding] = field(default_factory=list)
 
+    def settle(self) -> list[ValidationFinding]:
+        """Wait until every finding raised so far reached the handler (delivery is on a thread of its own)."""
+        self.shard._await_deliveries()
+        return self.findings
+
     def rules(self, severity: str | None = "error") -> list[str]:
         """Codes of the findings seen so far, optionally of one severity."""
+        self.settle()
         return [f.code for f in self.findings if severity is None or f.severity == severity]
 
     def of(self, **match: Any) -> list[ValidationFinding]:
         """Findings whose attributes equal ``match``."""
+        self.settle()
         return [f for f in self.findings if all(getattr(f, k) == v for k, v in match.items())]
 
     @property
@@ -202,6 +209,7 @@ class World:
 
     def blocked(self, episode_index: int | None = None) -> list[str]:
         """Codes of publication-blocking findings, optionally for one episode."""
+        self.settle()
         return [
             f.code
             for f in self.findings

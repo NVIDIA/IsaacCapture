@@ -229,8 +229,8 @@ def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp
 
     world = make_world(tmp_path, handler=fail)
     episode = world.shard.begin_episode(metadata("ep-1", country=None, task=None), calibration())
+    world.shard._await_deliveries()
     assert len(seen) == 2
-    assert world.shard._inflight == 0
     write_rows(episode, 1)
     episode.end_episode()  # Unsubmitted videos also exercise the handler on the verification worker.
     done = threading.Event()
@@ -242,23 +242,18 @@ def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp
     world.shard.discard()
 
 
-def test_an_interrupt_during_deferred_delivery_settles_the_whole_batch(tmp_path, monkeypatch):
-    world = make_world(tmp_path)
-    real = world.shard._call_handler
+def test_an_interrupt_in_one_handler_call_does_not_stop_later_findings(tmp_path):
     calls = []
 
-    def interrupted(finding):
+    def handler(finding):
         calls.append(finding)
         if len(calls) == 1:
-            raise KeyboardInterrupt  # an asynchronous signal lands between handler calls
-        real(finding)
+            raise KeyboardInterrupt  # an asynchronous signal lands in the first handler call
 
-    monkeypatch.setattr(world.shard, "_call_handler", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        world.shard.begin_episode(
-            metadata("ep-1", country=None, task=None), calibration()
-        )  # two backfill findings
-    assert len(calls) == 1 and world.shard._inflight == 0
+    world = make_world(tmp_path, handler=handler)
+    world.shard.begin_episode(metadata("ep-1", country=None, task=None), calibration())  # two backfill findings
     done = threading.Event()
-    threading.Thread(target=lambda: (world.shard.discard(), done.set()), daemon=True).start()
-    assert done.wait(5), "discard waited forever for a finding that was never delivered"
+    threading.Thread(target=lambda: (world.shard._await_deliveries(), done.set()), daemon=True).start()
+    assert done.wait(5), "delivery waited forever for a finding that was never settled"
+    assert len(calls) == 2
+    world.shard.discard()
