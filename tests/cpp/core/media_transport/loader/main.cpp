@@ -45,6 +45,14 @@ void exercise(char** argv)
         rejects([&] { provider.subscriber(gpu, "publisher", "track"); },
                 "does not support the requested receive memory type");
     }
+    check(setenv("MOCK_RELIABLE_ONLY", "1", 1) == 0);
+    {
+        Loader provider(argv[3]);
+        auto session = provider.messages({}, { "peer", "topic" });
+        session->send({ 1 }, mt::Delivery::Reliable);
+        rejects([&] { session->send({ 1 }, mt::Delivery::Lossy); }, "delivery mode");
+    }
+    unsetenv("MOCK_RELIABLE_ONLY");
     check(setenv("MOCK_BAD_CAPS", "1", 1) == 0);
     rejects([&] { Loader invalid(argv[3]); });
     unsetenv("MOCK_BAD_CAPS");
