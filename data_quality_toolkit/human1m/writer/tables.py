@@ -153,12 +153,19 @@ def check_subtask_columns(declared: Any) -> str | None:
     return None
 
 
-def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str]]:
-    """Backfill findings and hard errors for one episode's calibration; malformed shapes are errors, not raises."""
+def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str], dict[str, Any]]:
+    """Backfill findings, hard errors and the first error's evidence for one episode's calibration."""
     findings: list[Issue] = []
     errors: list[str] = []
+    where: dict[str, Any] = {}
+
+    def bad(message: str, **evidence: Any) -> None:
+        errors.append(message)
+        if not where and evidence:
+            where.update(evidence)
+
     if not isinstance(calibration, Mapping):
-        return findings, ["calibration must be a mapping"]
+        return findings, ["calibration must be a mapping"], where
     views = calibration.get("views", {})
     extrinsics = calibration.get("extrinsics", {})
     if not isinstance(views, Mapping):
@@ -192,14 +199,23 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
         elif not listed or not all(isinstance(n, str) and n for n in listed):
             errors.append(f"{video_id} parameter_names must be a nonempty sequence of names")
         elif not values or len(values) != len(listed):
-            errors.append(f"{video_id} intrinsics must be finite numbers, as many as parameter_names")
+            bad(
+                f"{video_id} intrinsics must be finite numbers, as many as parameter_names",
+                video_id=video_id, field=f"calibration.views.{video_id}.intrinsics",
+                observed=len(values or ()), expected=len(listed), unit="parameters",
+            )  # fmt: skip
         else:
             declared = config.calibration_features.get(
                 "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
             )
             if declared is not None and len(values) != declared["shape"][0]:
-                errors.append(
-                    f"{video_id} has {len(values)} intrinsics but its declared shape is {declared['shape'][0]}"
+                bad(
+                    f"{video_id} has {len(values)} intrinsics but its declared shape is {declared['shape'][0]}",
+                    video_id=video_id,
+                    field=f"calibration.views.{video_id}.intrinsics",
+                    observed=len(values),
+                    expected=declared["shape"][0],
+                    unit="parameters",
                 )
     for name, matrix in extrinsics.items():
         if matrix is None:
@@ -210,8 +226,13 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
         except (TypeError, ValueError):
             arr = None
         if arr is None or not is_rigid(arr):
-            errors.append(f"extrinsic {name} is not a rigid 4x4 transform")
-    return findings, errors
+            bad(
+                f"extrinsic {name} is not a rigid 4x4 transform",
+                field=f"calibration.extrinsics.{name}",
+                observed="nonrigid",
+                expected="rigid 4x4",
+            )
+    return findings, errors, where
 
 
 # -- staged rows ---------------------------------------------------------------------------------------------
@@ -285,10 +306,24 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
     stored = stamps.astype(np.float32)
-    if frames and not (np.isfinite(stored).all() and (np.diff(stored) > 0).all()):
-        block("frame.timestamp.precision", "timestamps are not finite and strictly increasing as float32")
+    broken = ~np.isfinite(stored)
+    broken[1:] |= ~(stored[1:] > stored[:-1])
+    if frames and broken.any():
+        at = int(np.argmax(broken))
+        block(
+            "episode.timestamp_integrity",
+            f"stored timestamp {float(stored[at])!r} at frame {at} is not finite and greater than the one before",
+            frame_index=at, field="timestamp", observed=float(stored[at]),
+            expected=float(stored[at - 1]) if at else None, unit="s",
+        )  # fmt: skip
+    shard.validator.audit_episode(episode, path)
     if frames == 0:
-        block("episode.empty", "the episode has no observations")
+        block(
+            "episode.required_source", "the episode has no observations",
+            field="observations", observed=0, expected=1, unit="data items",
+        )  # fmt: skip
+    decoded: dict[str, int] = {}
+    no_data: set[str] = set()
     for video_id, geometry in shard.config.views.items():
         if shard._cancelled:
             return
@@ -296,7 +331,18 @@ def finalize_episode(episode: EpisodeWriter) -> None:
         if entry is not None and entry.get("failed"):
             continue
         if entry is None or entry["frames"] is None:
-            block("video.missing", f"{video_id} was not submitted", "video", video_id=video_id)
+            no_data.add(video_id)
+            block(
+                "episode.required_source", f"{video_id} was not submitted",
+                video_id=video_id, observed=0, expected=1, unit="data items",
+            )  # fmt: skip
+            continue
+        shard.validator.await_video(episode, video_id)
+        if not entry["path"].is_file():
+            block(
+                "video.missing", f"{video_id} has no file at its reserved path", "video",
+                video_id=video_id, path=str(entry["path"].relative_to(shard.staging)),
+            )  # fmt: skip
             continue
         try:
             info = media.probe(entry["path"])
@@ -304,6 +350,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
             continue
         entry["info"] = info
+        decoded[video_id] = info.frames
         if info.start is None or info.end is None:
             block(
                 "video.interval",
@@ -342,14 +389,30 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video.codec", f"{video_id} is {info.codec}", "video", video_id=video_id,
                 observed=info.codec, expected=entry["codec"],
             )  # fmt: skip
-        if not (info.frames == entry["frames"] == frames):
+        if entry["frames"] == 0:
+            no_data.add(video_id)
             block(
-                "video.frame_count",
-                f"{video_id}: decoded {info.frames}, reported {entry['frames']}, observations {frames}",
-                "video", video_id=video_id, observed=info.frames, expected=frames, unit="frames",
+                "episode.required_source", f"{video_id} delivered no images",
+                video_id=video_id, observed=0, expected=1, unit="data items",
+            )  # fmt: skip
+        elif info.frames != entry["frames"]:
+            block(
+                "video.frame_count_mismatch",
+                f"{video_id}: decoded {info.frames} images, {entry['frames']} reported",
+                "video", video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
             )  # fmt: skip
         for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
+    for video_id, count in decoded.items():
+        if video_id not in no_data and count != frames:
+            others = ", ".join(f"{v} ({n})" for v, n in decoded.items() if v != video_id)
+            block(
+                "video.frame_parity",
+                f"{video_id} decodes {count} images for {frames} observation rows"
+                + (f"; compared with {others}" if others else ""),
+                video_id=video_id, observed=count, expected=frames, unit="frames",
+            )  # fmt: skip
+    shard.validator.episode_verified(episode, stamps, decoded)
     tier, per_frame = _annotations(episode, stamps, block)
     if not episode.blocked:
         shard.sink.add_episode(episode, stamps, tier, per_frame)
@@ -401,6 +464,8 @@ class ShardSink:
         self.writer: Any = None
         self.views: dict[str, tuple[int, int, str]] = {}
         self._schema = schema.arrow_schema(shard.extra)
+        self.data_schema = self._schema
+        self.episodes_schema: Any = None
 
     def add_episode(self, episode, stamps, tier, which) -> None:
         import pyarrow as pa
@@ -499,6 +564,9 @@ class ShardSink:
             return
         try:
             self._write_metadata()
+            shard.validator.audit_shard(self)
+            if shard.failed:
+                return
             problem = self._self_check()
             if problem:
                 block("shard.verify", problem)
@@ -632,6 +700,7 @@ class ShardSink:
                 put("task_diversity_id", pa.large_string(), m.get("task_diversity_id"))
             put("tasks", pa.list_(pa.string()), [m["task"]] if m.get("task") else [])
         table = pa.table({k: pa.array(v, t) for k, (t, v) in cols.items()})
+        self.episodes_schema = table.schema
         path = self.shard.staging / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(table, path)

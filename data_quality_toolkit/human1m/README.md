@@ -17,3 +17,5 @@ presentation interval and the keyframe-spacing check.
 
 Every call returns immediately except `end_shard` and `discard`, which wait for queued work and pending validation
 callbacks.
+- [Validation API guide](writer/validator/README.md): validation levels, the finding fields and thread guarantees.
+- [Validation rules](writer/validator/checks.md): every rule code with its level, thresholds and evidence.

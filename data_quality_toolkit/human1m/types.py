@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -60,6 +60,9 @@ class ShardConfig:
     letters, digits and underscores) to its delivered pixel size. ``subtask_columns`` maps extra subtask
     column names to ``{"type": ..., "description": ...}``. ``calibration_features`` declares
     ``camera_intrinsics/<cam>`` and per-frame ``camera_extrinsics/T_<i>_<j>`` observation columns.
+    ``capture_policy`` overrides recording-health thresholds (a mapping of
+    :class:`~data_quality_toolkit.human1m.writer.validator.CapturePolicy` field names); it only matters at
+    validation level ``capture`` and above.
     """
 
     layout: str
@@ -68,3 +71,49 @@ class ShardConfig:
     vendor_id: str | None = None
     subtask_columns: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     calibration_features: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    capture_policy: Mapping[str, float] | None = None
+
+
+@dataclass(frozen=True)
+class Measured:
+    """A source value that one real measurement supplied, taken at ``at`` seconds on the episode clock."""
+
+    at: float
+
+
+@dataclass(frozen=True)
+class Interpolated:
+    """A source value interpolated between real samples taken at ``before`` and ``after`` (episode seconds)."""
+
+    before: float
+    after: float
+
+
+@dataclass(frozen=True)
+class ClockSegment:
+    """Maps presented images ``start_index <= i < end_index`` of a video to the episode clock.
+
+    The mapped time of an image with presentation time ``pts`` seconds is
+    ``episode_anchor + (pts - pts_anchor) * rate``. ``synced_at`` is when the clock offset was measured, and
+    ``uncertainty`` its bound, both in episode seconds; None leaves the assessment unknown.
+    """
+
+    start_index: int
+    end_index: int
+    pts_anchor: float
+    episode_anchor: float
+    rate: float = 1.0
+    synced_at: float | None = None
+    uncertainty: float | None = None
+
+
+@dataclass(frozen=True)
+class VideoTiming:
+    """What the submitted MP4's presentation times mean.
+
+    ``basis`` is ``"capture"`` when they preserve measured capture spacing, including gaps, and
+    ``"playback"`` for a generated timeline. ``segments`` map image indices to the episode clock.
+    """
+
+    basis: str
+    segments: Sequence[ClockSegment] = ()

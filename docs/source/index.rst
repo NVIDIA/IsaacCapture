@@ -114,6 +114,8 @@ Table of Contents
    references/televiz
    references/camera_streaming
    references/human1m_user_guide
+   references/human1m_validation
+   references/human1m_validation_rules
    references/human1m_writer
    references/pose_provider
    references/mcap_record_replay
