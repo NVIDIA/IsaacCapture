@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <iterator>
 #include <stdexcept>
 
@@ -43,6 +44,12 @@ CameraConfig read_camera(const std::string& path, const YAML::Node& id, const YA
         if (setting.first.Scalar() == "backend")
         {
             camera.backend = setting.second.Scalar();
+        }
+        else if (setting.first.Scalar() == "calibration")
+        {
+            // A file named without its directory is beside the configuration that names it.
+            camera.calibration =
+                (std::filesystem::absolute(path).parent_path() / setting.second.Scalar()).lexically_normal().string();
         }
         else
         {

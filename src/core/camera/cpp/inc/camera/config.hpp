@@ -30,7 +30,9 @@ struct PluginConfig
  * cameras:
  *   head:
  *     backend: synthetic
- *     width: 1920        # anything but `backend` is an option of that backend
+ *     width: 1920        # an option of that backend, as is anything but the lines named here
+ *     calibration: head.yaml   # optional: the camera's calibration file (calibration.hpp),
+ *                              # beside this file unless it is named with its directory
  * slots: 8               # optional
  * @endcode
  *

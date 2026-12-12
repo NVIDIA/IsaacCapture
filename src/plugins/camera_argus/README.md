@@ -148,7 +148,9 @@ An option the plugin does not know is an error. A sensor belongs to one camera.
   buffer to the board's encoder or image hardware says the range itself. Argus does not say
   which matrix its chroma is in, and the plugin states none (`color_matrix` is unknown).
 - **No lens and no pose.** Argus does not give them for these sensors, so a stream has
-  neither, and its `shutter` is unknown. The plugin publishes no inertial sensor.
+  neither unless the camera is given a calibration file (`calibration=FILE`, "A camera's
+  calibration file" in the [camera library's README](../../core/camera/README.md)). Its
+  `shutter` is unknown. The plugin publishes no inertial sensor.
 
 - **Slow to start.** Argus takes two to three seconds to deliver a sensor's first image, and
   about five for a pair at 1920x1080. Until then `next` returns nothing, which ends a loop

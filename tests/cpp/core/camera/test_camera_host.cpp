@@ -321,10 +321,16 @@ TEST_CASE("a camera argument names an id and options, and the camera is the plug
     REQUIRE(full.options.at("width") == "640");
     REQUIRE(full.options.at("format") == "gray8");
 
+    // A calibration file is the camera's, and not an option for the backend to read.
+    const CameraConfig calibrated = parse_camera_argument("head:width=640,calibration=/etc/cameras/head.yaml", "rig");
+    REQUIRE(calibrated.calibration == "/etc/cameras/head.yaml");
+    REQUIRE(calibrated.options.size() == 1);
+    REQUIRE(full.calibration.empty());
+
     // What follows the id is options, each KEY=VALUE. Options with no id before them are not a
     // camera of that name.
-    for (const char* malformed : { "", ":width=640", "width=640", "width=640,height=480", "head:synthetic",
-                                   "head:width", "head:=3", "head:width=1,width=2" })
+    for (const char* malformed : { "", ":width=640", "width=640", "width=640,height=480", "head:synthetic", "head:width",
+                                   "head:=3", "head:width=1,width=2", "head:calibration=a.yaml,calibration=b.yaml" })
     {
         REQUIRE_THROWS_WITH(parse_camera_argument(malformed, "synthetic"), ContainsSubstring("ID[:KEY=VALUE"));
     }

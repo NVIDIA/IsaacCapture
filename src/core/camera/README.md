@@ -43,6 +43,8 @@ What is in it, included as `<camera/NAME.hpp>` from the target `camera::camera`:
 - `options.hpp`: `OptionReader`, how a backend reads a camera's options, so that one it does
   not know is an error.
 - `config.hpp`: `load_config_file`, the cameras a configuration file names for one backend.
+- `calibration.hpp`: `load_calibration_file`, the lens and the pose of a camera's streams
+  from a file, for a camera whose SDK gives none.
 - `camera_plugin.hpp`: `run_camera_plugin`, everything a camera plugin's `main` does.
 
 ## Terms
@@ -291,7 +293,9 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   or an encoder that signals what it carries, takes them from here. They mean nothing for an
   RGB or a gray format.
 - **What a camera does not say is empty**, not zero. A camera whose SDK has no calibration
-  has no `intrinsics`, and a reader asks before it uses them. A shutter, a capture moment, a
+  has no `intrinsics`, unless it was given a calibration file
+  ([A camera's calibration file](#a-cameras-calibration-file)), and a reader asks before it
+  uses them. A shutter, a capture moment, a
   colour range and a colour matrix the camera does not say are `UNKNOWN`.
 - **Inertial samples** are what the camera's inertial sensor measured, if it has one
   (`group().imu`): a time on the host's monotonic clock, the same clock as a frame set's
@@ -464,6 +468,60 @@ plugins. A file that names cameras, but none for this plugin's backend, stops th
 an error that names the file and lists its cameras with their backends. That is how a
 misspelt backend shows.
 
+**A camera's calibration file.** A camera whose SDK holds no calibration publishes no
+`intrinsics` and no `pose`. Its lens and its sensors' poses then come from a file, named in
+the camera's configuration as `calibration:`, or as `calibration=FILE` in `--camera`. It is
+a setting of the camera as `backend:` is, read by this library and never shown to the
+backend, so it is the same for every camera plugin. A file named without its directory is
+beside the configuration file that names it.
+
+```yaml
+# ~/.config/isaaccapture/cameras.yaml
+cameras:
+  head:
+    backend: argus
+    left: 0
+    right: 1
+    calibration: head.yaml
+```
+
+```yaml
+# ~/.config/isaaccapture/head.yaml
+streams:
+  left:
+    width: 1920                # the image the intrinsics are for
+    height: 1080
+    intrinsics:
+      fx: 1052.4
+      fy: 1051.9
+      cx: 961.3
+      cy: 542.7
+      distortion_model: opencv   # none, opencv or fisheye; none when left out
+      distortion: [-0.041, 0.012, 0.0003, -0.0002, 0.0]
+    pose:
+      position: [0.0, 0.0, 0.0]           # metres
+      orientation: [0.0, 0.0, 0.0, 1.0]   # x y z w
+  right:
+    pose:
+      position: [0.12, 0.0, 0.0]
+      orientation: [0.0, 0.0, 0.0, 1.0]
+```
+
+The file lists streams by the name that follows the camera's id in the stream's id: `left`
+for `head/left`, `0` for the one stream of a single sensor. A stream has `intrinsics`, a
+`pose` or both, with the meanings of
+[Camera parameters and inertial samples](#camera-parameters-and-inertial-samples); `width`
+and `height` go with `intrinsics` and say which image they were measured on. What the file
+says of a stream takes the place of what the camera says, so a camera with a calibration of
+its own can be given a better one; what the file leaves out stays the camera's. The images
+are published as they are: the file describes them and changes none.
+
+The file is read once, when the plugin starts, and a file that cannot be read stops the
+plugin as any mistake in the configuration does: one that is not there, or a name its form
+does not have. Whether its numbers are a lens and a pose, and whether it is for the camera,
+its streams and their size, shows when the camera is opened: at the start that stops the
+plugin too, and for a camera that comes later the camera is left out and the log says why.
+
 **A camera that is not there, or goes away.** A plugin runs with whichever of its cameras
 are there, also with none. Every two seconds it looks again for each camera that is not
 running, and it serves a camera from when it is first opened; until then a reader that asks
@@ -581,7 +639,9 @@ settings its own purpose needs, and what it does about a lost or late frame is i
 
 **What a camera knows of itself goes into its description.** A stream's `intrinsics` are for
 the image as the source publishes it: a source that asks its SDK for a scaled, cropped or
-rectified image gives the parameters of that image. A `pose` is relative to the camera's
+rectified image gives the parameters of that image. A source whose SDK has no calibration
+gives none, and does not read one from a file of its own: the library does that for every
+plugin ([A camera's calibration file](#a-cameras-calibration-file)). A `pose` is relative to the camera's
 reference frame, which the plugin's README names, and one frame serves every camera of a
 device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says,
 and a `color_range` and a `color_matrix` what the SDK writes a luma and chroma image in.

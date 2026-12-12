@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "calibration.hpp"
 #include "camera_source.hpp"
 #include "publisher.hpp"
 
@@ -43,11 +44,15 @@ public:
      * back under its id: it goes on in its group, its pools and its sample ring, and readers
      * see a restart. The group's description stays as it was first given.
      * @param slot_count For streams the camera described without one.
-     * @throws std::invalid_argument if the camera's description is not usable, its id is taken
-     * by a camera that runs, or it comes back with other streams or another inertial sensor
-     * than it had.
+     * @param calibration The lens and the pose of streams as a calibration file gives them,
+     * which take the place of what the camera says.
+     * @throws std::invalid_argument if the camera's description is not usable, the calibration
+     * is not for its streams, its id is taken by a camera that runs, or it comes back with
+     * other streams or another inertial sensor than it had.
      */
-    void add_camera(std::unique_ptr<CameraSource> source, std::uint32_t slot_count = DEFAULT_SLOT_COUNT);
+    void add_camera(std::unique_ptr<CameraSource> source,
+                    std::uint32_t slot_count = DEFAULT_SLOT_COUNT,
+                    const Calibration& calibration = {});
 
     /**
      * @brief Stop and let go of every camera whose source says its camera is lost, and return

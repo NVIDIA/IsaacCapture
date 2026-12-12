@@ -48,7 +48,8 @@ private:
 
 /**
  * @brief Parse one `--camera` argument of a plugin: ID[:KEY=VALUE[,KEY=VALUE]...]. The camera
- * is the plugin's own, so it gets `backend`, the name of the plugin's backend.
+ * is the plugin's own, so it gets `backend`, the name of the plugin's backend. `calibration`
+ * names the camera's calibration file and is not an option of the backend.
  * @throws std::invalid_argument if it does not have that form.
  */
 CameraConfig parse_camera_argument(std::string_view argument, std::string_view backend);
