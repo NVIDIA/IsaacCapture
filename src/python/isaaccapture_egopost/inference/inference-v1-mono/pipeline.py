@@ -22,12 +22,14 @@ import time
 from pathlib import Path
 
 from inference.camera.types import ImageData
-from inference.pipeline.predictor import EgoHandPredictor
 from inference.hand_detector_2d.hand_bbox_detector import (
     HandBBoxDetector,
+    allows_frame_batching,
     pad_hand_bboxes,
 )
 from inference.perf import PerfReporter, PerfStage
+
+from .predictor import EgoHandPredictor
 
 log = logging.getLogger(__name__)
 
@@ -112,8 +114,8 @@ class EgoHandInferencePipeline:
             ``images_bgr`` indexed by image ID, plus ``bboxes_per_image`` and
             ``faces_per_hand`` for overlay rendering.
         """
-        smooth_bboxes = getattr(self.bbox_detector, "requires_full_clip", False)
-        if smooth_bboxes and defer_smoothing:
+        needs_clip_times = getattr(self.bbox_detector, "requires_frame_times", False)
+        if defer_smoothing and not allows_frame_batching(self.bbox_detector):
             raise ValueError(
                 "Offline bbox smoothing requires a complete clip before EgoHand cropping"
             )
@@ -151,7 +153,7 @@ class EgoHandInferencePipeline:
                 images_bgr=inference_images_bgr,
                 hands=self.hands,
                 output_paths_per_hand=bbox_paths if source_camera is None else None,
-                **({"frame_times": frame_times} if smooth_bboxes else {}),
+                **({"frame_times": frame_times} if needs_clip_times else {}),
             )
 
             per_frame_bbox_detection_time = (

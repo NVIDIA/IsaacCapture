@@ -7,17 +7,18 @@ Usage:
     python inference/scripts/run_egohand_three_stage.py --queue queue.json \\
         [--mode thr|proc|serial] [--summary summary.json] [--claim_dir DIR] \\
         [--backbone_compile off|block|whole] [--backbone_bf16_weights] \\
-        -- <run_egohand_inference_pipeline.py arguments>
+        -- <shared inference arguments>
 
 ``queue.json`` has ``{"items": [{"name", "video", "intrinsics", "out_root"}, ...]}``.
+Rendering is opt-in (``--save_videos`` or ``--save_images`` after ``--``).
 Exit codes: 0 all ok, 3 queue completed with per-item failures, 1 fatal CUDA/runtime
-abort, 2 invalid input. See ``inference/pipeline/three_stage.py`` for stage details.
+abort, 2 invalid input. See ``inference/inference-v1-mono/pipeline_three_stage.py``
+for stage details.
 """
 
 # ruff: noqa: E402
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import sys
@@ -35,19 +36,14 @@ PROJECT_ROOT = _HERE.parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# Same module-level setup as `python run_egohand_inference_pipeline.py`
-# (torch.load patch, sys.path); also runs in the spawned proc-mode children,
-# which import this file as their main module.
-_CLI_PATH = _HERE.parent / "run_egohand_inference_pipeline.py"
-_spec = importlib.util.spec_from_file_location("egopost_cli", _CLI_PATH)
-cli = importlib.util.module_from_spec(_spec)
-sys.modules.setdefault("egopost_cli", cli)
-_spec.loader.exec_module(cli)
-
 import torch
 
+from inference.hand_detector_2d.configs import validate_detector_config
 from inference.media.runtime_profile import get_runtime_profile
-from inference.pipeline import three_stage as ts
+from inference.perf.collector import write_json_atomic
+from inference.pipeline import pipeline_three_stage as ts
+from inference.pipeline.cli import QUEUE_SCOPE
+from inference.scripts import run_egohand_inference_pipeline as cli
 
 #: Exit status when the queue ran to the end but some items failed.
 EXIT_SOME_ITEMS_FAILED = 3
@@ -55,10 +51,13 @@ EXIT_SOME_ITEMS_FAILED = 3
 
 def parse_driver_args(argv):
     ap = argparse.ArgumentParser(
-        description=(__doc__ or "Model-resident three-stage EgoHand driver.").split(
-            "\n\n"
-        )[0]
+        description=QUEUE_SCOPE,
+        epilog="Pass inference options after --. See --queue queue.json -- --help for those options.",
     )
+    try:
+        profile = get_runtime_profile()
+    except ValueError as exc:
+        ap.error(str(exc))
     ap.add_argument(
         "--queue", required=True, help="Queue JSON file listing video items."
     )
@@ -113,7 +112,7 @@ def parse_driver_args(argv):
         "--warm_detector",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Warm up RT-DETR ONNX batch sizes at startup.",
+        help="Warm up the detector at startup if it supports warm-up.",
     )
     ap.add_argument(
         "--trim_models",
@@ -128,9 +127,11 @@ def parse_driver_args(argv):
     )
     ap.add_argument(
         "--backbone_compile",
-        choices=ts.BACKBONE_COMPILE_SCOPES,
+        choices=ts.BACKBONE_COMPILE_SCOPES if profile.compilation else ("off",),
         default=None,
-        help="Compile DINOv3 backbone with deterministic Inductor options (off|block|whole).",
+        help="Compile the DINOv3 backbone with deterministic Inductor options."
+        if profile.compilation
+        else "This runtime profile does not support compilation.",
     )
     ap.add_argument(
         "--backbone_bf16_weights",
@@ -165,43 +166,139 @@ def parse_driver_args(argv):
 def check_supported(args) -> None:
     """Reject the pipeline options the three-stage driver does not implement."""
     unsupported = []
-    if not args.no_save_videos:
-        unsupported.append("overlay videos (pass --no_save_videos)")
-    if args.save_images:
-        unsupported.append("--save_images")
-    if getattr(args, "save_crop_overlays", False):
-        unsupported.append("--save_crop_overlays")
-    if args.save_npzs:
-        unsupported.append("--save_npzs")
-    if args.per_frame_results:
-        unsupported.append("--per_frame_results")
-    if args.postprocessing_qc:
-        unsupported.append("--postprocessing_qc")
     if args.frame_batch_size is not None:
-        unsupported.append("--frame_batch_size")
-    if args.max_seconds is not None:
-        unsupported.append("--max_seconds")
-    if args.perf_output:
-        unsupported.append("--perf_output")
+        unsupported.append(
+            "--frame_batch_size (use the original pipeline with saved boxes)"
+        )
     if not args.device.startswith("cuda"):
         unsupported.append(f"--device {args.device}")
     if unsupported:
         cli.reject_input(
             "run_egohand_three_stage.py does not support: " + ", ".join(unsupported)
         )
+    if args.save_crop_overlays:
+        if args.perspective_cropping:
+            cli.reject_input(
+                "--save_crop_overlays requires non-perspective pinhole crops"
+            )
+        if args.no_save_videos and not args.save_images:
+            cli.reject_input(
+                "--save_crop_overlays needs --save_images or --save_videos"
+            )
 
 
 def default_summary_path(requests, claim_dir) -> str:
     """Next to the first item's out_root; per process when workers share a queue
     (``--claim_dir``), so they do not overwrite each other's summary."""
     name = (
-        f"three_stage_summary_{os.getpid()}.json"
+        f"three_stage_summary_{os.getpid()}_{uuid.uuid4().hex[:12]}.json"
         if claim_dir
         else "three_stage_summary.json"
     )
     return os.path.join(
         os.path.dirname(requests[0].out_root) if requests else ".", name
     )
+
+
+def _validate_report_paths(opt, args, requests, destinations, summary, detector_inputs):
+    """Reports must not replace queue inputs, claim files or per-clip artifacts."""
+    reports = {Path(summary).resolve()}
+    if args.perf_output:
+        if opt.claim_dir:
+            raise ValueError(
+                "--perf_output cannot be shared with --claim_dir; use per-video perf.json"
+            )
+        perf = Path(args.perf_output).resolve()
+        if perf in reports:
+            raise ValueError("--perf_output and --summary must be different files")
+        reports.add(perf)
+
+    implicit = {dest / "quality_control.json" for dest in destinations}
+    if not args.perf_output:
+        implicit.update(dest / "perf.json" for dest in destinations)
+    if reports & implicit:
+        raise ValueError("Report path conflicts with a per-clip report")
+    inputs = [opt.queue, args.bbox_detector_config, args.egohand_ckpt]
+    for request in requests:
+        inputs.extend([request.video, request.intrinsics])
+    for path in inputs:
+        if (
+            path
+            and str(path).endswith("_bbox.json")
+            and Path(path).resolve().parent in destinations
+        ):
+            raise ValueError(f"Detector output would overwrite input {path}")
+    protected = reports | implicit
+    for path in [*inputs, *detector_inputs]:
+        if path and Path(path).resolve() in protected:
+            raise ValueError(f"Report path would overwrite input {path}")
+
+    for report in reports:
+        if report.is_dir():
+            raise ValueError(f"Report path is a directory: {report}")
+        if (
+            opt.claim_dir
+            and report.parent == Path(opt.claim_dir).resolve()
+            and report.suffix == ".claim"
+        ):
+            raise ValueError(f"Report path would overwrite a worker claim: {report}")
+        if report in destinations or (
+            destinations.intersection(report.parents)
+            and (
+                report.name.endswith("_bbox.json")
+                or report.suffix in {".npz", ".mp4", ".jpg"}
+            )
+        ):
+            raise ValueError(f"Report path conflicts with clip output: {report}")
+
+
+def load_queue(opt, args, detector_cfg):
+    """Resolve per-video calibration and detect conflicting output paths."""
+    try:
+        with open(opt.queue) as fh:
+            items = json.load(fh)["items"]
+        if not isinstance(items, list):
+            raise ValueError("'items' must be a list")
+        requests = []
+        destinations = set()
+        for i, item in enumerate(items):
+            for key in ("name", "video", "out_root"):
+                if not isinstance(item[key], str) or not item[key]:
+                    raise ValueError(f"items[{i}].{key} must be a non-empty string")
+            intrinsics = item.get("intrinsics")
+            if intrinsics is not None and (
+                not isinstance(intrinsics, str) or not intrinsics.strip()
+            ):
+                raise ValueError(
+                    f"items[{i}].intrinsics must be a non-empty path or null"
+                )
+            intrinsics = intrinsics or args.intrinsics_json
+            if (args.postprocessing_qc or args.perspective_cropping) and not intrinsics:
+                raise ValueError(
+                    f"QC and perspective crops require items[{i}].intrinsics or --intrinsics_json"
+                )
+            request = ts.ClipRequest(
+                index=i,
+                name=item["name"],
+                video=item["video"],
+                intrinsics=intrinsics,
+                out_root=item["out_root"],
+            )
+            dest = (Path(request.out_root) / Path(request.video).stem).resolve()
+            if dest in destinations:
+                raise ValueError(f"multiple items would write to {dest}")
+            destinations.add(dest)
+            requests.append(request)
+        summary = opt.summary or default_summary_path(requests, opt.claim_dir)
+        detector_inputs = validate_detector_config(
+            detector_cfg, [r.video for r in requests]
+        )
+        _validate_report_paths(
+            opt, args, requests, destinations, summary, detector_inputs
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        cli.reject_input(f"Invalid --queue file {opt.queue!r}: {exc}")
+    return requests, summary
 
 
 def exit_status(run_status: str, records: list) -> int:
@@ -270,7 +367,7 @@ def code_version() -> dict:
 
 
 # Environment variable -> (value, torch._inductor.config attribute, attribute
-# value) for a compiled backbone; why: three_stage.DETERMINISTIC_INDUCTOR_OPTIONS.
+# value) for a compiled backbone; why: pipeline_three_stage.DETERMINISTIC_INDUCTOR_OPTIONS.
 COMPILE_ENV = {
     "TORCHINDUCTOR_DYNAMIC_SCALE_RBLOCK": ("0", "dynamic_scale_rblock", False),
     "TORCHINDUCTOR_DETERMINISTIC": ("1", "deterministic", True),
@@ -283,7 +380,7 @@ def setup_compile_env(opt, scope: str) -> dict:
     COMPILE_ENV (also applied to an already imported Inductor config) and a
     TORCHINDUCTOR_CACHE_DIR per code version. Dynamo resets the global
     ``deterministic`` after each traced frame; the backbone compiles get it from
-    their options (three_stage.DETERMINISTIC_INDUCTOR_OPTIONS).
+    their options (pipeline_three_stage.DETERMINISTIC_INDUCTOR_OPTIONS).
     """
     config = sys.modules.get("torch._inductor.config")
     config_was_imported = config is not None
@@ -380,12 +477,19 @@ def cuda_mem(device: str | torch.device | None = None) -> dict:
 
 def main():
     opt, pipeline_cli = parse_driver_args(sys.argv[1:])
-    sys.argv = [str(_CLI_PATH)] + pipeline_cli
-    args = cli.parse_pipeline_args(epilog=cli.__doc__, require_io=False)
+    args = cli.parse_pipeline_args(pipeline_cli, epilog=__doc__, require_io=False)
     check_supported(args)
     compile_scope = resolve_backbone_compile(opt, args)
     check_backbone_compile_supported(compile_scope)
     check_bf16_weights_dtype(opt, args)
+    if not args.bbox_detector_config:
+        cli.reject_input("--bbox_detector_config is required.")
+    try:
+        detector_cfg = cli._load_detector_config(args.bbox_detector_config)
+    except cli.DetectorConfigError as exc:
+        cli.reject_input(str(exc))
+    requests, summary_path = load_queue(opt, args, detector_cfg)
+    cli.check_gpu_visible(args.device)
     backbone_env = (
         setup_compile_env(opt, compile_scope) if compile_scope != "off" else None
     )
@@ -396,16 +500,9 @@ def main():
             + f" TORCHINDUCTOR_CACHE_DIR={backbone_env['inductor_cache_dir']}",
             flush=True,
         )
-    cli.check_gpu_visible(args.device)
     if opt.switch_interval:
         sys.setswitchinterval(opt.switch_interval)
     hands = ["left", "right"] if args.hand == "both" else [args.hand]
-    if not args.bbox_detector_config:
-        cli.reject_input("--bbox_detector_config is required.")
-    try:
-        detector_cfg = cli._load_detector_config(args.bbox_detector_config)
-    except cli.DetectorConfigError as exc:
-        cli.reject_input(str(exc))
     if args.egohand_ckpt is None:
         args.egohand_ckpt = cli.hf_download(args.egohand_ckpt_hf_path)
     if args.soma_hand_assets is None:
@@ -413,28 +510,15 @@ def main():
 
         args.soma_hand_assets = str(get_assets_dir())
 
-    try:
-        with open(opt.queue) as fh:
-            queue_data = json.load(fh)
-        queue_items = queue_data["items"]
-        if not isinstance(queue_items, list):
-            raise TypeError("'items' must be a list")
-        requests = [
-            ts.ClipRequest(
-                index=i,
-                name=item["name"],
-                video=item["video"],
-                intrinsics=item.get("intrinsics") or args.intrinsics_json,
-                out_root=item["out_root"],
-            )
-            for i, item in enumerate(queue_items)
-        ]
-    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        cli.reject_input(f"Invalid --queue file {opt.queue!r}: {exc}")
-    summary_path = opt.summary or default_summary_path(requests, opt.claim_dir)
     cli.prepare_output_dir(Path(summary_path).parent)
+    if args.perf_output:
+        cli.prepare_output_dir(Path(args.perf_output).parent)
     if opt.claim_dir:
         os.makedirs(opt.claim_dir, exist_ok=True)
+        try:
+            Path(summary_path).touch(exist_ok=False)
+        except OSError as exc:
+            cli.reject_input(f"Each worker needs a new --summary path: {exc}")
     for root in sorted({r.out_root for r in requests}):
         cli.prepare_output_dir(Path(root))
 
@@ -445,6 +529,17 @@ def main():
         "device": args.device,
         "dtype": args.dtype,
         "smooth": args.postprocessing_smooth,
+        "max_seconds": args.max_seconds,
+        "postprocessing_qc": args.postprocessing_qc,
+        "qc_max_bad_frac": args.qc_max_bad_frac,
+        "per_frame_results": args.per_frame_results,
+        "save_npzs": args.save_npzs,
+        "perf_output": args.perf_output,
+        "save_videos": not args.no_save_videos,
+        "save_images": args.save_images,
+        "save_crop_overlays": args.save_crop_overlays,
+        "draw_skeleton": args.draw_skeleton,
+        "no_mesh": args.no_mesh,
         "use_perspective_cropping": args.perspective_cropping,
         "soma_batch_size": args.soma_batch_size,
         "mhr_presorted_sparse": args.mhr_presorted_sparse,
@@ -496,10 +591,7 @@ def main():
     }
 
     def flush():
-        tmp = summary_path + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(summary, fh, indent=1, default=str)
-        os.replace(tmp, summary_path)
+        write_json_atomic(summary_path, summary, indent=1, default=str)
 
     def on_record(record):
         record = dict(record)
@@ -512,81 +604,24 @@ def main():
         if opt.mode != "proc":
             record["cuda"] = cuda_mem(args.device)
             record["proc"] = proc_mem()
+        record["output_dir"] = str(
+            Path(record["out_root"]) / Path(record["video"]).stem
+        )
         records.append(record)
         print(
             f"[three_stage] {record['i']} {record['name']} {record['status']} "
             f"wall={record.get('wall_s') or 0:.2f}s frames={record.get('frames')} "
             f"crops={record.get('crops')}"
-            + (f" error={record.get('error')}" if record["status"] != "ok" else ""),
+            + (
+                f" error={record.get('error')}"
+                if record["status"] != "ok"
+                else f" output={record['output_dir']}"
+            ),
             flush=True,
         )
         flush()
 
     if opt.mode == "proc":
-        # The detector is built in the stage-1 process; validate the backend
-        # and config schema here (without creating ORT sessions) so invalid
-        # configs or saved_bboxes fail fast with exit code 2 before loading
-        # two EgoHand copies onto GPU.
-        backend = detector_cfg["detector_backend"]
-        try:
-            spec = (
-                importlib.util.find_spec(
-                    f"inference.hand_detector_2d.configs.{backend}"
-                )
-                if isinstance(backend, str) and backend.isidentifier()
-                else None
-            )
-        except (ModuleNotFoundError, ValueError):
-            spec = None
-        if spec is None:
-            cli.reject_input(
-                f"Unknown detector_backend {backend!r} in the detector config; see "
-                "inference/hand_detector_2d/configs/ for the available backends"
-            )
-        if backend == "saved_bboxes":
-            cli.reject_input(
-                "run_egohand_three_stage.py does not support detectors that report "
-                "boxes in the source frame (saved_bboxes)"
-            )
-        if backend == "rtdetr":
-            from inference.hand_detector_2d.rtdetr.detector import RTDetrConfig
-
-            raw_rtdetr = detector_cfg.get("rtdetr_config") or {}
-            if not isinstance(raw_rtdetr, dict):
-                cli.reject_input("rtdetr_config must be a YAML mapping")
-            try:
-                cfg_obj = RTDetrConfig.from_dict(raw_rtdetr)
-            except (TypeError, ValueError) as exc:
-                cli.reject_input(str(exc))
-            tracking = bool(detector_cfg.get("tracking", False))
-            if cfg_obj.bbox_smoothing and not tracking:
-                cli.reject_input("BBox smoothing requires tracking: true")
-            raw_cleanup = detector_cfg.get("track_cleanup")
-            if raw_cleanup is not None:
-                try:
-                    from inference.hand_detector_2d.rtdetr.track_cleanup.config import (
-                        TrackCleanupConfig,
-                    )
-
-                    cleanup_cfg = TrackCleanupConfig.from_dict(raw_cleanup)
-                    if cleanup_cfg.any_rule and not tracking:
-                        cli.reject_input("track_cleanup requires tracking: true")
-                    if cleanup_cfg.any_rule and cfg_obj.drop_gap_filled:
-                        cli.reject_input(
-                            "track_cleanup requires drop_gap_filled: false"
-                        )
-                    if cleanup_cfg.mediapipe_check:
-                        if not cleanup_cfg.mediapipe_weights:
-                            cli.reject_input(
-                                "mediapipe_check needs track_cleanup.mediapipe_weights"
-                            )
-                        from inference.hand_detector_2d.rtdetr.track_cleanup.mediapipe_check import (
-                            check_weights,
-                        )
-
-                        check_weights(cleanup_cfg.mediapipe_weights)
-                except (FileNotFoundError, TypeError, ValueError) as exc:
-                    cli.reject_input(str(exc))
         summary["ready_at_s"] = None
         print(
             "[three_stage] proc mode: starting P3 (SOMA) and P2 (head), then P1 (prepare)",
@@ -641,10 +676,6 @@ def main():
             )
         except cli.DetectorConfigError as exc:
             cli.reject_input(str(exc))
-        if getattr(bbox_detector, "reports_in_source_frame", False):
-            cli.reject_input(
-                "run_egohand_three_stage.py does not support: detectors that report boxes in the source frame"
-            )
         predictor, load_ms = ts.load_predictor(settings)
         camera_mode = getattr(predictor.model, "camera_mode", "weak_perspective")
         config = ts.stage_config_from_settings(settings, camera_mode)

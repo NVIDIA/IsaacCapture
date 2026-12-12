@@ -1,23 +1,23 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
 
-"""Model-resident EgoHand inference over a queue of videos, in three stages.
+"""EgoHand v1 mono: overlap work across videos to improve queue throughput.
 
-The per-video work of ``run_egohand_inference_pipeline.py`` split so that the
-stages work on different videos at once:
+The handoff to the head is a complete clip, even without tracking. Chunked
+decoding limits source frames, but crops and results can exhaust memory on
+long recordings. See the three-stage memory limits in ``scripts/README.md``.
 
-1. prepare: whole-clip decode, detection + tracking, bbox JSONs, uint8 crops
-   (failed crops dropped where ``predictor.run`` drops them);
+1. prepare: decode, detect or look up hand boxes, then collect uint8 crops
+   for one clip (failed crops dropped where ``predictor.run`` drops them);
 2. head: batches of valid crops in job order, normalized as
    ``crop_and_preprocess`` does, ``forward_step_head`` under autocast;
 3. soma: ``SomaBatcher`` (SOMA decode, mirror), then per clip the source-camera
-   rotation, adaptive smoothing and the results npz. Every SOMA call stays in
-   this stage, in single-video order.
+   rotation, adaptive smoothing, QC, export and optional rendering.
 
 ``ThreadedThreeStage`` runs stages 1-2 on threads (stage 2 on its own CUDA
 stream) and stage 3 on the caller's thread; ``run_process_pipeline`` runs them
 as three processes; ``run_serial`` runs them back to back. A Python error
-fails only its video; a CUDA error aborts the run.
+fails only its video; a fatal CUDA error aborts the run.
 """
 
 from __future__ import annotations
@@ -35,24 +35,40 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 import numpy as np
 import torch
 
-log = logging.getLogger(__name__)
+from inference.hand_detector_2d.configs import build_detector
+from inference.hand_detector_2d.hand_bbox_detector import WholeClipDetector
+from inference.preprocessing.crop import build_crop_record
+
+from .results_io import check_queue_output_layout, staged_exports
+
+log = logging.getLogger("isaaccapture.egopost.pipeline_three_stage")
 
 FPS_FALLBACK = 30.0  # inference.video_io.FPS_FALLBACK
 _END = "__end_of_queue__"
-# Default host RAM cap for Regime B frame caching (4 GiB). Clips above this
-# threshold (or with unknown frame count) stream in 2 passes via PyAV (Regime C).
+# Only decoded source frames count against this budget, not crops or results.
 RAM_CACHE_BUDGET_BYTES = 4 * 1024**3
 STREAM_CHUNK_SIZE = 64
 PYAV_DECODE_THREADS = 8
 
 
 # --------------------------------------------------------------------------- data
+
+
+class FrameStrategy(str, Enum):
+    """Values preserve the original frame_regime field in queue summaries."""
+
+    STREAM = "A"
+    CACHE_FRAMES = "B"
+    REDECODE = "C"
+    IN_MEMORY = "frames"
+    FULL_DECODE = "full_decode"
 
 
 @dataclasses.dataclass
@@ -82,6 +98,17 @@ class StageConfig:
     norm_workers: int = 4
     rectify_pixel_aspect_ratio: bool = True
     perf_metadata: dict | None = None
+    max_seconds: float | None = None
+    postprocessing_qc: bool = False
+    qc_max_bad_frac: float = 0.02
+    per_frame_results: bool = False
+    save_npzs: bool = False
+    perf_output: str | None = None
+    save_videos: bool = False
+    save_images: bool = False
+    save_crop_overlays: bool = False
+    draw_skeleton: bool = True
+    no_mesh: bool = False
 
 
 @dataclasses.dataclass
@@ -103,7 +130,7 @@ class PreparedClip:
     crops_path: str | None = None  # proc mode: .npy in shared memory
     num_jobs: int = 0
     num_failed_crops: int = 0
-    frame_regime: str | None = None
+    frame_regime: FrameStrategy | None = None
     times: dict = dataclasses.field(default_factory=dict)
     error: str | None = None
     error_class: str | None = None
@@ -147,7 +174,7 @@ class HeadBatch:
     hand_data: list
     batch: dict  # _assemble_batch output without "img"
     head: dict  # forward_step_head output
-    event: Any = None  # CUDA event recorded after the head on stage 2's stream
+    ready_event: torch.cuda.Event | None = None
 
 
 class UnsupportedOption(ValueError):
@@ -179,7 +206,7 @@ def is_fatal_cuda_error(exc: BaseException) -> bool:
 # --------------------------------------------------------------------------- stage 1
 
 
-def decode_all_frames(video_path: str) -> list:
+def decode_all_frames(video_path: str, max_frames: int | None = None) -> list:
     """Every frame of the video, decoded by the active video backend
     (``inference.video_io``, as ``run_egohand_inference_pipeline.py`` without
     ``--frame_batch_size``)."""
@@ -187,7 +214,7 @@ def decode_all_frames(video_path: str) -> list:
 
     return [
         frame
-        for batch in read_video_frames_batched(str(video_path), 10**9)
+        for batch in read_video_frames_batched(str(video_path), 10**9, max_frames)
         for _, frame in batch
     ]
 
@@ -244,86 +271,6 @@ def resolve_clip_camera(clip: "PreparedClip", use_perspective_cropping: bool):
     return camera
 
 
-def build_crop_record(job, *, use_perspective_cropping: bool, camera_mode: str):
-    """``predictor.run``'s ``_build_input`` with the crop kept as uint8 RGB.
-
-    Returns ``(image_id, hand, record or None)``; the record holds ``crop_u8``
-    (HWC, right hands already mirrored) instead of ``crop_tensor``.
-    ``normalize_crop(record["crop_u8"])`` has the values of ``crop_tensor``.
-    ``None`` is a failed perspective crop, skipped with the same warning.
-    """
-    from inference.camera.perspective_crop import perspective_crop_uint8
-    from inference.preprocessing.crop import IMG_SIZE, crop_uint8
-    from inference.preprocessing.mirroring import (
-        mirror_full_image_camera_horizontal,
-        prepare_right_hand_model_input_uint8,
-    )
-
-    image_id, hand, image_bgr, bbx_array, source_camera = job
-    if use_perspective_cropping:
-        try:
-            crop_u8, K_virtual, bbox_virtual, crop_to_source_rotation = (
-                perspective_crop_uint8(image_bgr, bbx_array, source_camera, IMG_SIZE)
-            )
-        except (FloatingPointError, ValueError) as exc:
-            log.warning(
-                "[Skip] %s %s: perspective cropping failed: %s", image_id, hand, exc
-            )
-            return image_id, hand, None
-        model_bbx_xys = bbox_virtual
-        model_K = K_virtual
-        if hand == "right":
-            crop_u8 = np.ascontiguousarray(crop_u8[:, ::-1])
-            model_bbx_xys, model_K = mirror_full_image_camera_horizontal(
-                model_bbx_xys, model_K, crop_u8.shape[1]
-            )
-        return (
-            image_id,
-            hand,
-            {
-                "image_id": image_id,
-                "real_hand_side": hand,
-                "crop_u8": crop_u8,
-                "model_bbx_xys": model_bbx_xys,
-                "model_K": model_K,
-                "model_img_size": np.array(
-                    [crop_u8.shape[1], crop_u8.shape[0]], dtype=np.float32
-                ),
-                "output_bbx_xys": bbox_virtual,
-                "output_K": K_virtual,
-                "crop_to_source_camera_rotation": crop_to_source_rotation,
-            },
-        )
-    K_fullimg = np.asarray(source_camera, dtype=np.float32)
-    image_width = image_bgr.shape[1]
-    image_height = image_bgr.shape[0]
-    model_bbx_xys = bbx_array.copy()
-    model_K = K_fullimg.copy()
-    if hand == "right":
-        crop_u8, model_bbx_xys, model_K = prepare_right_hand_model_input_uint8(
-            image_bgr,
-            model_bbx_xys,
-            model_K,
-            calibrated_full_image=camera_mode == "sam3db_perspective",
-        )
-    else:
-        crop_u8 = crop_uint8(image_bgr, bbx_array)
-    return (
-        image_id,
-        hand,
-        {
-            "image_id": image_id,
-            "real_hand_side": hand,
-            "crop_u8": crop_u8,
-            "model_bbx_xys": model_bbx_xys,
-            "model_K": model_K,
-            "model_img_size": np.array([image_width, image_height], dtype=np.float32),
-            "output_bbx_xys": bbx_array,
-            "output_K": K_fullimg,
-        },
-    )
-
-
 def _write_bbox_jsons(
     bbox_per_hand: dict[str, dict[str, np.ndarray]],
     hands: list[str],
@@ -355,63 +302,6 @@ def _bboxes_per_image_from_hand_dict(
     return bboxes_per_image
 
 
-def _track_clip_detections(
-    detector,
-    image_ids: list[str],
-    all_dets: list,
-    hands: list[str],
-    width: int,
-    height: int,
-    frame_times: dict[str, float] | None,
-    images_bgr,
-) -> dict[str, dict[str, np.ndarray]]:
-    """Run whole-clip tracking (stock RT-DETR or track_cleanup) on raw detections."""
-    from inference.hand_detector_2d.rtdetr.bbox_smoothing import validate_frame_times
-
-    if hasattr(detector, "track_boxes"):
-        if frame_times is None or any(i not in frame_times for i in image_ids):
-            raise ValueError("track_cleanup requires frame_times for every image ID")
-        times = validate_frame_times(
-            [frame_times[i] for i in image_ids], len(image_ids)
-        )
-        bbox_per_hand, info = detector.track_boxes(
-            image_ids,
-            all_dets,
-            hands,
-            (width, height),
-            frame_times=times,
-            images_bgr=images_bgr,
-        )
-        if hasattr(detector, "log_tracking"):
-            detector.log_tracking(info, hands)
-        if hasattr(detector, "log_cleanup"):
-            detector.log_cleanup(info)
-        return bbox_per_hand
-
-    from inference.hand_detector_2d.rtdetr.detector import boxes_from_tracks
-
-    times = None
-    if getattr(detector, "smoothing", None) is not None:
-        if frame_times is None or any(i not in frame_times for i in image_ids):
-            raise ValueError("BBox smoothing requires frame_times for every image ID")
-        times = validate_frame_times(
-            [frame_times[i] for i in image_ids], len(image_ids)
-        )
-    bbox_per_hand, info = boxes_from_tracks(
-        image_ids,
-        all_dets,
-        hands,
-        image_width=width,
-        enforce_lr_order=getattr(detector, "enforce_lr_order", True),
-        drop_gap_filled=getattr(detector, "drop_gap_filled", False),
-        smoothing=getattr(detector, "smoothing", None),
-        frame_times=times,
-    )
-    if hasattr(detector, "log_tracking"):
-        detector.log_tracking(info, hands)
-    return bbox_per_hand
-
-
 def _crop_frames_gpu_chunked(
     frames,
     gpu_crop_jobs: list[tuple[int, str, str, np.ndarray]],
@@ -424,8 +314,8 @@ def _crop_frames_gpu_chunked(
 ) -> tuple[list[dict[str, Any]], list[np.ndarray], int]:
     """Run ``fisheye_crop_cuda.crop_chunk_gpu`` over in-memory frames in bounded chunks."""
     from inference.camera.fisheye_crop_cuda import crop_chunk_gpu
-    from inference.pipeline.crop_stream import GPU_PERSPECTIVE_CROP_MAX_SOURCE_BYTES
     from inference.preprocessing.crop import IMG_SIZE
+    from .crop_stream import GPU_PERSPECTIVE_CROP_MAX_SOURCE_BYTES
 
     if not gpu_crop_jobs:
         return [], [], 0
@@ -476,20 +366,15 @@ def _crop_frames_gpu_chunked(
 
 
 class PrepareStage:
-    """Stage 1: decode, detect, crop one clip (CPU + the detector's GPU work).
+    """Stage 1: prepare a clip's boxes and uint8 crops.
 
-    Automatically chooses among three frame-handling regimes for video files:
-    - Regime A (non-tracker RT-DETR): 1-pass PyAV chunked streaming with
-      GPU perspective cropping when eligible.
-    - Regime B (tracker / full-clip detector, decoded clip <= 4 GiB): 1-pass
-      PyAV chunked streaming overlapped with detection, RAM-cached frames for
-      tracking and cropping (spilling cleanly to Regime C if actual decoded
-      bytes exceed ``ram_cache_budget_bytes``).
-    - Regime C (tracker / full-clip detector, clip > 4 GiB or unknown length):
-      2-pass PyAV chunked streaming with bounded RAM and ``SeekablePyAVFrames``
-      on-demand random access for MediaPipe verification.
+    Stream independent boxes. For whole-clip boxes, cache source frames if
+    they fit the budget, otherwise decode again after detector finalization.
     """
 
+    # TODO: Bound crop handoff for long clips without resetting tracking or
+    # smoothing at chunk boundaries. Preserve the overlap between preparing
+    # the next video and running the head on the current one.
     ram_cache_budget_bytes = RAM_CACHE_BUDGET_BYTES
     stream_chunk_size = STREAM_CHUNK_SIZE
     pyav_threads = PYAV_DECODE_THREADS
@@ -503,31 +388,13 @@ class PrepareStage:
         device: str | torch.device | None = None,
         own_stream: bool = False,
     ):
-        if getattr(bbox_detector, "reports_in_source_frame", False):
-            raise UnsupportedOption(
-                "detectors that report boxes in the source frame (saved_bboxes)"
-            )
         self.bbox_detector = bbox_detector
         self.config = config
-        if device is not None:
-            resolved_device = torch.device(device)
-        else:
-            inner = getattr(bbox_detector, "detector", None)
-            providers = getattr(inner, "providers", ()) or ()
-            if "CUDAExecutionProvider" in providers:
-                dev_id = 0
-                session = getattr(inner, "session", None)
-                if session is not None and hasattr(session, "get_provider_options"):
-                    try:
-                        opts = session.get_provider_options().get(
-                            "CUDAExecutionProvider", {}
-                        )
-                        dev_id = int(opts.get("device_id", 0))
-                    except (TypeError, ValueError, AttributeError):
-                        dev_id = 0
-                resolved_device = torch.device("cuda", dev_id)
-            else:
-                resolved_device = torch.device("cpu")
+        resolved_device = torch.device(
+            device
+            if device is not None
+            else getattr(bbox_detector, "default_device", "cpu")
+        )
         self.cuda = resolved_device.type == "cuda" and torch.cuda.is_available()
         if self.cuda and resolved_device.index is None:
             resolved_device = torch.device("cuda", torch.cuda.current_device())
@@ -577,21 +444,17 @@ class PrepareStage:
         records: list[dict[str, Any]] = []
         crops: list[np.ndarray] = []
         failed = 0
-        if pool is not None:
-            for _, _, record in pool.map(build, crop_jobs):
+        with (
+            contextlib.nullcontext(pool)
+            if pool is not None
+            else ThreadPoolExecutor(max_workers=self.config.crop_workers)
+        ) as workers:
+            for _, _, record in workers.map(build, crop_jobs):
                 if record is None:
                     failed += 1
                     continue
                 crops.append(record.pop("crop_u8"))
                 records.append(record)
-        else:
-            with ThreadPoolExecutor(max_workers=self.config.crop_workers) as local_pool:
-                for _, _, record in local_pool.map(build, crop_jobs):
-                    if record is None:
-                        failed += 1
-                        continue
-                    crops.append(record.pop("crop_u8"))
-                    records.append(record)
         return records, crops, failed
 
     def run(
@@ -653,10 +516,20 @@ class PrepareStage:
         else:
             K_original = request.camera
             fps = request.fps or FPS_FALLBACK
+            if not request.frames:
+                raise RuntimeError(f"[infer_video] {video_path}: no frames decoded.")
             clip.height, clip.width = request.frames[0].shape[:2]
         if not np.isfinite(fps) or fps <= 0:
             fps = FPS_FALLBACK
         clip.fps = fps
+        max_frames = None
+        if config.max_seconds is not None:
+            max_frames = int(config.max_seconds * fps)
+            if max_frames < 1:
+                raise ValueError(f"--max_seconds selects no frames at {fps:g} fps")
+            num_frames_est = (
+                min(num_frames_est, max_frames) if num_frames_est > 0 else max_frames
+            )
         if not pc and not isinstance(K_original, np.ndarray):
             raise UnsupportedOption("full-image undistortion (non-pinhole camera)")
         if not pc and config.rectify_pixel_aspect_ratio:
@@ -666,12 +539,25 @@ class PrepareStage:
             if not params.is_identity:
                 raise UnsupportedOption("pixel-aspect rectification")
         K_model = K_original
+        if config.postprocessing_qc:
+            from inference.postprocessing.clip_quality_control import (
+                looks_like_estimated_K,
+            )
+
+            if set(config.hands) != {"left", "right"}:
+                raise ValueError("QC requires both left and right hands")
+            if looks_like_estimated_K(K_model, (clip.width, clip.height)):
+                raise ValueError(
+                    "QC requires real camera intrinsics, not the estimate_K fallback"
+                )
+        if hasattr(detector, "validate_inputs"):
+            detector.validate_inputs([video_path], config.hands)
         if hasattr(detector, "prepare_clip"):
             detector.prepare_clip(video_path=video_path, K=K_original)
 
         out_dir = out_root / clip.stem
         clip.out_dir = out_dir
-        (out_dir / "quality_control.json").unlink(missing_ok=True)
+        check_queue_output_layout(out_dir, per_frame_results=config.per_frame_results)
         if detector.writes_bbox_json:
             for hand in config.hands:
                 (out_dir / f"{clip.stem}_{hand}_bbox.json").unlink(missing_ok=True)
@@ -683,10 +569,10 @@ class PrepareStage:
         # Explicit pre-decoded frames (tests and library callers): preserve the
         # direct detector.run + CPU ThreadPoolExecutor path cleanly.
         if request.frames is not None:
-            clip.frame_regime = "frames"
+            clip.frame_regime = FrameStrategy.IN_MEMORY
             self._run_in_memory(
                 clip,
-                request.frames,
+                request.frames if max_frames is None else request.frames[:max_frames],
                 K_model,
                 bbox_paths,
                 crops_out,
@@ -696,39 +582,30 @@ class PrepareStage:
             return
 
         can_gpu_pc = self._use_gpu_perspective_crop(K_model)
-        is_rtdetr_like = hasattr(detector, "detect_frames") and hasattr(
-            detector, "use_tracker"
-        )
-        use_tracker = bool(getattr(detector, "use_tracker", False))
-        smooth_bboxes = bool(getattr(detector, "requires_full_clip", False))
-        needs_whole_clip = use_tracker or smooth_bboxes
-
-        if not is_rtdetr_like:
-            # Generic / custom detector that exposes only run(): decode all
-            # frames via video_io and crop on GPU when supported.
-            clip.frame_regime = "B"
-            frames = decode_all_frames(str(video_path))
-            self._run_in_memory(
-                clip,
-                frames,
-                K_model,
-                bbox_paths,
-                crops_out,
-                use_gpu_crop=can_gpu_pc,
-                validate_frame_times=validate_frame_times,
-            )
-            return
-
-        if not needs_whole_clip:
-            # Regime A: non-tracker RT-DETR -> 1-pass PyAV chunked streaming
-            # with shared H2D upload when both RT-DETR CUDA and GPU crop apply.
-            self._run_regime_a(
+        needs_whole_clip = getattr(detector, "requires_full_clip", None)
+        if needs_whole_clip is False:
+            self._run_stream(
                 clip,
                 video_path,
                 K_model,
                 bbox_paths,
                 crops_out,
+                max_frames=max_frames,
                 can_gpu_pc=can_gpu_pc,
+                validate_frame_times=validate_frame_times,
+            )
+            return
+
+        # A run()-only backend without a chunking contract must see one clip.
+        if needs_whole_clip is None or not isinstance(detector, WholeClipDetector):
+            clip.frame_regime = FrameStrategy.FULL_DECODE
+            self._run_in_memory(
+                clip,
+                decode_all_frames(str(video_path), max_frames),
+                K_model,
+                bbox_paths,
+                crops_out,
+                use_gpu_crop=can_gpu_pc,
                 validate_frame_times=validate_frame_times,
             )
             return
@@ -742,15 +619,15 @@ class PrepareStage:
             estimated_bytes is not None
             and estimated_bytes <= self.ram_cache_budget_bytes
         )
-        self._run_regime_b_or_c(
+        self._run_full_clip(
             clip,
             video_path,
             K_model,
             bbox_paths,
             crops_out,
+            max_frames=max_frames,
             cache_in_ram=cache_in_ram,
             can_gpu_pc=can_gpu_pc,
-            smooth_bboxes=smooth_bboxes,
             validate_frame_times=validate_frame_times,
         )
 
@@ -773,9 +650,9 @@ class PrepareStage:
             raise RuntimeError(f"[infer_video] {video_path}: no frames decoded.")
         image_ids = [f"{idx:06d}" for idx in range(len(frames))]
         clip.image_ids = image_ids
-        smooth_bboxes = getattr(detector, "requires_full_clip", False)
+        needs_times = getattr(detector, "requires_frame_times", False)
         frame_times = None
-        if config.smooth or smooth_bboxes:
+        if config.smooth or needs_times:
             frame_times = {f"{idx:06d}": idx / clip.fps for idx in range(len(frames))}
         clip.frame_times = frame_times
 
@@ -784,7 +661,7 @@ class PrepareStage:
             images_bgr=frames,
             hands=config.hands,
             output_paths_per_hand=bbox_paths,
-            **({"frame_times": frame_times} if smooth_bboxes else {}),
+            **({"frame_times": frame_times} if needs_times else {}),
         )
         clip.bboxes_per_image = bboxes_per_image
         clip.times["detect_end"] = time.time()
@@ -848,7 +725,7 @@ class PrepareStage:
             clip.crops = crops
         clip.times["crop_end"] = time.time()
 
-    def _run_regime_a(
+    def _run_stream(
         self,
         clip: PreparedClip,
         video_path: Path,
@@ -856,16 +733,16 @@ class PrepareStage:
         bbox_paths: dict[str, Path],
         crops_out,
         *,
+        max_frames: int | None,
         can_gpu_pc: bool,
         validate_frame_times,
     ) -> None:
-        """Regime A: 1-pass PyAV streaming with GPU perspective cropping when eligible."""
-        from inference.hand_detector_2d.rtdetr.detector import boxes_from_detections
+        """Finalize each independent chunk before releasing its source pixels."""
         from inference.media._pyav_video import iter_video_chunks_pyav
 
         config = self.config
         detector = self.bbox_detector
-        clip.frame_regime = "A"
+        clip.frame_regime = FrameStrategy.STREAM
 
         all_bbox_per_hand: dict[str, dict[str, np.ndarray]] = {
             hand: {} for hand in config.hands
@@ -886,6 +763,7 @@ class PrepareStage:
                     str(video_path),
                     chunk_size=self.stream_chunk_size,
                     threads=self.pyav_threads,
+                    max_frames=max_frames,
                 )
             ) as chunk_iter,
             contextlib.ExitStack() as stack,
@@ -917,15 +795,23 @@ class PrepareStage:
                 total_frames += len(chunk_frames)
 
                 t_det = time.perf_counter()
-                chunk_dets = detector.detect_frames(chunk_frames)
-
-                chunk_bbox_per_hand = boxes_from_detections(
-                    chunk_image_ids, chunk_dets, config.hands
+                options = {}
+                if getattr(detector, "requires_frame_times", False):
+                    options["frame_times"] = {
+                        image_id: i / clip.fps
+                        for i, image_id in enumerate(
+                            chunk_image_ids, total_frames - len(chunk_frames)
+                        )
+                    }
+                chunk_boxes = detector.run(
+                    image_ids=chunk_image_ids,
+                    images_bgr=chunk_frames,
+                    hands=config.hands,
+                    **options,
                 )
                 for img_id in chunk_image_ids:
                     bboxes_per_image[img_id] = {}
-                for hand in config.hands:
-                    for img_id, bbox in chunk_bbox_per_hand[hand].items():
+                    for hand, bbox in chunk_boxes.get(img_id, {}).items():
                         arr = np.asarray(bbox, dtype=np.float32)
                         all_bbox_per_hand[hand][img_id] = arr
                         bboxes_per_image[img_id][hand] = arr
@@ -1019,7 +905,7 @@ class PrepareStage:
         clip.times["detect_end"] = clip.times["decode_end"] + detect_s
         clip.times["crop_end"] = clip.times["detect_end"] + crop_s
 
-    def _run_regime_b_or_c(
+    def _run_full_clip(
         self,
         clip: PreparedClip,
         video_path: Path,
@@ -1027,12 +913,12 @@ class PrepareStage:
         bbox_paths: dict[str, Path],
         crops_out,
         *,
+        max_frames: int | None,
         cache_in_ram: bool,
         can_gpu_pc: bool,
-        smooth_bboxes: bool,
         validate_frame_times,
     ) -> None:
-        """Regime B (RAM-cached <= 4 GiB) or Regime C (2-pass PyAV streaming)."""
+        """Collect detections across chunks, then crop using the final boxes."""
         from inference.media._pyav_video import (
             SeekablePyAVFrames,
             iter_video_chunks_pyav,
@@ -1040,6 +926,7 @@ class PrepareStage:
 
         config = self.config
         detector = self.bbox_detector
+        needs_images = getattr(detector, "requires_images_for_finalize", False)
 
         ram_frames: list[np.ndarray] | None = [] if cache_in_ram else None
         ram_bytes = 0
@@ -1056,6 +943,7 @@ class PrepareStage:
                 str(video_path),
                 chunk_size=self.stream_chunk_size,
                 threads=self.pyav_threads,
+                max_frames=max_frames,
             )
         ) as chunk_iter:
             while True:
@@ -1075,8 +963,9 @@ class PrepareStage:
                 all_dets.extend(detector.detect_frames(chunk_frames))
                 detect_s += time.perf_counter() - t_det
 
-                all_pts.extend(chunk_pts)
-                all_kf_pts.extend(chunk_kf)
+                if needs_images:
+                    all_pts.extend(chunk_pts)
+                    all_kf_pts.extend(chunk_kf)
                 total_frames += len(chunk_frames)
 
                 if ram_frames is not None:
@@ -1086,74 +975,47 @@ class PrepareStage:
                     else:
                         log.info(
                             "[PrepareStage] %s exceeded RAM cache budget (%d > %d B); "
-                            "switching to Regime C 2-pass streaming",
+                            "switching to REDECODE",
                             clip.stem,
                             ram_bytes,
                             self.ram_cache_budget_bytes,
                         )
                         ram_frames = None
-            del chunk_frames
+                del chunk_frames
 
         if total_frames == 0:
             raise RuntimeError(f"[infer_video] {video_path}: no frames decoded.")
 
         image_ids = [f"{idx:06d}" for idx in range(total_frames)]
         clip.image_ids = image_ids
-        frame_times = (
-            {f"{idx:06d}": idx / clip.fps for idx in range(total_frames)}
-            if (config.smooth or smooth_bboxes)
-            else None
-        )
+        frame_times = {
+            image_id: idx / clip.fps for idx, image_id in enumerate(image_ids)
+        }
         clip.frame_times = frame_times
         if config.smooth:
-            if frame_times is None:
-                raise ValueError("Adaptive smoothing requires frame_times in seconds")
             validate_frame_times([frame_times[i] for i in image_ids], len(image_ids))
 
         t_track = time.perf_counter()
-        if ram_frames is not None:
-            bbox_per_hand = _track_clip_detections(
-                detector,
+        with contextlib.ExitStack() as stack:
+            images = None
+            if needs_images:
+                images = (
+                    ram_frames
+                    if ram_frames is not None
+                    else stack.enter_context(
+                        SeekablePyAVFrames(str(video_path), all_pts, all_kf_pts)
+                    )
+                )
+            bbox_per_hand = detector.finalize_detections(
                 image_ids,
                 all_dets,
                 config.hands,
-                clip.width,
-                clip.height,
-                frame_times,
-                ram_frames,
+                (clip.width, clip.height),
+                frame_times=frame_times,
+                images_bgr=images,
             )
-        else:
-            needs_mp_frames = (
-                hasattr(detector, "track_boxes")
-                and getattr(detector, "verifier", None) is not None
-            )
-            if needs_mp_frames:
-                with SeekablePyAVFrames(
-                    str(video_path), all_pts, all_kf_pts
-                ) as seekable_frames:
-                    bbox_per_hand = _track_clip_detections(
-                        detector,
-                        image_ids,
-                        all_dets,
-                        config.hands,
-                        clip.width,
-                        clip.height,
-                        frame_times,
-                        seekable_frames,
-                    )
-            else:
-                bbox_per_hand = _track_clip_detections(
-                    detector,
-                    image_ids,
-                    all_dets,
-                    config.hands,
-                    clip.width,
-                    clip.height,
-                    frame_times,
-                    None,
-                )
         detect_s += time.perf_counter() - t_track
-        del all_dets
+        del images, all_dets
 
         if detector.writes_bbox_json:
             _write_bbox_jsons(bbox_per_hand, config.hands, bbox_paths)
@@ -1170,7 +1032,7 @@ class PrepareStage:
         crops: list[np.ndarray] = []
 
         if ram_frames is not None:
-            clip.frame_regime = "B"
+            clip.frame_regime = FrameStrategy.CACHE_FRAMES
             if can_gpu_pc:
                 gpu_crop_jobs = []
                 for frame_idx, image_id in enumerate(image_ids):
@@ -1211,7 +1073,7 @@ class PrepareStage:
                 clip.num_failed_crops += failed
             del ram_frames
         else:
-            clip.frame_regime = "C"
+            clip.frame_regime = FrameStrategy.REDECODE
             total_jobs = 0
             for image_id in image_ids:
                 bboxes_per_hand = bboxes_per_image.get(image_id, {})
@@ -1230,6 +1092,7 @@ class PrepareStage:
                             str(video_path),
                             chunk_size=self.stream_chunk_size,
                             threads=self.pyav_threads,
+                            max_frames=max_frames,
                         )
                     ) as pass2_iter,
                     contextlib.ExitStack() as stack,
@@ -1345,7 +1208,7 @@ class HeadStage:
         self, clip: PreparedClip, emit: Callable[[HeadBatch], None], crops=None
     ) -> int:
         """Run every forward batch of ``clip``; ``emit`` each one. Returns the count."""
-        from inference.pipeline.crop_stream import StreamedCropBatches
+        from .crop_stream import StreamedCropBatches
         from inference.preprocessing.crop import normalize_crop
 
         predictor = self.predictor
@@ -1389,11 +1252,11 @@ class HeadStage:
                     batch.pop("img")
                     # The head's reads of the images are queued; reuse the slot.
                     staged.release()
-                    event = None
+                    ready_event = None
                     if self.cuda:
-                        event = torch.cuda.Event()
-                        event.record(torch.cuda.current_stream(self.device))
-                    emit(HeadBatch(start, batch_hand_data, batch, head, event))
+                        ready_event = torch.cuda.Event()
+                        ready_event.record(torch.cuda.current_stream(self.device))
+                    emit(HeadBatch(start, batch_hand_data, batch, head, ready_event))
                     start += len(batch_hand_data)
                     count += 1
         if start != len(records):
@@ -1418,15 +1281,14 @@ def _record_stream(obj, stream) -> None:
             _record_stream(value, stream)
 
 
-def save_clip_outputs(clip: PreparedClip, results_per_hand: dict, hands: list) -> dict:
-    """Write clip-level ``{hand}_results.npz`` outputs (matching ``process_video`` with ``--no_save_videos``)."""
-    from inference.pipeline.results_io import save_hand_results_clip
+def save_clip_outputs(
+    clip: PreparedClip, results_per_hand: dict, hands: list, *, per_frame_results=False
+) -> dict:
+    """Write the same prediction layout as process_video, including empty hands."""
+    from .results_io import save_predictions
 
-    out_dir = clip.out_dir
     total_frames = len(clip.image_ids)
-    inference_results: dict[str, dict] = {"left": {}, "right": {}}
-    for hand in hands:
-        inference_results[hand].update(results_per_hand[hand])
+    inference_results = {"left": {}, "right": {}, **results_per_hand}
     for hand in hands:
         n_inferred = len(inference_results[hand])
         print(
@@ -1438,14 +1300,9 @@ def save_clip_outputs(clip: PreparedClip, results_per_hand: dict, hands: list) -
             f"[infer_video] {clip.request.video}: 0/{total_frames} frames inferred across "
             "the requested hands. Check bbox inputs, frame IDs, and detector confidence."
         )
-    for hand, results in inference_results.items():
-        remapped = [
-            {**r, "hand_poses": r["poses"], "pred_cam_t": r["transl"]}
-            for r in results.values()
-        ]
-        save_hand_results_clip(
-            out_dir / f"{hand}_results.npz", list(results.keys()), remapped
-        )
+    save_predictions(
+        clip.out_dir, inference_results, per_frame_results=per_frame_results
+    )
     return {hand: len(inference_results[hand]) for hand in hands}
 
 
@@ -1461,6 +1318,7 @@ THREE_STAGE_PERF_MEANING = {
     "post_forward": "stage 3 from its first head batch of the clip to the last, "
     "including waits for stage 2 (SOMA decode, mirror)",
     "adaptive_smoothing": "stage 3: results assembly and smoothing",
+    "overlay_rendering": "optional source re-decode and overlay export after inference",
     "total_wall": "stage 1 start to stage 3 end of the clip (overlaps other clips)",
 }
 
@@ -1482,16 +1340,14 @@ class SomaStage:
         self.cuda = self.device.type == "cuda"
         if self.cuda and self.device.index is None:
             self.device = torch.device("cuda", torch.cuda.current_device())
-        self.writer = writer if writer is not None else save_clip_outputs
+        self.writer = writer
         self.model_load_ms = model_load_ms
         self._batcher = None
-        self._clip = None
-        self.results = None  # results_per_hand of the last finished clip (tests)
+        self._perf_writer = None
 
     def begin(self, clip: PreparedClip) -> None:
-        from inference.pipeline.soma_batching import SomaBatcher
+        from .soma_batching import SomaBatcher
 
-        self._clip = clip
         self._batcher = SomaBatcher(
             self.predictor,
             getattr(self.predictor, "soma_batch_size", 0),
@@ -1501,13 +1357,12 @@ class SomaStage:
 
     def discard(self) -> None:
         self._batcher = None
-        self._clip = None
 
     @torch.no_grad()
     def add(self, head_batch: HeadBatch) -> None:
-        if head_batch.event is not None:
+        if head_batch.ready_event is not None:
             stream = torch.cuda.current_stream(self.device)
-            stream.wait_event(head_batch.event)
+            stream.wait_event(head_batch.ready_event)
             # Stage 2's tensors were allocated on its stream; keep the
             # allocator from reusing them while this stream may read them.
             _record_stream((head_batch.batch, head_batch.head), stream)
@@ -1518,8 +1373,10 @@ class SomaStage:
         predictor = self.predictor
         hands = self.config.hands
         clip.times["s3_batches_end"] = time.time()
-        predictions = self._batcher.finish()
-        self._batcher = None
+        try:
+            predictions = self._batcher.finish()
+        finally:
+            self.discard()
         prepared_inputs_by_image: dict = {}
         for record in clip.records:
             prepared_inputs_by_image.setdefault(record["image_id"], {})[
@@ -1539,11 +1396,65 @@ class SomaStage:
         )
         clip.times["s3_smooth_end"] = time.time()
         clip.times["smooth_s"] = clip.times["s3_smooth_end"] - t_smooth
-        self.results = results_per_hand
-        counts = self.writer(clip, results_per_hand, hands)
+        with (
+            staged_exports(clip.out_dir)
+            if self.writer is None
+            else contextlib.nullcontext(clip.out_dir)
+        ) as output:
+            if self.config.postprocessing_qc:
+                from .results_io import write_quality_report
+
+                report_dir = output
+                # Keep a diagnostic for an empty first run, but never replace
+                # the QC belonging to an older, successfully published pair.
+                if not any(results_per_hand.values()) and not any(
+                    clip.out_dir.glob("*_results.npz")
+                ):
+                    report_dir = clip.out_dir
+                write_quality_report(
+                    report_dir / "quality_control.json",
+                    results_per_hand,
+                    num_frames=len(clip.image_ids),
+                    K=clip.intrinsics_per_image[clip.image_ids[0]],
+                    image_size=(clip.width, clip.height),
+                    fps=clip.fps,
+                    max_bad_frac=self.config.qc_max_bad_frac,
+                    clip=clip.stem,
+                )
+            if self.writer is not None:
+                counts = self.writer(clip, results_per_hand, hands)
+            else:
+                counts = self._export(
+                    dataclasses.replace(clip, out_dir=output), results_per_hand
+                )
         clip.times["s3_end"] = time.time()
         self._write_perf(clip)
-        self._clip = None
+        return counts
+
+    def _export(self, clip, results_per_hand):
+        if self.config.save_npzs:
+            self.predictor.save_results(
+                results_per_hand,
+                {
+                    hand: {
+                        image_id: clip.out_dir / f"frame{image_id}_{hand}_soma.npz"
+                        for image_id in results
+                    }
+                    for hand, results in results_per_hand.items()
+                },
+            )
+        counts = save_clip_outputs(
+            clip,
+            results_per_hand,
+            self.config.hands,
+            per_frame_results=self.config.per_frame_results,
+        )
+        if self.config.save_videos or self.config.save_images:
+            from inference.visualization.three_stage import render_prepared_clip
+
+            clip.times["overlay_start"] = time.time()
+            render_prepared_clip(clip, results_per_hand, self.predictor, self.config)
+            clip.times["overlay_end"] = time.time()
         return counts
 
     def _write_perf(self, clip: PreparedClip) -> None:
@@ -1553,17 +1464,21 @@ class SomaStage:
 
         n = len(clip.image_ids)
         t = clip.times
-        writer = LocalPerfWriter(
-            output_path=clip.out_dir / "perf.json",
-            metadata={
-                **(self.config.perf_metadata or {}),
-                "three_stage": True,
-                "three_stage_latencies": dict(THREE_STAGE_PERF_MEANING),
-            },
-        )
+        writer = self._perf_writer
+        if writer is None:
+            writer = LocalPerfWriter(
+                output_path=self.config.perf_output or clip.out_dir / "perf.json",
+                metadata={
+                    **(self.config.perf_metadata or {}),
+                    "three_stage": True,
+                    "three_stage_latencies": dict(THREE_STAGE_PERF_MEANING),
+                },
+            )
+            if self.model_load_ms is not None:
+                writer.record_latency(PerfStage.MODEL_LOAD, self.model_load_ms)
+            if self.config.perf_output:
+                self._perf_writer = writer
         writer.record_frames(n)
-        if self.model_load_ms is not None:
-            writer.record_latency(PerfStage.MODEL_LOAD, self.model_load_ms)
 
         def per_frame(a, b):
             return (t[b] - t[a]) * 1000.0 / n if a in t and b in t else None
@@ -1577,11 +1492,19 @@ class SomaStage:
                 PerfStage.ADAPTIVE_SMOOTHING,
                 per_frame("s3_batches_end", "s3_smooth_end"),
             ),
+            (PerfStage.OVERLAY_RENDERING, per_frame("overlay_start", "overlay_end")),
             (PerfStage.TOTAL_WALL, per_frame("s1_start", "s3_end")),
         ):
             if value is not None:
                 writer.record_latency(stage, value)
-        writer.write()
+        if not self.config.perf_output:
+            writer.write()
+
+    def finish_queue(self) -> None:
+        """Publish an explicit --perf_output once, with successful items only."""
+        writer, self._perf_writer = self._perf_writer, None
+        if writer is not None:
+            writer.write()
 
 
 # --------------------------------------------------------------------------- records
@@ -1609,7 +1532,8 @@ def clip_record(clip: PreparedClip, status: str | None = None) -> dict:
         "times": t,
     }
     if clip.frame_regime is not None:
-        record["frame_regime"] = clip.frame_regime
+        record["frame_regime"] = clip.frame_regime.value
+        record["frame_strategy"] = clip.frame_regime.name
     if clip.error is not None:
         record.update(
             error=clip.error,
@@ -1801,6 +1725,7 @@ class ThreadedThreeStage:
             while True:
                 kind, clip, payload = self._get(q23)
                 if kind == "end_of_queue":
+                    self.soma.finish_queue()
                     break
                 if kind == "begin":
                     current = clip
@@ -1914,8 +1839,11 @@ def run_serial(
                 clip.began = True
                 clip.times["s2_start"] = time.time()
                 try:
-                    soma.begin(clip)
-                    head.run(clip, soma.add)
+                    try:
+                        soma.begin(clip)
+                        head.run(clip, soma.add)
+                    finally:
+                        clip.crops = None
                     clip.times["s2_end"] = time.time()
                     soma.finish(clip)
                 except Exception as exc:  # noqa: BLE001
@@ -1927,8 +1855,8 @@ def run_serial(
                         raise
                     if isinstance(exc, torch.cuda.OutOfMemoryError):
                         torch.cuda.empty_cache()
-            clip.crops = None
             on_record(clip_record(clip))
+        soma.finish_queue()
     finally:
         if wp_restore is not None:
             wp_restore()
@@ -1974,7 +1902,7 @@ def unpack_head_batch(data: bytes, records: list, device) -> HeadBatch:
         hand_data=records[start : start + rows],
         batch=tensors_to(payload["batch"], device),
         head=tensors_to(payload["head"], device),
-        event=None,
+        ready_event=None,
     )
 
 
@@ -1998,41 +1926,9 @@ def claim_requests(
         yield request
 
 
-def build_detector(detector_cfg: dict, device: str, batch_size: int):
-    """The detector of ``detector_cfg`` by backend name, as
-    ``run_egohand_inference_pipeline._build_detector_from_config`` builds it.
-
-    For the proc-mode stage-1 process and library callers; the driver builds
-    through the CLI function in thr / serial mode, which also turns config
-    errors into its one-line invalid-input exit.
-    """
-    import importlib
-
-    backend = detector_cfg["detector_backend"]
-    module = importlib.import_module(f"inference.hand_detector_2d.configs.{backend}")
-    return module.build(
-        detector_cfg, device, batch_size, detector_cfg.get("tracking", False)
-    )
-
-
 def warm_detector(bbox_detector) -> list:
-    """Run ORT once per batch size 1..B on zeros (``--warm_detector``), so its
-    cuDNN algorithm search by timing happens before the first video."""
-    warm = []
-    inner = getattr(bbox_detector, "detector", None)
-    if inner is None or not hasattr(inner, "_run"):
-        return warm
-    max_batch = int(getattr(bbox_detector, "batch_size", 8))
-    seen = getattr(bbox_detector, "_ort_batch_sizes_run", None)
-    for b in range(1, max_batch + 1):
-        t = time.perf_counter()
-        inner._run(
-            np.zeros((b, 3, 640, 640), np.float32), np.full((b, 2), 640, np.int64)
-        )
-        if isinstance(seen, set):
-            seen.add(b)
-        warm.append({"batch": b, "s": time.perf_counter() - t})
-    return warm
+    warmup = getattr(bbox_detector, "warmup", None)
+    return warmup() if warmup is not None else []
 
 
 _DTYPES = {
@@ -2051,7 +1947,7 @@ def load_predictor(settings: dict):
     The backbone options (``configure_backbone``) are applied here, so the load
     time includes them; their setup facts are on ``predictor.backbone_setup``.
     """
-    from inference.pipeline.predictor import EgoHandPredictor
+    from .predictor import EgoHandPredictor
 
     t = time.perf_counter()
     predictor = EgoHandPredictor.from_checkpoint(
@@ -2269,6 +2165,17 @@ def stage_config_from_settings(settings: dict, camera_mode: str) -> StageConfig:
         norm_workers=settings.get("norm_workers", 4),
         rectify_pixel_aspect_ratio=settings.get("rectify_pixel_aspect_ratio", True),
         perf_metadata=settings.get("perf_metadata"),
+        max_seconds=settings.get("max_seconds"),
+        postprocessing_qc=settings.get("postprocessing_qc", False),
+        qc_max_bad_frac=settings.get("qc_max_bad_frac", 0.02),
+        per_frame_results=settings.get("per_frame_results", False),
+        save_npzs=settings.get("save_npzs", False),
+        perf_output=settings.get("perf_output"),
+        save_videos=settings.get("save_videos", False),
+        save_images=settings.get("save_images", False),
+        save_crop_overlays=settings.get("save_crop_overlays", False),
+        draw_skeleton=settings.get("draw_skeleton", True),
+        no_mesh=settings.get("no_mesh", False),
     )
 
 
@@ -2545,6 +2452,7 @@ def _p3_main(settings, q23, slots, ctrl, stop):
         while True:
             kind, clip, payload = _mp_get(q23, stop)
             if kind == "end_of_queue":
+                soma.finish_queue()
                 ctrl.put(("done", "soma", clip, _cuda_mem(soma.device)))
                 break
             if kind == "begin":

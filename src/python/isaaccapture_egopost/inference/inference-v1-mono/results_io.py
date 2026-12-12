@@ -3,12 +3,91 @@
 
 """Writers for EgoHand inference results (per-frame and per-clip)."""
 
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 
 KEYPOINT_RELIABILITY_FIELDS = ("pred_kp2d_crop_presence", "pred_kp2d_sigma")
+
+
+def check_queue_output_layout(out_dir: Path, *, per_frame_results: bool) -> None:
+    """Never mix a shorter or sparser run with previous frame-level exports."""
+    if not out_dir.is_dir():
+        return
+    views = {"bbox_viz", "fullimg_overlay", "crop_overlay_left", "crop_overlay_right"}
+    for entry in out_dir.iterdir():
+        if (
+            entry.name in views
+            or (entry.suffix == ".mp4" and entry.stem in views)
+            or (entry.name in {"left", "right"} and (entry / "results").exists())
+            or entry.match("frame*_*_soma.npz")
+            or (
+                per_frame_results
+                and entry.name in {"left_results.npz", "right_results.npz"}
+            )
+        ):
+            raise FileExistsError(
+                f"Previous exports in {out_dir} could leave stale frames; choose a fresh out_root"
+            )
+
+
+@contextmanager
+def staged_exports(out_dir: Path):
+    """Encode everything first, then roll back published files on a rename error."""
+    with TemporaryDirectory(dir=out_dir, prefix=".egohand-") as tmp:
+        pending = Path(tmp) / "new"
+        pending.mkdir()
+        yield pending
+        with ExitStack() as rollback:
+            # The layout check rejects old frame-level files and overlays. Only
+            # clip predictions and QC can be replaced by a subsequent run.
+            for name in (
+                "left_results.npz",
+                "right_results.npz",
+                "quality_control.json",
+            ):
+                old = out_dir / name
+                if old.is_file():
+                    backup = old.replace(Path(tmp) / name)
+                    rollback.callback(backup.replace, old)
+            for entry in pending.iterdir():
+                target = out_dir / entry.name
+                if entry.name in {"left", "right"}:
+                    # Only <hand>/results belongs to this writer.
+                    target.mkdir(exist_ok=True)
+                    entry, target = entry / "results", target / "results"
+                entry.replace(target)
+                rollback.callback(target.replace, entry)
+            rollback.pop_all()
+
+
+def save_predictions(out_dir, results_per_hand, *, per_frame_results=False):
+    """Export finalized predictions, keeping each hand's sparse source frame IDs."""
+    for hand, results in results_per_hand.items():
+        remapped = [
+            {**r, "hand_poses": r["poses"], "pred_cam_t": r["transl"]}
+            for r in results.values()
+        ]
+        if per_frame_results:
+            save_hand_results(out_dir / hand, list(results), remapped)
+        else:
+            save_hand_results_clip(
+                out_dir / f"{hand}_results.npz", list(results), remapped
+            )
+
+
+def write_quality_report(report_path, results_per_hand, **metadata):
+    """QC is advisory; a drop verdict never suppresses the requested outputs."""
+    from inference.postprocessing import check_hand_results
+
+    verdict = check_hand_results(results_per_hand, **metadata)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(verdict.to_json(with_frames=True, indent=2) + "\n")
+    print(f"[infer_video] QC: {verdict.summary()}")
+    print(f"[infer_video] QC report written to {report_path}; outputs are preserved")
 
 
 def save_hand_results(out_dir, frame_names, results):
@@ -25,9 +104,8 @@ def save_hand_results(out_dir, frame_names, results):
             joints=r["pred_keypoints_3d"],  # (25, 3) meters, wrist-local
             cam_t=r["pred_cam_t"],  # (3,) camera translation
         )
-        # Producers disagree on how they signal "no per-finger scale head":
-        # run_hand_inference above omits the key, while the predictor in
-        # inference/pipeline/predictor.py always sets it and leaves it None.
+        # Some producers omit the key when there is no per-finger scale head;
+        # predictor.py keeps it and sets it to None.
         # `in r` alone accepts the latter and writes an object array that only
         # loads back under allow_pickle=True.
         if r.get("scale_params") is not None:

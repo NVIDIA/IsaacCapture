@@ -20,7 +20,7 @@ import torch
 pytest.importorskip("dinov3")
 
 from egohand.models.backbones.dinov3 import DinoV3Backbone  # noqa: E402
-from inference.pipeline import three_stage as ts  # noqa: E402
+from inference.pipeline import pipeline_three_stage as ts  # noqa: E402
 from inference.pipeline.predictor import EgoHandPredictor  # noqa: E402
 
 _TINY = dict(

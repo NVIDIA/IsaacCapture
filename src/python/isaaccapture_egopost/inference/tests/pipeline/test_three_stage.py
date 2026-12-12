@@ -17,7 +17,8 @@ pytest.importorskip("cv2")
 
 from inference.camera.intrinsics import resolve_K  # noqa: E402
 from inference.camera.perspective_crop import perspective_crop  # noqa: E402
-from inference.pipeline import three_stage as ts  # noqa: E402
+from inference.hand_detector_2d.rtdetr import RTDetrHandBBoxDetector  # noqa: E402
+from inference.pipeline import pipeline_three_stage as ts  # noqa: E402
 from inference.pipeline.predictor import EgoHandPredictor  # noqa: E402
 from inference.preprocessing.crop import (  # noqa: E402
     IMAGENET_MEAN,
@@ -591,6 +592,7 @@ def test_head_batch_round_trip_keeps_values_dtypes_strides():
     packed = ts.pack_head_batch(ts.HeadBatch(4, records[4:8], batch, head))
     got = ts.unpack_head_batch(packed, records, "cpu")
     assert got.start == 4 and got.hand_data == records[4:8]
+    assert got.ready_event is None
     assert got.batch["hand_type"] == ["left"] * 4
     for key in ("a", "b"):
         assert got.head["output"][key].dtype == head["output"][key].dtype
@@ -796,15 +798,12 @@ def test_warm_detector_warms_ort_and_marks_seen_batch_sizes():
         def _run(self, images, sizes):
             cpu_calls.append((images.shape, sizes.shape))
 
-    class _FakeCpuWrap:
-        batch_size = 3
-        detector = _FakeCpuInner()
-
-        def __init__(self):
-            self._ort_batch_sizes_run = set()
-
-    det = _FakeCpuWrap()
+    det = object.__new__(RTDetrHandBBoxDetector)
+    det.batch_size = 3
+    det.detector = _FakeCpuInner()
+    det._ort_batch_sizes_run = set()
     warm = ts.warm_detector(det)
+    assert ts.warm_detector(object()) == []
     assert [w["batch"] for w in warm] == [1, 2, 3]
     assert det._ort_batch_sizes_run == {1, 2, 3}
     assert cpu_calls == [
@@ -825,8 +824,8 @@ def test_prepare_stage_default_device_infers_cuda_from_ort_providers(monkeypatch
         providers = ("CUDAExecutionProvider", "CPUExecutionProvider")
         session = _FakeSession()
 
-    class _FakeDet:
-        detector = _FakeCudaInner()
+    detector = object.__new__(RTDetrHandBBoxDetector)
+    detector.detector = _FakeCudaInner()
 
     cfg = ts.StageConfig(
         hands=["left", "right"],
@@ -837,7 +836,7 @@ def test_prepare_stage_default_device_infers_cuda_from_ort_providers(monkeypatch
         crop_workers=1,
     )
     monkeypatch.setattr(ts.torch.cuda, "is_available", lambda: True)
-    stage = ts.PrepareStage(_FakeDet(), cfg, device=None, own_stream=False)
+    stage = ts.PrepareStage(detector, cfg, device=None, own_stream=False)
     assert stage.cuda is True
     assert stage.device == torch.device("cuda", 1)
     assert stage._use_gpu_perspective_crop(_camera()) is True
@@ -870,8 +869,8 @@ def _make_rtdetr_detection(
     )
 
 
-class _FakeStreamRTDetr:
-    """Minimal RT-DETR-like detector supporting detect_frames + optional tracking/cleanup."""
+class _FakeStreamRTDetr(RTDetrHandBBoxDetector):
+    """Use the real detector's finalization with synthetic detections."""
 
     writes_bbox_json = True
     batch_size = 4
@@ -881,7 +880,6 @@ class _FakeStreamRTDetr:
 
     def __init__(self, *, use_tracker: bool, with_cleanup_mediapipe: bool = False):
         self.use_tracker = use_tracker
-        self.requires_full_clip = with_cleanup_mediapipe
         self.verifier = object() if with_cleanup_mediapipe else None
         self.track_images_types: list[type] = []
         self.verified_pixels: list[tuple[int, int]] = []
@@ -929,10 +927,8 @@ class _FakeStreamRTDetr:
 
 
 @pytest.mark.parametrize("use_gpu_crop_path", [False, True])
-def test_prepare_stage_regime_a_streaming_parity(
-    tmp_path, monkeypatch, use_gpu_crop_path
-):
-    """Regime A (non-tracker RT-DETR) matches CPU reference on both CPU and GPU crop paths."""
+def test_prepare_stage_streaming_parity(tmp_path, monkeypatch, use_gpu_crop_path):
+    """Non-tracker RT-DETR matches the CPU reference on both crop paths."""
     import json
 
     video_path = tmp_path / "clip_a.mp4"
@@ -960,7 +956,9 @@ def test_prepare_stage_regime_a_streaming_parity(
     )
     clip = prepare.run(req)
     assert clip.error is None, clip.error_traceback
-    assert clip.frame_regime == "A"
+    assert clip.frame_regime == ts.FrameStrategy.STREAM
+    assert ts.clip_record(clip)["frame_strategy"] == "STREAM"
+    assert ts.clip_record(clip)["frame_regime"] == "A"
     assert len(clip.image_ids) == 8
     assert len(clip.records) == len(clip.crops) > 0
     sides_seen = {rec["real_hand_side"] for rec in clip.records}
@@ -989,10 +987,10 @@ def test_prepare_stage_regime_a_streaming_parity(
 
 
 @pytest.mark.parametrize("use_gpu_crop_path", [False, True])
-def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
+def test_prepare_stage_cached_vs_redecode_and_seekable_mediapipe(
     tmp_path, monkeypatch, use_gpu_crop_path
 ):
-    """Regime B (RAM-cached) and Regime C (2-pass PyAV + SeekablePyAVFrames) produce identical outputs."""
+    """Cached and re-decoded inputs yield identical crops and metadata."""
     import json
 
     from inference.media._pyav_video import SeekablePyAVFrames
@@ -1011,7 +1009,7 @@ def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
         crop_workers=2,
     )
 
-    # Regime B: ample RAM budget.
+    # Ample RAM budget.
     det_b = _FakeStreamRTDetr(use_tracker=True, with_cleanup_mediapipe=True)
     prep_b = ts.PrepareStage(det_b, config, device="cpu")
     prep_b.ram_cache_budget_bytes = 64 * 1024**2
@@ -1025,10 +1023,10 @@ def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
         )
     )
     assert clip_b.error is None, clip_b.error_traceback
-    assert clip_b.frame_regime == "B"
+    assert clip_b.frame_regime == ts.FrameStrategy.CACHE_FRAMES
     assert det_b.track_images_types == [list]
 
-    # Regime C: tiny RAM budget forces 2-pass streaming + SeekablePyAVFrames for MediaPipe.
+    # A tiny RAM budget forces two passes and seekable frames for verification.
     det_c = _FakeStreamRTDetr(use_tracker=True, with_cleanup_mediapipe=True)
     prep_c = ts.PrepareStage(det_c, config, device="cpu")
     prep_c.ram_cache_budget_bytes = 1
@@ -1042,11 +1040,11 @@ def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
         )
     )
     assert clip_c.error is None, clip_c.error_traceback
-    assert clip_c.frame_regime == "C"
+    assert clip_c.frame_regime == ts.FrameStrategy.REDECODE
     assert det_c.track_images_types == [SeekablePyAVFrames]
     assert det_c.verified_pixels == det_b.verified_pixels
 
-    # Regime B->C mid-stream spill when metadata underestimates num_frames.
+    # Mid-stream spill when metadata underestimates num_frames.
     orig_meta = ts.video_meta
     monkeypatch.setattr(
         ts,
@@ -1055,7 +1053,7 @@ def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
     )
     det_spill = _FakeStreamRTDetr(use_tracker=True, with_cleanup_mediapipe=True)
     prep_spill = ts.PrepareStage(det_spill, config, device="cpu")
-    # Budget fits 1 frame (72*96*3 = 20736 B) so it enters Regime B, then spills on chunk 1 (3 frames).
+    # The cache fits the estimate but not the first decoded chunk.
     prep_spill.ram_cache_budget_bytes = 30_000
     prep_spill.stream_chunk_size = 3
     prep_spill.pyav_threads = 2
@@ -1067,7 +1065,7 @@ def test_prepare_stage_regime_b_vs_c_and_seekable_mediapipe(
         )
     )
     assert clip_spill.error is None, clip_spill.error_traceback
-    assert clip_spill.frame_regime == "C"
+    assert clip_spill.frame_regime == ts.FrameStrategy.REDECODE
     assert det_spill.track_images_types == [SeekablePyAVFrames]
 
     # All three regimes produce bit-identical crops and metadata.

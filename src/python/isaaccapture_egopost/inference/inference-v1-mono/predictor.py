@@ -20,7 +20,6 @@ Full-image undistortion reuses this source-camera projection for its outputs.
 """
 
 import contextlib
-import io
 import logging
 import os
 import threading
@@ -35,38 +34,29 @@ from omegaconf import OmegaConf
 
 from inference.camera.camera_models import CameraModel
 from inference.camera.fisheye_crop_cuda import supports_gpu_perspective_crop
-from inference.camera.perspective_crop import perspective_crop
 from egohand.utils.cam_utils import compute_transl_full_cam
 from inference.perf import PerfReporter, PerfStage
-from inference.pipeline.crop_stream import (
-    GpuPerspectiveCropBatches,
-    StreamedCropBatches,
-)
-from inference.pipeline.inference_weights import (
-    CheckpointSource,
-    check_checkpoint_keys,
-    check_state_dict_keys,
-    read_checkpoint,
-)
-from inference.pipeline.results_io import KEYPOINT_RELIABILITY_FIELDS
 from inference.preprocessing.crop import (
-    IMAGENET_MEAN,
-    IMAGENET_STD,
-    IMG_SIZE,
-    crop_and_preprocess,
+    build_crop_record,
+    normalize_crop,
     project_camera_points_to_crop_with_validity,
 )
-from inference.preprocessing.mirroring import (
-    mirror_full_image_camera_horizontal,
-    mirror_left_prediction_to_right,
-    prepare_right_hand_model_input,
-)
-from inference.pipeline.soma_batching import SomaBatcher
+from inference.preprocessing.mirroring import mirror_left_prediction_to_right
 from inference.postprocessing.adaptive_smoothing import (
     _project_batch_to_crop_frame,
     smooth_adaptive_hand_results,
     validate_frame_times,
 )
+
+from .crop_stream import GpuPerspectiveCropBatches, StreamedCropBatches
+from .inference_weights import (
+    CheckpointSource,
+    check_checkpoint_keys,
+    check_state_dict_keys,
+    read_checkpoint,
+)
+from .results_io import KEYPOINT_RELIABILITY_FIELDS
+from .soma_batching import SomaBatcher
 
 log = logging.getLogger(__name__)
 
@@ -229,7 +219,7 @@ class EgoHandPredictor:
             rows. Changes only float32 rounding (batched-product reduction order).
     """
 
-    # Crop while earlier batches run (see ``inference/pipeline/crop_stream.py``).
+    # Crop while earlier batches run (see ``crop_stream.py``).
     # Same crops, order and batches as building every crop first; False
     # restores the build-everything-first path.
     stream_crops = True
@@ -440,7 +430,7 @@ class EgoHandPredictor:
             mhr_presorted_sparse: Build the MHR pose-corrective sparse matrix
                 once, coalesced, instead of on every SOMA call, whose merge
                 sort can fault with the CCCL bundled in PyTorch builds for
-                CUDA 13.0 (``inference/pipeline/mhr_presort.py``). Same
+                CUDA 13.0 (``mhr_presort.py``). Same
                 results. Default on; ``False`` keeps the TorchScript forward.
 
         Returns:
@@ -460,7 +450,7 @@ class EgoHandPredictor:
             soma_batch_size=soma_batch_size,
         )
         if mhr_presorted_sparse:
-            from inference.pipeline.mhr_presort import apply_mhr_presort
+            from .mhr_presort import apply_mhr_presort
 
             predictor.mhr_presort = apply_mhr_presort(predictor.model, device)
             if predictor.mhr_presort["patched"]:
@@ -522,10 +512,8 @@ class EgoHandPredictor:
                 raise ValueError("Adaptive smoothing requires frame_times in seconds")
             validate_frame_times([frame_times[i] for i in image_ids], len(image_ids))
 
-        # Build the (image, hand) jobs first, then run crop_and_preprocess in a
-        # thread pool. cv2.warpAffine and the numpy normalization release the
-        # GIL, so this parallelizes across cores and removes the previously
-        # single-threaded preprocessing latency before the GPU forward pass.
+        # OpenCV cropping and NumPy normalization release the GIL, so CPU
+        # workers can prepare (image, hand) jobs in parallel.
         crop_jobs = []
         gpu_crop_jobs = []
         frame_by_idx: dict[int, np.ndarray] = {}
@@ -544,101 +532,14 @@ class EgoHandPredictor:
                 frame_by_idx[frame_idx] = image_bgr
 
         def _build_input(job):
-            """Build one normalized crop and its model/output camera metadata.
-
-            Args:
-                job: Image id, hand side, BGR image, source bbox, and camera.
-
-            Returns:
-                Image id, hand side, and prepared input, or None for an invalid ROI.
-            """
-            image_id, hand, image_bgr, bbx_array, source_camera = job
-            if self._use_perspective_cropping:
-                try:
-                    crop_rgb, K_virtual, bbox_virtual, crop_to_source_rotation = (
-                        perspective_crop(image_bgr, bbx_array, source_camera, IMG_SIZE)
-                    )
-                except (FloatingPointError, ValueError) as exc:
-                    log.warning(
-                        "[Skip] %s %s: perspective cropping failed: %s",
-                        image_id,
-                        hand,
-                        exc,
-                    )
-                    return image_id, hand, None
-                model_bbx_xys = bbox_virtual
-                model_K = K_virtual
-                # Canonicalize right hands in the rectified view. The output
-                # camera remains unmirrored for the existing SOMA mirror path.
-                if hand == "right":
-                    crop_rgb = np.ascontiguousarray(crop_rgb[:, ::-1])
-                    model_bbx_xys, model_K = mirror_full_image_camera_horizontal(
-                        model_bbx_xys, model_K, crop_rgb.shape[1]
-                    )
-                # This is already a model-sized crop; normalize directly to
-                # avoid a second crop shifting the virtual camera's pixels.
-                normalized_crop_rgb = (crop_rgb - IMAGENET_MEAN) / IMAGENET_STD
-                return (
-                    image_id,
-                    hand,
-                    {
-                        "image_id": image_id,
-                        "real_hand_side": hand,
-                        "crop_tensor": torch.from_numpy(
-                            normalized_crop_rgb.transpose(2, 0, 1)
-                        ),
-                        "model_bbx_xys": model_bbx_xys,
-                        "model_K": model_K,
-                        "model_img_size": np.array(
-                            [crop_rgb.shape[1], crop_rgb.shape[0]], dtype=np.float32
-                        ),
-                        "output_bbx_xys": bbox_virtual,
-                        "output_K": K_virtual,
-                        "crop_to_source_camera_rotation": crop_to_source_rotation,
-                    },
-                )
-            K_fullimg = np.asarray(source_camera, dtype=np.float32)
-            image_width = image_bgr.shape[1]
-            image_height = image_bgr.shape[0]
-            model_bbx_xys = bbx_array.copy()
-            model_K = K_fullimg.copy()
-            if hand == "right":
-                # Training canonicalizes right hands by flipping them into the left-hand frame.
-                calibrated_full_image = (
-                    getattr(
-                        self.model,
-                        "camera_mode",
-                        "weak_perspective",
-                    )
-                    == "sam3db_perspective"
-                )
-                crop_tensor, model_bbx_xys, model_K = prepare_right_hand_model_input(
-                    image_bgr,
-                    model_bbx_xys,
-                    model_K,
-                    calibrated_full_image=calibrated_full_image,
-                )
-            else:
-                crop_tensor, _ = crop_and_preprocess(
-                    image_bgr,
-                    bbx_array,
-                )
-            return (
-                image_id,
-                hand,
-                {
-                    "image_id": image_id,
-                    "real_hand_side": hand,
-                    "crop_tensor": crop_tensor,
-                    "model_bbx_xys": model_bbx_xys,
-                    "model_K": model_K,
-                    "model_img_size": np.array(
-                        [image_width, image_height], dtype=np.float32
-                    ),
-                    "output_bbx_xys": bbx_array,
-                    "output_K": K_fullimg,
-                },
+            image_id, hand, record = build_crop_record(
+                job,
+                use_perspective_cropping=self._use_perspective_cropping,
+                camera_mode=self.camera_mode,
             )
+            if record is not None:
+                record["crop_tensor"] = normalize_crop(record.pop("crop_u8"))
+            return image_id, hand, record
 
         defer_geometry = (
             bool(getattr(self, "smooth", False))
@@ -1031,21 +932,21 @@ class EgoHandPredictor:
                     if result.get(key) is not None:
                         extra_arrays[key] = result[key][None].astype(np.float32)
 
-                with contextlib.redirect_stdout(io.StringIO()):
-                    save_soma_npz(
-                        out_path,
-                        poses=result["poses"][None].astype(np.float32),
-                        transl=result["transl"][None].astype(np.float32),
-                        joint_names=joint_names,
-                        identity_model_type="SOMAHand",
-                        identity_coeffs=identity_coeffs,
-                        joint_orient=joint_orient,
-                        global_scale=float(result["global_scale"]),
-                        hand_type=hand,
-                        unit="meters",
-                        keep_root=True,
-                        extra_arrays=extra_arrays,
-                    )
+                # Redirecting stdout here would also swallow other workers' output.
+                save_soma_npz(
+                    out_path,
+                    poses=result["poses"][None].astype(np.float32),
+                    transl=result["transl"][None].astype(np.float32),
+                    joint_names=joint_names,
+                    identity_model_type="SOMAHand",
+                    identity_coeffs=identity_coeffs,
+                    joint_orient=joint_orient,
+                    global_scale=float(result["global_scale"]),
+                    hand_type=hand,
+                    unit="meters",
+                    keep_root=True,
+                    extra_arrays=extra_arrays,
+                )
             log.info("[EgoHand] Saved %d %s SOMA NPZ file(s)", len(hand_results), hand)
 
     @torch.no_grad()

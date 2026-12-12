@@ -464,11 +464,35 @@ Command-line reference
      - Only process the first N seconds of each video.
    * - ``--frame_batch_size``
      - Whole clip
-     - Decode this many frames at a time to cap memory on long videos.
+     - Decode this many frames at a time to bound decoded-image memory.
        Disables overlay rendering; predictions and smoothing still cover the
        whole clip. Rejected with live RT-DETR box smoothing; with
        ``bbox_smoothing: false``, live tracking runs within each batch. For
        whole-clip tracking, use saved boxes from ``run_hand_detector.py``.
+
+Three-stage video queues
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+For throughput across independent videos on CUDA, the
+:code-file:`three-stage driver <src/python/isaaccapture_egopost/inference/scripts/run_egohand_three_stage.py>`
+keeps the v1 mono model loaded. While the model processes one video's hand
+crops, the first stage can prepare the next video. See the
+:code-file:`queue format and options <src/python/isaaccapture_egopost/inference/scripts/README.md>`.
+
+.. warning::
+
+   Long recordings can exhaust memory. Chunked decoding and the 4 GiB source
+   frame cache budget do not cap the hand crops, 3D results, or memory used
+   by other videos in flight. At 30 fps with both hands in every frame,
+   ten minutes of crops alone take about 6.6 GiB, even with saved boxes.
+
+Splitting a continuous recording into independent queue items can change
+the result. Tracking cannot interpolate a missing box from a detection in
+the next item, and 3D smoothing loses motion context across the cut. To
+preserve that context, `run detection separately`_ and use the original
+``run_egohand_inference_pipeline.py`` with ``saved_bboxes.yaml`` and
+``--frame_batch_size``. This limits image memory, not the size of the final
+results. The queue driver does not support ``--frame_batch_size``.
 
 Postprocessing
 ^^^^^^^^^^^^^^
