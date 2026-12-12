@@ -727,7 +727,9 @@ are off, for example after a gap in the frames during a fast turn, even one too 
 run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
 that must catch this needs its own check on the poses.</p></li>
 <li><p><strong>Drift.</strong> Unless the engine closes loops, the pose drifts with the distance traveled. Move
-steadily: a blurred image tracks poorly.</p></li>
+steadily: a blurred image tracks poorly. The cuVSLAM adapter closes loops with
+<code class="docutils literal notranslate"><span class="pre">--engine-settings='mode=slam'</span></code>; each loop closure then moves the pose in one step, which,
+however large, does not end the run.</p></li>
 </ul>
 <p>With <code class="docutils literal notranslate"><span class="pre">--episode-dir</span></code>, the run also writes <code class="docutils literal notranslate"><span class="pre">pose_metadata.mcap</span></code>, a record of what the camera
 stated, what the engine received and what happened to each frame, ending with a summary of the
@@ -905,7 +907,7 @@ sourced.</p></li>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 12, 2026.
       <br/>
     
   </p>
