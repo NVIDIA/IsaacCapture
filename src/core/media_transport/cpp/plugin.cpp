@@ -12,13 +12,18 @@ namespace
 class BoundMessages final : public MessageSession
 {
 public:
-    BoundMessages(std::shared_ptr<Transport> owner, std::unique_ptr<MessageSession> backend)
-        : owner(std::move(owner)), backend(std::move(backend))
+    BoundMessages(std::shared_ptr<Transport> owner,
+                  std::unique_ptr<MessageSession> backend,
+                  std::optional<ProviderCapabilities> capabilities)
+        : owner(std::move(owner)), backend(std::move(backend)), capabilities(capabilities)
     {
     }
     void send(const std::vector<std::uint8_t>& payload, Delivery delivery) override
     {
         validate_payload(payload, delivery);
+        const auto required = delivery == Delivery::Reliable ? Capability::ReliableMessages : Capability::LossyMessages;
+        if (capabilities && !capabilities->supports(required))
+            throw std::invalid_argument("Transport does not support the requested message delivery mode");
         backend->send(payload, delivery);
     }
     std::optional<Message> take() override
@@ -37,6 +42,7 @@ public:
 private:
     std::shared_ptr<Transport> owner;
     std::unique_ptr<MessageSession> backend;
+    std::optional<ProviderCapabilities> capabilities;
 };
 }
 
@@ -93,7 +99,7 @@ std::shared_ptr<MessageSession> Plugin::messages(const Connection& c, const Mess
     auto object = transport->messages(c, config);
     if (!object)
         throw std::runtime_error("Transport returned no message session");
-    return std::make_shared<BoundMessages>(transport, std::move(object));
+    return std::make_shared<BoundMessages>(transport, std::move(object), provider_capabilities);
 }
 std::shared_ptr<Publisher> Plugin::publisher(const Connection& c, const VideoConfig& v) const
 {

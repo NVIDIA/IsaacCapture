@@ -143,6 +143,12 @@ func mono() uint64 {
 	}
 	return uint64(t.Nano())
 }
+
+// writeAU writes MBR1: little-endian magic[4], payload bytes u32, flags u32,
+// frame ID u32, sender timestamp-us u64, arrival-ns u64, user bytes u32, reserved u32.
+// Flags: 1 keyframe, 2 discontinuity, 4 timestamp present, 8 ID present. The 40-byte
+// header precedes user data (at most 255 bytes) and H.264 payload (at most maxAU).
+// The reader can send 'K' on this socket to request a keyframe.
 func writeAU(w io.Writer, a accessUnit) error {
 	var h [40]byte
 	copy(h[:4], "MBR1")
@@ -180,9 +186,17 @@ type bridge struct {
 	allowed   map[string]bool
 }
 
+// deliver queues a complete AU, discarding predictive frames until recovery at an IDR.
 func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
+	var requestPLI func()
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	defer func() {
+		b.mu.Unlock()
+		// Network writes must not hold the mutex shared by all track readers.
+		if requestPLI != nil {
+			requestPLI()
+		}
+	}()
 	s := b.sinks[name]
 	if s == nil || b.tracks[name] != track {
 		return
@@ -210,9 +224,7 @@ func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
 			}
 		}
 		s.waitKey = true
-		if pli := b.plis[name]; pli != nil {
-			pli()
-		}
+		requestPLI = b.plis[name]
 	}
 }
 func (b *bridge) serve(ctx context.Context, c net.Conn) {
@@ -228,13 +240,19 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 		return
 	}
 	name = strings.TrimSpace(name)
-	if strings.TrimSpace(pub) != b.publisher || !b.allowed[name] {
+	if strings.TrimSpace(pub) != b.publisher {
+		log.Warn("RTP selection rejected: publisher mismatch", "publisher", strings.TrimSpace(pub))
+		return
+	}
+	if !b.allowed[name] {
+		log.Warn("RTP selection rejected: track not configured", "track", name)
 		return
 	}
 	s := &sink{queue: make(chan accessUnit, 8), waitKey: true}
 	b.mu.Lock()
 	if b.sinks[name] != nil {
 		b.mu.Unlock()
+		log.Warn("RTP selection rejected: track already has a viewer", "track", name)
 		return
 	}
 	b.sinks[name] = s

@@ -21,6 +21,7 @@ extern "C"
 #endif
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <vector>
@@ -110,6 +111,7 @@ bool EncodedDecoder::decode(EncodedEvent& event,
                             [[maybe_unused]] isaaccapture::media_transport::DecodedFrame& output)
 {
     auto& s = *state;
+    event.needs_keyframe = false;
     if (event.discontinuity)
     {
         avcodec_flush_buffers(s.codec);
@@ -157,13 +159,16 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         }
     }
     if (s.waiting_key && !event.encoded_keyframe)
+    {
+        event.needs_keyframe = true;
         return false;
+    }
     s.waiting_key = false;
     const auto sequence = ++s.sequence;
     s.packet->pts = sequence;
     s.pending.emplace(sequence, State::Metadata{ event.metadata, event.native_available_ns, decode_begin });
     if (s.pending.size() > 64)
-        throw std::runtime_error("Decoder metadata queue exhausted");
+        throw DecodeError("Decoder metadata queue exhausted");
     if (avcodec_send_packet(s.codec, s.packet) < 0)
         throw DecodeError("H.264 decoder rejected access unit");
     const int result = avcodec_receive_frame(s.codec, s.frame);
@@ -177,7 +182,8 @@ bool EncodedDecoder::decode(EncodedEvent& event,
     event.metadata = found->second.metadata;
     event.native_available_ns = found->second.arrival;
     decode_begin = found->second.decode_begin;
-    s.pending.erase(found);
+    // Low-delay streams never reorder: earlier missing outputs cannot arrive later.
+    s.pending.erase(s.pending.begin(), std::next(found));
     const int w = s.frame->width, h = s.frame->height;
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
         throw std::runtime_error("Invalid decoded dimensions");
@@ -192,6 +198,9 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         if (s.frame->format != AV_PIX_FMT_CUDA || !s.frame->hw_frames_ctx || w % 2 || h % 2 ||
             reinterpret_cast<AVHWFramesContext*>(s.frame->hw_frames_ctx->data)->sw_format != AV_PIX_FMT_NV12)
             throw std::runtime_error("GPU output requires even-sized NV12");
+        if (s.frame->colorspace != AVCOL_SPC_UNSPECIFIED && s.frame->colorspace != AVCOL_SPC_BT709 &&
+            s.frame->colorspace != AVCOL_SPC_BT470BG && s.frame->colorspace != AVCOL_SPC_SMPTE170M)
+            throw std::runtime_error("GPU viewer supports BT.601/BT.709 NV12 only");
         check(cudaSetDevice(0));
         const std::size_t bytes = std::size_t(w) * h * 3 / 2;
         std::shared_ptr<const std::uint8_t> buffer;
@@ -221,7 +230,8 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         check(cudaMemcpy2D(dest, w, s.frame->data[0], s.frame->linesize[0], w, h, cudaMemcpyDeviceToDevice));
         check(cudaMemcpy2D(
             dest + std::size_t(w) * h, w, s.frame->data[1], s.frame->linesize[1], w, h / 2, cudaMemcpyDeviceToDevice));
-        check(cudaDeviceSynchronize());
+        // Consumers and IPC readers use other streams; complete our default-stream copies first.
+        check(cudaStreamSynchronize(nullptr));
         output.memory = isaaccapture::media_transport::DecodedFrame::Memory::CudaNv12;
         output.pixels = std::move(buffer);
         output.width = w;
@@ -229,9 +239,7 @@ bool EncodedDecoder::decode(EncodedEvent& event,
         output.pitch = w;
         output.byte_size = bytes;
         output.full_range = s.frame->color_range == AVCOL_RANGE_JPEG;
-        if (s.frame->colorspace != AVCOL_SPC_UNSPECIFIED && s.frame->colorspace != AVCOL_SPC_BT709 &&
-            s.frame->colorspace != AVCOL_SPC_BT470BG && s.frame->colorspace != AVCOL_SPC_SMPTE170M)
-            throw std::runtime_error("GPU viewer supports BT.601/BT.709 NV12 only");
+
         // Match swscale's default BT.601 when the encoded stream omits color metadata.
         output.bt709 = s.frame->colorspace == AVCOL_SPC_BT709;
         event.encoded_payload.clear();
@@ -249,12 +257,27 @@ bool EncodedDecoder::decode(EncodedEvent& event,
     if (sws_setColorspaceDetails(
             s.scale, coefficients, s.frame->color_range == AVCOL_RANGE_JPEG, coefficients, 1, 0, 1 << 16, 1 << 16) < 0)
         throw std::runtime_error("Cannot configure decoded video color conversion");
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(std::size_t(w) * h * 4);
+    const auto bytes = std::size_t(w) * h * 4;
+    std::shared_ptr<const std::uint8_t> pixels;
+    for (const auto& slot : s.pool)
+        if (slot.first == bytes && slot.second.use_count() == 1)
+        {
+            pixels = slot.second;
+            break;
+        }
+    if (!pixels)
+    {
+        std::erase_if(s.pool, [bytes](const auto& slot) { return slot.first != bytes && slot.second.use_count() == 1; });
+        if (s.pool.size() >= 16)
+            throw std::runtime_error("CPU frame lease pool exhausted; consumer retained frames");
+        pixels = { new std::uint8_t[bytes], std::default_delete<const std::uint8_t[]>() };
+        s.pool.emplace_back(bytes, pixels);
+    }
     output.width = w;
     output.height = h;
-    output.byte_size = pixels->size();
-    output.pixels = { pixels, pixels->data() };
-    std::uint8_t* dest[] = { pixels->data(), nullptr, nullptr, nullptr };
+    output.byte_size = bytes;
+    output.pixels = pixels;
+    std::uint8_t* dest[] = { const_cast<std::uint8_t*>(pixels.get()), nullptr, nullptr, nullptr };
     int stride[] = { w * 4, 0, 0, 0 };
     if (sws_scale(s.scale, s.frame->data, s.frame->linesize, 0, h, dest, stride) != h)
         throw std::runtime_error("Incomplete decoded image");
