@@ -21,12 +21,13 @@ struct Offset
 };
 inline std::optional<Offset> qualify(const std::vector<ClockSample>& samples, std::uint64_t host)
 {
+    constexpr double max_age_ns = 5e9, drift_fraction = 200e-6, max_uncertainty_ns = 5e6;
     const ClockSample* before = nullptr;
     const ClockSample* after = nullptr;
     for (const auto& s : samples)
     {
         if (!s.begin || s.end < s.begin || !s.remote)
-            return {};
+            continue; // Discard malformed probes without poisoning otherwise valid brackets.
         if (s.end <= host && (!before || s.end > before->end))
             before = &s;
         if (s.begin >= host && (!after || s.begin < after->begin))
@@ -38,13 +39,13 @@ inline std::optional<Offset> qualify(const std::vector<ClockSample>& samples, st
     for (const auto* s : { before, after })
     {
         const double age = std::max(std::abs(double(host) - s->begin), std::abs(double(host) - s->end));
-        if (age > 5e9)
+        if (age > max_age_ns)
             return {};
-        const double drift = age * 200e-6;
+        const double drift = age * drift_fraction;
         low = std::max(low, double(s->remote) - s->end - drift);
         high = std::min(high, double(s->remote) - s->begin + drift);
     }
-    if (low > high || (high - low) / 2 > 5e6)
+    if (low > high || (high - low) / 2 > max_uncertainty_ns)
         return {};
     return Offset{ (low + high) / 2, (high - low) / 2 };
 }
