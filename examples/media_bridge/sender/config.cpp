@@ -119,6 +119,8 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             if (!scalars.count(key) && !sequences.count(key) && key != "all-streams" && key != "latency" &&
                 key != "track-map")
                 throw std::invalid_argument("Unknown sender config key: " + key);
+            // Explicit CLI profiling or legacy latency overrides either YAML spelling.
+            // YAML may specify only one spelling; verbose and on both enable sender markers.
             if (overrides.count("--" + key) || (key == "profiling" && overrides.count("--latency")))
                 continue;
             if (key == "all-streams")

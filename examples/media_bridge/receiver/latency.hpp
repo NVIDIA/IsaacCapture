@@ -56,7 +56,8 @@ public:
             ++missing_timing;
             return;
         }
-        if (!enabled || path.empty())
+        // Without clock brackets, retain no pending cross-host measurements.
+        if (path.empty())
             return;
         auto& q = pending[track];
         if (q.size() == 256)
@@ -71,7 +72,8 @@ public:
     }
     void update()
     {
-        if (!enabled || path.empty())
+        // Without clock brackets, retain no pending cross-host measurements.
+        if (path.empty())
             return;
         const auto current = now();
         if (current < next_poll)
@@ -172,7 +174,8 @@ public:
                 std::vector<double> v;
                 for (const auto& row : rows)
                     v.push_back(row[col]);
-                std::sort(v.begin(), v.end());
+                if (verbose)
+                    std::sort(v.begin(), v.end());
                 const double mean = std::accumulate(v.begin(), v.end(), 0.0) / v.size();
                 if (verbose)
                     out << std::left << std::setw(41)
