@@ -422,7 +422,7 @@ int main(int argc, char** argv)
             };
             if (changed && !xr)
             {
-                auto submit = display.present();
+                std::uint64_t submit = 0;
 #ifdef MEDIA_BRIDGE_GPU
                 if (gpu_display)
                 {
@@ -430,7 +430,9 @@ int main(int argc, char** argv)
                     if (gpu_display->closed())
                         stopped = true;
                 }
+                else
 #endif
+                    submit = display.present();
                 if (!stopped && submit)
                     record_submission(submit);
             }

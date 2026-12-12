@@ -17,6 +17,7 @@
 namespace mt = isaaccapture::media_transport;
 namespace
 {
+// Owns the helper connection; MBR1 framing is documented beside Go writeAU.
 class Socket
 {
 public:
@@ -41,6 +42,7 @@ public:
         }
     }
 };
+// Decodes every access unit before newest-frame delivery; playout is always immediate.
 class Subscriber final : public mt::Subscriber
 {
     Socket socket;
@@ -125,7 +127,15 @@ public:
                         try
                         {
                             if (!decoder->decode(event, begin, frame))
+                            {
+                                // Sequence validation also detects losses beyond the RTP helper.
+                                if (event.needs_keyframe)
+                                {
+                                    const char request = 'K';
+                                    ::send(socket.fd, &request, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+                                }
                                 continue;
+                            }
                         }
                         catch (const DecodeError& e)
                         {

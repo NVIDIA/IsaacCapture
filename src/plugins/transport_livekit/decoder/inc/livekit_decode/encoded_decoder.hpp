@@ -21,6 +21,7 @@ struct EncodedEvent
     std::vector<std::uint8_t> encoded_payload;
     bool encoded_keyframe = false;
     bool discontinuity = false;
+    bool needs_keyframe = false; // Decoder output: upstream should request a random-access frame.
     std::uint64_t native_available_ns = 0;
     std::optional<EncodedMetadata> metadata;
 };
