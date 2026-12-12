@@ -94,7 +94,7 @@ episode.end_episode()
 shard.end_shard()
 ```
 
-Episode close queues verification. You can then open the next episode or finish the shard. Shard close waits for verification, publication and outstanding validation callbacks. After successful publication, inspect the delivered observation table independently:
+Episode close queues verification. You can then open the next episode or finish the shard. Shard close waits for verification, publication and outstanding validation callbacks. A recording path that must not wait calls `shard.end_shard(on_complete=callback)`, which returns at once and calls `callback` once, on a background thread, after the shard is published or failed. After successful publication, inspect the delivered observation table independently:
 
 ```python
 import pyarrow.parquet as pq

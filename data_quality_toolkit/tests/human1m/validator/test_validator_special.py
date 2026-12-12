@@ -21,6 +21,7 @@ from vsupport import (
     LEVELS,
     MONITOR,
     THREAD,
+    TRACKING,
     approx,
     begin,
     capture,
@@ -58,7 +59,7 @@ def test_missing_timing_leaves_the_assessments_unknown(tmp_path, level):
     """No source_timing and no video timing: no finding, recording and publication unharmed."""
     world = open_world(tmp_path, level)
     assert finish(world, clean_episode(world)) is not None
-    assert world.findings == []
+    assert world.settle() == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -67,7 +68,7 @@ def test_a_mapping_without_synced_at_or_uncertainty_leaves_those_rules_unknown(t
     episode = clean_episode(world, timing={MAIN: capture()})  # a bare segment: no synced_at, no uncertainty
     assert finish(world, episode) is not None
     assert only(world, "timing.mapping_age") == [] and only(world, "timing.mapping_uncertainty") == []
-    assert world.findings == []
+    assert world.settle() == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -83,7 +84,7 @@ def test_playback_timing_makes_no_capture_cadence_finding(tmp_path, level):
         per_view={MAIN: {"gaps": ((30, 30),)}, WRIST_L: {"rate": 20}},
     )
     finish(world, episode)
-    assert not CAPTURE_CODES & {f.code for f in world.findings}
+    assert not CAPTURE_CODES & {f.code for f in world.settle()}
     assert only(world, "tracking.stale") == []
 
 
@@ -97,7 +98,7 @@ def test_the_same_video_under_capture_basis_is_reported(tmp_path, level):
         world, n, timing={MAIN: VideoTiming("capture", [segment])}, per_view={MAIN: {"gaps": ((30, 30),)}}
     )
     finish(world, episode)
-    found = CAPTURE_CODES & {f.code for f in world.findings}
+    found = CAPTURE_CODES & {f.code for f in world.settle()}
     assert (found >= {"video.capture_gap", "timing.mapping_age", "timing.mapping_uncertainty"}) == (
         level != "integrity"
     )
@@ -134,7 +135,7 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
             episode.submit_video_file(MAIN, CLEAN, timing=timing)
     episode.submit_video_file(MAIN, CLEAN, timing=capture())  # nothing was consumed
     assert finish(world, episode) is not None
-    codes = [(f.code, f.phase, f.effect) for f in world.findings]
+    codes = [(f.code, f.phase, f.effect) for f in world.settle()]
     assert codes.count(("timing.invalid", "observation", "input_rejected")) == 3
     assert codes.count(("timing.invalid", "video", "input_rejected")) == 4
 
@@ -146,7 +147,7 @@ def test_timing_on_a_failed_video_is_refused(tmp_path, level):
     episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")
     with pytest.raises(WriterError):
         episode.submit_video_file(MAIN, failure_reason="encoder died", timing=capture())
-    assert [f.code for f in world.findings] == ["timing.invalid"]
+    assert [f.code for f in world.settle()] == ["timing.invalid"]
     episode.submit_video_file(MAIN, failure_reason="encoder died")
     assert world.blocked() == ["video.capture_failed"]
 
@@ -166,7 +167,7 @@ def test_a_missing_data_sentinel_is_not_a_finding_at_any_level(tmp_path, level):
         "observation.invalid",
     ):
         assert only(world, code) == [], code
-    assert world.findings == []
+    assert world.settle() == []
     shard = support.read_shard(world.destination)
     column = shard.data.column("right_hand_confidence").to_pylist()
     assert set(column) == {0.0}  # the sentinel really was stored
@@ -184,7 +185,7 @@ def test_a_sentinel_interrupting_a_live_hand_is_quiet(tmp_path, level):
 
     world = open_world(tmp_path, level, policy={"hand_liveness_s": 0.3, "flat_s": 0.3})
     assert finish(world, clean_episode(world, fields=fields)) is not None
-    assert world.findings == []
+    assert world.settle() == []
 
 
 # -- interpolated tracker gap -----------------------------------------------------------------------------------
@@ -218,7 +219,7 @@ def test_a_discarded_frame_leaves_no_state_and_its_index_is_reusable(tmp_path, l
     write_rows(episode)  # index 0 is accepted again
     put_videos(episode)
     assert finish(world, episode) is not None
-    assert world.findings == []  # in particular no tracking.stale from the discarded frame
+    assert world.settle() == []  # in particular no tracking.stale from the discarded frame
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -260,7 +261,7 @@ def test_a_discarded_shard_with_a_retry_of_the_same_episode_id(tmp_path, level):
         assert not (tmp_path / "shard.partial").exists()
     world = open_world(tmp_path, level)
     episode = clean_episode(world, episode_id="same-id")
-    assert finish(world, episode) is not None and world.findings == []
+    assert finish(world, episode) is not None and world.settle() == []
 
 
 # -- levels and threads -----------------------------------------------------------------------------------------
@@ -271,8 +272,8 @@ def test_the_validator_threads_exist_only_at_capture_and_above(tmp_path, level):
 
     assert validator_threads() == []
     world = open_world(tmp_path, level)
-    expected = [] if level == "integrity" else [THREAD, MONITOR]
-    assert names() == expected  # an analysis thread and a file monitor, never more
+    expected = [] if level == "integrity" else [THREAD, MONITOR, TRACKING]
+    assert names() == expected  # an analysis thread, a file monitor and a tracking thread, never more
     episode = clean_episode(world)
     assert names() == expected  # one pair per shard, not per episode or video
     assert (world.shard.validator._worker is None) == (level == "integrity")
@@ -510,8 +511,8 @@ def test_a_raising_handler_still_lets_a_good_shard_publish(tmp_path, level):
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_handler_may_be_called_concurrently_from_several_threads(tmp_path, level):
-    """Findings from the capture thread and the writer threads arrive on different threads."""
+def test_handler_is_called_only_on_the_delivery_thread(tmp_path, level):
+    """Findings raised on the caller, writer and validator threads all arrive on the one delivery thread."""
     threads = set()
     lock = threading.Lock()
 
@@ -524,5 +525,4 @@ def test_handler_may_be_called_concurrently_from_several_threads(tmp_path, level
     write_rows(episode, fields=lambda i: pose(i, camera="const"))  # writer thread at capture and above
     put_videos(episode)
     finish(world, episode)
-    assert threading.current_thread().name in threads
-    assert ("human1m-writer" in threads) == (level != "integrity")
+    assert threads == {"human1m-findings"}

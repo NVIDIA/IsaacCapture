@@ -34,7 +34,10 @@ def no_leaked_threads():
     vsupport.BASELINE = before
     yield
     for world in list(support.ALL_WORLDS):  # a test that stopped early (or failed) leaves its shard open
-        if world.shard._thread.is_alive():
+        findings = world.shard._findings.thread  # a blocked shard keeps its delivery thread until discard
+        if world.shard._thread.is_alive() or (
+            findings is not None and findings.is_alive() and not world.published
+        ):
             try:
                 world.shard.discard()
             except Exception:  # noqa: BLE001 - cleanup only

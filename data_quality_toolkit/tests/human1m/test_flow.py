@@ -150,7 +150,7 @@ def test_raising_on_complete_does_not_break_writing(tmp_path):
         write_one(episode, i, stamps, on_complete=(lambda i=i: boom(i)) if i in (1, 2) else None)
     encode_episode_videos(episode, n)
     path = close(world, episode)
-    assert path is not None and not world.findings
+    assert path is not None and not world.settle()
     assert calls == [1, 2]
     assert read_shard(path).data.column("frame_index").to_pylist() == list(range(n))
 
@@ -172,7 +172,7 @@ def build(tmp_path, name, handler):
 def test_far_joint_is_a_warning_and_does_not_block_publication(tmp_path):
     world, path = build(tmp_path, "a", "record")
     assert path is not None
-    assert [(f.code, f.severity, f.effect, f.phase, f.episode_index, f.frame_index) for f in world.findings] == [
+    assert [(f.code, f.severity, f.effect, f.phase, f.episode_index, f.frame_index) for f in world.settle()] == [
         ("hand.joint_far", "warning", "continues", "observation", 0, 1)
     ]
 
@@ -213,6 +213,7 @@ def test_raising_handler_still_raises_writer_error_for_rejections(tmp_path):
     frame = episode.begin_frame(0, 0.0)
     with pytest.raises(WriterError):
         frame.write("left_hand_mask", 2)
+    world.shard._await_deliveries()  # delivery is on the findings thread, shortly after the call raised
     assert [f.code for f in seen] == ["observation.invalid"]
 
 

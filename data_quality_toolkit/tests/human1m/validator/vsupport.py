@@ -40,6 +40,7 @@ UNSET = object()
 CLEAN = 33  # frames of a take that is just over one second at 30 fps, so no duration or span rule fires
 THREAD = "human1m-validator"
 MONITOR = "human1m-validator-monitor"
+TRACKING = "human1m-validator-tracking"
 #: First bytes of a coded sample: a four-byte NAL length (5) then a NAL header byte with a clear forbidden bit.
 FIRST_SAMPLE = b"\x00\x00\x00\x05\x65\x88\x84\x00\x10"
 
@@ -451,7 +452,7 @@ def active(level: str, minimum: str) -> bool:
 
 def only(world: Any, code: str, **match: Any):
     """The findings of ``code`` (and attributes ``match``) of a world or a plain list of findings."""
-    findings = world.findings if hasattr(world, "findings") else world
+    findings = world.settle() if hasattr(world, "settle") else world
     return [f for f in findings if f.code == code and all(getattr(f, k) == v for k, v in match.items())]
 
 
@@ -506,8 +507,8 @@ BASELINE: set[threading.Thread] = set()
 
 
 def validator_threads() -> list[threading.Thread]:
-    """Validator helper threads (analysis and file monitor) this test created and that are still alive."""
-    return [t for t in threading.enumerate() if t.name in (THREAD, MONITOR) and t not in BASELINE]
+    """Validator helper threads (analysis, file monitor and tracking) this test created and still alive."""
+    return [t for t in threading.enumerate() if t.name in (THREAD, MONITOR, TRACKING) and t not in BASELINE]
 
 
 def writer_threads() -> list[threading.Thread]:

@@ -71,26 +71,26 @@ def run(tmp_path, name, *, reject: bool):
 def test_corrected_retry_publishes_and_lists_refusals(tmp_path):
     world, path = run(tmp_path, "rejected", reject=True)
     assert path is not None and world.blocked() == []
-    assert [(f.code, f.effect, f.severity) for f in world.findings] == [
+    assert [(f.code, f.effect, f.severity) for f in world.settle()] == [
         ("video.unknown", "input_rejected", "error"),
         ("subtask.invalid", "input_rejected", "error"),
         ("frame.index", "input_rejected", "error"),
         ("observation.invalid", "input_rejected", "error"),
         ("frame.open", "input_rejected", "error"),
     ]
-    by_code = {f.code: f for f in world.findings}
+    by_code = {f.code: f for f in world.settle()}
     assert (by_code["observation.invalid"].frame_index, by_code["observation.invalid"].field) == (
         1,
         "left_hand_mask",
     )
     assert by_code["video.unknown"].video_id == "observation.images.nope"
-    assert {f.phase for f in world.findings} == {"video", "episode_close", "observation"}
+    assert {f.phase for f in world.settle()} == {"video", "episode_close", "observation"}
 
 
 def test_refused_calls_leave_no_trace_in_published_files(tmp_path):
     _, with_rejects = run(tmp_path, "rejected", reject=True)
     clean_world, clean = run(tmp_path, "clean", reject=False)
-    assert clean_world.findings == []
+    assert clean_world.settle() == []
     a, b = read_shard(with_rejects), read_shard(clean)
     assert a.data.equals(b.data) and a.episodes.equals(b.episodes) and a.subtasks.equals(b.subtasks)
     assert a.info == b.info
@@ -104,7 +104,7 @@ def test_findings_carry_destination_and_zero_based_locations(tmp_path):
     frame = episode.begin_frame(0, STAMPS[0])
     with pytest.raises(WriterError):
         frame.write("right_hand_confidence", 1.4)
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert finding.destination == world.destination
     assert (finding.episode_index, finding.frame_index) == (0, 0)  # zero is a location, not "unknown"
     assert finding.episode_index is not None and finding.frame_index is not None
@@ -119,9 +119,9 @@ def test_episode_index_follows_shard_order_and_shard_findings_have_none(tmp_path
         write_rows_for(episode)
         encode_episode_videos(episode, N)
         episode.end_episode()
-        assert [f.episode_index for f in world.findings][-1] == index
+        assert [f.episode_index for f in world.settle()][-1] == index
     world.shard.end_shard()
-    assert [(f.code, f.episode_index, f.episode_id) for f in world.findings] == [
+    assert [(f.code, f.episode_index, f.episode_id) for f in world.settle()] == [
         ("backfill.country", 0, "ep-a"),
         ("backfill.country", 1, "ep-b"),
     ]
@@ -173,7 +173,7 @@ def test_backfill_warning_continues(tmp_path):
     encode_episode_videos(episode, N)
     published = close(world, episode)
     assert published is not None
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert (finding.code, finding.severity, finding.effect) == ("backfill.country", "warning", "continues")
     assert (finding.episode_index, finding.episode_id) == (0, "ep-1")
 
@@ -243,7 +243,7 @@ def test_submit_needs_a_count_or_a_nonblank_reason(tmp_path, kwargs):
     with pytest.raises(WriterError):
         episode.submit_video_file(MAIN, **kwargs)
     assert world.of(code="video.capture_failed") == []  # a refused report blocks nothing
-    (finding,) = world.findings
+    (finding,) = world.settle()
     assert (finding.severity, finding.effect, finding.video_id) == ("error", "input_rejected", MAIN)
     assert finding.code in ("video.frame_count", "video.failure_reason")
 

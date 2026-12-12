@@ -49,6 +49,20 @@ def check_source_timing(source_timing: Any, timestamp: float) -> str | None:
     return None
 
 
+def compact_row(row: dict[str, Any]) -> dict[str, Any]:
+    """The part of a stored row the tracking rules read, without the writer's callback."""
+    fields = row["fields"]
+    keep = list(CAMERA)
+    for side in ("left", "right"):
+        keep += [*_hand_fields(side), f"{side}_hand_confidence"]
+    return {
+        "fields": {name: fields[name] for name in keep},
+        "timestamp": row["timestamp"],
+        "frame_index": row["frame_index"],
+        "source_timing": row.get("source_timing") or {},
+    }
+
+
 def _hand_fields(side: str) -> tuple[str, str]:
     return f"observation.state.hand_{side}_cam", f"observation.state.hand_{side}_cam_rotation"
 

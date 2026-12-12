@@ -47,7 +47,7 @@ BAD_WRITES = [
 def finish_episode(world: World, episode) -> None:
     encode_episode_videos(episode, N)
     path = close(world, episode)
-    assert path is not None and not world.blocked(), world.findings
+    assert path is not None and not world.blocked(), world.settle()
     files = read_shard(path)
     assert files.data.num_rows == N
     assert files.data.column("frame_index").to_pylist() == list(range(N))
@@ -75,7 +75,7 @@ def publish_and_compare(world, episode, count, right_untracked=()):
     """Encode, publish, and check every row equals the clean values (no trace of any refused input)."""
     encode_episode_videos(episode, count)
     path = close(world, episode)
-    assert path is not None and not world.blocked(), world.findings
+    assert path is not None and not world.blocked(), world.settle()
     files = read_shard(path)
     assert files.data.column("frame_index").to_pylist() == list(range(count))
     for row in range(count):
@@ -101,7 +101,7 @@ def test_each_bad_write_is_refused_then_corrected(tmp_path):
                     frame.write(name, bad)
             frame.write(name, value)
         frame.end()
-    refusals = [(f.code, f.effect, f.frame_index, f.field) for f in world.findings]
+    refusals = [(f.code, f.effect, f.frame_index, f.field) for f in world.settle()]
     assert refusals == [(rule, "input_rejected", i, field) for i, (_c, field, _b, rule) in enumerate(BAD_WRITES)]
     publish_and_compare(world, episode, count)
 
@@ -159,7 +159,7 @@ def test_frame_structure_refusals_are_corrected_in_one_episode(tmp_path):
     frame = episode.begin_frame(5, stamps[5])
     refused(lambda: episode.begin_frame(6, stamps[6]), "frame.open", 6)
     complete(5, frame=frame)
-    assert [(f.code, f.frame_index) for f in world.findings] == expected
+    assert [(f.code, f.frame_index) for f in world.settle()] == expected
 
     # frame 6: an exception inside `with` discards the row; the same index begins again
     with pytest.raises(RuntimeError), episode.begin_frame(6, stamps[6]) as doomed:
@@ -170,7 +170,7 @@ def test_frame_structure_refusals_are_corrected_in_one_episode(tmp_path):
     with episode.begin_frame(7, stamps[7]) as f:
         for name, value in values(7, right_tracked=False).items():
             f.write(name, value)
-    assert [(f.code, f.frame_index) for f in world.findings] == expected  # nothing else was reported
+    assert [(f.code, f.frame_index) for f in world.settle()] == expected  # nothing else was reported
     files = publish_and_compare(world, episode, 8, right_untracked=(7,))
     assert files.data.column("right_hand_mask").to_pylist()[7] == 0
     assert not any(files.data.column("observation.state.hand_right_cam")[7].as_py())
@@ -322,7 +322,7 @@ def test_numpy_calibration_is_accepted(tmp_path):
     write_frames_for(episode)
     encode_episode_videos(episode, N)
     path = close(world, episode)
-    assert path is not None, world.findings
+    assert path is not None, world.settle()
     eps = read_shard(path).episodes
     assert eps.column("camera_intrinsics/main").to_pylist() == [[50.0, 51.0, 32.0, 24.0]]
     assert eps.column("camera_intrinsics_parameter_names/main").to_pylist() == [["fx", "fy", "cx", "cy"]]
@@ -459,7 +459,7 @@ def test_valid_declarations_work_end_to_end(tmp_path):
     )
     encode_episode_videos(episode, N)
     path = close(world, episode)
-    assert path is not None, world.findings
+    assert path is not None, world.settle()
     files = read_shard(path)
     assert files.info["features"]["camera_intrinsics/main"]["shape"] == [6]
     assert files.data.column("camera_intrinsics/main").to_pylist() == [[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]] * N

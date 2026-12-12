@@ -3,9 +3,10 @@
 
 """Shard, episode and frame handles of the Human-1M writer.
 
-Every call returns immediately except ``end_shard`` and ``discard``. One worker thread per shard writes rows,
-verifies closed videos and publishes. Outcomes are reported through ``on_validation`` findings; a refused input
-also raises. ``BlockingIOError`` from ``begin_frame`` is a capacity signal, not an error, and consumes nothing.
+Every call returns immediately except ``end_shard`` (unless given ``on_complete``) and ``discard``. Worker threads
+write rows, verify closed videos and publish, and one more delivers findings to ``on_validation``, so a slow
+handler never delays a producer. Outcomes are reported through those findings; a refused input also raises.
+``BlockingIOError`` from ``begin_frame`` is a capacity signal, not an error, and consumes nothing.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from .. import schema
 from ..types import ShardConfig, ValidationFinding, VideoTiming, ViewGeometry
 from . import checks, tables
 from .checks import Issue, UsageError, WriterError
+from .delivery import Dispatcher
 from .validator import RULES, CapturePolicy, Validator, check_timing, level_rank
 from .validator.rules import DEFAULT_LEVEL
 from .validator.tracking import check_source_timing
@@ -38,26 +40,30 @@ from .validator.tracking import check_source_timing
 logger = logging.getLogger("isaaccapture.human1m.writer")
 
 
+class _Waiter:
+    """A producer waiting for one frame's validation; ``failed`` records a finding that blocks publication."""
+
+    __slots__ = ("event", "failed")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.failed = False
+
+
+def _no_callback() -> None:
+    """Completion target of a close that was not given ``on_complete``."""
+
+
 def _admitted(method):
     """Run a public mutator under its shard's admission lock, so ``discard`` and ``end_shard`` never interleave
-    with a call that already passed its state check. Findings raised inside are delivered to the handler after
-    the lock is released, so an external handler is never waited on while the lock is held."""
+    with a call that already passed its state check. The lock is held only for the bounded state change;
+    findings go to the handler's own thread and are never waited on."""
 
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         shard = self if isinstance(self, ShardWriter) else getattr(self, "shard", None) or self.episode.shard
-        local = shard._local
-        outermost = getattr(local, "depth", 0) == 0
-        try:
-            with shard._admit:
-                local.depth = getattr(local, "depth", 0) + 1
-                try:
-                    return method(self, *args, **kwargs)
-                finally:
-                    local.depth -= 1
-        finally:
-            if outermost:
-                shard._deliver_deferred()
+        with shard._admit:
+            return method(self, *args, **kwargs)
 
     return wrapper
 
@@ -91,9 +97,9 @@ def begin_shard(
         tables. See ``validator/README.md``.
     on_validation : callable, optional
         Called with one immutable :class:`~data_quality_toolkit.human1m.types.ValidationFinding` per finding,
-        from any thread, until :meth:`ShardWriter.end_shard` or :meth:`ShardWriter.discard` returns. Keep it
-        brief; do not call ``end_shard`` or ``discard`` from it. An exception it raises is logged and otherwise
-        ignored.
+        on a delivery thread of the writer, in raise order, until :meth:`ShardWriter.end_shard` or
+        :meth:`ShardWriter.discard` returns. Keep it brief; do not call ``end_shard`` or ``discard`` from it.
+        An exception it raises is logged and otherwise ignored.
 
     Returns
     -------
@@ -164,12 +170,9 @@ class ShardWriter:
         on_validation: Callable[[ValidationFinding], None] | None,
         validation_level: str = DEFAULT_LEVEL,
     ) -> None:
-        self._handler = on_validation
+        self._findings = Dispatcher(on_validation)
         self.level = validation_level
         self._rank = level_rank(validation_level)
-        self._local = threading.local()
-        self._inflight = 0
-        self._inflight_cv = threading.Condition()
         self._lock = threading.Lock()
         self.destination = Path(os.path.abspath(destination))
         destination = self.destination
@@ -183,6 +186,13 @@ class ShardWriter:
         self._discard_error: Exception | None = None
         self._close_lock = threading.RLock()
         self._admit = threading.RLock()
+        try:
+            self._open_shard(config, destination)
+        except BaseException:
+            self._findings.stop()
+            raise
+
+    def _open_shard(self, config, destination: Path) -> None:
         try:
             self.config = _config(config)
         except ValueError as error:
@@ -230,6 +240,8 @@ class ShardWriter:
         self.episodes: list[EpisodeWriter] = []
         self._open: EpisodeWriter | None = None
         self._closed = False
+        self._completer: threading.Thread | None = None
+        self._waiters: dict[tuple[int, int], _Waiter] = {}
         self._tasks: queue.Queue = queue.Queue()
         self.sink = tables.ShardSink(self)
         self._verify_tasks: queue.Queue = queue.Queue()
@@ -278,35 +290,16 @@ class ShardWriter:
             self.failed = True
             if episode is not None:
                 episode.blocked = True
-        if getattr(self._local, "depth", 0) > 0:
-            with self._inflight_cv:
-                self._inflight += 1
-            self._local.__dict__.setdefault("pending", []).append(finding)
-        else:
-            self._call_handler(finding)
-
-    def _call_handler(self, finding: ValidationFinding) -> None:
-        if self._handler is not None:
-            try:
-                self._handler(finding)
-            except BaseException:  # noqa: BLE001 - callbacks must not terminate a worker or strand delivery
-                logger.exception("validation handler raised for %s", finding.code)
-
-    def _deliver_deferred(self) -> None:
-        pending, self._local.pending = getattr(self._local, "pending", []), []
-        try:
-            for finding in pending:
-                self._call_handler(finding)
-        finally:
-            # The whole detached batch is settled even if an interrupt unwinds delivery part-way.
-            with self._inflight_cv:
-                self._inflight -= len(pending)
-                self._inflight_cv.notify_all()
+                if self._waiters and where.get("frame_index") is not None:
+                    with self._lock:
+                        waiter = self._waiters.get((episode.index, where["frame_index"]))
+                    if waiter is not None:
+                        waiter.failed = True
+        self._findings.post(finding)
 
     def _await_deliveries(self) -> None:
-        """Wait for producer-thread handler calls that were deferred past the admission lock."""
-        with self._inflight_cv:
-            self._inflight_cv.wait_for(lambda: self._inflight == 0)
+        """Wait until every finding raised so far has been delivered and its handler has returned."""
+        self._findings.drain()
 
     def emit_issue(self, issue: Issue, episode: EpisodeWriter | None = None) -> None:
         """Deliver a finding that a check produced without a location."""
@@ -438,27 +431,105 @@ class ShardWriter:
         self._open = episode
         return episode
 
-    def end_shard(self) -> None:
-        """Verify, publish and wait for every pending finding to be delivered.
+    def end_shard(
+        self, on_complete: Callable[[], None] | None = None, *, wait_for_validation: bool | None = None
+    ) -> bool:
+        """Verify and publish the shard.
 
-        All episodes must be ended first. Returns ``None``: the outcome is carried by findings (``effect`` is
+        All episodes must be ended first. The outcome is carried by findings (``effect`` is
         ``publication_blocked`` when the shard could not be published) and by the destination, which exists
         only when the shard was published. A blocked shard leaves ``<destination>.partial`` for
-        :meth:`discard`. Do not call from a validation handler or an ``on_complete`` callback.
+        :meth:`discard`.
+
+        ``wait_for_validation`` chooses whether the call waits until the shard is published or failed, every
+        rule has run and every finding has been delivered. Left at ``None`` it waits unless ``on_complete`` is
+        given; ``False`` only closes admission and returns at once. ``on_complete()`` is called exactly once on
+        a background thread after every accepted write, rule, finding handler and the publication or failure
+        handling has finished; every finding, including a failure, is delivered before it, and none follows.
+        Completion reports a terminal outcome, including failure; an exception from the callback is logged.
+        Do not call ``end_shard`` or ``discard`` from a handler or ``on_complete``.
+
+        Returns ``False`` only when it waited and the shard was not published as verified (a finding with
+        effect ``publication_blocked``); otherwise ``True``, including when it did not wait.
         """
         self._refuse_on_writer_thread()
+        if on_complete is not None and not callable(on_complete):
+            raise UsageError("on_complete must be callable")
+        wait = on_complete is None if wait_for_validation is None else bool(wait_for_validation)
         with self._close_lock:
             done = self._close_admission()
             self.validator.close_admission()
-            done.wait()
-            self._thread.join()
-            self._verifier.join()
-            self.validator.stop()
-            self._await_deliveries()
+            if on_complete is None and wait:
+                self._finish(done)
+                return self.published and not self.failed
+        if on_complete is None:
+            on_complete = _no_callback
+        self._completer = threading.Thread(
+            target=self._complete, args=(done, on_complete), name="human1m-complete", daemon=True
+        )
+        self._completer.start()
+        if wait:
+            self._completer.join()
+            return self.published and not self.failed
+        return True
+
+    def _finish(self, done: threading.Event) -> None:
+        """Wait for the close request to settle, then stop every helper and deliver every finding."""
+        done.wait()
+        self._thread.join()
+        self._verifier.join()
+        self.validator.stop()
+        self._await_deliveries()
+        if self.published:  # a blocked shard can still raise a finding from discard()
+            self._findings.stop()
+
+    def _complete(self, done: threading.Event, on_complete: Callable[[], None]) -> None:
+        try:
+            self._finish(done)
+        except BaseException:  # noqa: BLE001 - completion is always signaled
+            logger.exception("shard completion wait failed")
+        try:
+            on_complete()
+        except BaseException:  # noqa: BLE001 - an application callback cannot end the completion thread badly
+            logger.exception("on_complete raised")
+
+    def _frame_validated(self, episode_index: int, frame_index: int) -> None:
+        """Signal a producer that asked to wait for this frame's validation."""
+        if self._waiters:
+            with self._lock:
+                waiter = self._waiters.pop((episode_index, frame_index), None)
+            if waiter is not None:
+                waiter.event.set()
+
+    def _frame_failed(self, episode_index: int, frame_index: int) -> None:
+        """Mark a waiting producer's frame as not stored (its batch failed to write)."""
+        if self._waiters:
+            with self._lock:
+                waiter = self._waiters.get((episode_index, frame_index))
+            if waiter is not None:
+                waiter.failed = True
+
+    def _release_waiters(self) -> None:
+        with self._lock:
+            waiters, self._waiters = list(self._waiters.values()), {}
+        for waiter in waiters:
+            waiter.event.set()
+
+    def _wait_for(self, event: threading.Event) -> bool:
+        """Block until ``event`` is set, then until every finding raised so far was delivered.
+
+        False when the shard was discarded first, so nothing was validated."""
+        self._refuse_on_writer_thread()
+        while not event.wait(0.1):
+            if self._cancelled:
+                return False
+        self._await_deliveries()
+        return not self._cancelled
 
     def _refuse_on_writer_thread(self) -> None:
-        if threading.current_thread() is self._thread:
-            raise UsageError("shutdown cannot be requested from an on_complete callback; signal another thread")
+        own = (self._thread, self._verifier, self._findings.thread, getattr(self, "_completer", None))
+        if threading.current_thread() in own:
+            raise UsageError("shutdown cannot be requested from a handler or on_complete; signal another thread")
 
     @_admitted
     def _close_admission(self) -> threading.Event:
@@ -510,6 +581,7 @@ class ShardWriter:
                 raise error
             # Retain a successful request even if the caller is interrupted before observing completion.
             self._discarded = True
+            self._findings.stop()
 
     @_admitted
     def _cancel_admission(self) -> bool:
@@ -519,6 +591,9 @@ class ShardWriter:
         if self._discarded:
             return False
         self._cancelled = True
+        self._release_waiters()
+        for episode in self.episodes:
+            episode._validated.set()
         if self._open is not None:
             open_episode, self._open = self._open, None
             open_episode._closed = True
@@ -639,10 +714,14 @@ class ShardWriter:
                 task[1].set()
                 return
             if kind == "episode" and self._cancelled:
+                task[1]._validated.set()
                 continue
             try:
                 if kind == "episode":
-                    tables.finalize_episode(task[1])
+                    try:
+                        tables.finalize_episode(task[1])
+                    finally:
+                        task[1]._validated.set()
                 else:
                     try:
                         self.sink.finish()
@@ -696,6 +775,8 @@ class EpisodeWriter:
         self.rows_file: Any = None
         self.rows_handle: Any = None
         self.tracking: Any = None
+        #: Set once the episode's verification and its rules have finished (or the shard was discarded).
+        self._validated = threading.Event()
 
     def _refuse(self, code: str, message: str, *, phase: str, **where: Any) -> WriterError:
         self.shard.emit(code, message, phase=phase, episode=self, **where)
@@ -956,13 +1037,26 @@ class EpisodeWriter:
             self._last_timestamp = frame.timestamp
 
     # -- closing ----------------------------------------------------------------------------------------------
-    @_admitted
-    def end_episode(self) -> None:
-        """Close episode input and queue its verification; returns immediately.
+    def end_episode(self, *, wait_for_validation: bool = False) -> bool:
+        """Close episode input and queue its verification; returns immediately unless ``wait_for_validation``.
 
-        An open frame is discarded and reported as ``frame.abandoned``, which blocks publication. Episode
-        findings may arrive after this returns.
+        An open frame is discarded and reported as ``frame.abandoned``, which blocks publication. With
+        ``wait_for_validation=True`` the call also waits until every row is stored, the video and stored-data
+        checks of this episode have run and every finding raised so far has been delivered; otherwise episode
+        findings may arrive after this returns. Do not wait from a handler or ``on_complete``.
+
+        Returns ``False`` only when it waited and a check of this episode failed (a finding with effect
+        ``publication_blocked``) or the shard was discarded; otherwise ``True``.
         """
+        if wait_for_validation:
+            self.shard._refuse_on_writer_thread()
+        self._end_episode()
+        if not wait_for_validation:
+            return True
+        return self.shard._wait_for(self._validated) and not self.blocked
+
+    @_admitted
+    def _end_episode(self) -> None:
         self._usable()
         if self._frame is not None:
             index = self._frame.frame_index
@@ -995,11 +1089,6 @@ class EpisodeWriter:
                 frame_index=rows[0]["frame_index"],
                 path=self.shard._failing_path(error, self),
             )
-        if ok:
-            try:
-                self.shard.validator.rows_written(self, rows)
-            except Exception:  # noqa: BLE001 - a rule must never break recording
-                logger.exception("tracking rules failed")
         self.shard.release_slots(len(rows))
         for row in rows:
             callback = row["on_complete"]
@@ -1008,6 +1097,17 @@ class EpisodeWriter:
                     callback()
                 except BaseException:  # noqa: BLE001 - an application callback cannot own the worker lifetime
                     logger.exception("on_complete raised for frame %d", row["frame_index"])
+        handed = False
+        if ok:
+            try:
+                handed = self.shard.validator.rows_written(self, rows)
+            except Exception:  # noqa: BLE001 - a rule must never break recording
+                logger.exception("tracking rules failed")
+        if not handed:
+            for row in rows:
+                if not ok:
+                    self.shard._frame_failed(self.index, row["frame_index"])
+                self.shard._frame_validated(self.index, row["frame_index"])
 
 
 class FrameWriter:
@@ -1049,15 +1149,30 @@ class FrameWriter:
             raise self._refuse("observation.duplicate", f"{field} was already written", field=field)
         self.fields[field] = checked
 
-    @_admitted
-    def end(self, on_complete: Callable[[], None] | None = None) -> None:
-        """Check the row is complete and enqueue it; returns immediately.
+    def end(self, on_complete: Callable[[], None] | None = None, *, wait_for_validation: bool = False) -> bool:
+        """Check the row is complete and enqueue it; returns immediately unless ``wait_for_validation``.
+
+        With ``wait_for_validation=True`` the call also waits until this row is stored, every rule that reads
+        it has run and every finding raised so far has been delivered to the handler. Do not wait from a
+        handler or ``on_complete``. A refused row raises before any wait. Returns ``False`` only when it waited
+        and a check of this row failed (a finding with effect ``publication_blocked``, such as a failed write)
+        or the shard was discarded; otherwise ``True``.
 
         ``on_complete()`` runs once on the writer thread after the row group holding this frame is flushed to
         the episode's staging file (handed to the operating system, not synced). It is not called when the
         write fails; that is reported as a finding. A missing, duplicate or inconsistent field raises
         ``WriterError`` and leaves the frame open.
         """
+        shard = self.episode.shard
+        if wait_for_validation:
+            shard._refuse_on_writer_thread()
+        waiter = self._end(on_complete, wait_for_validation)
+        if waiter is None:
+            return True
+        return shard._wait_for(waiter.event) and not waiter.failed
+
+    @_admitted
+    def _end(self, on_complete: Callable[[], None] | None, track: bool) -> _Waiter | None:
         if self._finished or self.episode.shard._cancelled:
             raise UsageError("the frame is finished or its shard was discarded")
         needed = {c.name for c in schema.SUPPLIED_COLUMNS} | {
@@ -1091,6 +1206,11 @@ class FrameWriter:
             )
         self._finished = True
         self.episode.frame_done(self, kept=True)
+        waiter = None
+        if track:
+            waiter = _Waiter()
+            with self.episode.shard._lock:
+                self.episode.shard._waiters[(self.episode.index, self.frame_index)] = waiter
         self.episode.shard.submit(
             (
                 "rows",
@@ -1104,6 +1224,7 @@ class FrameWriter:
                 },
             )
         )
+        return waiter
 
     @_admitted
     def discard(self) -> None:

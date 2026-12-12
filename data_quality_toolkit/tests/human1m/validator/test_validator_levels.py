@@ -52,7 +52,7 @@ def test_omitting_the_level_behaves_exactly_as_integrity(tmp_path):
         write_rows(episode, 3, fields=lambda i: support.values(i))
         with pytest.raises(WriterError):
             episode.begin_frame(7, 5.0)
-        outcomes.append((world.shard.level, [(f.code, f.phase, f.effect) for f in world.findings]))
+        outcomes.append((world.shard.level, [(f.code, f.phase, f.effect) for f in world.settle()]))
         world.shard.discard()
     assert outcomes[0] == outcomes[1] == ("integrity", [("frame.index", "observation", "input_rejected")])
 
