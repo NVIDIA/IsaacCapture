@@ -87,6 +87,7 @@ public:
             context = SDL_GL_CreateContext(window);
             if (!context || glewInit() != GLEW_OK)
                 throw std::runtime_error("Cannot initialize OpenGL");
+            // Disable vsync for low latency; pre-swap submit timing excludes display scanout.
             SDL_GL_SetSwapInterval(0);
             unsigned n = 0;
             int device = -1;
@@ -211,18 +212,18 @@ void main() {
                 catch (...)
                 {
                     cudaGraphicsUnmapResources(1, &plane.resource);
-                    cudaDeviceSynchronize();
+                    cudaStreamSynchronize(nullptr);
                     throw;
                 }
                 check(cudaGraphicsUnmapResources(1, &plane.resource));
             }
             // The producer may reuse the exported allocation only after this completed copy.
-            check(cudaDeviceSynchronize());
+            check(cudaStreamSynchronize(nullptr));
         }
         catch (...)
         {
             // A later plane may fail after an earlier copy has started.
-            cudaDeviceSynchronize();
+            cudaStreamSynchronize(nullptr);
             throw;
         }
         image.width = frame.width;
