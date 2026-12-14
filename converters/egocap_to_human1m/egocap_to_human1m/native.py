@@ -10,7 +10,7 @@ import json
 import re
 import uuid
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +183,3 @@ class Take:
 
     def rows(self, source: str) -> int:
         return int(self.group[source]["capture_time"].shape[0]) if source in self.group else 0
-
-
-def names(items: Iterable[str]) -> list[str]:
-    return sorted(items)

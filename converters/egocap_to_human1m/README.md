@@ -5,12 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # egocap-to-human1m
 
-A bridge for historical native EgoCap recordings: it converts finalized native takes (Zarr v3 groups, MP4s and
-the session files beside them) to a verified standard Human-1M delivery through the public shard writer, until
-EgoCap writes Human-1M directly. It reads source files and never modifies them. Only Zarr v3 takes are read; a
-take in another Zarr version is reported as `source.unsupported_format`. Install it on a CPU machine with
-`ffmpeg` and `ffprobe` on `PATH`; it needs neither the station runtime nor the Human-1M reader. The shard writer
-is imported from the repository root like the rest of `data_quality_toolkit` (`PYTHONPATH=<repository root>`).
+Converts finalized native EgoCap takes (Zarr v3 groups, MP4s and the session files beside them) to a verified
+standard Human-1M delivery through the public shard writer. It reads source files and never modifies them. Only
+Zarr v3 takes are read; a take in another Zarr version is reported as `source.unsupported_format`. It needs
+`ffmpeg` and `ffprobe` on `PATH`, and neither the station runtime nor the Human-1M reader.
+
+## Installation
+
+The shard writer is `data_quality_toolkit.human1m` in this repository, which is imported from a checkout and is not
+a pip-installable package yet. Until it is, the converter runs from a checkout; standalone installation is pending.
+
+```sh
+python -m venv .venv && . .venv/bin/activate
+pip install ./converters/egocap_to_human1m          # numpy, scipy, zarr, pyyaml, jsonschema, pyarrow, opencv
+export PYTHONPATH="$PWD"                           # repository root, for data_quality_toolkit
+egocap-to-human1m --help
+```
 
 ```sh
 egocap-to-human1m inspect /archive/session
@@ -64,6 +74,12 @@ match, are trimmed from the ends and reported as omissions; a missing match insi
 the files found. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
 The writer is told the complete view list.
 
+**Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is a prerequisite:
+without it tracked joints cannot be told from zeroed ones. Takes recorded without it are reported by `inspect`
+and `convert` as `source.legacy_glove` and are not convertible. Converting them would need an independently
+qualified validity source per glove sample; none is accepted today, and validity is never inferred from the
+joint values.
+
 **Hands.** Glove joint validity says whether the device tracked a hand, not whether it is visible, and no
 constant stands in for a measured confidence. Visibility and confidence come from an independent label file
 (`hands.evidence`, `.parquet` or `.jsonl`) with one record per reference exposure:
@@ -77,8 +93,8 @@ valid hand blocks the take. An identity pose placeholder is never used.
 
 **Transforms and calibration.** `head_T_camera` (default: the session's `T_headset_camera_openxr`),
 `controller_T_glove` and `joint_basis` must be rigid transforms; explicit ones must declare
-`transforms.convention: openxr`. Intrinsics come from the session (pinhole or fisheye, with the OpenCV
-distortion coefficients as additional ordered parameters) or from the delivery file, and must describe the
+`transforms.convention: openxr`. Intrinsics come from the session (pinhole with 5, 8, 12 or 14
+distortion coefficients, or fisheye with 4, all kept as ordered parameters; other lengths are rejected) or from the delivery file, and must describe the
 delivered pixels: the state pixel size must equal the decoded video size, and the writer re-checks it through
 `calibration_features`. A view with no calibration is delivered as an explicit null with a backfill finding.
 Fixed camera-to-camera transforms `T_<i>_<j>` come from the `extrinsics` section. Per-frame transforms are not
@@ -97,10 +113,14 @@ episode-to-source mapping. A failed run leaves `output` untouched and removes it
 
 **Verification.** The converter recomputes every delivered observation field from the source and compares the
 whole data table in bounded batches, reconciles the shard and file inventory and digests in `delivery.json`,
-rejects duplicate episode IDs, checks codec, size and span of every video, and decodes sampled delivered pictures
-and compares them with the source exposure the plan selected (and its neighbors), so a shifted or swapped video of
-the same size and frame count is caught. A take's correspondence is reported as `verified_by_content` only when
-that check passed.
+rejects duplicate episode IDs, checks codec, size and span of every video, and compares the stored tier,
+subtask intervals, source IDs, attributes and every row's subtask assignment with the trimmed source intervals.
+It also decodes sampled delivered pictures and compares them with the source exposure the plan selected and its
+neighbors, so a shifted or swapped video of the same size and frame count is caught. Sample coverage is
+reported per camera. A camera is `verified_by_content` only when at least one sample could tell a shift from a
+match and none failed; when neighboring pictures are alike the correspondence is reported as unverified by
+content (`verify.content_unverified`). Source comparison in `validate` checks the logical identity of each input
+recorded at conversion, including session files, and reports a missing or changed input.
 
 ## Delivery file
 
@@ -148,6 +168,5 @@ tables and videos. They are not the acquisition checks that need each original s
 configured rate and its counters; the delivery does not carry those, so original-rate and loss verdicts cannot be
 reproduced from it. A later acquisition profile of the shared Human-1M library is the place to persist them.
 
-Deferred: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
-per-frame calibration transforms. The package is named `egocap_to_human1m` and its command `egocap-to-human1m`,
-which differs from the `guman_*` names in the planning notes.
+Not provided: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
+per-frame calibration transforms. 

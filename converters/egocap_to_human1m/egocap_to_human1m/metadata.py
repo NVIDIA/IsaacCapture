@@ -38,8 +38,17 @@ ROLE_INTRINSICS = {
     "wrist_left": "left_wrist_camera_intrinsics.json",
     "wrist_right": "right_wrist_camera_intrinsics.json",
 }
-#: OpenCV distortion coefficient order for each camera model, after ``fx fy cx cy``.
-DISTORTION = {"pinhole": ("k1", "k2", "p1", "p2", "k3"), "fisheye": ("k1", "k2", "k3", "k4")}
+#: OpenCV distortion coefficient names by model and vector length, after ``fx fy cx cy``.
+_RADIAL_TANGENTIAL = ("k1", "k2", "p1", "p2", "k3", "k4", "k5", "k6", "s1", "s2", "s3", "s4", "tau_x", "tau_y")
+DISTORTION = {
+    "pinhole": {n: _RADIAL_TANGENTIAL[:n] for n in (5, 8, 12, 14)},
+    "fisheye": {4: ("k1", "k2", "k3", "k4")},
+}
+
+
+def full_id(view: str) -> str:
+    """A video ID with its ``observation.images.`` prefix, so every comparison uses one form."""
+    return view if view.startswith(IMAGE_PREFIX) else IMAGE_PREFIX + view
 
 
 @dataclass
@@ -151,30 +160,32 @@ def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | N
     """The cameras the delivery requires, resolved before looking at the files: ``(cameras, reference, problems)``.
 
     Expected cameras come from ``cameras.views`` when given, else from the take's ``camera_roles.json``. The
-    files the take happens to contain never decide it."""
+    files the take happens to contain never decide it. A camera whose role the session records must be delivered
+    as that role's view, and the session's ego camera is the reference."""
     problems: list[str] = []
     roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
     by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
     if delivery.views:
         cameras = list(delivery.views)
         for camera in cameras:
-            declared = delivery.views[camera].removeprefix(IMAGE_PREFIX)
             role = by_camera.get(camera)
-            if (
-                role is not None
-                and declared != ROLE_VIEWS[role]
-                and delivery.views[camera] in {ROLE_VIEWS[r] for r in ROLE_VIEWS if r != role}
-            ):
-                problems.append(f"binding: {camera!r} is recorded as {role} but delivered as {declared!r}")
+            if role in ROLE_VIEWS and full_id(delivery.views[camera]) != full_id(ROLE_VIEWS[role]):
+                problems.append(
+                    f"binding: {camera!r} is recorded as {role} and must be delivered as {ROLE_VIEWS[role]!r}, "
+                    f"not {delivery.views[camera]!r}"
+                )
     else:
         cameras = [roles[r] for r in ROLE_VIEWS if isinstance(roles.get(r), str)]
         if not cameras:
             problems.append("camera_roles: the session names no camera roles and the delivery file declares no views")
-    reference = delivery.reference or roles.get("ego") or (cameras[0] if len(cameras) == 1 else None)
+    ego = roles.get("ego") if isinstance(roles.get("ego"), str) else None
+    reference = delivery.reference or ego or (cameras[0] if len(cameras) == 1 else None)
     if reference is None:
         problems.append("reference_camera: not declared and not named by the session")
     elif reference not in cameras:
         problems.append(f"reference_camera: {reference!r} is not among the expected cameras {cameras}")
+    elif ego is not None and reference != ego:
+        problems.append(f"reference_camera: {reference!r} is not the session's ego camera {ego!r}")
     return cameras, reference, problems
 
 
@@ -188,7 +199,7 @@ def view_ids(
         suffix = delivery.views.get(camera) or (
             "main" if camera == reference else ROLE_VIEWS.get(by_camera.get(camera, ""), camera)
         )
-        views[camera] = suffix if suffix.startswith(IMAGE_PREFIX) else IMAGE_PREFIX + suffix
+        views[camera] = full_id(suffix)
     problems = ["view_ids: two cameras map to the same video ID"] if len(set(views.values())) != len(views) else []
     return views, problems
 
@@ -259,12 +270,10 @@ def calibration(
             )
         else:
             data = take.session_json(ROLE_INTRINSICS[role_of[camera]]) if camera in role_of else None
-            entry, frame = _session_entry(data)
+            entry, frame, why = _session_entry(data)
             out[video_id] = entry
-            if data is not None and entry is None:
-                errors.append(
-                    f"{video_id}: the session intrinsics are unusable (need K and a pinhole or fisheye model)"
-                )
+            if why:
+                errors.append(f"{video_id}: the session intrinsics are unusable: {why}")
         if out[video_id] is None:
             unavailable.append(video_id)
             continue
@@ -282,31 +291,28 @@ def calibration(
     return out, features, unavailable, errors
 
 
-def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    """``(entry, frame, error)`` from a session intrinsics file; every supported distortion term is kept."""
     if data is None:
-        return None, None
+        return None, None, None
     k = rigid_free(data.get("K"), (3, 3))
     model = data.get("model")
     if k is None or model not in DISTORTION:
-        return None, None
+        return None, None, "needs a 3x3 K and a pinhole or fisheye model"
     coeffs = np.asarray(data.get("dist_coeffs") or [], dtype=np.float64).ravel()
-    names = DISTORTION[model][: len(coeffs)]
+    if coeffs.size and (coeffs.size not in DISTORTION[model] or not np.isfinite(coeffs).all()):
+        return None, None, f"{model} distortion has {coeffs.size} coefficients; supported: {sorted(DISTORTION[model])}"
+    names = DISTORTION[model][coeffs.size] if coeffs.size else ()
     entry = {
         "model": model,
         "parameter_names": ["fx", "fy", "cx", "cy", *names],
-        "intrinsics": [
-            float(k[0, 0]),
-            float(k[1, 1]),
-            float(k[0, 2]),
-            float(k[1, 2]),
-            *map(float, coeffs[: len(names)]),
-        ],
+        "intrinsics": [float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2]), *map(float, coeffs)],
     }
     size = data.get("image_size_wh")
     frame = (
         {"width": int(size[0]), "height": int(size[1])} if isinstance(size, (list, tuple)) and len(size) == 2 else None
     )
-    return entry, frame
+    return entry, frame, None
 
 
 def rigid_free(value: Any, shape: tuple[int, ...]) -> np.ndarray | None:

@@ -27,26 +27,13 @@ _FINDING_WAIT_S = 2.0
 _IMAGE_BATCH = 16
 
 
-def _labels(delivery: meta.Delivery, report: Report) -> dict[str, hands.Labels] | None:
-    if not delivery.hand_evidence:
-        return None
-    path = Path(delivery.hand_evidence)
-    if not path.is_absolute() and delivery.base is not None:
-        path = delivery.base / path
-    labels, problem = hands.load(path)
-    if problem:
-        report.add("evidence.hand_labels", problem)
-        return None
-    return labels
-
-
 def inspect(
     source: str | Path | Sequence[str | Path], *, metadata: str | Path | Mapping[str, Any] | None = None
 ) -> Report:
     """Inventory finalized takes: streams, counts, missing evidence and possible backfills. Writes nothing."""
     delivery = meta.load(metadata)
     report = Report("inspect", policy=delivery.policy())
-    labels = _labels(delivery, report)
+    labels = hands.load_for(delivery, report)
     for path in discover(source):
         take_report, _ = prepare_take(path, delivery, labels, fields=False)
         report.takes.append(take_report)
@@ -114,7 +101,7 @@ def convert(
     video.tool("ffmpeg"), video.tool("ffprobe")
     delivery = meta.load(metadata)
     report = Report("convert", output=str(output), policy=delivery.policy())
-    labels = _labels(delivery, report)
+    labels = hands.load_for(delivery, report)
     prepared: list[Prepared] = []
     for path in discover(source):
         take_report, item = prepare_take(path, delivery, labels, fields=True)
