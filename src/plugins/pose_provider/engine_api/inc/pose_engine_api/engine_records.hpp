@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <variant>
@@ -76,6 +77,13 @@ enum class TrackingState
     Relocalizing, //!< Recovering into the same SlamWorld.
 };
 
+/** @brief How far a map correction moved an estimate's pose, beyond the motion the engine tracked. */
+struct MapCorrection
+{
+    double translation_m = 0.0; //!< Between the corrected position and the tracked motion's.
+    double rotation_deg = 0.0; //!< Between the corrected orientation and the tracked motion's.
+};
+
 /**
  * @brief The estimate for one accepted image group.
  *
@@ -90,6 +98,9 @@ struct EnginePose
     AnchorTimes anchor;
     Transform T_slamworld_body;
     TrackingState tracking_state = TrackingState::Initializing;
+    //! Set on a Tracking pose that a map correction, such as a loop closure, moved since the previous Tracking pose;
+    //! the pose includes it. Empty when only the tracked motion moved it.
+    std::optional<MapCorrection> map_correction;
 };
 
 /** @brief What an engine supports without approximation. These are membership sets and imply no preference. */

@@ -108,7 +108,9 @@ copy is also what takes the two images apart.
   is unknown. `device_time_ns` is the same time as the driver gave it. `sdk_ready_ns` is
   when the driver handed the frame over.
 - **Parameters.** A driver does not say where a lens looks or how the sensor exposes an
-  image, so a stream has no intrinsics and no pose, and its `shutter` is unknown.
+  image, so a stream has no intrinsics and no pose, and its `shutter` is unknown. A
+  calibration file gives a camera its lens and pose (`calibration=FILE`, "A camera's
+  calibration file" in the [camera library's README](../../core/camera/README.md)).
 - **Colour.** A `yuyv` stream's `color_range` and `color_matrix` are what the driver says of
   the camera's colour space, and unknown when it names none.
 - **Controls stay as the device has them.** The plugin sets the format, the size and the

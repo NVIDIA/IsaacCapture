@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The cuVSLAM adapter's trust rules for each pose and its SlamWorld anchoring, on plain values so that they can be
-// tested without calling cuVSLAM.
+// The cuVSLAM adapter's trust rules for each pose, its map-correction check and its SlamWorld anchoring, on plain
+// values so that they can be tested without calling cuVSLAM.
 #pragma once
 
+#include <pose_engine_api/engine_records.hpp>
 #include <pose_engine_api/engine_types.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 
 namespace pose_provider
 {
@@ -40,6 +42,37 @@ inline Transform relative(const Transform& anchor, const Transform& pose)
     return Transform{ { moved[0], moved[1], moved[2] }, multiply(conjugate, pose.rotation_xyzw) };
 }
 
+/** @brief @p a * @p b, for rigid transforms. */
+inline Transform compose(const Transform& a, const Transform& b)
+{
+    const Quaternion& q = a.rotation_xyzw;
+    const Quaternion conjugate{ -q[0], -q[1], -q[2], q[3] };
+    const Quaternion offset{ b.translation_m[0], b.translation_m[1], b.translation_m[2], 0.0 };
+    const Quaternion moved = multiply(multiply(q, offset), conjugate);
+    return Transform{
+        { a.translation_m[0] + moved[0], a.translation_m[1] + moved[1], a.translation_m[2] + moved[2] },
+        multiply(q, b.rotation_xyzw),
+    };
+}
+
+/** @brief The distance between the positions of @p a and @p b, in meters. */
+inline double distance_m(const Transform& a, const Transform& b)
+{
+    return std::hypot(b.translation_m[0] - a.translation_m[0], b.translation_m[1] - a.translation_m[1],
+                      b.translation_m[2] - a.translation_m[2]);
+}
+
+/**
+ * @brief The angle between the orientations of @p a and @p b, in degrees. Unlike an arccosine of their dot product,
+ * it is not inflated by quaternions slightly off unit length, as cuVSLAM's float poses are.
+ */
+inline double turn_deg(const Transform& a, const Transform& b)
+{
+    const Quaternion& q = a.rotation_xyzw;
+    const Quaternion turn = multiply(Quaternion{ -q[0], -q[1], -q[2], q[3] }, b.rotation_xyzw);
+    return 2.0 * std::atan2(std::hypot(turn[0], turn[1], turn[2]), std::abs(turn[3])) * 180.0 / std::numbers::pi;
+}
+
 } // namespace cuvslam_detail
 
 /** @brief A pose covariance as cuVSLAM reports it: row-major 6x6 over x, y, z in m, then rotation about X, Y, Z. */
@@ -54,7 +87,7 @@ enum class CuvslamTrustStep
     Track, //!< Report Tracking.
     Fail, //!< Take the lost path, which fails the run.
     FailZeroCovariance, //!< Fail: the covariance diagonal is all zero, as cuVSLAM reports for an empty map.
-    FailNonFinitePose, //!< Fail: a component of the pose is NaN or infinite.
+    FailNonFinitePose, //!< Fail: a component of the odometry's or SLAM's pose is NaN or infinite.
     FailJump, //!< Fail: the pose jumped farther from the previous Tracking pose than a camera can move in that time.
     FailGap, //!< Fail: the group came too long after the previous Tracking group for the odometry to bridge.
     FailNoLandmarks, //!< Fail: cuVSLAM returned a pose but tracked no landmarks in the group.
@@ -65,14 +98,18 @@ class CuvslamTrust
 {
 public:
     /**
-     * @brief The step for one group: @p covariance is its pose's, or null when cuVSLAM returned no pose, @p pose is
-     * that pose, @p time_ns is the group's time and @p landmarks is how many landmarks cuVSLAM tracked in it.
+     * @brief The step for one group: @p covariance is its odometry pose's, or null when cuVSLAM returned no pose,
+     * @p pose is that pose, @p time_ns is the group's time, @p landmarks is how many landmarks cuVSLAM tracked in it,
+     * and @p slam is SLAM's pose for the group, or null without SLAM. Tracking is judged on the odometry's pose and
+     * covariance; SLAM's pose need only be finite.
      */
     CuvslamTrustStep next(const CuvslamCovariance* covariance,
                           const Transform& pose = {},
                           int64_t time_ns = 0,
-                          std::size_t landmarks = 1)
+                          std::size_t landmarks = 1,
+                          const Transform* slam = nullptr)
     {
+        const bool finite_poses = finite(pose) && (slam == nullptr || finite(*slam));
         if (trusted_groups_ == kStartupGroups)
         {
             if (time_ns - last_time_ns_ > kMaxStepNs)
@@ -83,7 +120,7 @@ public:
             {
                 return CuvslamTrustStep::Fail;
             }
-            if (!finite(pose))
+            if (!finite_poses)
             {
                 return CuvslamTrustStep::FailNonFinitePose;
             }
@@ -107,7 +144,7 @@ public:
             return CuvslamTrustStep::Track;
         }
         // An all-zero diagonal counts only as a fresh odometry's first group, at the run's start or after a Restart.
-        if (covariance == nullptr || !valid_diagonal(*covariance) || !finite(pose) || landmarks == 0 ||
+        if (covariance == nullptr || !valid_diagonal(*covariance) || !finite_poses || landmarks == 0 ||
             (trusted_groups_ > 0 && zero_diagonal(*covariance)) ||
             double((*covariance)[0]) + (*covariance)[7] + (*covariance)[14] > kMaxStartupPositionVarianceM2)
         {
@@ -131,7 +168,8 @@ public:
 
     // cuVSLAM 17.0.1 stereo odometry can bridge a longer step wrongly: it keeps Tracking without the turn made in the
     // step for the rest of the run, at times with the pose unchanged, which possible_step() cannot see. In replays the
-    // fastest turn was bridged at a 100 ms step and lost at 133 ms; live runs at 30-60 Hz never stepped over 50 ms.
+    // fastest turn was bridged at a 100 ms step and lost at 133 ms. Live runs at 30-60 Hz seldom stepped over 50 ms,
+    // though a ZED Mini once went 150 ms without an image.
     static constexpr int64_t kMaxStepNs = 125'000'000;
 
 private:
@@ -143,8 +181,8 @@ private:
     // At 30 Hz, starts with covered lenses passed runs of up to 11 groups, with the odometry restarted after each
     // failing group.
     static constexpr std::size_t kStartupGroups = 15;
-    // Hand-held and head-mounted runs at 30-60 Hz: the fastest smooth step was 2.9 m/s and the fastest turn 405 deg/s,
-    // while every pose jump seen was at least 9.3 m/s. The floor keeps a short time step from inflating a small one.
+    // Hand-held runs at 30-60 Hz: the fastest smooth step was 2.9 m/s and the fastest turn 405 deg/s, while every pose
+    // jump seen was at least 9.3 m/s. The floor keeps a short time step from inflating a small one.
     static constexpr double kMaxSpeedMps = 7.0;
     static constexpr double kMaxTurnRateDegPerS = 1000.0;
     static constexpr double kMinStepS = 0.005;
@@ -153,16 +191,8 @@ private:
     static bool possible_step(const Transform& from, int64_t from_ns, const Transform& to, int64_t to_ns)
     {
         const double seconds = std::max(double(to_ns - from_ns) * 1e-9, kMinStepS);
-        const double distance =
-            std::hypot(to.translation_m[0] - from.translation_m[0], to.translation_m[1] - from.translation_m[1],
-                       to.translation_m[2] - from.translation_m[2]);
-        double dot = 0.0;
-        for (std::size_t i = 0; i < 4; ++i)
-        {
-            dot += from.rotation_xyzw[i] * to.rotation_xyzw[i];
-        }
-        const double turn_deg = 2.0 * std::acos(std::min(1.0, std::abs(dot))) * 180.0 / std::numbers::pi;
-        return distance / seconds <= kMaxSpeedMps && turn_deg / seconds <= kMaxTurnRateDegPerS;
+        return cuvslam_detail::distance_m(from, to) / seconds <= kMaxSpeedMps &&
+               cuvslam_detail::turn_deg(from, to) / seconds <= kMaxTurnRateDegPerS;
     }
 
     // Covered lenses gave negative terms, never NaN or infinity, so the sign test is the one that catches them.
@@ -213,6 +243,46 @@ private:
     std::size_t trusted_groups_ = 0; // Consecutive trusted groups; stays at kStartupGroups once Tracking.
     Transform last_pose_; // The previous Tracking pose, in cuVSLAM's world, and its group's time.
     int64_t last_time_ns_ = 0;
+};
+
+/**
+ * @brief Finds cuVSLAM SLAM's map corrections. SLAM chains the odometry's own per-frame steps, so between corrections
+ * its pose moves by exactly the odometry's step, up to float rounding.
+ */
+class CuvslamMapCorrections
+{
+public:
+    /**
+     * @brief The correction in @p slam since the previous call: how far it lies from the previous SLAM pose moved by
+     * the odometry's step from the previous @p odometry. None within the tolerance, and none at the first call.
+     */
+    std::optional<MapCorrection> next(const Transform& odometry, const Transform& slam)
+    {
+        std::optional<MapCorrection> correction;
+        if (last_odometry_)
+        {
+            const Transform expected =
+                cuvslam_detail::compose(last_slam_, cuvslam_detail::relative(*last_odometry_, odometry));
+            const MapCorrection moved{ cuvslam_detail::distance_m(expected, slam),
+                                       cuvslam_detail::turn_deg(expected, slam) };
+            if (moved.translation_m > kToleranceM || moved.rotation_deg > kToleranceDeg)
+            {
+                correction = moved;
+            }
+        }
+        last_odometry_ = odometry;
+        last_slam_ = slam;
+        return correction;
+    }
+
+private:
+    // cuVSLAM 17.0.1 computes both poses in float: rounding moves SLAM's pose off the odometry's step by under 1e-4
+    // degrees and about 1e-7 of its distance from the start. In 17.0.1, SLAM leaves a correction unapplied while it is
+    // within 1% of the pose matrix's norm, so an applied one is at least 1.4 cm or 0.57 degrees.
+    static constexpr double kToleranceM = 0.001;
+    static constexpr double kToleranceDeg = 0.01;
+    std::optional<Transform> last_odometry_; // The previous call's poses.
+    Transform last_slam_;
 };
 
 } // namespace pose_provider

@@ -7,6 +7,7 @@ find_package(Threads REQUIRED)
 
 # The camera library; this module's README.md says what is in it. Linux only.
 add_library(camera STATIC
+    calibration.cpp
     camera_host.cpp
     camera_plugin.cpp
     camera_reader.cpp
@@ -22,6 +23,7 @@ add_library(camera STATIC
     message_socket.cpp
     options.cpp
     publisher.cpp
+    inc/camera/calibration.hpp
     inc/camera/camera_host.hpp
     inc/camera/camera_plugin.hpp
     inc/camera/camera_reader.hpp

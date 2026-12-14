@@ -236,9 +236,10 @@ CameraHost::~CameraHost()
     stop();
 }
 
-void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t slot_count)
+void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t slot_count, const Calibration& calibration)
 {
     GroupDescription description = source->describe();
+    apply_calibration(calibration, description);
     for (StreamDescription& stream : description.streams)
     {
         if (stream.slot_count == 0)

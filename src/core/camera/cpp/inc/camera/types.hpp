@@ -274,6 +274,11 @@ struct GroupDescription
  */
 std::string problem_with(const GroupDescription& group);
 
+// Why intrinsics are not a lens, as a phrase that follows the stream's name ("needs ...");
+// nothing when they are usable. Part of the check above, and the one a calibration file's
+// numbers get when the file is read.
+std::string problem_with(const Intrinsics& intrinsics);
+
 enum ImageFlag : std::uint32_t
 {
     IMAGE_FLAG_SDK_WARNING = 1u << 0, // the camera SDK delivered the frame but flagged it as suspect

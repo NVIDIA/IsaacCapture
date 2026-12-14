@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The cuVSLAM adapter's trust rules on hand-written covariances and landmark counts, and its anchoring on hand-written
-// poses. Needs no GPU.
+// The cuVSLAM adapter's settings on hand-written text, its trust rules and map-correction check on hand-written
+// covariances, poses and landmark counts, and its anchoring. Needs no GPU.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_settings.hpp>
 #include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <array>
@@ -14,15 +15,23 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace pose_provider;
+using cuvslam_detail::compose;
+using cuvslam_detail::relative;
 
 namespace
 {
 
 constexpr int kStartupGroups = 15;
 constexpr int64_t kMs = 1'000'000;
+// A map offset, T_slam * inverse(T_odometry), as map corrections might leave it: turned 90 degrees about Y and moved
+// by (5, -1, 2).
+constexpr Transform kMap{ { 5.0, -1.0, 2.0 }, { 0.0, std::numbers::sqrt2 / 2, 0.0, std::numbers::sqrt2 / 2 } };
 
 // x, y and z variances in m^2, and one variance in rad^2 for each rotation.
 CuvslamCovariance covariance(float x, float y, float z, float rotation)
@@ -68,9 +77,12 @@ std::vector<Transform> non_finite_poses()
     return result;
 }
 
-// After kStartupGroups - 1 trusted groups, @p untrusted with @p pose and @p landmarks restarts the count, so Tracking
-// starts kStartupGroups later.
-void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {}, std::size_t landmarks = 1)
+// After kStartupGroups - 1 trusted groups, @p untrusted with @p pose, @p landmarks and SLAM's pose @p slam restarts the
+// count, so Tracking starts kStartupGroups later.
+void check_restart(const CuvslamCovariance* untrusted,
+                   const Transform& pose = {},
+                   std::size_t landmarks = 1,
+                   const Transform* slam = nullptr)
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
@@ -78,7 +90,7 @@ void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {
     {
         REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
     }
-    CHECK(trust.next(untrusted, pose, 0, landmarks) == CuvslamTrustStep::Restart);
+    CHECK(trust.next(untrusted, pose, 0, landmarks, slam) == CuvslamTrustStep::Restart);
     for (int i = 1; i < kStartupGroups; ++i)
     {
         CHECK(trust.next(&prior) == CuvslamTrustStep::Hold);
@@ -86,16 +98,16 @@ void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {
     CHECK(trust.next(&prior) == CuvslamTrustStep::Anchor);
 }
 
-// A trust whose first Tracking pose was the identity, at time 0.
-CuvslamTrust anchored()
+// A trust whose first Tracking pose was the identity, at time 0, with SLAM's pose @p slam on each group.
+CuvslamTrust anchored(const Transform* slam = nullptr)
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
     for (int i = 1; i < kStartupGroups; ++i)
     {
-        REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+        REQUIRE(trust.next(&prior, {}, 0, 1, slam) == CuvslamTrustStep::Hold);
     }
-    REQUIRE(trust.next(&prior) == CuvslamTrustStep::Anchor);
+    REQUIRE(trust.next(&prior, {}, 0, 1, slam) == CuvslamTrustStep::Anchor);
     return trust;
 }
 
@@ -107,6 +119,71 @@ Transform moved(double meters, double degrees)
 }
 
 } // namespace
+
+TEST_CASE("The cuVSLAM adapter's settings are key=value entries separated by semicolons or newlines",
+          "[unit][pose_provider]")
+{
+    CuvslamSettings settings{ .mode = CuvslamMode::Slam, .image_capacity = 7, .pose_capacity = 9 };
+    CHECK(parse_cuvslam_settings("", settings).empty());
+    CHECK(settings.mode == CuvslamMode::Odometry);
+    CHECK(settings.image_capacity == 2);
+    CHECK(settings.pose_capacity == 16);
+
+    CHECK(parse_cuvslam_settings(" image_capacity = 8 ;\n\npose_capacity=32\n", settings).empty());
+    CHECK(settings.image_capacity == 8);
+    CHECK(settings.pose_capacity == 32);
+
+    CHECK(parse_cuvslam_settings("mode=slam", settings).empty());
+    CHECK(settings.mode == CuvslamMode::Slam);
+    CHECK(parse_cuvslam_settings("mode=odometry", settings).empty());
+    CHECK(settings.mode == CuvslamMode::Odometry);
+}
+
+TEST_CASE("The cuVSLAM adapter rejects settings it cannot use and keeps the previous ones", "[unit][pose_provider]")
+{
+    const std::vector<std::pair<std::string, std::string>> rejected{
+        { "image_capacity=0", "cuVSLAM settings: 'image_capacity' needs a positive integer" },
+        { "pose_capacity=-1", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+        { "pose_capacity=2x", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+        { "queue_depth=3", "cuVSLAM settings: unknown key 'queue_depth'" },
+        { "image_capacity", "cuVSLAM settings: expected key=value, got 'image_capacity'" },
+        { "image_capacity=4;pose_capacity=0", "cuVSLAM settings: 'pose_capacity' needs a positive integer" },
+        { "mode=SLAM", "cuVSLAM settings: 'mode' needs odometry or slam" },
+        { "mode=", "cuVSLAM settings: 'mode' needs odometry or slam" },
+        { "Mode=slam", "cuVSLAM settings: unknown key 'Mode'" },
+        { "mode=slam;image_capacity=0", "cuVSLAM settings: 'image_capacity' needs a positive integer" },
+    };
+    for (const auto& [text, reason] : rejected)
+    {
+        INFO(text);
+        CuvslamSettings settings{ .image_capacity = 7, .pose_capacity = 9 };
+        CHECK(parse_cuvslam_settings(text, settings) == reason);
+        CHECK(settings.mode == CuvslamMode::Odometry);
+        CHECK(settings.image_capacity == 7);
+        CHECK(settings.pose_capacity == 9);
+    }
+}
+
+TEST_CASE("The cuVSLAM adapter reports its mode and capacities, defaults too, with SLAM's fixed values in SLAM mode",
+          "[unit][pose_provider]")
+{
+    const std::string slam_fixed = ";slam_execution=async;max_map_size=40;throttling_time_ms=1000";
+    const std::vector<std::pair<std::string, std::string>> reported{
+        { "", "mode=odometry;image_capacity=2;pose_capacity=16" },
+        { "mode=odometry", "mode=odometry;image_capacity=2;pose_capacity=16" },
+        { "mode=slam", "mode=slam;image_capacity=2;pose_capacity=16" + slam_fixed },
+        { "image_capacity=8;pose_capacity=32", "mode=odometry;image_capacity=8;pose_capacity=32" },
+        { " pose_capacity = 32 ;\nmode=slam;image_capacity=8",
+          "mode=slam;image_capacity=8;pose_capacity=32" + slam_fixed },
+    };
+    for (const auto& [text, report] : reported)
+    {
+        INFO(text);
+        CuvslamSettings settings;
+        REQUIRE(parse_cuvslam_settings(text, settings).empty());
+        CHECK(format_cuvslam_settings(settings) == report);
+    }
+}
 
 TEST_CASE("The cuVSLAM adapter starts Tracking at the 15th consecutive trusted group", "[unit][pose_provider]")
 {
@@ -147,6 +224,7 @@ TEST_CASE("A group that fails the cuVSLAM adapter's start-up check restarts the 
     for (const Transform& pose : non_finite_poses())
     {
         check_restart(&prior, pose);
+        check_restart(&prior, {}, 1, &pose); // As SLAM's pose.
     }
     check_restart(&prior, {}, 0);
 }
@@ -181,9 +259,13 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a missing or non-f
     }
     const CuvslamCovariance zero{};
     CHECK(trust.next(&zero) == CuvslamTrustStep::FailZeroCovariance);
+    // With SLAM's pose too, as in SLAM mode.
+    CHECK(trust.next(&invalid_diagonals().front(), {}, 0, 1, &kMap) == CuvslamTrustStep::Fail);
+    CHECK(trust.next(&zero, {}, 0, 1, &kMap) == CuvslamTrustStep::FailZeroCovariance);
     for (const Transform& pose : non_finite_poses())
     {
         CHECK(trust.next(&prior, pose) == CuvslamTrustStep::FailNonFinitePose);
+        CHECK(trust.next(&prior, {}, 0, 1, &pose) == CuvslamTrustStep::FailNonFinitePose); // As SLAM's pose.
     }
     // A missing pose or an invalid diagonal comes first.
     CHECK(trust.next(nullptr, non_finite_poses().front()) == CuvslamTrustStep::Fail);
@@ -238,6 +320,8 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step faster than
     {
         CHECK(anchored().next(&prior, moved(0.972, 0), 33 * kMs) == CuvslamTrustStep::FailJump); // 29 m/s
         CHECK(anchored().next(&prior, moved(0, 70.4), 33 * kMs) == CuvslamTrustStep::FailJump);
+        const Transform follows = compose(kMap, moved(0.972, 0)); // SLAM's pose, moved with the odometry.
+        CHECK(anchored(&kMap).next(&prior, moved(0.972, 0), 33 * kMs, 1, &follows) == CuvslamTrustStep::FailJump);
     }
     SECTION("a step under 5 ms counts as 5 ms")
     {
@@ -329,6 +413,80 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a pose with no lan
     }
 }
 
+TEST_CASE("SLAM's pose that follows the odometry's steps has no map correction, however far it moves",
+          "[unit][pose_provider]")
+{
+    CuvslamMapCorrections corrections;
+    // Steps of 5 cm, 1 m and 170 degrees.
+    for (const Transform& odometry : { moved(0, 0), moved(0.05, 0), moved(1.05, 0), moved(1.05, 170) })
+    {
+        CHECK_FALSE(corrections.next(odometry, compose(kMap, odometry)).has_value());
+    }
+    // cuVSLAM's float quaternions are slightly off unit length.
+    Transform off_unit = compose(kMap, moved(1.05, 170));
+    for (double& component : off_unit.rotation_xyzw)
+    {
+        component *= 1 - 2e-7;
+    }
+    CHECK_FALSE(corrections.next(moved(1.05, 170), off_unit).has_value());
+    // q and -q are one orientation, and cuVSLAM's poses carry either.
+    for (double& component : off_unit.rotation_xyzw)
+    {
+        component = -component;
+    }
+    CHECK_FALSE(corrections.next(moved(1.05, 170), off_unit).has_value());
+}
+
+TEST_CASE("A SLAM step beyond the odometry's is a map correction of that size, measured from the corrected pose on",
+          "[unit][pose_provider]")
+{
+    CuvslamMapCorrections corrections;
+    REQUIRE_FALSE(corrections.next({}, kMap).has_value());
+    // Beyond the odometry's step, SLAM's pose moves 3 cm and turns 0.5 degrees.
+    const Transform odometry = moved(0.05, 0);
+    const Transform corrected = compose(compose(kMap, odometry), moved(0.03, 0.5));
+    const std::optional<MapCorrection> correction = corrections.next(odometry, corrected);
+    REQUIRE(correction.has_value());
+    CHECK_THAT(correction->translation_m, Catch::Matchers::WithinAbs(0.03, 1e-9));
+    CHECK_THAT(correction->rotation_deg, Catch::Matchers::WithinAbs(0.5, 1e-9));
+    const Transform next = moved(0.1, 10);
+    CHECK_FALSE(corrections.next(next, compose(corrected, relative(odometry, next))).has_value());
+}
+
+TEST_CASE("A map correction moves SLAM's pose more than 1 mm or 0.01 degrees beyond the odometry's step",
+          "[unit][pose_provider]")
+{
+    const Transform odometry = moved(0.05, 0);
+    const std::vector<std::pair<Transform, bool>> steps{
+        { moved(0.0009, 0), false },
+        { moved(0.0011, 0), true },
+        { moved(0, 0.009), false },
+        { moved(0, 0.011), true },
+    };
+    for (const auto& [step, found] : steps)
+    {
+        CuvslamMapCorrections corrections;
+        REQUIRE_FALSE(corrections.next({}, kMap).has_value());
+        CHECK(corrections.next(odometry, compose(compose(kMap, odometry), step)).has_value() == found);
+    }
+}
+
+TEST_CASE("A jump in SLAM's pose alone is a map correction while the cuVSLAM adapter's trust judges the odometry",
+          "[unit][pose_provider]")
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CuvslamTrust trust = anchored(&kMap);
+    CuvslamMapCorrections corrections;
+    REQUIRE_FALSE(corrections.next({}, kMap).has_value());
+    // The odometry moves 5 cm in 33 ms, and SLAM's pose a further 0.5 m, faster than a camera can.
+    const Transform odometry = moved(0.05, 0);
+    const Transform slam = compose(compose(kMap, odometry), moved(0.5, 0));
+    CHECK(trust.next(&prior, odometry, 33 * kMs, 1, &slam) == CuvslamTrustStep::Track);
+    const std::optional<MapCorrection> correction = corrections.next(odometry, slam);
+    REQUIRE(correction.has_value());
+    CHECK_THAT(correction->translation_m, Catch::Matchers::WithinAbs(0.5, 1e-9));
+}
+
 TEST_CASE("The cuVSLAM adapter's poses are relative to Body at the first Tracking pose", "[unit][pose_provider]")
 {
     // The anchor is turned 90 degrees about Z; the pose is turned a further 90 degrees about the anchor's X axis and
@@ -346,5 +504,25 @@ TEST_CASE("The cuVSLAM adapter's poses are relative to Body at the first Trackin
     for (std::size_t i = 0; i < 4; ++i)
     {
         CHECK_THAT(result.rotation_xyzw[i], Catch::Matchers::WithinAbs(rotation[i], 1e-12));
+    }
+}
+
+TEST_CASE("The cuVSLAM adapter's SLAM-anchored poses equal its odometry-anchored ones while the map offset holds",
+          "[unit][pose_provider]")
+{
+    const double s = std::sqrt(0.5);
+    const Transform anchor{ { 1, 2, 3 }, { 0, 0, s, s } };
+    for (const Transform& pose : { Transform{ { 2, 2, 4 }, { 0.5, 0.5, 0.5, 0.5 } }, moved(-3, 120) })
+    {
+        const Transform expected = relative(anchor, pose);
+        const Transform result = relative(compose(kMap, anchor), compose(kMap, pose));
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            CHECK_THAT(result.translation_m[i], Catch::Matchers::WithinAbs(expected.translation_m[i], 1e-12));
+        }
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            CHECK_THAT(result.rotation_xyzw[i], Catch::Matchers::WithinAbs(expected.rotation_xyzw[i], 1e-12));
+        }
     }
 }

@@ -169,6 +169,21 @@ Results are saved under `--output_dir`:
 See the [CLI reference](inference/scripts/README.md#output-layout) for the full
 output layout and per-frame export options.
 
+### Choosing a v1 mono pipeline
+
+Use the [three-stage queue](inference/scripts/README.md#three-stage-video-queues)
+to improve throughput across independent clips on CUDA. It can prepare the
+next clip while the model runs on the current one. Both v1 pipelines use the
+same model and support live detection or saved boxes.
+
+**Long recordings can exhaust memory.** The queue decodes in chunks but
+retains each clip's hand crops and assembles its 3D results in memory. At
+30 fps with both hands in every frame, ten minutes of uint8 crops alone
+take about 6.6 GiB. This is an estimate, not a supported duration limit.
+For long recordings, see [memory limits and alternatives](inference/scripts/README.md#three-stage-memory-limits)
+for how to run whole-clip tracking first and batch reconstruction with the
+original pipeline.
+
 
 <a id="model-performance"></a>
 

@@ -267,6 +267,14 @@ TEST_CASE("validate_configuration() accepts a valid setup and explains a rejecte
     CHECK_THROWS_AS(engine->initialize(setup), std::invalid_argument);
 }
 
+TEST_CASE("The stub reports the engine settings it is initialized with unchanged", "[unit][pose_provider]")
+{
+    auto engine = make_pose_engine();
+    const ResolvedPoseSetup setup = make_setup(*engine, InputMode::Stereo, " pose_capacity = 32 ;\nimage_capacity=8");
+    engine->initialize(setup);
+    CHECK(engine->resolved_settings(setup) == " pose_capacity = 32 ;\nimage_capacity=8");
+}
+
 TEST_CASE("Input is admitted only while running", "[unit][pose_provider]")
 {
     auto ledger = std::make_shared<StorageLedger>();

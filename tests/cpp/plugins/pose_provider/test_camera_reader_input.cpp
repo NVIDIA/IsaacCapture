@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The CameraReader camera input against a Publisher with host pools behind an Endpoint on a socket of the test's own.
+// The CameraReader camera input against a Publisher with host or CUDA pools behind an Endpoint on a socket of the
+// test's own.
 
+#include <camera/cuda_pool.hpp>
 #include <camera/endpoint.hpp>
 #include <camera/endpoint_path.hpp>
 #include <camera/host_pool.hpp>
@@ -148,20 +150,29 @@ camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat
     return group;
 }
 
-// Stands in for a camera plugin: one group in host memory behind an endpoint on the given path.
+// Stands in for a camera plugin: one group behind an endpoint on the given path, in host memory, or in CUDA memory on
+// the device of a group whose first stream is described there.
 struct Plugin
 {
     explicit Plugin(const std::string& path, const camera::GroupDescription& description = stereo_group("head"))
         : group(publisher.add_group(description)), endpoint(publisher, path)
     {
-        endpoint.set_group_memory(group, { first.descriptor(), second.descriptor() });
+        std::vector<int> descriptors{ first.descriptor(), second.descriptor() };
+        if (description.streams[0].memory == camera::MemoryKind::CUDA)
+        {
+            device = description.streams[0].cuda_device;
+            for (std::size_t i = 0; i < cuda.size(); ++i)
+            {
+                descriptors[i] = cuda[i].emplace(device, kSlots, kSlotBytes).descriptor();
+            }
+        }
+        endpoint.set_group_memory(group, descriptors);
         endpoint.start();
     }
 
-    // One frame set: 0xee before each plane, then 0x10 in the first stream's pixels and 0x60 in the second's. The
-    // second stream's capture number is `capture`, which moves on by one, and the first's 1000 more. Returns the
-    // second's; skipping `capture` ahead drops captures before publication. Device times and image flags are in
-    // stream order.
+    // One frame set: 0xee before each plane, then that stream's byte of `pixels`. The second stream's capture number
+    // is `capture`, which moves on by one, and the first's 1000 more. Returns the second's; skipping `capture` ahead
+    // drops captures before publication. Device times and image flags are in stream order.
     uint64_t publish(int64_t capture_ns = 0,
                      std::array<int64_t, 2> device_ns = { 0, 0 },
                      std::array<uint32_t, 2> flags = { 0, 0 })
@@ -174,7 +185,12 @@ struct Plugin
             REQUIRE(slot.has_value());
             const std::span<std::byte> bytes = pools[i]->slot(*slot);
             std::fill(bytes.begin(), bytes.begin() + kOffset, std::byte{ 0xee });
-            std::fill(bytes.begin() + kOffset, bytes.end(), static_cast<std::byte>(i == 0 ? 0x10 : 0x60));
+            std::fill(bytes.begin() + kOffset, bytes.end(), pixels[i]);
+            // A group in CUDA memory is written through the host pool's slot.
+            if (cuda[i])
+            {
+                camera::copy_to_cuda(device, cuda[i]->slot(*slot), bytes);
+            }
             images[i].slot = *slot;
             images[i].device_frame_id = capture + (i == 0 ? 1000 : 0);
             images[i].device_time_ns = device_ns[i];
@@ -195,11 +211,25 @@ struct Plugin
         return endpoint.reader_count() == count;
     }
 
+    // Whether the publisher comes to have sent this many frame sets to readers within kWait.
+    bool events_become(uint64_t count) const
+    {
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        while (publisher.stats(group).events_sent != count && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::yield();
+        }
+        return publisher.stats(group).events_sent == count;
+    }
+
     uint64_t capture = 100; // Far from the frame sets' sequences, which count from 1.
+    std::array<std::byte, 2> pixels{ std::byte{ 0x10 }, std::byte{ 0x60 } };
     camera::Publisher publisher;
     camera::GroupId group;
     camera::HostPool first{ kSlots, kSlotBytes, "pose_camera_0" };
     camera::HostPool second{ kSlots, kSlotBytes, "pose_camera_1" };
+    camera::CudaDeviceUuid device{};
+    std::array<std::optional<camera::CudaPool>, 2> cuda;
     camera::Endpoint endpoint;
 };
 
@@ -623,6 +653,63 @@ TEST_CASE("While a frame is held no more arrive, and a gap in capture numbers is
     plugin.publish();
     CHECK(expect<FrameLoss>(*input).first_sequence == 1);
     CHECK(expect<StereoFrame>(*input).sequence() == 2);
+}
+
+TEST_CASE("Images on a GPU are copied to host memory, and their frame set goes back before the frame is released",
+          "[gpu][pose_provider]")
+{
+    if (!camera::cuda_unavailable().empty())
+    {
+        SKIP(camera::cuda_unavailable());
+    }
+    const auto [format, frame_format, row_bytes] = GENERATE(table<camera::PixelFormat, PixelFormat, uint32_t>(
+        { { camera::PixelFormat::GRAY8, PixelFormat::Gray8, kWidth },
+          { camera::PixelFormat::BGRA8, PixelFormat::BGRA8, 4 * kWidth } }));
+    camera::GroupDescription group = stereo_group("head", format);
+    for (camera::StreamDescription& stream : group.streams)
+    {
+        stream.memory = camera::MemoryKind::CUDA;
+        stream.cuda_device = camera::cuda_device_uuid(0);
+    }
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path(), group);
+    std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+
+    // Device times in stream order; the left eye is the second stream.
+    const uint64_t first = plugin.publish(5, { 7, 8 });
+    CHECK(expect<SourceDescription>(*input).left.memory == camera::MemoryKind::CUDA);
+    std::optional<StereoFrame> held(expect<StereoFrame>(*input));
+    CHECK(held->sequence() == first);
+    for (const StreamImage* image : { &held->left(), &held->right() })
+    {
+        CHECK(image->layout == ImageLayout{ kWidth, kHeight, frame_format, kStride });
+        CHECK(image->size_bytes == kStride * (kHeight - 1) + row_bytes);
+        CHECK(image->local_common_clock_ns == 5);
+    }
+    // From the plane's first byte to its last row's pixels.
+    CHECK(held->left().data[0] == std::byte{ 0x60 });
+    CHECK(held->left().data[held->left().size_bytes - 1] == std::byte{ 0x60 });
+    CHECK(held->right().data[0] == std::byte{ 0x10 });
+    CHECK(held->left().raw_device_clock_ns == 8);
+    CHECK(held->right().raw_device_clock_ns == 7);
+
+    // With the frame set back, the camera plugin sends the next one, with other pixels, while the frame is held; the
+    // input takes it only after the frame's release, and the held frame's copies stay as they were.
+    plugin.pixels = { std::byte{ 0x11 }, std::byte{ 0x61 } };
+    const uint64_t next = plugin.publish(6);
+    CHECK(plugin.events_become(2));
+    idle(*input);
+    CHECK(held->left().data[0] == std::byte{ 0x60 });
+    CHECK(held->right().data[0] == std::byte{ 0x10 });
+    held.reset();
+    CHECK(expect<StereoFrame>(*input).sequence() == next);
+
+    // A frame outlives its input, copies and all.
+    plugin.publish(7);
+    held.emplace(expect<StereoFrame>(*input));
+    input.reset();
+    CHECK(held->left().data[0] == std::byte{ 0x61 });
+    CHECK(held->right().data[0] == std::byte{ 0x11 });
 }
 
 TEST_CASE("A camera restart fails the input before any frame after it", "[unit][pose_provider]")
