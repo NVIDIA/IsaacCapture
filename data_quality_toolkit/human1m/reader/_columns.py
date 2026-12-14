@@ -65,8 +65,10 @@ def field_from_feature(name: str, feature: dict[str, Any], unavailable: frozense
 def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
     """The array of ``column`` (a ``pyarrow.ChunkedArray``) for ``field``: ndarray, or masked when nullable.
 
-    A null in a field that is not declared nullable is a ``ShardFormatError`` naming ``location``."""
+    A null in a field that is not declared nullable, a list of the wrong length and a null component inside a
+    vector are located ``ShardFormatError`` s; a nullable field keeps them as masked entries."""
     import pyarrow as pa
+    import pyarrow.compute as pc
 
     from .errors import ShardFormatError
 
@@ -77,31 +79,72 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
         raise ShardFormatError(
             f"{field.name} holds {nulls} null values but is not declared unavailable", **location
         )
-    mask = column.is_null().to_numpy(zero_copy_only=False) if field.nullable else None
-    if pa.types.is_fixed_size_list(column.type):
-        width = column.type.list_size
-        values = column.values.slice(column.offset * width, count * width).fill_null(0)
-        data = values.to_numpy(zero_copy_only=False).reshape(count, width)
-        if width != math.prod(field.shape or (1,)):
-            raise ShardFormatError(
-                f"{field.name} stores {width} values per row but declares shape {field.shape}", **location
+    width = math.prod(field.shape)
+    mask = column.is_null().to_numpy(zero_copy_only=False) if nulls else np.zeros(count, dtype=bool)
+    kind = column.type
+    if pa.types.is_fixed_size_list(kind) or pa.types.is_list(kind) or pa.types.is_large_list(kind):
+        if pa.types.is_fixed_size_list(kind):
+            lengths_ok = kind.list_size == width
+            child = column.values.slice(column.offset * kind.list_size, count * kind.list_size)
+            flat = child.to_numpy(zero_copy_only=False) if not child.null_count else None
+            child_null = (
+                child.is_null().to_numpy(zero_copy_only=False).reshape(count, width) if child.null_count else None
             )
+            if not lengths_ok:
+                raise ShardFormatError(
+                    f"{field.name} stores {kind.list_size} values per row, expected {width}", **location
+                )
+            data = (flat if flat is not None else child.fill_null(0).to_numpy(zero_copy_only=False)).reshape(
+                count, width
+            )
+        else:
+            lengths = pc.list_value_length(column)
+            valid = ~mask
+            wrong = np.flatnonzero(valid & (lengths.fill_null(width).to_numpy(zero_copy_only=False) != width))
+            if len(wrong):
+                raise ShardFormatError(
+                    f"{field.name} has {int(lengths[int(wrong[0])].as_py())} values in row {int(wrong[0])}, "
+                    f"expected {width}",
+                    **location,
+                )
+            inner = column.flatten()
+            child_null_flat = inner.is_null().to_numpy(zero_copy_only=False) if inner.null_count else None
+            values = inner.fill_null(0).to_numpy(zero_copy_only=False).reshape(-1, width)
+            data = np.zeros((count, width), dtype=values.dtype)
+            data[valid] = values
+            child_null = None
+            if child_null_flat is not None:
+                child_null = np.zeros((count, width), dtype=bool)
+                child_null[valid] = child_null_flat.reshape(-1, width)
+        if child_null is not None:
+            if not field.nullable:
+                raise ShardFormatError(
+                    f"{field.name} has {int(child_null.sum())} null components in valid rows, which cannot be "
+                    "filled in",
+                    **location,
+                )
         data = data.reshape((count, *field.shape))
-        if mask is not None:
-            mask = np.broadcast_to(mask.reshape((count,) + (1,) * len(field.shape)), data.shape).copy()
-    elif pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
-        data = np.array(column.to_pylist(), dtype=object)
+        mask = np.broadcast_to(mask.reshape((count,) + (1,) * len(field.shape)), data.shape).copy()
+        if child_null is not None:
+            mask |= child_null.reshape(data.shape)
     else:
-        data = (
-            column.fill_null(0).to_numpy(zero_copy_only=False) if nulls else column.to_numpy(zero_copy_only=False)
-        )
+        if width != 1:
+            raise ShardFormatError(
+                f"{field.name} is stored as {kind} but declares shape {field.shape}", **location
+            )
+        if pa.types.is_string(kind) or pa.types.is_large_string(kind):
+            data = np.array(column.to_pylist(), dtype=object)
+        else:
+            data = (
+                column.fill_null(0).to_numpy(zero_copy_only=False)
+                if nulls
+                else column.to_numpy(zero_copy_only=False)
+            )
     if field.dtype != _STRING and data.dtype != field.dtype:
         data = data.astype(field.dtype)
     if not field.nullable:
         return data
-    if mask is None:
-        mask = np.zeros(data.shape, dtype=bool)
-    return np.ma.MaskedArray(data, mask=mask)
+    return np.ma.MaskedArray(data, mask=np.broadcast_to(mask, data.shape).copy())
 
 
 def empty(field: Field):
