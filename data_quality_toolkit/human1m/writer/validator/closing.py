@@ -212,6 +212,15 @@ def _bad_rows(column) -> np.ndarray:
     return ~np.isfinite(values.to_numpy(zero_copy_only=False))
 
 
+#: Stand-in for a null in an integer index column, distinct from every valid index and sentinel.
+_NULL_INDEX = -9
+
+
+def _ints(batch, name: str) -> np.ndarray:
+    """Integer column ``name`` as int64 with each null replaced by ``_NULL_INDEX`` (never promoted to float)."""
+    return batch.column(name).fill_null(_NULL_INDEX).to_numpy(zero_copy_only=False)
+
+
 def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layout=None) -> None:
     """Numeric readback of one Parquet file in bounded batches.
 
@@ -223,9 +232,9 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
     reported = shard.validator.numeric_reported
     for batch in pq_file.iter_batches(batch_size=BATCH_ROWS):
         names = batch.schema.names
-        frames = batch.column("frame_index").to_numpy(zero_copy_only=False)
+        frames = _ints(batch, "frame_index")
         if "episode_index" in names:
-            owners = batch.column("episode_index").to_numpy(zero_copy_only=False)
+            owners = _ints(batch, "episode_index")
         else:  # the staged rows file of one episode carries no episode column
             owners = np.full(batch.num_rows, owner_default, dtype=np.int64)
         if counts is not None:
@@ -331,10 +340,11 @@ def audit_shard(shard: ShardWriter, sink: ShardSink) -> None:
                     phase="shard_close", path=rel, field=field.name,
                     observed=str(have[field.name]), expected=str(field.type),
                 )  # fmt: skip
+    if mismatched:
+        return  # a table whose schema disagrees cannot be read by column name
     counts = np.zeros(len(sink.records), dtype=np.int64)
     by_index = shard.episodes
-    # A table whose schema already disagrees is not read for structure: its columns cannot be trusted by name.
-    layout = None if mismatched else _Layout.open(shard, root, data)
+    layout = _Layout.open(shard, root, data)
     try:
         _scan(
             shard,
@@ -401,18 +411,17 @@ class _Layout:
             for name, column in _DICTIONARIES:
                 table = pq.read_table(root / schema.DICTIONARY_DIR / f"{name}.parquet", columns=[column])
                 allowed[column] = np.array([*table.column(column).to_pylist(), schema.NO_SUBTASK])
-            sub = pq.read_table(root / schema.DICTIONARY_DIR / "subtasks.parquet").to_pydict()
-            intervals: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-            for owner in sorted(set(sub["episode_index"])):
-                rows = sorted(
-                    (b, e, i)
-                    for o, b, e, i in zip(
-                        sub["episode_index"], sub["timestamp_start"], sub["timestamp_end"], sub["subtask_index"],
-                        strict=True,
-                    )
-                    if o == owner
-                )  # fmt: skip
-                intervals[owner] = tuple(np.array(column) for column in zip(*rows, strict=True))
+            sub = pq.read_table(
+                root / schema.DICTIONARY_DIR / "subtasks.parquet",
+                columns=["episode_index", "timestamp_start", "timestamp_end", "subtask_index"],
+            ).to_pydict()
+            grouped: dict[int, list[tuple[float, float, int]]] = {}
+            for row in zip(*sub.values(), strict=True):
+                grouped.setdefault(row[0], []).append(row[1:])
+            intervals = {
+                owner: tuple(np.array(column) for column in zip(*sorted(rows), strict=True))
+                for owner, rows in grouped.items()
+            }
         except (OSError, pa.ArrowException, KeyError) as error:
             _read_failed(shard, None, rel, "shard_close", error)
             return None
@@ -429,9 +438,10 @@ class _Layout:
     def update(self, batch, owners: np.ndarray, frames: np.ndarray) -> None:
         n = batch.num_rows
         col = {
-            name: batch.column(name).to_numpy(zero_copy_only=False)
-            for name in ("index", "timestamp", "task_index", "subtask_index", "environment_index", "scene_index")
+            name: _ints(batch, name)
+            for name in ("index", "task_index", "subtask_index", "environment_index", "scene_index")
         }
+        col["timestamp"] = batch.column("timestamp").to_numpy(zero_copy_only=False)
         wrong = np.flatnonzero(col["index"] != np.arange(self.row, self.row + n))
         if len(wrong):
             at = int(wrong[0])
