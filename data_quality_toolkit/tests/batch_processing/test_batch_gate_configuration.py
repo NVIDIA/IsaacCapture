@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -110,32 +109,54 @@ def test_a_processor_input_change_prepares_again(tmp_path, processor, source):
     assert len(processor.builds) == 4
 
 
-def test_resume_uses_the_frozen_configuration_not_the_live_files(tmp_path, processor, source):
+def test_resume_reloads_the_benchmark_it_started_from(tmp_path, processor, source):
     reference = tmp_path / "ref"
     assert batch(source, reference, "--profile", str(write_bundle(tmp_path / "ref-bundle"))) == EXIT_OK
     work, bundle = tmp_path / "w", write_bundle(tmp_path / "b")
     processor.failures.append(KeyboardInterrupt())
     assert batch(source, work, "--profile", str(bundle)) == EXIT_INTERRUPTED
-    shutil.move(bundle, tmp_path / "moved")
-    write_bundle(bundle, budget=7, gain=9.0, offset=50.0)  # the live files now describe another benchmark
+    saved = json.loads((run_dir(work, "r1") / "run.json").read_text())["configuration"]
+    assert saved == {"path": str(bundle.resolve()), "digest": resolve_configuration(str(bundle)).digest}
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_OK
     assert summary(work)["status"] == "complete"
     assert scores(work) == scores(reference)
 
 
-def test_resume_with_a_changed_staged_asset_is_a_usage_error_naming_it(tmp_path, processor, source, capsys):
-    work = tmp_path / "w"
+def test_editing_the_benchmark_while_a_run_is_in_progress_changes_no_later_job(tmp_path, processor, source):
+    reference = tmp_path / "ref"
+    assert batch(source, reference, "--profile", str(write_bundle(tmp_path / "ref-bundle"))) == EXIT_OK
+    work, bundle = tmp_path / "w", write_bundle(tmp_path / "b")
+    gate = bundle / "gates" / f"{GATE}.json"
+    processor.during_build = lambda: gate.write_text(  # the gate's own settings, not the model files it reads
+        json.dumps(
+            {
+                "schema_version": 1,
+                "budget": 7,
+                "preprocessing": {"processor": "offset", "model": "../models/model.json", "gain": 9.0},
+            }
+        )
+    )
+    assert batch(source, work, "--profile", str(bundle)) == EXIT_OK
+    assert scores(work) == scores(reference)
+
+
+@pytest.mark.parametrize("change", ["asset edited", "asset deleted", "gate file edited", "gate file deleted"])
+def test_resume_refuses_a_benchmark_whose_inputs_changed_or_went_missing(
+    tmp_path, processor, source, capsys, change
+):
+    work, bundle = tmp_path / "w", write_bundle(tmp_path / "b")
     processor.failures.append(RuntimeError("interrupted build"))
-    assert batch(source, work, "--profile", str(write_bundle(tmp_path / "b"))) == EXIT_PROBLEMS
-    (staged,) = (work / "configs").iterdir()
-    asset = staged / "models" / "tables" / "offset.json"
-    asset.write_text('{"offset": 1000}')
+    assert batch(source, work, "--profile", str(bundle)) == EXIT_PROBLEMS
+    asset, gate = bundle / "models" / "tables" / "offset.json", bundle / "gates" / f"{GATE}.json"
+    {
+        "asset edited": lambda: asset.write_text('{"offset": 1000}'),
+        "asset deleted": asset.unlink,
+        "gate file edited": lambda: gate.write_text(gate.read_text().replace('"gain": 1.0', '"gain": 2.0')),
+        "gate file deleted": gate.unlink,
+    }[change]()
     capsys.readouterr()
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_USAGE
-    assert "models/tables/offset.json" in capsys.readouterr().out
-    asset.unlink()
-    assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_USAGE
-    assert "models/tables/offset.json" in capsys.readouterr().out
+    assert "cannot be resumed" in capsys.readouterr().out
     assert len(processor.builds) == 1
 
 
@@ -153,7 +174,6 @@ def test_a_run_started_with_a_legacy_profile_resumes_with_unchanged_revisions(tm
     assert all(revision == expected.get(name).revision for name, revision in revisions.items())
     assert re.fullmatch(rf"timing-.+\+profile-{legacy.digest[:12]}", revisions["timing"])
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_OK
-    assert not (work / "configs").exists()
 
 
 def test_timing_through_the_batch_equals_timing_through_the_sdk(tmp_path, processor, source):
@@ -194,7 +214,7 @@ def test_an_invalid_gate_file_is_refused_before_anything_is_written(tmp_path, pr
     (bundle / "gates" / f"{GATE}.json").write_text('{"schema_version": 1, "budget": -1}')
     assert batch(source, work, "--profile", str(bundle)) == EXIT_USAGE
     assert "budget must be" in capsys.readouterr().err
-    assert not (work / "runs").exists() and not (work / "configs").exists()
+    assert not (work / "runs").exists()
 
 
 def tree(root):
@@ -203,7 +223,7 @@ def tree(root):
 
 
 def test_a_work_dir_inside_a_recording_leaves_the_recording_untouched(tmp_path, processor, source):
-    """Neither the command line nor ``start_run`` stages the configuration before the overlap check."""
+    """Neither the command line nor ``start_run`` writes anything before the overlap check."""
     bundle, work = write_bundle(tmp_path / "b"), source / "e1" / "out"
     before = tree(source)
     assert batch(source, work, "--profile", str(bundle)) == EXIT_USAGE
@@ -234,17 +254,16 @@ def test_a_changed_sibling_calibration_invalidates_prepare_criteria_and_gate(tmp
 
 
 @pytest.mark.parametrize("damage", ["delete", "modify"])
-def test_resume_run_checks_frozen_assets_even_when_every_job_is_cached(tmp_path, processor, source, damage):
+def test_resume_run_checks_the_benchmark_even_when_every_job_is_cached(tmp_path, processor, source, damage):
     work, bundle = tmp_path / "w", write_bundle(tmp_path / "b")
     assert batch(source, work, "--profile", str(bundle)) == EXIT_OK
-    (staged,) = (work / "configs").iterdir()
-    asset = staged / "models" / "tables" / "offset.json"
+    asset = bundle / "models" / "tables" / "offset.json"
     asset.unlink() if damage == "delete" else asset.write_text('{"offset": 1000}')
     builds = len(processor.builds)
     events = run_dir(work, "r1") / "events.jsonl"
     before = events.read_bytes() if events.exists() else None
     code, message = resume_run("r1", work, default_registry(sdk.Profile()))
-    assert code == EXIT_USAGE and "models/tables/offset.json" in message
+    assert code == EXIT_USAGE and "cannot be resumed" in message
     assert len(processor.builds) == builds
     assert (events.read_bytes() if events.exists() else None) == before
 

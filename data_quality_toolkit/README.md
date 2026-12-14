@@ -117,10 +117,11 @@ benchmark has no file for returns `unavailable` ("not configured by profile ..."
   leaves other gates' results reusable. The preparation digest covers only the processor, its settings and the
   assets it reads: changing a threshold reruns scoring against the same product; changing a processor setting or an
   asset rebuilds it. A legacy `Profile` still applies to every gate with its whole-profile digest.
-- **Batch.** A transforming gate adds a `<gate>_prepare` process that its criteria require. `run` copies the
-  referenced assets under `<work-dir>/configs/<digest>/` and records the resolved configuration in the run
-  manifest; `resume` uses that frozen copy, never the live files, and reports a missing or changed asset as an
-  error. A criterion has one owning gate (the first registered); reusing it in another gate is refused under a
+- **Batch.** A transforming gate adds a `<gate>_prepare` process that its criteria require. `run` loads the benchmark once and
+  builds its registry from that in-memory configuration, so editing a gate file mid-run changes nothing. The run
+  records the benchmark directory and its digest; `resume` reloads it once and refuses, before using any cached
+  result, if a gate file or asset is missing, invalid or changed, so a run cannot be resumed after its
+  benchmark moves. A criterion has one owning gate (the first registered); reusing it in another gate is refused under a
   per-gate configuration.
 
 ## Criteria and the timing gate

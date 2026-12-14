@@ -100,7 +100,6 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             print(exc, file=sys.stderr)
             return EXIT_USAGE
         legacy = configuration.legacy if configuration is not None else None
-        custom = registry is not None
         registry = registry or default_registry(configuration)
         code, message = start_run(
             args.source,
@@ -112,7 +111,6 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             settings=settings,
             profile=legacy.to_json() if legacy else None,
             configuration=configuration if configuration is not None and legacy is None else None,
-            bind=None if custom else default_registry,
         )
     print(message)
     return code
