@@ -277,6 +277,8 @@ class Configuration:
     gates: Mapping[str, GateConfig] = field(default_factory=dict)
     root: Path | None = None
     legacy: Profile | None = None
+    #: The profile file this was loaded from, so a run can reload exactly what it was started with.
+    profile_file: Path | None = field(default=None, compare=False)
 
     @classmethod
     def from_profile(cls, profile: Profile) -> Configuration:
@@ -307,7 +309,7 @@ class Configuration:
         for gate_file in sorted(directory.glob("*.json")) if directory.is_dir() else []:
             gates[gate_file.stem] = _read_json(gate_file)
             sources[gate_file.stem] = str(gate_file)
-        return cls._build(profile, gates, root, sources)
+        return dataclasses.replace(cls._build(profile, gates, root, sources), profile_file=file.resolve())
 
     @classmethod
     def _build(

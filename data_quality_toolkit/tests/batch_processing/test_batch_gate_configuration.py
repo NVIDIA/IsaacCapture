@@ -116,10 +116,30 @@ def test_resume_reloads_the_benchmark_it_started_from(tmp_path, processor, sourc
     processor.failures.append(KeyboardInterrupt())
     assert batch(source, work, "--profile", str(bundle)) == EXIT_INTERRUPTED
     saved = json.loads((run_dir(work, "r1") / "run.json").read_text())["configuration"]
-    assert saved == {"path": str(bundle.resolve()), "digest": resolve_configuration(str(bundle)).digest}
+    assert saved == {
+        "path": str((bundle / "profile.json").resolve()),
+        "digest": resolve_configuration(str(bundle)).digest,
+    }
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_OK
     assert summary(work)["status"] == "complete"
     assert scores(work) == scores(reference)
+
+
+def test_a_profile_file_with_another_name_resumes_and_a_change_to_it_is_refused(
+    tmp_path, processor, source, capsys
+):
+    work, bundle = tmp_path / "w", write_bundle(tmp_path / "b")
+    (bundle / "profile.json").rename(bundle / "custom.json")
+    processor.failures.append(KeyboardInterrupt())
+    assert batch(source, work, "--profile", str(bundle / "custom.json")) == EXIT_INTERRUPTED
+    assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_OK
+    work = tmp_path / "w2"
+    processor.failures.append(KeyboardInterrupt())
+    assert batch(source, work, "--profile", str(bundle / "custom.json")) == EXIT_INTERRUPTED
+    (bundle / "custom.json").write_text(json.dumps({"schema_version": 2, "profile_id": "other/v1"}))
+    capsys.readouterr()
+    assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_USAGE
+    assert "changed since the run started" in capsys.readouterr().out
 
 
 def test_editing_the_benchmark_while_a_run_is_in_progress_changes_no_later_job(tmp_path, processor, source):
