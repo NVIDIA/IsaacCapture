@@ -194,16 +194,27 @@ def _reset_encoders():
 
 
 # -- a scripted shard --
+REFUSALS = SimpleNamespace(code="input.bad", effect="input_rejected", message="the value is not acceptable")
+
+
 class FakeFrame:
     def __init__(self, episode, index):
         self.episode, self.index, self.fields, self.state = episode, index, {}, "open"
 
     def write(self, name, value):
+        if "write" in self.episode.refuse:
+            self.episode.shard.reject()
+            return False
         self.fields[name] = value
+        return True
 
     def end(self):
+        if "end" in self.episode.refuse:
+            self.episode.shard.reject()
+            return False
         self.state = "ended"
         self.episode.frames.append(self)
+        return True
 
     def discard(self):
         self.state = "discarded"
@@ -212,38 +223,66 @@ class FakeFrame:
 class FakeEpisode:
     def __init__(self, shard, blocked_attempts):
         self.shard, self.frames, self.blocked, self.attempts = shard, [], blocked_attempts, 0
-        self.submitted, self.ended = {}, False
+        self.submitted, self.ended, self.opened = {}, False, []
 
-    def reserve_video_path(self, video_id, size, codec):
+    @property
+    def refuse(self):
+        return self.shard.refuse
+
+    def reserve_video_path(self, video_id):
         return self.shard.destination / f"{video_id}.mp4"
 
     def begin_frame(self, index, time):
         self.attempts += 1
         if self.blocked is None or self.attempts <= self.blocked:
             raise BlockingIOError("no capacity")
-        return FakeFrame(self, index)
+        if "frame" in self.refuse:
+            self.shard.reject()
+            return None
+        frame = FakeFrame(self, index)
+        self.opened.append(frame)
+        return frame
 
-    def submit_video_file(self, video_id, count):
-        self.submitted[video_id] = count
+    def submit_video_file(self, video_id, frame_count=None, failure_reason=None):
+        if "submit" in self.refuse:
+            self.shard.reject()
+            return False
+        self.submitted[video_id] = frame_count
+        return True
 
-    def end_episode(self):
+    def end_episode(self, wait_for_validation=False):
         self.ended = True
+        return True
 
 
 class FakeShard:
-    def __init__(self, destination, config, on_validation, blocked_attempts=0, findings=()):
+    """A scripted shard: ``refuse`` names calls that return None/False after an input_rejected finding."""
+
+    def __init__(self, destination, config, on_validation, blocked_attempts=0, findings=(), refuse=frozenset()):
         self.destination, self.config, self.on_validation = destination, config, on_validation
+        self.refuse = refuse
         self.episode = FakeEpisode(self, blocked_attempts)
         self.findings, self.ended, self.discarded = findings, False, False
 
+    def reject(self):
+        """Deliver the finding of a refused call, unless the script says none has arrived yet."""
+        if "silent" not in self.refuse:
+            self.on_validation(REFUSALS)
+
     def begin_episode(self, metadata, calibration):
         self.metadata, self.calibration = metadata, calibration
+        if "episode" in self.refuse:
+            self.reject()
+            return None
         return self.episode
 
     def end_shard(self):
         self.ended = True
         for finding in self.findings:
             self.on_validation(finding)
+        if "end_shard" in self.refuse:
+            return False
+        return not any(f.effect == "publication_blocked" for f in self.findings)
 
     def discard(self):
         self.discarded = True
@@ -252,14 +291,18 @@ class FakeShard:
         self.on_validation(SimpleNamespace(code=code, message=message, effect=effect, **where))
 
 
-def scripted(session: Path, *, blocked_attempts=0, findings=(), inputs=None, **overrides):
+def scripted(session: Path, *, blocked_attempts=0, findings=(), inputs=None, refuse=(), **overrides):
     """A recorder over a scripted shard; returns (recorder, the shard once started)."""
     ctx = context(session, **overrides)
     ctx.pending_dir.mkdir(parents=True)
     holder = SimpleNamespace(shard=None)
+    refuse = frozenset(refuse)
 
     def begin(destination, config, on_validation):
-        holder.shard = FakeShard(destination, config, on_validation, blocked_attempts, findings)
+        holder.shard = FakeShard(destination, config, on_validation, blocked_attempts, findings, refuse)
+        if "shard" in refuse:
+            holder.shard.reject()
+            return None
         return holder.shard
 
     recorder = Human1MDataRecorder(ctx, inputs or full_inputs(), make_encoder=CountingEncoder, begin_shard=begin)
@@ -304,10 +347,7 @@ def test_scripted_take_delivers_rows_and_writes_each_encoder_once_per_row(tmp_pa
     assert delivery["frames"] == {"head": ROWS, "side": ROWS}
     assert {n: e["consumed"] for n, e in delivery["ledger"].items()} == consumed
     assert delivery["ledger"]["head"]["selected"] == ROWS
-    assert holder.shard.config["views"] == {
-        "observation.images.main": {"width": WIDTH, "height": HEIGHT},
-        "observation.images.side": {"width": WIDTH, "height": HEIGHT},
-    }
+    assert holder.shard.config["views"] == ["observation.images.main", "observation.images.side"]
     assert holder.shard.metadata["episode_id"] == EPISODE_ID
 
 
@@ -376,6 +416,123 @@ def test_a_publication_blocking_finding_fails_the_seal(tmp_path):
         recorder.seal()
     assert not (recorder.container / DELIVERY_FILE).exists()
     assert [f.code for f in recorder.findings] == ["x.note", "video.bad"]
+
+
+def test_the_shard_config_names_exactly_the_video_ids_and_no_sizes(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    config = holder.shard.config
+    assert config["views"] == ["observation.images.main", "observation.images.side"]
+    assert all(isinstance(v, str) for v in config["views"])
+    assert config["layout"] == "collection" and config["fps"] == int(FPS)
+    assert set(config) == {"layout", "fps", "views"}
+
+
+def test_a_take_with_no_refusal_seals_and_publishes_with_no_input_finding(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    assert holder.shard.ended and not holder.shard.discarded
+    assert recorder.findings == []
+    assert (recorder.container / DELIVERY_FILE).exists()
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_refused_shard_raises_with_the_finding_and_opens_nothing(tmp_path, delivered):
+    recorder, holder = scripted(tmp_path, refuse=("shard",) + (() if delivered else ("silent",)))
+    with pytest.raises(Human1MError, match="the writer refused the shard") as caught:
+        recorder.start()
+    expected = "input.bad: the value is not acceptable" if delivered else "no finding was delivered yet"
+    assert expected in str(caught.value)
+    assert CountingEncoder.instances == []
+    assert recorder.abort() is True
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_refused_episode_discards_the_shard_and_opens_no_encoder(tmp_path, delivered):
+    recorder, holder = scripted(tmp_path, refuse=("episode",) + (() if delivered else ("silent",)))
+    with pytest.raises(Human1MError, match="the writer refused the episode") as caught:
+        recorder.start()
+    expected = "input.bad: the value is not acceptable" if delivered else "no finding was delivered yet"
+    assert expected in str(caught.value)
+    assert holder.shard.discarded
+    assert CountingEncoder.instances == []
+
+
+def test_a_refused_frame_raises_with_the_finding_and_releases_every_encoder_on_abort(tmp_path):
+    recorder, holder = scripted(tmp_path, blocked_attempts=1, refuse=("frame",))
+    recorder.start()
+    with pytest.raises(Human1MError, match="the writer refused row 0: input.bad: the value is not acceptable"):
+        feed(recorder, rows=1)
+        recorder.seal()
+    assert holder.shard.episode.frames == [] and holder.shard.episode.attempts == 2
+    assert [e.writes for e in CountingEncoder.instances] == [0, 0]
+    assert recorder.abort() is True
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+    assert holder.shard.discarded
+
+
+def test_a_refused_field_write_discards_the_frame_and_names_the_field(tmp_path):
+    recorder, holder = scripted(tmp_path, refuse=("write",))
+    recorder.start()
+    with pytest.raises(Human1MError, match=r"the writer refused \S+ of row 0: input.bad: the value is not"):
+        feed(recorder, rows=1)
+        recorder.seal()
+    (frame,) = holder.shard.episode.opened
+    assert frame.state == "discarded" and holder.shard.episode.frames == []
+    assert [e.writes for e in CountingEncoder.instances] == [0, 0]
+    assert recorder.abort() is True
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_refused_frame_end_discards_the_frame(tmp_path, delivered):
+    recorder, holder = scripted(tmp_path, refuse=("end",) + (() if delivered else ("silent",)))
+    recorder.start()
+    with pytest.raises(Human1MError, match="the writer refused row 0") as caught:
+        feed(recorder, rows=1)
+        recorder.seal()
+    expected = "input.bad: the value is not acceptable" if delivered else "no finding was delivered yet"
+    assert expected in str(caught.value)
+    (frame,) = holder.shard.episode.opened
+    assert frame.state == "discarded" and holder.shard.episode.frames == []
+    assert recorder.abort() is True
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+
+
+def test_a_refused_video_submission_fails_the_seal_and_publishes_nothing(tmp_path):
+    recorder, holder = scripted(tmp_path, refuse=("submit",))
+    recorder.start()
+    feed(recorder, rows=2)
+    with pytest.raises(Human1MError, match="the writer refused the video of head: input.bad: the value is not"):
+        recorder.seal()
+    assert not holder.shard.ended and not holder.shard.episode.ended
+    assert not (recorder.container / DELIVERY_FILE).exists()
+    assert [e.released for e in CountingEncoder.instances] == [1, 1]
+    assert recorder.abort() is True
+    assert holder.shard.discarded
+
+
+def test_an_unpublished_shard_without_a_blocking_finding_fails_the_seal(tmp_path):
+    recorder, holder = scripted(tmp_path, refuse=("end_shard",))
+    recorder.start()
+    feed(recorder, rows=2)
+    with pytest.raises(Human1MError, match="the writer blocked publication: no verified shard was published"):
+        recorder.seal()
+    assert holder.shard.ended
+    assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+def test_a_blocking_finding_with_a_true_end_shard_still_fails_the_seal(tmp_path):
+    blocking = SimpleNamespace(code="video.bad", effect="publication_blocked", message="frames disagree")
+    recorder, holder = scripted(tmp_path, findings=(blocking,))
+    recorder.start()
+    feed(recorder, rows=2)
+    holder.shard.end_shard = lambda: (holder.shard.on_validation(blocking), True)[1]
+    with pytest.raises(Human1MError, match="video.bad: frames disagree"):
+        recorder.seal()
+    assert not (recorder.container / DELIVERY_FILE).exists()
 
 
 def test_abort_releases_the_encoders_and_discards_the_staging_without_a_record(tmp_path):
