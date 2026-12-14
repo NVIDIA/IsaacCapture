@@ -105,9 +105,12 @@ class Spec:
     label_skip_rows: tuple[int, ...] = ()
     label_time_shift_row: int | None = None
     label_bad_value: float | None = None
+    legacy_glove: bool = False
+    drop_arrays: tuple[tuple[str, str], ...] = ()
+    static_cameras: tuple[str, ...] = ()
 
 
-def _write_video(path: Path, frames: int, size: tuple[int, int], seed: int = 0) -> None:
+def _write_video(path: Path, frames: int, size: tuple[int, int], seed: int = 0, static: bool = False) -> None:
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 30.0, size)
     assert writer.isOpened()
     width, height = size
@@ -115,7 +118,7 @@ def _write_video(path: Path, frames: int, size: tuple[int, int], seed: int = 0) 
     for i in range(frames):
         image = np.zeros((height, width, 3), np.uint8)
         image[:, :, 0] = np.roll(ramp, seed * 17)[None, :]
-        image[:, :, 1] = (i * 9 + seed * 100) % 256
+        image[:, :, 1] = ((0 if static else i * 9) + seed * 100) % 256
         image[:, :, 2] = np.roll(np.linspace(0, 255, height, dtype=np.uint8), seed * 23)[:, None]
         writer.write(image)
     writer.release()
@@ -153,6 +156,11 @@ def tracking_times(spec: Spec) -> np.ndarray:
     return times
 
 
+def _put(spec: Spec, sub: Any, name: str, data: Any) -> None:
+    if (sub.basename, name) not in spec.drop_arrays:
+        sub.create_array(name, data=data)
+
+
 def _sequence(spec: Spec, source: str, count: int) -> np.ndarray:
     seq = np.arange(count, dtype=np.int64)
     if spec.sequence_reset and spec.sequence_reset[0] == source:
@@ -184,18 +192,24 @@ def build_session(
     for n, camera in enumerate(spec.cameras):
         sub = group.create_group(camera)
         times = camera_times(spec, camera)
-        sub.create_array("capture_time", data=times)
-        sub.create_array("receive_time", data=times + 0.001)
-        sub.create_array("source_sequence", data=_sequence(spec, camera, times.size))
+        _put(spec, sub, "capture_time", times)
+        _put(spec, sub, "receive_time", times + 0.001)
+        _put(spec, sub, "source_sequence", _sequence(spec, camera, times.size))
         size = spec.head_size if camera == spec.cameras[0] else spec.wrist_size
         if camera not in spec.no_mp4:
-            _write_video(take / f"{camera}.mp4", times.size + spec.video_extra_frames, size, seed=n)
+            _write_video(
+                take / f"{camera}.mp4",
+                times.size + spec.video_extra_frames,
+                size,
+                seed=n,
+                static=camera in spec.static_cameras,
+            )
     t = tracking_times(spec)
     s = t - spec.t0
     if "pico_controller" in spec.streams:
         sub = group.create_group("pico_controller")
-        sub.create_array("capture_time", data=t)
-        sub.create_array("source_sequence", data=_sequence(spec, "pico_controller", t.size))
+        _put(spec, sub, "capture_time", t)
+        _put(spec, sub, "source_sequence", _sequence(spec, "pico_controller", t.size))
         poses = {
             "head_pose": np.stack([head_pose(x) for x in s]),
             "left_pose": np.stack([controller_pose(x, 0) for x in s]),
@@ -205,21 +219,22 @@ def build_session(
             nearest = int(np.argmin(np.abs(t - (spec.t0 + spec.identity_head_row * CAM_DT))))
             poses["head_pose"][nearest] = np.eye(4)
         for name, value in poses.items():
-            sub.create_array(name, data=value)
+            _put(spec, sub, name, value)
     if "manus_glove" in spec.streams:
         sub = group.create_group("manus_glove")
-        sub.create_array("capture_time", data=t)
-        sub.create_array("source_sequence", data=_sequence(spec, "manus_glove", t.size))
+        _put(spec, sub, "capture_time", t)
+        _put(spec, sub, "source_sequence", _sequence(spec, "manus_glove", t.size))
         for n, side in enumerate(("left", "right")):
             joints = np.stack([glove_pose(slot, n) for slot in range(25)])
-            sub.create_array(f"{side}_hand_pose", data=np.broadcast_to(joints, (t.size, 25, 4, 4)).copy())
+            _put(spec, sub, f"{side}_hand_pose", np.broadcast_to(joints, (t.size, 25, 4, 4)).copy())
             valid = np.ones((t.size, 25), bool)
             if spec.invalid_hand_side == side:
                 valid[:] = False
             if spec.partial_hand_row is not None and side == "left":
                 rows = np.abs(t - (spec.t0 + spec.partial_hand_row * CAM_DT)) < 0.05
                 valid[rows, SELECTED_SLOT] = False
-            sub.create_array(f"{side}_hand_joint_valid", data=valid)
+            if not spec.legacy_glove:
+                _put(spec, sub, f"{side}_hand_joint_valid", valid)
     if spec.roles:
         _json(
             session_dir / "camera_roles.json",

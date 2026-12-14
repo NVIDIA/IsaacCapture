@@ -286,3 +286,178 @@ def test_stored_subtasks_must_match_the_supplied_ones(make_take, out_dir, delive
     pq.write_table(table, path)
     report = converter.validate(copy, source=take)
     assert "verify.subtasks" in synth.blocking_codes(report)
+
+
+# --- annotations, content coverage and logical input identity --------------------------------------------------------
+
+
+@pytest.fixture
+def delivered_t2(make_take, out_dir, delivery, tmp_path):
+    take = make_take()
+    t0 = synth.T0
+    delivery["subtasks"] = {
+        "ep-0001": [
+            {"label": "wipe", "source_id": "annotator-1", "start": t0, "end": t0 + 0.2, "attributes": {"n": 3}},
+            {"label": "rest", "source_id": "annotator-2", "start": t0 + 0.2, "end": t0 + 100, "attributes": {"n": 5}},
+        ]
+    }
+    assert converter.convert(take, out_dir, metadata=delivery).ok
+    copy = tmp_path / "t2copy"
+    shutil.copytree(out_dir, copy)
+    assert converter.validate(copy, source=take).ok
+    return copy, take
+
+
+def _rewrite(path, name, change):
+    table = pq.read_table(path)
+    index = table.column_names.index(name)
+    field = table.schema.field(index)
+    values = change(table.column(index).to_pylist())
+    pq.write_table(table.set_column(index, field, pa.array(values, type=field.type)), path)
+
+
+def _subtasks_path(root):
+    return root / "shard-0000" / "meta" / "chunk_000" / "subtasks.parquet"
+
+
+def _verify_subtasks_finding(report):
+    return [f.message for t in report.takes for f in t.findings if f.code == "verify.subtasks"]
+
+
+def test_validate_flags_altered_per_frame_subtask_index(delivered_t2):
+    copy, take = delivered_t2
+    other = sorted(set(pq.read_table(_data_file(copy)).column("subtask_index").to_pylist()))
+    assert len(other) == 2
+    _rewrite(
+        _data_file(copy),
+        "subtask_index",
+        lambda rows: [other[1 - other.index(v)] if i == 2 else v for i, v in enumerate(rows)],
+    )
+    messages = _verify_subtasks_finding(converter.validate(copy, source=take))
+    assert any("per-frame" in m for m in messages), messages
+
+
+def test_validate_flags_a_frame_left_unassigned(delivered_t2):
+    copy, take = delivered_t2
+    _rewrite(_data_file(copy), "subtask_index", lambda rows: [-1 if i == 0 else v for i, v in enumerate(rows)])
+    assert any("per-frame" in m for m in _verify_subtasks_finding(converter.validate(copy, source=take)))
+
+
+def test_validate_flags_altered_source_id(delivered_t2):
+    copy, take = delivered_t2
+    _rewrite(_subtasks_path(copy), "source_id", lambda rows: ["someone-else"] + rows[1:])
+    assert _verify_subtasks_finding(converter.validate(copy, source=take))
+
+
+def test_validate_flags_altered_attribute_value(delivered_t2):
+    copy, take = delivered_t2
+    _rewrite(_subtasks_path(copy), "n", lambda rows: [v + 1 for v in rows])
+    assert _verify_subtasks_finding(converter.validate(copy, source=take))
+
+
+def test_validate_flags_altered_label(delivered_t2):
+    copy, take = delivered_t2
+    _rewrite(_subtasks_path(copy), "subtask", lambda rows: ["renamed"] + rows[1:])
+    assert _verify_subtasks_finding(converter.validate(copy, source=take))
+
+
+def test_validate_flags_altered_tier(delivered_t2):
+    copy, take = delivered_t2
+    episodes = min((copy / "shard-0000" / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+    _rewrite(episodes, "annotation_tier", lambda rows: ["T1" for _ in rows])
+    assert any("tier" in m for m in _verify_subtasks_finding(converter.validate(copy, source=take)))
+
+
+def test_validate_flags_a_missing_subtask_row(delivered_t2):
+    copy, take = delivered_t2
+    path = _subtasks_path(copy)
+    pq.write_table(pq.read_table(path).slice(0, 1), path)
+    assert _verify_subtasks_finding(converter.validate(copy, source=take))
+
+
+def test_content_coverage_is_reported_per_camera(take, out_dir, delivery):
+    report = converter.convert(take, out_dir, metadata=delivery)
+    for camera in ("head_camera", "left_cam"):
+        entry = report.takes[0].streams["correspondence"][camera]
+        assert entry["rows"] == 12
+        assert entry["content_samples"] >= 3
+        assert 1 <= entry["content_distinguishing"] <= entry["content_samples"]
+        assert entry["verified_by_content"] is True
+    assert "verify.content_unverified" not in synth.codes(report)
+
+
+def test_static_scene_is_unverified_by_content(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(static_cameras=("head_camera", "left_cam")))
+    report = converter.convert(take, out_dir, metadata=delivery)
+    assert report.ok  # a warning, not a block
+    corr = report.takes[0].streams["correspondence"]
+    for camera in ("head_camera", "left_cam"):
+        assert corr[camera]["verified_by_content"] is False
+        assert corr[camera]["content_distinguishing"] == 0 and corr[camera]["content_samples"] >= 1
+    warned = [f for f in report.takes[0].findings if f.code == "verify.content_unverified"]
+    assert sorted(f.detail["camera"] for f in warned) == ["head_camera", "left_cam"]
+    assert all(f.severity == "warning" for f in warned)
+
+
+def test_only_the_static_camera_is_unverified(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(static_cameras=("left_cam",)))
+    report = converter.convert(take, out_dir, metadata=delivery)
+    corr = report.takes[0].streams["correspondence"]
+    assert corr["head_camera"]["verified_by_content"] is True
+    assert corr["left_cam"]["verified_by_content"] is False
+
+
+def test_validate_with_source_reports_static_scene_as_unverified(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(static_cameras=("head_camera",)))
+    assert converter.convert(take, out_dir, metadata=delivery).ok
+    report = converter.validate(out_dir, source=take)
+    assert report.ok
+    assert report.takes[0].streams["correspondence"]["head_camera"]["verified_by_content"] is False
+    assert "verify.content_unverified" in synth.codes(report)
+
+
+def test_a_shifted_video_of_a_static_scene_cannot_be_distinguished_and_is_not_verified(
+    make_take, out_dir, delivery, tmp_path
+):
+    take = make_take(synth.Spec(static_cameras=("head_camera",)))
+    assert converter.convert(take, out_dir, metadata=delivery).ok
+    copy = tmp_path / "static-shift"
+    shutil.copytree(out_dir, copy)
+    _shift_one_frame(_video(copy))
+    report = converter.validate(copy, source=take)
+    assert report.takes[0].streams["correspondence"]["head_camera"]["verified_by_content"] is False
+
+
+def test_recorded_session_inputs_use_logical_names(take, out_dir, delivery):
+    report = converter.convert(take, out_dir, metadata=delivery)
+    hashes = report.takes[0].source_hashes
+    assert {"session:camera_roles.json", "session:head_camera_extrinsics.json", "session:episode_0.json"} <= set(hashes)
+    assert not [k for k in hashes if k.startswith("session:") and "/" in k]
+    record = json.loads((out_dir / "delivery.json").read_text())
+    assert set(record["takes"][0]["source_hashes"]) == set(hashes)
+
+
+def test_validate_accepts_the_same_source_at_another_path(delivered, take, tmp_path):
+    moved = tmp_path / "moved"
+    shutil.copytree(take.parent, moved / "session")
+    report = converter.validate(delivered, source=moved / "session" / "episode_0")
+    assert report.ok, synth.codes(report)
+    assert not [f for t in report.takes for f in t.findings if f.code.startswith("verify.source")]
+
+
+def test_validate_reports_a_missing_recorded_input_as_an_error(delivered, take):
+    (take.parent / "head_camera_extrinsics.json").unlink()
+    report = converter.validate(delivered, source=take)
+    missing = [f for t in report.takes for f in t.findings if f.code == "verify.input_missing"]
+    assert missing and all(f.severity == "error" for f in missing)
+    assert any("session:head_camera_extrinsics.json" in f.message for f in missing)
+    assert not report.ok
+
+
+def test_validate_reports_a_changed_recorded_input_as_an_error(delivered, take):
+    path = take.parent / "camera_roles.json"
+    path.write_text(path.read_text() + "\n")
+    report = converter.validate(delivered, source=take)
+    changed = [f for t in report.takes for f in t.findings if f.code == "verify.source_changed"]
+    assert any("session:camera_roles.json" in f.message and f.severity == "error" for f in changed)
+    assert not report.ok

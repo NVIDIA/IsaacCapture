@@ -182,4 +182,4 @@ class Take:
         return None
 
     def rows(self, source: str) -> int:
-        return int(self.group[source]["capture_time"].shape[0]) if source in self.group else 0
+        return int(self.group[source]["capture_time"].shape[0]) if self.has(source, "capture_time") else 0
