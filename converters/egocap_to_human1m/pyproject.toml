@@ -11,6 +11,7 @@ version = "0.1.0"
 description = "Convert finalized native EgoCap takes to a verified Human-1M delivery"
 requires-python = ">=3.12"
 dependencies = [
+  "isaaccapture-data-quality-toolkit[human1m]",  # the public Human-1M shard writer
   "numpy>=1.26",
   "scipy>=1.11",
   "zarr>=3.0",

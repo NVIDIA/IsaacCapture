@@ -19,6 +19,9 @@ from .native import Take, load_yaml
 
 VERSION = 1
 SIDES = ("left", "right")
+IMAGE_PREFIX = "observation.images."
+#: The frame convention of every transform the converter composes: OpenXR world and headset axes, optical camera.
+CONVENTION = "openxr"
 REQUIRED_METADATA = (
     "rig_id",
     "collector_id",
@@ -35,6 +38,8 @@ ROLE_INTRINSICS = {
     "wrist_left": "left_wrist_camera_intrinsics.json",
     "wrist_right": "right_wrist_camera_intrinsics.json",
 }
+#: OpenCV distortion coefficient order for each camera model, after ``fx fy cx cy``.
+DISTORTION = {"pinhole": ("k1", "k2", "p1", "p2", "k3"), "fisheye": ("k1", "k2", "k3", "k4")}
 
 
 @dataclass
@@ -51,12 +56,18 @@ class Delivery:
     head_T_camera: Any = None
     controller_T_glove: dict[str, Any] = field(default_factory=dict)
     joint_basis: Any = None
-    confidence_when_tracked: float | None = None
+    convention: str | None = None
+    hand_evidence: str | None = None
     calibration: Any = "from_session"
+    extrinsics: dict[str, Any] = field(default_factory=dict)
+    subtasks: dict[str, Any] = field(default_factory=dict)
     offsets: dict[str, float] = field(default_factory=dict)
+    accept_unqualified: list[str] = field(default_factory=list)
+    accept_missing_continuity: list[str] = field(default_factory=list)
     fps: int | None = None
     max_episodes_per_shard: int | None = None
     max_bracket_s: float = 0.25
+    base: Path | None = None
 
     def policy(self) -> dict[str, Any]:
         """What was decided by the delivery file, recorded in every report."""
@@ -66,11 +77,14 @@ class Delivery:
             "reference": self.reference,
             "views": self.views,
             "tracking_sources": {"pico": self.pico, "glove": self.glove},
-            "confidence_when_tracked": self.confidence_when_tracked,
+            "hand_evidence": self.hand_evidence,
             "clock_offsets_s": self.offsets,
+            "accepted_unqualified_timing": self.accept_unqualified,
+            "accepted_missing_continuity": self.accept_missing_continuity,
             "fps_override": self.fps,
             "max_bracket_s": self.max_bracket_s,
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
+            "convention": self.convention,
         }
 
 
@@ -84,9 +98,10 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
     cameras, tracking = raw.get("cameras") or {}, raw.get("tracking") or {}
     transforms, hands = raw.get("transforms") or {}, raw.get("hands") or {}
     clock, shard = raw.get("clock") or {}, raw.get("shard") or {}
+    overrides = raw.get("overrides") if isinstance(raw.get("overrides"), Mapping) else {}
     delivery = Delivery(
         raw=raw,
-        identity=str(raw.get("delivery", {}).get("id", "")) if isinstance(raw.get("delivery"), Mapping) else "",
+        identity=str(raw["delivery"].get("id", "")) if isinstance(raw.get("delivery"), Mapping) else "",
         episode_metadata=dict(raw.get("episode_metadata") or {}),
         reference=cameras.get("reference"),
         views=dict(cameras.get("views") or {}),
@@ -95,18 +110,206 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         head_T_camera=transforms.get("head_T_camera", "from_session"),
         controller_T_glove=dict(transforms.get("controller_T_glove") or {}),
         joint_basis=transforms.get("joint_basis"),
-        confidence_when_tracked=hands.get("confidence_when_tracked"),
+        convention=transforms.get("convention"),
+        hand_evidence=hands.get("evidence"),
         calibration=raw.get("calibration", "from_session"),
+        extrinsics=dict(raw.get("extrinsics") or {}),
+        subtasks=dict(raw.get("subtasks") or {}),
         offsets={str(k): float(v) for k, v in (clock.get("offsets") or {}).items()},
-        fps=raw.get("overrides", {}).get("fps") if isinstance(raw.get("overrides"), Mapping) else None,
+        accept_unqualified=list(clock.get("accept_unqualified") or []),
+        accept_missing_continuity=list(clock.get("accept_missing_continuity") or []),
+        fps=overrides.get("fps"),
         max_episodes_per_shard=shard.get("max_episodes"),
+        base=None if isinstance(path, Mapping) else Path(path).resolve().parent,
     )
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery
 
 
-def _matrix(value: Any, shape: tuple[int, ...]) -> np.ndarray | None:
+def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
+    """``value`` as a finite array of ``shape`` that is a proper rigid transform, else None."""
+    try:
+        array = np.asarray(value, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if array.shape != shape or not np.isfinite(array).all():
+        return None
+    mats = array.reshape(-1, 4, 4)
+    if not np.allclose(mats[:, 3], [0, 0, 0, 1], atol=1e-9):
+        return None
+    rot = mats[:, :3, :3]
+    if not (
+        np.allclose(rot @ rot.transpose(0, 2, 1), np.eye(3), atol=1e-6)
+        and np.allclose(np.linalg.det(rot), 1.0, atol=1e-6)
+    ):
+        return None
+    return array
+
+
+def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:
+    """The cameras the delivery requires, resolved before looking at the files: ``(cameras, reference, problems)``.
+
+    Expected cameras come from ``cameras.views`` when given, else from the take's ``camera_roles.json``. The
+    files the take happens to contain never decide it."""
+    problems: list[str] = []
+    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    if delivery.views:
+        cameras = list(delivery.views)
+        for camera in cameras:
+            declared = delivery.views[camera].removeprefix(IMAGE_PREFIX)
+            role = by_camera.get(camera)
+            if (
+                role is not None
+                and declared != ROLE_VIEWS[role]
+                and delivery.views[camera] in {ROLE_VIEWS[r] for r in ROLE_VIEWS if r != role}
+            ):
+                problems.append(f"binding: {camera!r} is recorded as {role} but delivered as {declared!r}")
+    else:
+        cameras = [roles[r] for r in ROLE_VIEWS if isinstance(roles.get(r), str)]
+        if not cameras:
+            problems.append("camera_roles: the session names no camera roles and the delivery file declares no views")
+    reference = delivery.reference or roles.get("ego") or (cameras[0] if len(cameras) == 1 else None)
+    if reference is None:
+        problems.append("reference_camera: not declared and not named by the session")
+    elif reference not in cameras:
+        problems.append(f"reference_camera: {reference!r} is not among the expected cameras {cameras}")
+    return cameras, reference, problems
+
+
+def view_ids(
+    delivery: Delivery, cameras: list[str], reference: str | None, take: Take
+) -> tuple[dict[str, str], list[str]]:
+    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    views: dict[str, str] = {}
+    for camera in cameras:
+        suffix = delivery.views.get(camera) or (
+            "main" if camera == reference else ROLE_VIEWS.get(by_camera.get(camera, ""), camera)
+        )
+        views[camera] = suffix if suffix.startswith(IMAGE_PREFIX) else IMAGE_PREFIX + suffix
+    problems = ["view_ids: two cameras map to the same video ID"] if len(set(views.values())) != len(views) else []
+    return views, problems
+
+
+def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, str, str | None]:
+    """The camera pose in the headset frame, its source, and why it is unusable (None when usable)."""
+    value = delivery.head_T_camera
+    if isinstance(value, str) or value is None:
+        data = take.session_json("head_camera_extrinsics.json") or {}
+        raw = data.get("T_headset_camera_openxr")
+        matrix = rigid(raw)
+        why = None if matrix is not None else ("absent" if raw is None else "not a rigid 4x4 transform")
+        return matrix, "session:head_camera_extrinsics.json", why
+    matrix = rigid(value)
+    why = None
+    if matrix is None:
+        why = "not a rigid 4x4 transform"
+    elif delivery.convention != CONVENTION:
+        why = f"explicit transforms must declare transforms.convention: {CONVENTION}"
+        matrix = None
+    return matrix, "delivery", why
+
+
+def controller_T_glove(delivery: Delivery) -> tuple[dict[str, np.ndarray] | None, str | None]:
+    out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
+    if any(m is None for m in out.values()):
+        return None, "controller_T_glove needs a rigid 4x4 for left and right"
+    if delivery.convention != CONVENTION:
+        return None, f"explicit transforms must declare transforms.convention: {CONVENTION}"
+    return out, None  # type: ignore[return-value]
+
+
+def joint_basis(delivery: Delivery) -> tuple[np.ndarray | None, str | None]:
+    value = delivery.joint_basis
+    if value == "identity":
+        return np.broadcast_to(np.eye(4), (21, 4, 4)).copy(), None
+    if value is None:
+        return None, "joint_basis is not set"
+    matrix = rigid(value, (21, 4, 4))
+    return matrix, None if matrix is not None else "joint_basis must be 21 rigid 4x4 transforms"
+
+
+def calibration(
+    delivery: Delivery, take: Take, views: Mapping[str, str], sizes: Mapping[str, tuple[int, int]]
+) -> tuple[dict[str, Any], dict[str, Any], list[str], list[str]]:
+    """Per-view calibration for the delivered pixels.
+
+    Returns ``(views, features, unavailable, errors)``: the writer's ``calibration["views"]``, the
+    ``calibration_features`` that bind each intrinsics vector to its decoded frame size, the video IDs whose
+    calibration is unavailable (delivered as explicit nulls) and the reasons a calibration is unusable."""
+    explicit = delivery.calibration if isinstance(delivery.calibration, Mapping) else None
+    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    role_of = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    out: dict[str, Any] = {}
+    features: dict[str, Any] = {}
+    unavailable: list[str] = []
+    errors: list[str] = []
+    for camera, video_id in views.items():
+        suffix = video_id.removeprefix(IMAGE_PREFIX)
+        width, height = sizes[camera]
+        if explicit is not None:
+            entry = explicit.get(suffix)
+            frame = (entry or {}).get("frame") if isinstance(entry, Mapping) else None
+            out[video_id] = (
+                {k: entry[k] for k in ("model", "parameter_names", "intrinsics") if k in entry}
+                if isinstance(entry, Mapping)
+                else None
+            )
+        else:
+            data = take.session_json(ROLE_INTRINSICS[role_of[camera]]) if camera in role_of else None
+            entry, frame = _session_entry(data)
+            out[video_id] = entry
+            if data is not None and entry is None:
+                errors.append(
+                    f"{video_id}: the session intrinsics are unusable (need K and a pinhole or fisheye model)"
+                )
+        if out[video_id] is None:
+            unavailable.append(video_id)
+            continue
+        size = None if frame is None else (frame.get("width"), frame.get("height"))
+        if size is None or None in size:
+            errors.append(f"{video_id}: calibration does not state the pixel size it describes")
+        elif tuple(size) != (width, height):
+            errors.append(
+                f"{video_id}: calibration describes {size[0]}x{size[1]} pixels but the video is {width}x{height}"
+            )
+        features[f"camera_intrinsics/{suffix}"] = {
+            "shape": [len(out[video_id]["parameter_names"])],
+            "frame": {"width": width, "height": height},
+        }
+    return out, features, unavailable, errors
+
+
+def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    if data is None:
+        return None, None
+    k = rigid_free(data.get("K"), (3, 3))
+    model = data.get("model")
+    if k is None or model not in DISTORTION:
+        return None, None
+    coeffs = np.asarray(data.get("dist_coeffs") or [], dtype=np.float64).ravel()
+    names = DISTORTION[model][: len(coeffs)]
+    entry = {
+        "model": model,
+        "parameter_names": ["fx", "fy", "cx", "cy", *names],
+        "intrinsics": [
+            float(k[0, 0]),
+            float(k[1, 1]),
+            float(k[0, 2]),
+            float(k[1, 2]),
+            *map(float, coeffs[: len(names)]),
+        ],
+    }
+    size = data.get("image_size_wh")
+    frame = (
+        {"width": int(size[0]), "height": int(size[1])} if isinstance(size, (list, tuple)) and len(size) == 2 else None
+    )
+    return entry, frame
+
+
+def rigid_free(value: Any, shape: tuple[int, ...]) -> np.ndarray | None:
     try:
         array = np.asarray(value, dtype=np.float64)
     except (TypeError, ValueError):
@@ -114,75 +317,18 @@ def _matrix(value: Any, shape: tuple[int, ...]) -> np.ndarray | None:
     return array if array.shape == shape and np.isfinite(array).all() else None
 
 
-def resolve_views(delivery: Delivery, take: Take) -> tuple[str | None, dict[str, str], list[str]]:
-    """The reference camera, ``{camera: full video ID}`` and any reasons they cannot be established."""
-    problems: list[str] = []
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
-    reference = delivery.reference or roles.get("ego") or (take.cameras[0] if len(take.cameras) == 1 else None)
-    if reference is None:
-        problems.append("reference_camera")
-    elif reference not in take.cameras:
-        problems.append(f"reference_camera: {reference!r} is not a recorded camera")
-    views: dict[str, str] = {}
-    for camera in take.cameras:
-        suffix = delivery.views.get(camera)
-        if suffix is None:
-            suffix = "main" if camera == reference else ROLE_VIEWS.get(by_camera.get(camera, ""), camera)
-        views[camera] = suffix if suffix.startswith("observation.images.") else f"observation.images.{suffix}"
-    if len(set(views.values())) != len(views):
-        problems.append("view_ids: two cameras map to the same video ID")
-    return reference, views, problems
-
-
-def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, str]:
-    """The camera pose in the headset frame, from the file or the session's head-camera extrinsics."""
-    value = delivery.head_T_camera
-    if isinstance(value, str) or value is None:
-        data = take.session_json("head_camera_extrinsics.json") or {}
-        matrix = _matrix(data.get("T_headset_camera_openxr"), (4, 4))
-        return matrix, "session:head_camera_extrinsics.json"
-    return _matrix(value, (4, 4)), "delivery"
-
-
-def controller_T_glove(delivery: Delivery) -> dict[str, np.ndarray] | None:
-    out = {s: _matrix(delivery.controller_T_glove.get(s), (4, 4)) for s in SIDES}
-    return None if any(m is None for m in out.values()) else out  # type: ignore[return-value]
-
-
-def joint_basis(delivery: Delivery) -> np.ndarray | None:
-    value = delivery.joint_basis
-    if value == "identity":
-        return np.broadcast_to(np.eye(4), (21, 4, 4)).copy()
-    return None if value is None else _matrix(value, (21, 4, 4))
-
-
-def calibration(delivery: Delivery, take: Take, views: Mapping[str, str]) -> tuple[dict[str, Any], list[str]]:
-    """The writer's per-view calibration for the delivered pictures, and what could not be established."""
-    explicit = delivery.calibration if isinstance(delivery.calibration, Mapping) else None
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    role_of = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+def fixed_extrinsics(delivery: Delivery, views: Mapping[str, str]) -> tuple[dict[str, Any], list[str]]:
+    """Fixed camera-to-camera transforms ``T_<i>_<j>`` from the delivery file, checked against the delivered views."""
     out: dict[str, Any] = {}
-    problems: list[str] = []
-    for camera, video_id in views.items():
-        suffix = video_id.removeprefix("observation.images.")
-        if explicit is not None:
-            entry = explicit.get(suffix)
-            out[video_id] = dict(entry) if isinstance(entry, Mapping) else None
-            continue
-        data = take.session_json(ROLE_INTRINSICS.get(role_of.get(camera, ""), "")) if camera in role_of else None
-        k = _matrix((data or {}).get("K"), (3, 3))
-        size = (data or {}).get("image_size_wh")
-        if data is None or k is None or data.get("model") != "pinhole":
-            problems.append(video_id)
-            out[video_id] = None
-            continue
-        entry = {
-            "model": "pinhole",
-            "parameter_names": ["fx", "fy", "cx", "cy"],
-            "intrinsics": [float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2])],
-        }
-        if isinstance(size, (list, tuple)) and len(size) == 2:
-            entry["frame"] = {"width": int(size[0]), "height": int(size[1])}
-        out[video_id] = entry
-    return out, problems
+    errors: list[str] = []
+    suffixes = {v.removeprefix(IMAGE_PREFIX) for v in views.values()}
+    for name, value in delivery.extrinsics.items():
+        parts = name.split("_", 2)
+        matrix = rigid(value)
+        if len(parts) != 3 or parts[0] != "T" or matrix is None:
+            errors.append(f"extrinsics {name!r} must be T_<i>_<j> with a rigid 4x4 transform")
+        elif not any(name == f"T_{a}_{b}" for a in suffixes for b in suffixes if a != b):
+            errors.append(f"extrinsics {name!r} does not name two delivered views")
+        else:
+            out[name] = matrix
+    return out, errors
