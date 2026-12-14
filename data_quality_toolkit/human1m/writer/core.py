@@ -450,9 +450,10 @@ class ShardWriter:
                 phase="declaration",
                 severity="info",
                 episode=episode,
-                check=check,
-                side=side,
                 field=missing,
+                source_id=f"{side}_hand",
+                observed="unavailable",
+                expected=check,
             )
         for issue in (*issues, *cal_issues):
             self.emit_issue(issue, episode)

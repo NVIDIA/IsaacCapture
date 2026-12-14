@@ -814,8 +814,9 @@ _r(
     "episode, side and check; checks whose inputs are present still run.",
     "``unavailable_fields`` of ``begin_episode``.",
     "",
-    "Episode; ``check`` is the check ID, ``side`` the hand and ``field`` the unavailable input.",
-    "check hand.zero_confidence_sentinel; side left; field left_hand_confidence.",
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the ID of the check "
+    "that was not evaluated.",
+    "field left_hand_confidence; source_id left_hand; expected hand.zero_confidence_sentinel.",
 )
 
 

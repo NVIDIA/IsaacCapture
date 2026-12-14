@@ -169,15 +169,30 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
         problems.append(("align.coverage", "no reference exposure has a match in every stream", {}))
         return empty
     first, last_ok = int(np.argmax(ok)), int(ok.size - 1 - np.argmax(ok[::-1]))
-    if not ok[first : last_ok + 1].all():
+    inner = ok[first : last_ok + 1]
+    if not inner.all() and delivery.missing_view != "omit":
         problems.append(
             ("align.view", "an exposure inside the recording has no one-to-one match in another camera", {})
         )
         return empty
+    dropped = np.flatnonzero(~inner) + first
+    gaps = _ranges(chosen, reference, dropped, ref_t)
     for camera in chosen:
-        chosen[camera] = chosen[camera][first : last_ok + 1]
+        chosen[camera] = chosen[camera][first : last_ok + 1][inner]
     sel_t = ref_t[chosen[reference]]
-    trimmed = int(ref_t.size - sel_t.size)
+    trimmed = int(ref_t.size - sel_t.size - dropped.size)
+    if gaps:
+        warnings = empty.warnings
+        warnings.append(
+            (
+                "align.view_omitted",
+                (
+                    f"{dropped.size} reference exposures inside the recording have no one-to-one match in every "
+                    "view and are omitted; delivered timestamps keep their gaps and no picture was reused or filled"
+                ),
+                {"omitted": int(dropped.size), "retained": int(sel_t.size), "gaps": gaps},
+            )
+        )
     if trimmed:
         omissions.append(
             {"stream": reference, "frames": trimmed, "reason": "outside tracking or one-to-one view coverage"}
@@ -221,6 +236,27 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
         reference, chosen, sel_t - sel_t[0], fps, brackets, omissions, ledger, problems, empty.warnings, float(sel_t[0])
     )
     return plan
+
+
+def _ranges(chosen: dict[str, np.ndarray], reference: str, dropped: np.ndarray, ref_t: np.ndarray) -> list[dict]:
+    """Contiguous runs of omitted reference exposures: native reference rows, times and the views lacking a match."""
+    if not dropped.size:
+        return []
+    keep_rows = chosen[reference]  # reference native rows of the exposures inside the kept span
+    runs, start = [], 0
+    for i in range(1, dropped.size + 1):
+        if i == dropped.size or dropped[i] != dropped[i - 1] + 1:
+            first, last = dropped[start], dropped[i - 1]
+            views = sorted(c for c, picked in chosen.items() if (picked[dropped[start:i]] < 0).any())
+            runs.append(
+                {
+                    "reference_rows": [int(keep_rows[first]), int(keep_rows[last])],
+                    "reference_times_s": [float(ref_t[keep_rows[first]]), float(ref_t[keep_rows[last]])],
+                    "views_without_match": views,
+                }
+            )
+            start = i
+    return runs
 
 
 def _interp(a: np.ndarray, b: np.ndarray, w: float) -> np.ndarray:
