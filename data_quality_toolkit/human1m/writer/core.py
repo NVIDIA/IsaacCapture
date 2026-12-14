@@ -430,7 +430,8 @@ class ShardWriter:
             calibration = copy.deepcopy(calibration)
         except Exception:  # noqa: BLE001 - an uncopyable value is a malformed calibration
             calibration = None
-        cal_issues, cal_errors, cal_where = tables.check_calibration(calibration, self.config)
+        validated: dict[str, Any] = {}
+        cal_issues, cal_errors, cal_where = tables.check_calibration(calibration, self.config, validated)
         eid = metadata.get("episode_id") if isinstance(metadata.get("episode_id"), str) else None
         if errors or cal_errors:
             raise self._refuse(
@@ -447,7 +448,7 @@ class ShardWriter:
                 phase="declaration",
                 episode_id=eid,
             )
-        inconsistent, incon_where = tables.check_calibration_consistency(calibration, self.config)
+        inconsistent, incon_where = tables.check_calibration_consistency(validated)
         if inconsistent:
             raise self._refuse(
                 "calibration.inconsistent",

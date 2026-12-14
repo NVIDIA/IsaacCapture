@@ -170,8 +170,13 @@ def check_subtask_columns(declared: Any) -> str | None:
     return None
 
 
-def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str], dict[str, Any]]:
-    """Backfill findings, hard errors and the first error's evidence for one episode's calibration."""
+def check_calibration(
+    calibration: Any, config: ShardConfig, validated: dict[str, tuple[Any, list[Any], list[float]]] | None = None
+) -> tuple[list[Issue], list[str], dict[str, Any]]:
+    """Backfill findings, hard errors and the first error's evidence for one episode's calibration.
+
+    When ``validated`` is given, it receives ``(model, parameter names, intrinsics)`` for each view that passed,
+    so ``check_calibration_consistency`` does not parse them again."""
     findings: list[Issue] = []
     errors: list[str] = []
     where: dict[str, Any] = {}
@@ -216,6 +221,8 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
                 observed=len(values or ()), expected=len(listed), unit="parameters",
             )  # fmt: skip
         else:
+            if validated is not None:
+                validated[video_id] = (entry["model"], listed, values)
             declared = config.calibration_features.get(
                 "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
             )
@@ -250,26 +257,20 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
 _FOCAL_NAMES = frozenset({"fx", "fy"})
 
 
-def check_calibration_consistency(calibration: Any, config: ShardConfig) -> tuple[list[str], dict[str, Any]]:
+def check_calibration_consistency(
+    validated: Mapping[str, tuple[Any, list[Any], list[float]]],
+) -> tuple[list[str], dict[str, Any]]:
     """Messages and the first one's evidence for intrinsics that are well formed but cannot describe a camera.
 
-    Runs on a calibration that already passed ``check_calibration``. Every model is checked for repeated
-    parameter names; the ``pinhole`` model also needs positive ``fx`` and ``fy``. Names are never reordered or
-    matched against a canonical order, and other models receive only the model-independent check."""
+    ``validated`` is what ``check_calibration`` collected. Every model is checked for repeated parameter names;
+    the ``pinhole`` model also needs positive ``fx`` and ``fy``. Names are never reordered or matched against a
+    canonical order, and other models receive only the model-independent check."""
     problems: list[str] = []
     where: dict[str, Any] = {}
-    views = calibration.get("views", {}) if isinstance(calibration, Mapping) else {}
-    for video_id in config.views:
-        entry = views.get(video_id) if isinstance(views, Mapping) else None
-        if not isinstance(entry, Mapping):
-            continue
-        listed, values = _listed(entry.get("parameter_names")), _numbers(entry.get("intrinsics"))
-        if not listed or not values:
-            continue
-        field = f"calibration.views.{video_id}.intrinsics"
-        pinhole = str(entry.get("model")).lower() == "pinhole"
+    for video_id, (model, names, values) in validated.items():
+        pinhole = str(model).lower() == "pinhole"
         seen: set[Any] = set()
-        for name, value in zip(listed, values, strict=False):
+        for name, value in zip(names, values, strict=True):
             if name in seen:
                 found = (f"{video_id} repeats parameter name {name!r}", name, "each name once")
             elif pinhole and name in _FOCAL_NAMES and not value > 0.0:
@@ -280,7 +281,10 @@ def check_calibration_consistency(calibration: Any, config: ShardConfig) -> tupl
             seen.add(name)
             problems.append(found[0])
             if not where:
-                where.update(video_id=video_id, field=field, observed=found[1], expected=found[2])
+                where.update(
+                    video_id=video_id, field=f"calibration.views.{video_id}.intrinsics",
+                    observed=found[1], expected=found[2],
+                )  # fmt: skip
     return problems, where
 
 

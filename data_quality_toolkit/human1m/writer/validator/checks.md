@@ -700,10 +700,10 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 
 #### audit.reference_mismatch
 
-- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number or file reference that disagrees with the data file, or a task, subtask, environment or scene index that no written dictionary defines.
+- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number, data or video file reference that disagrees with the data file and the writer's one-file-per-episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the episode has none).
 - **Why it matters:** A wrong bound or reference makes a reader load another episode's rows or a missing file.
-- **Inputs:** The episode table, the dictionaries and the data file as serialized.
-- **Policy:** Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is allowed.
+- **Inputs:** The episode table, the dictionaries, the subtask table and the data file as serialized.
+- **Policy:** Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is allowed for task, environment and scene.
 - **Callback parameters:** `code` `audit.reference_mismatch`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.
 - **Example evidence:** field dataset_to_index; observed 140; expected 150.
 

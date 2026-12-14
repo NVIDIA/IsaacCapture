@@ -899,11 +899,14 @@ _r(
     _E,
     "shard:blk",
     "A reference in the written files points at the wrong place: an episode table bound, length, episode "
-    "number or file reference that disagrees with the data file, or a task, subtask, environment or scene "
-    "index that no written dictionary defines.",
-    "The episode table, the dictionaries and the data file as serialized.",
+    "number, data or video file reference that disagrees with the data file and the writer's one-file-per-"
+    "episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a "
+    "task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that "
+    "differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the "
+    "episode has none).",
+    "The episode table, the dictionaries, the subtask table and the data file as serialized.",
     "Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is "
-    "allowed.",
+    "allowed for task, environment and scene.",
     "Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.",
     "field dataset_to_index; observed 140; expected 150.",
     why="A wrong bound or reference makes a reader load another episode's rows or a missing file.",
