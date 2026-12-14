@@ -1175,6 +1175,195 @@ processes for this route. This branch provides that launch boundary; it does not
 silently change `examples/egocap/tools/start_system.py` or its station definitions.
 Validate an actual recorded take before replacing an existing capture deployment.
 
+## Optional GPU processing before encoding
+
+The V4L2 sender can run an ordered chain of GPU operations between CameraReader
+and NVENC. Nothing runs unless `--gpu-step` is supplied; the default S56 NV12
+DMA-BUF path is unchanged. Processing currently accepts **NV12** from host memory,
+CUDA rows, or Jetson DMA-BUFs. Other pixel formats remain supported by the ordinary
+sender, but must be converted to NV12 before using this processing chain.
+
+The OAK colour stream is NV12, but its stereo monochrome streams are GRAY8 and
+cannot use this sender hook yet. Resolution alone does not determine support.
+On Thor, processed CUDA rows are staged through the GPU encoder's supported
+pinned input buffers; this adds a copy. Orin retains native DMA-BUF submission.
+
+On the **client**, with the camera plugin running and the sender environment from
+above, this S56 example adds a visible ripple to both eyes without resizing:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --gpu-step sine-warp=12,160,0 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+For **OAK colour**, run the plugin with `oak-three-streams.yaml`, then use this
+ripple example. Explicitly name the published track: a single-stream sender
+otherwise defaults to `cam`.
+
+```bash
+"$MEDIA_BRIDGE_SENDER" "${SENDER_CONNECTION[@]}" \
+  --group face --stream face/color --track face/color \
+  --gpu-step sine-warp=12,160,0 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600
+```
+
+The ripple arguments are amplitude in pixels, wavelength in pixels and phase in
+radians. For downsampling instead, replace the step with `box-downscale=2`:
+S56 becomes 1280×992 and OAK colour becomes 640×360. For a center-magnifying
+fisheye-style effect using the same remap kernel, see the
+[fisheye sample](CLIENT_RECTIFICATION_SAMPLE.md).
+
+On the **host**, receive the colour example with this mono command, using the
+connection environment from step 5 in the same terminal:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track face/color --display "$VIEWER_MODE" \
+  --seconds 3600 --profiling on --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+For the LiveKit RTP receive mode, its helper must subscribe to `face/color` too.
+Do not request a stereo pair when the sender publishes only the colour track.
+
+The following stereo example requires NV12 input, such as S56/Argus. It does
+not support the OAK GRAY8 left/right streams at this client processing hook.
+For an OAK remap-table demonstration, use the single NV12 colour stream in the
+[client rectification sample](CLIENT_RECTIFICATION_SAMPLE.md).
+
+For calibrated stereo rectification, obtain one remap table per eye from your calibration
+workflow. Set `LEFT_REMAP` and `RIGHT_REMAP` to their paths **on the client**. Each
+must match the resolution and orientation delivered by CameraReader, which may
+be different from the IC Capture receiver-oriented pipeline. A size check cannot detect
+the wrong lens or eye. The table may already include crop and resize; omit the
+extra downscale if it does.
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --gpu-step "head/left:rectify=$LEFT_REMAP" \
+  --gpu-step "head/right:rectify=$RIGHT_REMAP" \
+  --gpu-step box-downscale=2 \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+On the **host**, use the same stereo receiver command as before; the published
+track dimensions follow the processed output:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$HOST_BUNDLE/video.token" --publisher client-camera \
+  --track head/left --track head/right --stereo head/left,head/right \
+  --seconds 3600
+```
+
+Steps run in command-line order. Prefix a step with a CameraReader stream ID to
+apply it only there; stereo rectification requires explicit per-eye selection.
+Bad tables, unknown stream IDs and incompatible dimensions fail before joining
+the room. Frame IDs and capture/SDK-ready timestamps are preserved through every
+step. Add `--clock-peer` only when using a configured recorder as described below.
+
+**Extending processing:** implement `camera_bridge::GpuStep` in the shared
+[gpu_ops library](../camera_livekit_bridge/gpu_ops/inc/gpu_ops/gpu_step.hpp), then
+register its name in `make_gpu_step()`. `prepare()` allocates and uploads once;
+`output_size()` describes the result; `enqueue()` queues pixel operations on the
+provided CUDA stream without allocation or synchronization. The sender waits for
+completion before releasing camera leases. No transport interface or LiveKit
+patch is needed. `sine-warp` is an example effect, not lens rectification.
+
+This reuses the IC Capture processing framework and remap kernels
+from [the rectification change](https://github.com/NVIDIA/IsaacCapture/commit/c99d2aac6701bf09127674650c3d0c55ffd7d212).
+The [table format and calibration-tool documentation](https://github.com/NVIDIA/IsaacCapture/blob/c99d2aac6701bf09127674650c3d0c55ffd7d212/examples/camera_livekit_bridge/GPU_PROCESSING.md#lens-rectification-the-rectify-step)
+describe the `ICRMAP01` tables; the bridge itself does not estimate calibration.
+Block-linear input is copied on the GPU into rows for the kernels; processed
+output is a DMA-BUF handed directly to NVENC on Orin; Thor uses the pinned-input
+staging path described above. Processing adds work, so measure
+its latency separately from the unprocessed baseline.
+
+## Optional GPU processing after encoding
+
+This optional **host-side** hook runs **after GPU decoding and stereo pairing,
+before display or CUDA IPC export**. Compressed video crosses the network as usual;
+rectification and downsampling then run on decoded NV12 GPU buffers. This moves
+processing work from the camera computer to the host. It does not reduce network
+bandwidth; use pre-encoding processing when that is the goal. Choose either hook,
+or deliberately combine them with calibration appropriate to each input.
+
+On the **host**, first load the receiver connection environment from step 5 in
+this terminal. Then enable processing in that receiver's build directory below.
+This requires the CUDA toolkit including `nvcc`, in addition to the GPU receiver
+prerequisites above:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export RECEIVER_BUILD="$(dirname "$(dirname "$(dirname "$(dirname "${MEDIA_BRIDGE_RECEIVER:?Complete step 5 first}")")")")"
+cmake -S "$IC_DIR" -B "$RECEIVER_BUILD" \
+  -DMEDIA_BRIDGE_GPU=ON -DMEDIA_BRIDGE_HOST_PROCESSING=ON \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
+cmake --build "$RECEIVER_BUILD" --target media_bridge_receiver --parallel 4
+export MEDIA_BRIDGE_RECEIVER="$RECEIVER_BUILD/examples/media_bridge/receiver/media_bridge_receiver"
+```
+
+Keep these connection variables and the receiver export in **this same terminal**.
+Do not repeat step 5 after selecting the processing-enabled executable.
+TCP GPU receive and the patch-free LiveKit RTP helper both support this hook.
+The stock LiveKit CPU receiver, ordinary CPU window and XR path do not currently
+support it; selecting an incompatible display gives an error rather than silently
+copying images through the CPU.
+
+Processing is synchronous and retains source pixels until GPU reads finish. Each
+track has a bounded pool of eight output leases. Exhausting that pool is an explicit
+error rather than permission to overwrite a frame; the synchronous viewer normally
+holds only its prior output and the current result.
+
+To try host downsampling without calibration, this complete stereo command applies
+`box-downscale=2` to both eyes and displays them through CUDA IPC:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track head/left --track head/right \
+  --stereo head/left,head/right --display gpu-ipc --seconds 3600 \
+  --gpu-step box-downscale=2 --profiling verbose \
+  --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+For a runnable mirror, flip and aspect-ratio example without camera calibration,
+see [Host GPU transform sample](HOST_RECTIFICATION_SAMPLE.md).
+
+For host rectification, set `LEFT_REMAP` and `RIGHT_REMAP` to your calibrated
+`ICRMAP01` files **on the host**, then run this alternative. Each table must match
+the decoded eye's resolution, orientation and lens. The table can incorporate
+crop and resize. Keep the clock probe from step 7 running for qualified PP2P:
+
+```bash
+"$MEDIA_BRIDGE_RECEIVER" "${RECEIVER_CONNECTION[@]}" \
+  --publisher client-camera --track head/left --track head/right \
+  --stereo head/left,head/right --display gpu-ipc --seconds 3600 \
+  --gpu-step "head/left:rectify=$LEFT_REMAP" \
+  --gpu-step "head/right:rectify=$RIGHT_REMAP" \
+  --profiling verbose --clock-file "$HOME/media-bridge-results/clock.txt"
+```
+
+Use `--display gpu` instead for display in the receiver process. Add
+`--track face/color` to either command for an OAK third view: unprefixed steps
+apply to every selected track; per-eye rectification leaves that third view
+unchanged. Steps run in command-line order. Invalid calibration is rejected when
+the first decoded frame establishes the input dimensions.
+
+This uses the same `GpuStep` framework and rectification kernels credited above;
+no LiveKit SDK patch or transport interface change is required. Frame identity,
+source timestamps and colour metadata are preserved. Output buffers remain on
+the GPU, with bounded leases retained until downstream GPU reads complete.
+Omitting `--gpu-step` bypasses processing. PP2P includes its cost, and `verbose`
+adds a separate GPU-processing contributor; the total still ends at viewer
+submission, not physical display illumination.
+
 ## Recorder compatibility
 
 The sender can answer egocap's `isaaccapture.clock-sync` protocol on the same

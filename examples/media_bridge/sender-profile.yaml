@@ -20,3 +20,4 @@ timestamp: sdk-ready
 camera-timeout: 15
 seconds: 3600
 clock-peer: []
+gpu-step: []

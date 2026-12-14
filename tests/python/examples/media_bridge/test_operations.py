@@ -208,6 +208,25 @@ def test_profile_lock(supervisor, tmp_path, alias):
         first.wait(timeout=6)
 
 
+@pytest.mark.parametrize("option", [":box-downscale=2", "head/left:"])
+def test_gpu_preflight_syntax(sender, tmp_path, option):
+    path = profile(tmp_path, "encoder: v4l2\n")
+    available = check(sender, path)
+    if "built without V4L2" in available.stderr:
+        pytest.skip("Requires a V4L2 sender build")
+    result = check(sender, path, "--gpu-step", option)
+    assert result.returncode != 0
+    assert "Invalid --gpu-step" in result.stderr
+
+
+def test_gpu_preflight_encoder(sender, tmp_path):
+    result = check(
+        sender, profile(tmp_path, "encoder: software\ngpu-step: [box-downscale=2]\n")
+    )
+    assert result.returncode != 0
+    assert "built without" in result.stderr or "GPU steps require" in result.stderr
+
+
 def test_recording_survives_restart(sender, supervisor, tmp_path):
     camera = os.environ.get("MEDIA_BRIDGE_SYNTHETIC_TEST")
     if not camera:

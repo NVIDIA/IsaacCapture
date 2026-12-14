@@ -43,10 +43,10 @@ if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/teleop_keyboard)
 endif()
 
-if(BUILD_EXAMPLE_MEDIA_BRIDGE)
-    add_subdirectory(examples/media_bridge)
-endif()
-
 if(BUILD_TRANSPORT_LIVEKIT_NATIVE)
     add_subdirectory(plugins/transport_livekit)
+endif()
+
+if(BUILD_EXAMPLE_MEDIA_BRIDGE AND (BUILD_MEDIA_BRIDGE_RECEIVER OR BUILD_MEDIA_BRIDGE_SENDER))
+    add_subdirectory(examples/media_bridge)
 endif()

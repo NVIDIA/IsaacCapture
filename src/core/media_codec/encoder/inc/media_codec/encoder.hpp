@@ -15,6 +15,7 @@ struct EncoderOptions
     std::uint32_t idr_frames = 0; // Zero selects one second at the camera frame rate.
     bool full_range = false;
     bool bt709 = false;
+    bool processed_dmabuf = false; // Processing outputs may need pinned staging on GPU encoders.
 };
 
 // Hold the camera lease through encode; DMA-BUF input is borrowed, other input is copied.

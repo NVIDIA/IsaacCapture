@@ -75,6 +75,15 @@ V4L2Encoder::V4L2Encoder(
     check(encoder->setCapturePlaneFormat(hevc ? V4L2_PIX_FMT_H265 : V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024),
           hevc ? "HEVC format (requires hardware/driver support)" : "H264 format");
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // Thor's GPU encoder cannot import the SURFACE_ARRAY buffers used by the
+    // processing hook. Stage CUDA rows through its supported pinned input instead;
+    // keep Orin's native DMA-BUF path intact.
+    if (direct_dmabuf && options.processed_dmabuf && gpu_enabled(*encoder))
+    {
+        direct_dmabuf = false;
+        isaaccapture::Logger::get("isaaccapture.media_bridge.encoder")
+            ->info("GPU encoder: staging DMA-BUF CUDA rows through pinned input memory");
+    }
 #endif
 #ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
     // Thor's installed MMAPI rejects setCudaMemType after setOutputPlaneFormat,

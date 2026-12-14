@@ -78,7 +78,7 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
             throw std::invalid_argument("Sender config must be a YAML mapping");
         if (root["latency"] && root["profiling"])
             throw std::invalid_argument("Use profiling or legacy latency in a sender profile, not both");
-        const std::set<std::string> sequences = { "group", "stream", "clock-peer" };
+        const std::set<std::string> sequences = { "group", "stream", "clock-peer", "gpu-step" };
         const std::set<std::string> scalars = { "url",       "token-file", "transport-plugin", "ca-file",
                                                 "encoder",   "codec",      "seconds",          "camera-timeout",
                                                 "bitrate",   "idr-frames", "color-range",      "color-matrix",
@@ -96,6 +96,17 @@ std::vector<std::string> sender_arguments(int argc, char** argv)
                 throw std::invalid_argument("Empty config value for " + key);
             if (paths.count(key))
                 value = path(value);
+            if (key == "gpu-step")
+            {
+                const auto equals = value.find('=');
+                const auto head = value.substr(0, equals);
+                if (equals != std::string::npos && (head == "rectify" || head.ends_with(":rectify")))
+                {
+                    if (equals + 1 == value.size())
+                        throw std::invalid_argument("rectify requires a table path");
+                    value = value.substr(0, equals + 1) + path(value.substr(equals + 1));
+                }
+            }
             result.push_back("--" + key);
             result.push_back(value);
         };
