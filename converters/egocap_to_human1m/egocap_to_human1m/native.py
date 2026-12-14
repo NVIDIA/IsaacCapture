@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Read finalized native takes: Zarr groups, MP4s and the session files beside them, read-only."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+import warnings
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+import zarr
+
+_EPISODE = re.compile(r"^episode_\d+$")
+#: Session files the converter reads; every one is optional.
+SESSION_JSON = (
+    "camera_roles.json",
+    "camera_latency.json",
+    "head_camera_extrinsics.json",
+    "head_camera_intrinsics.json",
+    "left_wrist_camera_intrinsics.json",
+    "right_wrist_camera_intrinsics.json",
+    "rectification.json",
+)
+
+
+def discover(source: str | Path | Sequence[str | Path]) -> list[Path]:
+    """The take directories named by ``source``: one take, a session or group, or a frozen list of takes.
+
+    Pending takes, quarantined takes and bookkeeping directories are never returned."""
+    if isinstance(source, (str, Path)):
+        root = Path(source)
+        if not root.is_dir():
+            raise FileNotFoundError(f"source {root} is not a directory")
+        if _is_take(root):
+            return [root]
+        found = [
+            p
+            for p in root.rglob("episode_*")
+            if p.is_dir() and _EPISODE.match(p.name) and _is_take(p) and "_quarantine" not in p.parts
+        ]
+        return sorted(found, key=lambda p: (str(p.parent), int(p.name.split("_")[1])))
+    takes = [Path(p) for p in source]
+    missing = [str(p) for p in takes if not _is_take(p)]
+    if missing:
+        raise FileNotFoundError(f"not finalized takes: {missing}")
+    return takes
+
+
+def _is_take(path: Path) -> bool:
+    return path.is_dir() and (path / "zarr.json").is_file() and not path.name.endswith(".pending")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fingerprint(take_dir: Path) -> tuple[dict[str, str], str]:
+    """Per-file hashes of the MP4s and JSON files, and one digest over every file of the take."""
+    named: dict[str, str] = {}
+    tree = hashlib.sha256()
+    for path in sorted(p for p in take_dir.rglob("*") if p.is_file()):
+        rel = path.relative_to(take_dir).as_posix()
+        digest = sha256_file(path)
+        tree.update(f"{rel}\0{digest}\n".encode())
+        if path.suffix in (".mp4", ".json"):
+            named[rel] = digest
+    return named, tree.hexdigest()
+
+
+def load_json(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def load_yaml(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text())
+    if not isinstance(data, dict):
+        raise TypeError(f"{path} must contain a mapping")
+    return data
+
+
+class Take:
+    """One finalized native take opened read-only."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        with warnings.catch_warnings():
+            # The MP4s sit beside the Zarr metadata, which zarr reports as unrecognized objects.
+            warnings.simplefilter("ignore")
+            self.group = zarr.open_group(str(self.path), mode="r")
+        self.attrs: dict[str, Any] = dict(self.group.attrs)
+        self.session = self.path.parent
+        names = sorted(k for k, _ in self.group.groups())
+        self.cameras = [n for n in names if (self.path / f"{n}.mp4").is_file()]
+        self.numeric = [n for n in names if n not in self.cameras]
+
+    @property
+    def aligned(self) -> bool:
+        """An aligned copy is a derived take; the converter reads raw takes only."""
+        return "index_source" in self.attrs or "valid_indices" in self.group
+
+    @property
+    def quarantined(self) -> bool:
+        return bool(self.attrs.get("quarantined") or self.attrs.get("bad_episode"))
+
+    def episode_id(self) -> tuple[str, bool]:
+        """The recorded episode ID, or a stable one derived from the take's identity; True when recorded."""
+        recorded = self.attrs.get("recording_episode_id")
+        if isinstance(recorded, str) and recorded:
+            return recorded, True
+        identity = f"{self.session.name}/{self.path.name}/{self.attrs.get('recorded_at', '')}"
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, "egocap-take:" + identity)), False
+
+    def array(self, source: str, name: str) -> np.ndarray:
+        return np.asarray(self.group[source][name][...])
+
+    def has(self, source: str, name: str) -> bool:
+        return source in self.group and name in self.group[source]
+
+    def video_path(self, camera: str) -> Path:
+        return self.path / f"{camera}.mp4"
+
+    def session_json(self, name: str) -> dict[str, Any] | None:
+        for folder in (self.session, self.session.parent):
+            data = load_json(folder / name)
+            if data is not None:
+                return data
+        return None
+
+    def rows(self, source: str) -> int:
+        return int(self.group[source]["capture_time"].shape[0]) if source in self.group else 0
+
+
+def names(items: Iterable[str]) -> list[str]:
+    return sorted(items)
