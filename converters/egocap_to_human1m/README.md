@@ -76,11 +76,41 @@ the files found. The session's recorded roles are authoritative: the delivery's 
 contradicts the record, names another role or binds one role twice blocks the take. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
 The writer is told the complete view list.
 
-**Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is a prerequisite:
-without it tracked joints cannot be told from zeroed ones. Takes recorded without it are reported by `inspect`
-and `convert` as `source.legacy_glove` and are not convertible. Converting them would need an independently
-qualified validity source per glove sample; none is accepted today, and validity is never inferred from the
-joint values.
+**Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is normally a
+prerequisite, and a take without it is reported as `source.legacy_glove` and blocked. Takes from the earlier
+recorder can be converted only through explicit delivery options, each recorded in the report policy:
+
+```yaml
+tracking: {validity: legacy_zero_matrix}   # an all-zero native matrix is a known failure; any other rigid pose is
+                                           # "not known to have failed", never proof of tracking
+transforms:
+  convention: legacy_umi                   # raw OpenXR head and controller poses conjugated into X-forward,
+                                           # Y-left, Z-up axes; extrinsics are read as T_headset_camera
+  controller_T_glove: from_session         # inverse([R|t]) @ R_corr @ Rz(z_deg) @ R(flip) from
+                                           # wrist_calibration_offsets.json, per side
+  legacy_joint_frame: {z_deg: {left: 90, right: -90}, flip_deg: [0, 180, 0]}   # stated by the delivery
+  joint_basis: identity
+hands: {evidence: unavailable}             # no label file: the four hand mask/confidence fields are unavailable
+clock: {latency: click_reference}          # receive_time - latency, applied once; see below
+alignment: {missing_view: omit}            # ordinal correspondence; unmatched exposures are omitted and accounted
+```
+
+`hands.evidence: unavailable` declares `left_hand_mask`, `right_hand_mask`, `left_hand_confidence` and
+`right_hand_confidence` unavailable for every episode: they are stored as nulls, the episode table records the
+declaration, and each take reports `hand.tracking_quality_unknown`. Geometry is delivered as recorded; a hand with a
+failed joint blocks because no confidence exists to carry it. A native matrix that is neither a rigid pose nor the
+all-zero marker blocks the take.
+
+`clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
+source, valid only where `capture_time` equals `receive_time` so the latency is applied once. The latency is the
+episode's recorded `latency`, else the session `config.yaml` entry; a session that streams `tianji_ipc_camera`
+uses 0.083 s for every camera and 0 for the controller and glove. Without this option `capture_time` is used as
+recorded plus `clock.offsets`.
+
+`alignment.missing_view: omit` keeps only reference exposures with a one-to-one, in-tolerance match in every view
+and a proper tracking bracket. The same rows are kept in every view, output frames are consecutive, timestamps stay
+relative to the first retained exposure with their gaps, and nothing is filled or reused. Each omitted run is
+reported in `align.view_omitted` with its native reference rows, times and the views without a match.
 
 **Hands.** Glove joint validity says whether the device tracked a hand, not whether it is visible, and no
 constant stands in for a measured confidence. Visibility and confidence come from an independent label file

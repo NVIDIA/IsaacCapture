@@ -31,6 +31,9 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 #: (all-zero) matrix as a known failure and everything else as unknown quality, never as proof of tracking.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
+LATENCY_CLICK_REFERENCE = "click_reference"
+#: Latencies (s) used when neither the episode nor the session config records one for a source.
+GMSL_CAMERA_LATENCY_S = 0.083
 #: The persisted availability extension, as the converter's independent verification reads it.
 EXTENSION_KEY = "isaac_capture_extensions"
 UNAVAILABLE_COLUMN = "unavailable_fields"
@@ -94,6 +97,9 @@ class Delivery:
     #: ``None`` (strict): an exposure inside the recording without a one-to-one match in every view blocks the
     #: take. ``omit``: only matched exposures are retained, gaps preserved in the timestamps and accounted.
     missing_view: str | None = None
+    #: ``None``: ``capture_time`` is used as recorded (plus ``offsets``). ``click_reference``: the historical
+    #: calibration timebase, ``receive_time - latency`` applied once (see :func:`source_latency`).
+    latency: str | None = None
     base: Path | None = None
 
     def policy(self) -> dict[str, Any]:
@@ -112,6 +118,7 @@ class Delivery:
             "fps_override": self.fps,
             "max_bracket_s": self.max_bracket_s,
             "alignment_missing_view": self.missing_view,
+            "clock_latency": self.latency,
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
             "convention": self.convention,
         }
@@ -157,6 +164,9 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
     if alignment.get("missing_view") not in (None, "omit"):
         raise ValueError("alignment.missing_view must be omitted or 'omit'")
     delivery.missing_view = alignment.get("missing_view")
+    if clock.get("latency") not in (None, LATENCY_CLICK_REFERENCE):
+        raise ValueError(f"clock.latency must be omitted or {LATENCY_CLICK_REFERENCE!r}")
+    delivery.latency = clock.get("latency")
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery
@@ -276,6 +286,28 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
 
 
 OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence"))
+
+
+def source_latency(take: Take, source: str) -> tuple[float | None, str]:
+    """The latency (s) of ``source`` under the historical calibration timebase, and where it came from.
+
+    The episode's recorded ``latency`` mapping wins, then the session ``config.yaml`` entry for the source. A
+    session that streams ``tianji_ipc_camera`` (arrival-stamped GMSL) corrects every camera to 0.083 s and the
+    controller and glove to zero, whatever was recorded. Returns ``(None, reason)`` when none is recorded."""
+    config = take.session_yaml("config.yaml") or {}
+    sources = [*(config.get("video_sources") or []), *(config.get("numeric_sources") or [])]
+    entry = next((s for s in sources if isinstance(s, dict) and s.get("name") == source), {})
+    if any(isinstance(s, dict) and s.get("type") == "tianji_ipc_camera" for s in sources):
+        if entry.get("type") == "tianji_ipc_camera":
+            return GMSL_CAMERA_LATENCY_S, "gmsl_override"
+        if entry.get("type") in ("pico", "manus"):
+            return 0.0, "gmsl_override"
+    recorded = take.attrs.get("latency")
+    if isinstance(recorded, dict) and isinstance(recorded.get(source), (int, float)):
+        return float(recorded[source]), "episode"
+    if isinstance(entry.get("latency"), (int, float)):
+        return float(entry["latency"]), "config"
+    return None, f"no latency recorded for {source}"
 
 
 def unavailable_fields(delivery: Delivery) -> frozenset[str]:

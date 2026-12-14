@@ -16,7 +16,15 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from .metadata import LEGACY_CONVENTION, LEGACY_VALIDITY, R_HEADSET_TO_WORLD, SIDES, Delivery
+from .metadata import (
+    LATENCY_CLICK_REFERENCE,
+    LEGACY_CONVENTION,
+    LEGACY_VALIDITY,
+    R_HEADSET_TO_WORLD,
+    SIDES,
+    Delivery,
+    source_latency,
+)
 from .native import Take
 
 #: Glove slots that make the 21 delivered joints: wrist, then thumb to little finger.
@@ -65,8 +73,20 @@ class Inputs:
     labels: Mapping[str, np.ndarray] | None  # None when the delivery declares the hand labels unavailable
 
 
-def _clock(take: Take, source: str, offsets: Mapping[str, float]) -> np.ndarray:
-    return take.array(source, "capture_time").astype(np.float64) + float(offsets.get(source, 0.0))
+def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
+    """The corrected sample times of ``source``: ``capture_time`` plus the delivery's offset, or under the
+    historical timebase ``receive_time - latency`` (valid only where ``capture_time`` is the receive time, so the
+    latency is applied exactly once)."""
+    capture = take.array(source, "capture_time").astype(np.float64)
+    extra = float(delivery.offsets.get(source, 0.0))
+    if delivery.latency != LATENCY_CLICK_REFERENCE:
+        return capture + extra
+    latency, origin = source_latency(take, source)
+    if latency is None:
+        raise MissingEvidence("clock_latency", origin)
+    if not take.has(source, "receive_time") or not np.array_equal(capture, take.array(source, "receive_time")):
+        raise MissingEvidence("clock_latency", f"{source}: capture_time is not the receive time; latency would repeat")
+    return capture - latency + extra
 
 
 def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: Plan) -> dict[str, list[int]]:
@@ -116,8 +136,12 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
             problems.append(
                 ("timing.unqualified", f"{name} has no qualified event time in the take's timing", {"source": name})
             )
-    ref_t = _clock(take, reference, delivery.offsets)
-    clocks = {name: _clock(take, name, delivery.offsets) for name in [*cameras, *tracking_names]}
+    try:
+        ref_t = _clock(take, reference, delivery)
+        clocks = {name: _clock(take, name, delivery) for name in [*cameras, *tracking_names]}
+    except MissingEvidence as error:
+        problems.append(("evidence.missing", str(error), {"evidence": error.what}))
+        return empty
     for name, t in clocks.items():
         if t.size == 0:
             problems.append(("source.missing", f"the take has no {name} samples", {"source": name}))

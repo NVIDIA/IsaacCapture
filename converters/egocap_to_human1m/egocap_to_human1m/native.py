@@ -158,6 +158,18 @@ class Take:
     def video_path(self, camera: str) -> Path:
         return self.path / f"{camera}.mp4"
 
+    def session_yaml(self, name: str) -> dict[str, Any] | None:
+        """A session YAML file as a mapping (hashed into the reads), or None when absent or unreadable."""
+        path = self.session / name
+        if not path.is_file():
+            return None
+        try:
+            data = load_yaml(path)
+        except (OSError, ValueError):
+            return None
+        self.session_reads[str(path)] = sha256_file(path)
+        return data if isinstance(data, dict) else None
+
     def session_json(self, name: str) -> dict[str, Any] | None:
         """A session file, recording its hash so a report can name every external input that was read."""
         for folder in (self.session, self.session.parent):

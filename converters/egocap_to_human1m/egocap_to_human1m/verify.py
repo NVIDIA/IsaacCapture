@@ -193,6 +193,10 @@ def _verify_availability(
         for file in sorted((shard / "data").glob("chunk-*/file-*.parquet")):
             parquet = pq.ParquetFile(file)
             names = [n for n in meta.OMITTABLE_FIELDS if n in parquet.schema_arrow.names]
+            if len(names) != len(meta.OMITTABLE_FIELDS):
+                absent = sorted(set(meta.OMITTABLE_FIELDS) - set(names))
+                report.add("verify.availability", f"the data table lacks columns {absent}", shard=shard.name)
+                return
             for batch in parquet.iter_batches(batch_size=BATCH, columns=["episode_index", *names]):
                 owners = np.asarray(batch.column("episode_index").to_pylist(), dtype=np.int64)
                 for name in names:
