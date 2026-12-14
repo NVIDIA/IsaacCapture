@@ -56,7 +56,7 @@ def compact_row(row: dict[str, Any]) -> dict[str, Any]:
     for side in ("left", "right"):
         keep += [*_hand_fields(side), f"{side}_hand_confidence"]
     return {
-        "fields": {name: fields[name] for name in keep},
+        "fields": {name: fields[name] for name in keep if name in fields},
         "timestamp": row["timestamp"],
         "frame_index": row["frame_index"],
         "source_timing": row.get("source_timing") or {},
@@ -176,7 +176,8 @@ class EpisodeTracking:
     def _hand(self, side: str, fields: dict, timing: dict, ts: float, index: int) -> None:
         state = self._live.setdefault(side, {"start": ts, "varying": 0, "last": None})
         source = HAND_SOURCES[side]
-        valid = float(fields[f"{side}_hand_confidence"]) > 0.0 and not (
+        confidence = fields.get(f"{side}_hand_confidence")  # absent when the episode declares it unavailable
+        valid = (confidence is None or float(confidence) > 0.0) and not (
             source in timing and timing[source] is None
         )
         if valid:
@@ -198,7 +199,8 @@ class EpisodeTracking:
     def _flat(self, fields: dict, ts: float, index: int) -> None:
         blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA]
         for side in ("left", "right"):
-            if float(fields[f"{side}_hand_confidence"]) != 0.0:
+            confidence = fields.get(f"{side}_hand_confidence")
+            if confidence is None or float(confidence) != 0.0:
                 blocks += [(name, HAND_SOURCES[side], fields[name].reshape(-1)) for name in _hand_fields(side)]
             else:
                 for name in _hand_fields(side):

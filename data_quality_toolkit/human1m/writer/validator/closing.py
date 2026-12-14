@@ -178,10 +178,13 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0) -> No
             kind = column.type.value_type if pa.types.is_fixed_size_list(column.type) else column.type
             if not pa.types.is_floating(kind):
                 continue
-            problems.append((name, _bad_rows(column), "nonfinite"))
+            bad = _bad_rows(column)
+            if column.null_count:  # an unavailable field is a null, not a nonfinite value
+                bad &= ~column.is_null().to_numpy(zero_copy_only=False)
+            problems.append((name, bad, "nonfinite"))
         for conf, pos, rot in _HANDS:
             if conf in names and pos in names and rot in names:
-                dead = batch.column(conf).to_numpy(zero_copy_only=False) == 0
+                dead = batch.column(conf).fill_null(1.0).to_numpy(zero_copy_only=False) == 0
                 for name in (pos, rot):
                     flat = batch.column(name).flatten().to_numpy(zero_copy_only=False).reshape(len(dead), -1)
                     problems.append((name, dead & (flat != 0).any(axis=1), "nonzero under zero confidence"))
