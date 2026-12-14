@@ -137,15 +137,15 @@ def test_all_invalid_hand_delivers_zero_sentinel(make_take, out_dir, delivery):
     data = synth.read_data(out_dir / "shard-0000")
     assert synth.column(data, "observation.state.hand_right_cam").sum() == 0
     assert np.abs(synth.column(data, "observation.state.hand_right_cam_rotation")).sum() == 0
-    for name in data.column_names:
-        if "right" in name and ("mask" in name or "confidence" in name):
-            assert synth.column(data, name).sum() == 0, name
+    assert np.all(synth.column(data, "right_hand_mask") == 1.0)  # the label says visible; the glove failed
+    assert np.all(synth.column(data, "right_hand_confidence") == 0.0)
     assert np.abs(synth.column(data, "observation.state.hand_left_cam")).sum() > 0
+    warnings = [f for f in report.takes[0].findings if f.code == "hand.tracking_failed"]
+    assert len(warnings) == 1 and warnings[0].severity == "warning" and warnings[0].detail["rows"] == 12
 
 
-def test_tracked_hand_has_mask_one_and_configured_confidence(make_take, out_dir, delivery):
-    delivery["hands"]["confidence_when_tracked"] = 0.75
-    assert _convert(make_take(), out_dir, delivery).ok
+def test_tracked_hand_has_labelled_mask_and_confidence(make_take, out_dir, delivery):
+    assert _convert(make_take(synth.Spec(left_confidence=0.75)), out_dir, delivery).ok
     data = synth.read_data(out_dir / "shard-0000")
     masks = [n for n in data.column_names if "left" in n and "mask" in n]
     confs = [n for n in data.column_names if "left" in n and "confidence" in n]
@@ -188,7 +188,7 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
             synth.Spec(), "no_glove", "evidence.missing", "controller_to_glove_offsets", id="controller_T_glove"
         ),
         pytest.param(
-            synth.Spec(), "no_confidence", "evidence.missing", "hand_visibility_and_confidence", id="confidence"
+            synth.Spec(), "no_evidence", "evidence.missing", "hand_visibility_and_confidence", id="no_hand_evidence"
         ),
         pytest.param(synth.Spec(identity_head_row=5), None, "evidence.missing", "head_pose", id="identity_head_pose"),
         pytest.param(synth.Spec(partial_hand_row=5), None, "evidence.missing", "left_hand_joints", id="partial_hand"),
@@ -205,7 +205,7 @@ def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec,
     take = make_take(spec)
     if mutate == "no_glove":
         delivery["transforms"].pop("controller_T_glove")
-    elif mutate == "no_confidence":
+    elif mutate == "no_evidence":
         delivery["hands"] = {}
     before = synth.sha_tree(make_take.archive)
     report = _convert(take, out_dir, delivery)
@@ -229,10 +229,10 @@ def test_one_blocked_take_blocks_the_batch(make_take, out_dir, delivery):
 
 
 def test_takes_with_different_camera_size_use_separate_shards(make_take, out_dir, delivery):
-    make_take(synth.Spec(episode_id="a"), session="s", episode="episode_0")
-    make_take(synth.Spec(episode_id="b"), session="s", episode="episode_1")
-    make_take(synth.Spec(episode_id="c", head_size=(96, 72)), session="s", episode="episode_2")
-    report = _convert(make_take.archive / "s", out_dir, delivery)
+    make_take(synth.Spec(episode_id="a"), session="s1")
+    make_take(synth.Spec(episode_id="b"), session="s2")
+    make_take(synth.Spec(episode_id="c", head_size=(96, 72)), session="s3")
+    report = _convert(make_take.archive, out_dir, delivery)
     assert report.ok
     shards = sorted(p.name for p in out_dir.glob("shard-*"))
     assert shards == ["shard-0000", "shard-0001"]
