@@ -80,20 +80,28 @@ class Validator:
     def _track(self) -> None:
         backlog = self._backlog
         while (item := backlog.get()) is not None:
-            owner, payload = item  # an episode index and a row, or None and a mark id (both picklable)
-            try:
-                if owner is None:
+            owner, payload = item  # an episode index and a row batch, or None and a mark id (both picklable)
+            if owner is None:
+                try:
                     self._marks.pop(payload).set()
-                    continue
+                except Exception:  # noqa: BLE001 - a rule must never break recording
+                    logger.exception("tracking rules failed")
+                continue
+            for row in payload:
                 try:
                     if not self.shard._cancelled:
-                        self.shard.episodes[owner].tracking.observe(payload)
-                finally:
-                    self.shard._frame_validated(owner, payload["frame_index"])
-            except Exception:  # noqa: BLE001 - a rule must never break recording
-                logger.exception("tracking rules failed")
-                if owner is None and payload in self._marks:
-                    self._marks.pop(payload).set()
+                        self.shard.episodes[owner].tracking.observe(row)
+                except Exception as error:  # noqa: BLE001 - a rule must never break recording
+                    logger.exception("tracking rules failed")
+                    self.shard.emit(
+                        "writer.io_failed",
+                        f"tracking rules failed: {type(error).__name__}: {error}",
+                        phase="observation",
+                        effect="publication_blocked",
+                        episode=self.shard.episodes[owner],
+                        frame_index=row["frame_index"],
+                    )
+                self.shard._frame_validated(owner, row["frame_index"])
 
     # -- setup -------------------------------------------------------------------------------------------------
     def free_gib(self, parent: Path) -> float | None:
@@ -121,8 +129,7 @@ class Validator:
         """Hand stored rows to the tracking rules without waiting; False when no rule will read them."""
         if episode.tracking is None or self._backlog is None:
             return False
-        for row in rows:
-            self._backlog.put((episode.index, compact_row(row)))
+        self._backlog.put((episode.index, [compact_row(row) for row in rows]), weight=len(rows))
         return True
 
     def await_tracking(self, episode: EpisodeWriter) -> None:

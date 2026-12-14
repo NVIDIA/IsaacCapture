@@ -28,10 +28,14 @@ Every call returns immediately except ``end_shard`` and ``discard``, which wait 
 pending validation callbacks. ``end_shard(on_complete=callback)`` does not wait: it closes admission, returns at
 once and calls ``callback`` once on a background thread after the shard is published or failed and every
 finding has been delivered. Validation callbacks run on a writer-owned thread, never on the capture thread. A full observation buffer raises ``BlockingIOError`` from
-``begin_frame`` and consumes nothing. All other outcomes are reported as
-:class:`~data_quality_toolkit.human1m.types.ValidationFinding` values: ``input_rejected`` findings also raise
-:class:`~data_quality_toolkit.human1m.writer.WriterError`, ``publication_blocked`` findings stop the shard from
-being published, and ``continues`` findings are advisories.
+``begin_frame`` and consumes nothing.
+
+Invalid API configuration, arguments or call order raise
+:class:`~data_quality_toolkit.human1m.writer.UsageError`; recording-data and health validation reports
+:class:`~data_quality_toolkit.human1m.types.ValidationFinding` values to the callback, and the return value of
+each call reports the immediate checks. A call that refuses its data consumes nothing and returns ``False``
+(``None`` where it returns a handle), ``publication_blocked`` findings stop the shard from being published, and
+``continues`` findings are advisories. See :doc:`human1m_validation` for which cases raise and which report.
 
 Reference
 ---------
@@ -48,8 +52,6 @@ Reference
    :members: write, end, discard
 
 .. autoclass:: data_quality_toolkit.human1m.types.ShardConfig
-
-.. autoclass:: data_quality_toolkit.human1m.types.ViewGeometry
 
 .. autoclass:: data_quality_toolkit.human1m.types.Measured
 

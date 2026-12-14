@@ -26,94 +26,6 @@ The default level checks every input and stored result the writer needs to produ
 
 *Setup arguments and calibration accepted.*
 
-#### shard.destination
-
-- **Failure condition:** The destination exists, or its parent is not a directory.
-- **Inputs:** Filesystem state at open.
-- **Policy:** None.
-- **Callback parameters:** `code` `shard.destination`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** observed an existing destination; expected a new path.
-
-#### shard.staging
-
-- **Failure condition:** The ``<destination>.partial`` staging directory exists or cannot be created.
-- **Inputs:** Filesystem state at open.
-- **Policy:** None.
-- **Callback parameters:** `code` `shard.staging`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None. The message names the ``.partial`` path so the workflow can check ownership.
-- **Example evidence:** ``/data/shard-001.partial already exists``.
-
-#### config.invalid
-
-- **Failure condition:** The configuration is not a mapping or ``ShardConfig``, or cannot be copied.
-- **Inputs:** The ``config`` argument.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.invalid`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** ``config.views must be a mapping``.
-
-#### config.layout
-
-- **Failure condition:** ``layout`` is not ``collection`` or ``packaging``.
-- **Inputs:** ``config.layout``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.layout`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### config.fps
-
-- **Failure condition:** The nominal frame rate is not a positive integer.
-- **Inputs:** ``config.fps``.
-- **Policy:** Positive integer, frames/s.
-- **Callback parameters:** `code` `config.fps`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard, ``field=config.fps``.
-- **Example evidence:** observed 0; expected a positive integer; unit frames/s.
-
-#### config.views
-
-- **Failure condition:** No view is declared, a view ID is malformed, or its size is not a positive integer pair.
-- **Inputs:** ``config.views``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.views`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### config.calibration_features
-
-- **Failure condition:** A calibration feature declaration is malformed.
-- **Inputs:** ``config.calibration_features``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.calibration_features`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### config.subtask_columns
-
-- **Failure condition:** An extra subtask column declaration is malformed.
-- **Inputs:** ``config.subtask_columns``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.subtask_columns`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### config.capture_policy
-
-- **Failure condition:** ``capture_policy`` names an unknown threshold or a non-positive value.
-- **Inputs:** ``config.capture_policy``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.capture_policy`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### config.vendor_id
-
-- **Failure condition:** ``vendor_id`` is missing for packaging or present for collection.
-- **Inputs:** ``config.vendor_id``.
-- **Policy:** None.
-- **Callback parameters:** `code` `config.vendor_id`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard destination; episode and frame fields are None.
-- **Example evidence:** The message states the observed condition.
-
-#### episode.open
-
-- **Failure condition:** An episode is begun while another is open.
-- **Inputs:** Call order.
-- **Policy:** None.
-- **Callback parameters:** `code` `episode.open`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Shard.
-- **Example evidence:** The message states the observed condition.
-
 #### episode.metadata
 
 - **Failure condition:** Episode metadata is invalid, or calibration has malformed intrinsics or a nonrigid transform.
@@ -237,27 +149,10 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** None.
 - **Callback parameters:** `code` `writer.io_failed`; severity `error`; `rule_version` 1; phase / effect `observation` / `publication_blocked`; `episode_close` / `publication_blocked`; `shard_close` / `publication_blocked`. Location: Episode and ``path`` of the failing file; ``message`` carries the filesystem error.
 - **Example evidence:** phase ``episode_close``, episode 0, ``episode_000.parquet``: ``OSError: No space left on device``.
-- **Migration:** Replaces `storage.write`; the same conditions, one finding each, never both.
 
 ### Frame sequence and observation validity
 
 *Frame order and observation values.*
-
-#### frame.open
-
-- **Failure condition:** A frame is begun while another is open.
-- **Inputs:** Call order.
-- **Policy:** None.
-- **Callback parameters:** `code` `frame.open`; severity `error`; `rule_version` 1; phase / effect `observation` / `input_rejected`. Location: Episode, frame.
-- **Example evidence:** The message states the observed condition.
-
-#### frame.index
-
-- **Failure condition:** The frame index skips or repeats.
-- **Inputs:** ``begin_frame`` index.
-- **Policy:** Next consecutive index.
-- **Callback parameters:** `code` `frame.index`; severity `error`; `rule_version` 1; phase / effect `observation` / `input_rejected`. Location: Episode and submitted frame index.
-- **Example evidence:** observed 44; expected 43.
 
 #### frame.timestamp
 
@@ -282,14 +177,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** Finite; unit quaternions; mask 0 or 1; confidence in [0, 1].
 - **Callback parameters:** `code` `observation.invalid`; severity `error`; `rule_version` 1; phase / effect `observation` / `input_rejected`. Location: Episode, frame and field.
 - **Example evidence:** ``camera_position``: observed shape [2]; expected [3].
-
-#### observation.duplicate
-
-- **Failure condition:** A field was written twice in one frame.
-- **Inputs:** ``frame.write``.
-- **Policy:** None.
-- **Callback parameters:** `code` `observation.duplicate`; severity `error`; `rule_version` 1; phase / effect `observation` / `input_rejected`. Location: Episode, frame and field.
-- **Example evidence:** The message states the observed condition.
 
 #### observation.missing
 
@@ -335,77 +222,21 @@ The default level checks every input and stored result the writer needs to produ
 
 *Delivered videos and required sources.*
 
-#### video.unknown
-
-- **Failure condition:** The video ID is not a declared view.
-- **Inputs:** ``reserve_video_path``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.unknown`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
-#### video.reserved
-
-- **Failure condition:** The video was already reserved.
-- **Inputs:** ``reserve_video_path``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.reserved`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
 #### video.resolution
 
-- **Failure condition:** The reserved or encoded size differs from the declaration.
-- **Inputs:** Reserved size; decoded size at close.
-- **Policy:** Declared width and height; unit pixels.
-- **Callback parameters:** `code` `video.resolution`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`; `video` / `publication_blocked`. Location: Episode and ``video_id``.
+- **Failure condition:** A camera's file differs in size from the first usable file of that camera in the shard, or from the ``frame`` width and height of its declared ``camera_intrinsics/<cam>`` calibration feature.
+- **Inputs:** Decoded size at close; the optional calibration ``frame`` entry.
+- **Policy:** The first usable file's, or the declared frame's, width and height; unit pixels.
+- **Callback parameters:** `code` `video.resolution`; severity `error`; `rule_version` 1; phase / effect `video` / `publication_blocked`. Location: Episode and ``video_id``.
 - **Example evidence:** observed [1280, 720]; expected [1920, 1080]; unit pixels.
 
 #### video.codec
 
-- **Failure condition:** The codec is not h264 or h265, or the file holds another codec than reserved.
-- **Inputs:** Reserved and decoded codec.
+- **Failure condition:** A camera's file holds another codec than the first usable file of that camera in the shard.
+- **Inputs:** Decoded codec at close.
 - **Policy:** None.
-- **Callback parameters:** `code` `video.codec`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`; `video` / `publication_blocked`. Location: Episode and ``video_id``.
+- **Callback parameters:** `code` `video.codec`; severity `error`; `rule_version` 1; phase / effect `video` / `publication_blocked`. Location: Episode and ``video_id``.
 - **Example evidence:** observed h265; expected h264.
-
-#### video.path
-
-- **Failure condition:** The reserved path resolves outside staging.
-- **Inputs:** Reserved path.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.path`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
-#### video.unreserved
-
-- **Failure condition:** A video is submitted without a reservation.
-- **Inputs:** ``submit_video_file``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.unreserved`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
-#### video.submitted
-
-- **Failure condition:** A video is submitted twice.
-- **Inputs:** ``submit_video_file``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.submitted`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
-#### video.failure_reason
-
-- **Failure condition:** Both a frame count and a failure reason, or a blank reason, was given.
-- **Inputs:** ``submit_video_file``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.failure_reason`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
-#### video.frame_count
-
-- **Failure condition:** The submitted frame count is not a nonnegative integer.
-- **Inputs:** ``frame_count``.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.frame_count`; severity `error`; `rule_version` 1; phase / effect `video` / `input_rejected`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
 
 #### video.missing
 
@@ -455,14 +286,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Callback parameters:** `code` `video.codec.unrecognized`; severity `error`; `rule_version` 1; phase / effect `video` / `publication_blocked`. Location: Episode and ``video_id``.
 - **Example evidence:** The message states the observed condition.
 
-#### video.inconsistent
-
-- **Failure condition:** Two episodes deliver different sizes or codecs for one view.
-- **Inputs:** Decoded size and codec.
-- **Policy:** None.
-- **Callback parameters:** `code` `video.inconsistent`; severity `error`; `rule_version` 1; phase / effect `video` / `publication_blocked`. Location: Episode and ``video_id``.
-- **Example evidence:** The message states the observed condition.
-
 #### video.gop
 
 - **Failure condition:** Keyframe spacing exceeds the limit.
@@ -502,7 +325,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** Equal; unit frames.
 - **Callback parameters:** `code` `video.frame_count_mismatch`; severity `error`; `rule_version` 2; phase / effect `video` / `publication_blocked`. Location: Episode, ``video_id``, ``frame_index=None``.
 - **Example evidence:** observed 299; expected 300; unit frames.
-- **Migration:** Replaces the close-time use of `video.frame_count` (reported vs decoded count). `video.frame_count` now means only an invalid `frame_count` argument. The rows-versus-decoded comparison moved to `video.frame_parity`.
 
 #### video.frame_parity
 
@@ -511,7 +333,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** Equal; unit frames.
 - **Callback parameters:** `code` `video.frame_parity`; severity `error`; `rule_version` 1; phase / effect `episode_close` / `publication_blocked`. Location: Episode and the affected ``video_id``; the message names the comparison views.
 - **Example evidence:** observed 299 frames; expected 300 rows.
-- **Migration:** Split out of the old combined `video.frame_count` close-time check.
 
 #### episode.required_source
 
@@ -520,7 +341,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** At least one data item.
 - **Callback parameters:** `code` `episode.required_source`; severity `error`; `rule_version` 2; phase / effect `episode_close` / `publication_blocked`. Location: Episode and the required ``video_id``, or ``field=observations``.
 - **Example evidence:** observed 0 data items; expected at least 1.
-- **Migration:** Replaces `episode.empty` and the close-time `video.missing` for a video that was never submitted.
 
 ### Stored timestamp validity
 
@@ -533,7 +353,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Policy:** Strictly increasing; unit s.
 - **Callback parameters:** `code` `episode.timestamp_integrity`; severity `error`; `rule_version` 2; phase / effect `episode_close` / `publication_blocked`. Location: Episode, first offending frame and ``field=timestamp``.
 - **Example evidence:** observed 1.20 s after 1.23 s; expected greater than 1.23 s.
-- **Migration:** Replaces `frame.timestamp.precision`; the finding now names the first offending frame.
 
 #### shard.empty
 
@@ -541,14 +360,6 @@ The default level checks every input and stored result the writer needs to produ
 - **Inputs:** Episode list.
 - **Policy:** None.
 - **Callback parameters:** `code` `shard.empty`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard.
-- **Example evidence:** The message states the observed condition.
-
-#### shard.episode_open
-
-- **Failure condition:** ``end_shard`` is called while an episode is open.
-- **Inputs:** Call order.
-- **Policy:** None.
-- **Callback parameters:** `code` `shard.episode_open`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `input_rejected`. Location: Shard.
 - **Example evidence:** The message states the observed condition.
 
 #### shard.incomplete
@@ -820,8 +631,8 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 ## Capture policy thresholds
 
 `ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`
-rules: an unknown name, a non-numeric, non-finite or non-positive value is refused at `begin_shard` as
-`config.capture_policy`. Unnamed thresholds keep their default.
+rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes `begin_shard` raise
+`UsageError`. Unnamed thresholds keep their default.
 
 | Name | Default | Unit |
 |---|---|---|
