@@ -903,7 +903,7 @@ _r(
     "episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a "
     "task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that "
     "differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the "
-    "episode has none).",
+    "episode has none, or a row outside every interval), or an ``annotation_tier`` that disagrees with whether the episode has occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.",
     "The episode table, the dictionaries, the subtask table and the data file as serialized.",
     "Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is "
     "allowed for task, environment and scene.",
@@ -921,7 +921,7 @@ _r(
     "An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs "
     "it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are "
     "present still run.",
-    "``unavailable_fields`` of ``begin_episode``.",
+    "``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.",
     "",
     "Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and "
     "``expected`` the code of the rule whose check was not evaluated.",
