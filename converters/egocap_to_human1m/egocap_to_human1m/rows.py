@@ -75,18 +75,20 @@ class Inputs:
 
 def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
     """The corrected sample times of ``source``: ``capture_time`` plus the delivery's offset, or under the
-    historical timebase ``receive_time - latency`` (valid only where ``capture_time`` is the receive time, so the
-    latency is applied exactly once)."""
-    capture = take.array(source, "capture_time").astype(np.float64)
+    historical timebase ``receive_time - latency``.
+
+    The historical timebase uses ``receive_time`` for every source and ignores ``capture_time``, because the
+    recorders applied different corrections to it (none, a constant, or a per-sample arrival estimate), so the
+    latency is applied exactly once by construction."""
     extra = float(delivery.offsets.get(source, 0.0))
     if delivery.latency != LATENCY_CLICK_REFERENCE:
-        return capture + extra
+        return take.array(source, "capture_time").astype(np.float64) + extra
     latency, origin = source_latency(take, source)
     if latency is None:
         raise MissingEvidence("clock_latency", origin)
-    if not take.has(source, "receive_time") or not np.array_equal(capture, take.array(source, "receive_time")):
-        raise MissingEvidence("clock_latency", f"{source}: capture_time is not the receive time; latency would repeat")
-    return capture - latency + extra
+    if not take.has(source, "receive_time"):
+        raise MissingEvidence("clock_latency", f"{source} has no receive_time")
+    return take.array(source, "receive_time").astype(np.float64) - latency + extra
 
 
 def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: Plan) -> dict[str, list[int]]:

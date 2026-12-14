@@ -102,7 +102,7 @@ failed joint blocks because no confidence exists to carry it. A native matrix th
 all-zero marker blocks the take.
 
 `clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
-source, valid only where `capture_time` equals `receive_time` so the latency is applied once. The latency is the
+source, with `capture_time` ignored because the recorders applied different corrections to it. The latency is the
 episode's recorded `latency`, else the session `config.yaml` entry; a session that streams `tianji_ipc_camera`
 uses 0.083 s for every camera and 0 for the controller and glove. Without this option `capture_time` is used as
 recorded plus `clock.offsets`.
