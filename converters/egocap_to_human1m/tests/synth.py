@@ -87,18 +87,36 @@ class Spec:
     extrinsics: bool = True
     intrinsics: bool = True
     t0: float = T0
+    unqualified: tuple[str, ...] = ()
+    continuity: str | None = None  # None: complete evidence; "missing" or "unknown"
+    breaks: dict[str, list[int]] = field(default_factory=dict)
+    sequence_reset: tuple[str, int] | None = None
+    sequence_decrease: tuple[str, int] | None = None
+    reverse_wrist_at: int | None = None
+    zarr_format: int = 3
+    no_mp4: tuple[str, ...] = ()
+    model: str = "pinhole"
+    dist_coeffs: tuple[float, ...] = (0.0,) * 5
+    intrinsics_size: tuple[int, int] | None = None
+    left_mask: int = 1
+    right_mask: int = 1
+    left_confidence: float = 0.9
+    right_confidence: float = 0.9
+    label_skip_rows: tuple[int, ...] = ()
+    label_time_shift_row: int | None = None
+    label_bad_value: float | None = None
 
 
-def _write_video(path: Path, frames: int, size: tuple[int, int]) -> None:
+def _write_video(path: Path, frames: int, size: tuple[int, int], seed: int = 0) -> None:
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 30.0, size)
     assert writer.isOpened()
     width, height = size
     ramp = np.linspace(0, 255, width, dtype=np.uint8)
     for i in range(frames):
         image = np.zeros((height, width, 3), np.uint8)
-        image[:, :, 0] = ramp[None, :]
-        image[:, :, 1] = (i * 9) % 256
-        image[:, :, 2] = np.linspace(0, 255, height, dtype=np.uint8)[:, None]
+        image[:, :, 0] = np.roll(ramp, seed * 17)[None, :]
+        image[:, :, 1] = (i * 9 + seed * 100) % 256
+        image[:, :, 2] = np.roll(np.linspace(0, 255, height, dtype=np.uint8), seed * 23)[:, None]
         writer.write(image)
     writer.release()
 
@@ -119,6 +137,9 @@ def camera_times(spec: Spec, camera: str) -> np.ndarray:
     times = spec.t0 + np.arange(count) * CAM_DT + 0.002
     if spec.drop_wrist_frame is not None:
         times = np.delete(times, spec.drop_wrist_frame)
+    if spec.reverse_wrist_at is not None:
+        k = spec.reverse_wrist_at
+        times[k], times[k + 1] = times[k + 1], times[k]
     return times
 
 
@@ -132,6 +153,15 @@ def tracking_times(spec: Spec) -> np.ndarray:
     return times
 
 
+def _sequence(spec: Spec, source: str, count: int) -> np.ndarray:
+    seq = np.arange(count, dtype=np.int64)
+    if spec.sequence_reset and spec.sequence_reset[0] == source:
+        seq[spec.sequence_reset[1] :] -= spec.sequence_reset[1]
+    if spec.sequence_decrease and spec.sequence_decrease[0] == source:
+        seq[spec.sequence_decrease[1] :] -= 2
+    return seq
+
+
 def build_session(
     root: Path, spec: Spec | None = None, *, session: str = "session", episode: str = "episode_0"
 ) -> Path:
@@ -140,26 +170,32 @@ def build_session(
     session_dir = root / session
     take = session_dir / episode
     take.parent.mkdir(parents=True, exist_ok=True)
-    group = zarr.open_group(str(take), mode="w", zarr_format=3)
+    group = zarr.open_group(str(take), mode="w", zarr_format=spec.zarr_format)
     if spec.episode_id is not None:
         group.attrs["recording_episode_id"] = spec.episode_id
     group.attrs["task_description"] = "Wipe the table"
     group.attrs["recorded_at"] = "2026-01-02T03:04:05Z"
+    sources = [*spec.cameras, *spec.streams]
+    group.attrs["timing"] = {
+        "event_time": {name: {"qualified": True} for name in sources if name not in spec.unqualified}
+    }
     for key, value in spec.attrs.items():
         group.attrs[key] = value
-    for camera in spec.cameras:
+    for n, camera in enumerate(spec.cameras):
         sub = group.create_group(camera)
         times = camera_times(spec, camera)
         sub.create_array("capture_time", data=times)
         sub.create_array("receive_time", data=times + 0.001)
-        sub.create_array("source_sequence", data=np.arange(times.size, dtype=np.int64))
+        sub.create_array("source_sequence", data=_sequence(spec, camera, times.size))
         size = spec.head_size if camera == spec.cameras[0] else spec.wrist_size
-        _write_video(take / f"{camera}.mp4", times.size + spec.video_extra_frames, size)
+        if camera not in spec.no_mp4:
+            _write_video(take / f"{camera}.mp4", times.size + spec.video_extra_frames, size, seed=n)
     t = tracking_times(spec)
     s = t - spec.t0
     if "pico_controller" in spec.streams:
         sub = group.create_group("pico_controller")
         sub.create_array("capture_time", data=t)
+        sub.create_array("source_sequence", data=_sequence(spec, "pico_controller", t.size))
         poses = {
             "head_pose": np.stack([head_pose(x) for x in s]),
             "left_pose": np.stack([controller_pose(x, 0) for x in s]),
@@ -173,6 +209,7 @@ def build_session(
     if "manus_glove" in spec.streams:
         sub = group.create_group("manus_glove")
         sub.create_array("capture_time", data=t)
+        sub.create_array("source_sequence", data=_sequence(spec, "manus_glove", t.size))
         for n, side in enumerate(("left", "right")):
             joints = np.stack([glove_pose(slot, n) for slot in range(25)])
             sub.create_array(f"{side}_hand_pose", data=np.broadcast_to(joints, (t.size, 25, 4, 4)).copy())
@@ -192,19 +229,65 @@ def build_session(
         _json(session_dir / "head_camera_extrinsics.json", {"T_headset_camera_openxr": HEAD_T_CAMERA.tolist()})
     if spec.intrinsics:
         for name, size in (("head_camera", spec.head_size), ("left_wrist_camera", spec.wrist_size)):
+            shown = spec.intrinsics_size or size
             _json(
                 session_dir / f"{name}_intrinsics.json",
                 {
                     "K": [[50.0, 0, size[0] / 2], [0, 51.0, size[1] / 2], [0, 0, 1]],
-                    "dist_coeffs": [0.0] * 5,
-                    "model": "pinhole",
-                    "image_size_wh": list(size),
+                    "dist_coeffs": list(spec.dist_coeffs),
+                    "model": spec.model,
+                    "image_size_wh": list(shown),
                 },
             )
+    if spec.episode_id is not None and spec.continuity != "missing":
+        number = int(episode.split("_")[1])
+        entry = {"known": spec.continuity != "unknown", "scope": "host_clock", "identity": "x"}
+        manifest = {
+            "episode_id": spec.episode_id,
+            "continuity": {
+                name: {**entry, "breaks": spec.breaks.get(name, [])} for name in ("pico_controller", "manus_glove")
+            },
+        }
+        (session_dir / ".recording").mkdir(exist_ok=True)
+        _json(session_dir / ".recording" / f"episode_{number}.json", manifest)
     return take
 
 
-def delivery_dict(**overrides: Any) -> dict[str, Any]:
+def label_records(spec: Spec) -> list[dict[str, Any]]:
+    """One independent hand label per native reference exposure of ``spec``'s take."""
+    times = camera_times(spec, spec.cameras[0])
+    records = []
+    for row, time in enumerate(times.tolist()):
+        if row in spec.label_skip_rows:
+            continue
+        shift = 0.01 if spec.label_time_shift_row == row else 0.0
+        conf = spec.label_bad_value if spec.label_bad_value is not None and row == 3 else spec.left_confidence
+        records.append(
+            {
+                "episode_id": spec.episode_id,
+                "frame": row,
+                "capture_time": time + shift,
+                "left_mask": spec.left_mask,
+                "left_confidence": conf,
+                "right_mask": spec.right_mask,
+                "right_confidence": spec.right_confidence,
+            }
+        )
+    return records
+
+
+def write_labels(path: Path, records: list[dict[str, Any]], fmt: str = "parquet") -> Path:
+    if fmt == "jsonl":
+        path = path.with_suffix(".jsonl")
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    else:
+        import pyarrow as pa
+
+        pq.write_table(pa.Table.from_pylist(records), path)
+    return path
+
+
+def delivery_dict(labels: Path | None = None, **overrides: Any) -> dict[str, Any]:
     """A complete delivery file as a mapping; top-level ``overrides`` replace whole sections."""
     identity = np.eye(4).tolist()
     data: dict[str, Any] = {
@@ -217,8 +300,9 @@ def delivery_dict(**overrides: Any) -> dict[str, Any]:
             "head_T_camera": "from_session",
             "controller_T_glove": {"left": identity, "right": identity},
             "joint_basis": "identity",
+            "convention": "openxr",
         },
-        "hands": {"confidence_when_tracked": 1.0},
+        "hands": {"evidence": str(labels) if labels else "labels.parquet"},
         "calibration": "from_session",
         "clock": {"offsets": {}, "max_bracket_s": 0.25},
         "shard": {"max_episodes": 100},

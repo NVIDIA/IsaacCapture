@@ -185,9 +185,12 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
     brackets: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     for name, t in tracking.items():
         j = np.clip(np.searchsorted(t, sel_t, side="left"), 0, t.size - 1)
-        exact = np.abs(t[j] - sel_t) <= EXACT_S
-        i0 = np.where(exact, j, np.maximum(j - 1, 0))
-        i1 = j
+        before = np.maximum(j - 1, 0)
+        at_j, at_before = np.abs(t[j] - sel_t) <= EXACT_S, np.abs(t[before] - sel_t) <= EXACT_S
+        exact = at_j | at_before
+        coincident = np.where(at_j, j, before)  # float noise can put the coincident sample on either side
+        i0 = np.where(exact, coincident, before)
+        i1 = np.where(exact, coincident, j)
         gap = t[i1] - t[i0]
         if (~exact & (gap > delivery.max_bracket_s)).any():
             problems.append(

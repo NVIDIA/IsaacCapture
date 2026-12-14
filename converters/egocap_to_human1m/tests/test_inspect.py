@@ -22,7 +22,7 @@ def test_inspect_reports_counts_hashes_and_missing_evidence(make_take):
     assert t.source_hashes["tree"]
     assert any(k.endswith("head_camera.mp4") for k in t.source_hashes)
     evidence = {f.detail.get("evidence") for f in t.findings if f.code == "evidence.missing"}
-    assert {"controller_to_glove_offsets", "hand_visibility_and_confidence", "joint_basis"} <= evidence
+    assert {"controller_to_glove_offsets", "joint_basis"} <= evidence
     assert not report.ok
     assert synth.sha_tree(make_take.archive) == before
     assert sorted(p.name for p in make_take.archive.rglob("*")) == listing
@@ -105,3 +105,18 @@ def test_inspect_empty_directory(tmp_path):
 def test_inspect_missing_directory_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         converter.inspect(tmp_path / "nope")
+
+
+def test_inspect_requires_hand_evidence(make_take, delivery):
+    delivery["hands"] = {}
+    report = converter.inspect(make_take(), metadata=delivery)
+    evidence = {f.detail.get("evidence") for f in report.takes[0].findings if f.code == "evidence.missing"}
+    assert "hand_visibility_and_confidence" in evidence
+    assert not report.ok
+
+
+def test_inspect_reports_correspondence_and_ledger(take, delivery):
+    t = converter.inspect(take, metadata=delivery).takes[0]
+    assert t.streams["correspondence"]["head_camera"]["timing"] == "qualified"
+    assert t.streams["correspondence"]["head_camera"]["verified_by_content"] is False
+    assert t.streams["ledger"]["head_camera"] == {"recorded": 12, "selected": 12}

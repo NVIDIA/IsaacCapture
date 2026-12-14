@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import shutil
+import subprocess
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -95,3 +97,192 @@ def test_validate_without_delivery_record_warns(copy_of):
     report = converter.validate(copy_of)
     assert report.ok
     assert any(f.code == "verify.record" and f.severity == "warning" for f in report.findings)
+
+
+# --- inventory, digests, all-field comparison and content ------------------------------------------------------------
+
+
+def _data_file(root):
+    return min((root / "shard-0000" / "data").glob("chunk-*/file-*.parquet"))
+
+
+def _alter(root, name, change):
+    """Rewrite one stored column of the copied data table with ``change(rows)`` applied to its Python values."""
+    path = _data_file(root)
+    table = pq.read_table(path)
+    index = table.column_names.index(name)
+    field = table.schema.field(index)
+    rows = change(table.column(index).to_pylist())
+    pq.write_table(table.set_column(index, field, pa.array(rows, type=field.type)), path)
+
+
+def _video(root, key="observation.images.main"):
+    return synth.videos(root / "shard-0000")[key][0]
+
+
+def test_validate_removed_shard_directory(copy_of, take):
+    shutil.rmtree(copy_of / "shard-0000")
+    report = converter.validate(copy_of, source=take)
+    assert not report.ok
+    assert {"verify.shard_missing", "verify.file_missing", "verify.shards"} <= synth.blocking_codes(report)
+
+
+def test_validate_altered_file_digest(copy_of):
+    video = _video(copy_of)
+    video.write_bytes(video.read_bytes() + b"\0")
+    report = converter.validate(copy_of)
+    assert "verify.digest" in synth.blocking_codes(report)
+
+
+def test_validate_missing_and_extra_files(copy_of):
+    (copy_of / "shard-0000" / "extra.txt").write_text("x")
+    _video(copy_of, "observation.images.wrist_left").unlink()
+    report = converter.validate(copy_of)
+    assert {"verify.file_extra", "verify.file_missing"} <= synth.blocking_codes(report)
+
+
+def test_validate_changed_external_input_warns(copy_of, labels_path):
+    labels_path.write_bytes(labels_path.read_bytes() + b"\0")
+    report = converter.validate(copy_of)
+    assert any(f.code == "verify.input_changed" and f.severity == "warning" for f in report.findings)
+
+
+@pytest.mark.parametrize(
+    ("column", "change"),
+    [
+        ("left_hand_mask", lambda rows: [0 if i == 2 else v for i, v in enumerate(rows)]),
+        ("right_hand_confidence", lambda rows: [0.1 if i == 4 else v for i, v in enumerate(rows)]),
+        (
+            "observation.state.hand_left_cam_rotation",
+            lambda rows: [[v + 0.2 for v in r] if i == 5 else r for i, r in enumerate(rows)],
+        ),
+        (
+            "observation.state.hand_right_cam",
+            lambda rows: [[v + 0.01 for v in r] if i == 11 else r for i, r in enumerate(rows)],
+        ),
+        (
+            "observation.state.camera_rotation",
+            lambda rows: [[v + 0.1 for v in r] if i == 0 else r for i, r in enumerate(rows)],
+        ),
+    ],
+    ids=["mask", "confidence", "hand_rotation", "hand_position_last_row", "camera_rotation"],
+)
+def test_validate_compares_every_field_with_the_source(copy_of, take, column, change):
+    _alter(copy_of, column, change)
+    report = converter.validate(copy_of, source=take)
+    findings = [f for f in report.findings if f.code == "verify.values"]
+    assert findings and any(column in f.message for f in findings), synth.codes(report)
+
+
+def _shift_one_frame(path):
+    """Repeat the first picture and drop the last one: same size, frame count and frame rate."""
+    out = path.with_name("shifted.mp4")
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-i", str(path),
+            "-vf", "tpad=start=1:start_mode=clone,trim=end_frame=12,setpts=PTS-STARTPTS",
+            "-c:v", "libx264", "-g", "12", str(out),
+        ],
+        check=True,
+    )  # fmt: skip
+    out.replace(path)
+
+
+def test_validate_flags_a_one_frame_shifted_video(copy_of, take):
+    _shift_one_frame(_video(copy_of))
+    report = converter.validate(copy_of, source=take)
+    assert "verify.content" in synth.blocking_codes(report)
+
+
+def test_validate_flags_swapped_equal_size_videos(tmp_path, make_take, out_dir, delivery):
+    take = make_take(synth.Spec(wrist_size=(64, 48)))
+    assert converter.convert(take, out_dir, metadata=delivery).ok
+    copy = tmp_path / "swapped"
+    shutil.copytree(out_dir, copy)
+    a, b = _video(copy), _video(copy, "observation.images.wrist_left")
+    tmp = a.with_name("tmp.mp4")
+    a.rename(tmp)
+    b.rename(a)
+    tmp.rename(b)
+    report = converter.validate(copy, source=take)
+    assert "verify.content" in synth.blocking_codes(report)
+    assert converter.validate(out_dir, source=take).ok  # the unswapped delivery passes the same check
+
+
+def test_good_conversion_is_verified_by_content(take, out_dir, delivery):
+    report = converter.convert(take, out_dir, metadata=delivery)
+    assert report.ok
+    corr = report.takes[0].streams["correspondence"]
+    assert set(corr) == {"head_camera", "left_cam"}
+    assert all(c["verified_by_content"] is True for c in corr.values())
+    assert corr["head_camera"]["native_rows"] == [0, 11]
+    record = json.loads((out_dir / "delivery.json").read_text())
+    assert record["takes"][0]["streams"]["correspondence"]["head_camera"]["verified_by_content"] is True
+
+
+def test_delivery_record_inventory_matches_the_files(delivered):
+    record = json.loads((delivered / "delivery.json").read_text())
+    files = {p.relative_to(delivered).as_posix() for p in delivered.rglob("*") if p.is_file()}
+    assert set(record["outputs"]) == files - {"delivery.json"}
+    assert record["shards"] == ["shard-0000"]
+    assert all(len(v) == 64 for v in record["outputs"].values())
+    assert list(record["external_inputs"])
+
+
+def test_validate_with_source_lists_each_take_once(delivered, take):
+    report = converter.validate(delivered, source=take)
+    assert len(report.takes) == 1
+    assert report.takes[0].streams["correspondence"]["head_camera"]["verified_by_content"] is True
+
+
+def test_validate_without_source_lists_recorded_takes_once(delivered):
+    assert len(converter.validate(delivered).takes) == 1
+
+
+def test_validate_changed_source_is_reported(delivered, make_take, take):
+    video = take / "head_camera.mp4"
+    import os
+    import stat
+
+    os.chmod(take, stat.S_IMODE(take.stat().st_mode) | stat.S_IWUSR)
+    os.chmod(video, stat.S_IMODE(video.stat().st_mode) | stat.S_IWUSR)
+    video.write_bytes(video.read_bytes() + b"\0")
+    report = converter.validate(delivered, source=take)
+    assert any(f.code == "verify.source_changed" for t in report.takes for f in t.findings)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "truncated", "wrong_type", "no_fields"])
+def test_corrupt_info_json_is_a_finding(copy_of, damage):
+    path = copy_of / "shard-0000" / "meta" / "info.json"
+    path.write_text(
+        {"garbage": "not json", "truncated": path.read_text()[:40], "wrong_type": "[1, 2]", "no_fields": "{}"}[damage]
+    )
+    report = converter.validate(copy_of)
+    assert "verify.info" in synth.blocking_codes(report)
+
+
+def test_data_table_without_a_compared_column_is_a_finding(copy_of, take):
+    path = _data_file(copy_of)
+    pq.write_table(pq.read_table(path).drop_columns(["left_hand_mask"]), path)
+    report = converter.validate(copy_of, source=take)
+    assert "verify.schema" in synth.blocking_codes(report)
+
+
+def test_missing_subtask_dictionary_is_a_finding(copy_of, take):
+    (copy_of / "shard-0000" / "meta" / "chunk_000" / "subtasks.parquet").unlink()
+    assert "verify.subtasks" in synth.blocking_codes(converter.validate(copy_of, source=take))
+
+
+def test_stored_subtasks_must_match_the_supplied_ones(make_take, out_dir, delivery, tmp_path):
+    take = make_take()
+    delivery["subtasks"] = {"ep-0001": [{"label": "a", "start": synth.T0, "end": synth.T0 + 100}]}
+    assert converter.convert(take, out_dir, metadata=delivery).ok
+    copy = tmp_path / "subcopy"
+    shutil.copytree(out_dir, copy)
+    path = copy / "shard-0000" / "meta" / "chunk_000" / "subtasks.parquet"
+    table = pq.read_table(path)
+    index = table.column_names.index("timestamp_end")
+    table = table.set_column(index, table.schema.field(index), pa.array([0.1], type=table.schema.field(index).type))
+    pq.write_table(table, path)
+    report = converter.validate(copy, source=take)
+    assert "verify.subtasks" in synth.blocking_codes(report)

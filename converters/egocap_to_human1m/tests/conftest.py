@@ -21,13 +21,28 @@ def repo_root() -> Path:
 
 
 @pytest.fixture
-def make_take(tmp_path):
-    """Factory ``(spec=None, session="session", episode="episode_0") -> take dir`` under one archive root."""
+def labels_path(tmp_path) -> Path:
+    return tmp_path / "labels.parquet"
+
+
+@pytest.fixture
+def make_take(tmp_path, labels_path):
+    """Factory ``(spec=None, session="session", episode="episode_0") -> take dir`` under one archive root.
+
+    Every take built so far contributes its independent hand labels to ``labels_path``."""
     archive = tmp_path / "archive"
     archive.mkdir(exist_ok=True)
+    records: list[dict] = []
 
     def make(spec: synth.Spec | None = None, **kwargs):
-        return synth.build_session(archive, spec, **kwargs)
+        spec = spec or synth.Spec()
+        take = synth.build_session(archive, spec, **kwargs)
+        if spec.episode_id is not None:
+            seen = {r["episode_id"] for r in records}
+            if spec.episode_id not in seen:
+                records.extend(synth.label_records(spec))
+            synth.write_labels(labels_path, records)
+        return take
 
     make.archive = archive  # type: ignore[attr-defined]
     yield make
@@ -40,8 +55,8 @@ def take(make_take):
 
 
 @pytest.fixture
-def delivery():
-    return synth.delivery_dict()
+def delivery(labels_path):
+    return synth.delivery_dict(labels_path)
 
 
 @pytest.fixture

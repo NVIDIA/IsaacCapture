@@ -16,6 +16,7 @@ dependencies = [
   "scipy>=1.11",
   "zarr>=3.0",
   "pyyaml>=6",
+  "jsonschema>=4.21",  # used by the shard writer
   "pyarrow>=17",
   "opencv-python-headless>=4.8",
 ]
