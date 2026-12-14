@@ -125,7 +125,7 @@ class Episode:
                 data = np.zeros((count, *f.shape), dtype=f.dtype)
                 out[f.name] = np.ma.MaskedArray(data, mask=np.ones(data.shape, dtype=bool))
             else:
-                raise ShardFormatError(f"the data file lacks {f.name}", shard=self.shard.path, **where)
+                raise ShardFormatError(f"the data file lacks {f.name}", **where)
         return out
 
     def scan(

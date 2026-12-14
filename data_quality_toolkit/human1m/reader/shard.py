@@ -310,7 +310,7 @@ class Shard:
                 raise ShardFormatError(
                     f"rows {first_index}..{first_index + count} lie outside {path.name} "
                     f"(global indices {base}..{base + total})",
-                    shard=self.path, **where,
+                    **{"shard": self.path, **where},
                 )  # fmt: skip
             groups, before, begin = [], 0, None
             for g, size in enumerate(sizes):
@@ -323,7 +323,9 @@ class Shard:
             try:
                 table = pf.read_row_groups(groups, columns=columns)
             except (OSError, pa.ArrowException) as error:
-                raise ShardFormatError(f"{path.name} cannot be read: {error}", shard=self.path, **where) from error
+                raise ShardFormatError(
+                    f"{path.name} cannot be read: {error}", **{"shard": self.path, **where}
+                ) from error
             return table.slice(start - begin, count)
 
     def file_columns(self, path: Path) -> list[str]:
