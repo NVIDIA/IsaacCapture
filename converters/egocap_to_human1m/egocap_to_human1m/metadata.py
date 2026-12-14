@@ -22,6 +22,15 @@ SIDES = ("left", "right")
 IMAGE_PREFIX = "observation.images."
 #: The frame convention of every transform the converter composes: OpenXR world and headset axes, optical camera.
 CONVENTION = "openxr"
+#: The historical recording chain: raw OpenXR head and controller poses are conjugated by ``R_HEADSET_TO_WORLD``
+#: into X-forward, Y-left, Z-up axes; the session's extrinsics and wrist offsets are expressed in those axes.
+LEGACY_CONVENTION = "legacy_umi"
+CONVENTIONS = (CONVENTION, LEGACY_CONVENTION)
+R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+#: Tracking validity the recording did not store: ``legacy_zero_matrix`` reads a sensor that wrote a non-rotation
+#: (all-zero) matrix as a known failure and everything else as unknown quality, never as proof of tracking.
+LEGACY_VALIDITY = "legacy_zero_matrix"
+UNAVAILABLE = "unavailable"
 REQUIRED_METADATA = (
     "rig_id",
     "collector_id",
@@ -68,6 +77,7 @@ class Delivery:
     joint_basis: Any = None
     convention: str | None = None
     hand_evidence: str | None = None
+    validity: str | None = None
     calibration: Any = "from_session"
     extrinsics: dict[str, Any] = field(default_factory=dict)
     subtasks: dict[str, Any] = field(default_factory=dict)
@@ -88,6 +98,7 @@ class Delivery:
             "views": self.views,
             "tracking_sources": {"pico": self.pico, "glove": self.glove},
             "hand_evidence": self.hand_evidence,
+            "tracking_validity": self.validity,
             "clock_offsets_s": self.offsets,
             "accepted_unqualified_timing": self.accept_unqualified,
             "accepted_missing_continuity": self.accept_missing_continuity,
@@ -119,10 +130,11 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         pico=tracking.get("pico", "pico_controller"),
         glove=tracking.get("glove", "manus_glove"),
         head_T_camera=transforms.get("head_T_camera", "from_session"),
-        controller_T_glove=dict(transforms.get("controller_T_glove") or {}),
+        controller_T_glove=dict(ctg) if isinstance(ctg := transforms.get("controller_T_glove"), Mapping) else {},
         joint_basis=transforms.get("joint_basis"),
         convention=transforms.get("convention"),
         hand_evidence=hands.get("evidence"),
+        validity=tracking.get("validity"),
         calibration=raw.get("calibration", "from_session"),
         extrinsics=dict(raw.get("extrinsics") or {}),
         subtasks=dict(raw.get("subtasks") or {}),
@@ -236,7 +248,8 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     value = delivery.head_T_camera
     if isinstance(value, str) or value is None:
         data = take.session_json("head_camera_extrinsics.json") or {}
-        raw = data.get("T_headset_camera_openxr")
+        legacy = delivery.convention == LEGACY_CONVENTION
+        raw = data.get("T_headset_camera" if legacy else "T_headset_camera_openxr")
         matrix = rigid(raw)
         why = None if matrix is not None else ("absent" if raw is None else "not a rigid 4x4 transform")
         return matrix, "session:head_camera_extrinsics.json", why
@@ -244,19 +257,80 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     why = None
     if matrix is None:
         why = "not a rigid 4x4 transform"
-    elif delivery.convention != CONVENTION:
-        why = f"explicit transforms must declare transforms.convention: {CONVENTION}"
+    elif delivery.convention not in CONVENTIONS:
+        why = f"explicit transforms must declare transforms.convention: one of {CONVENTIONS}"
         matrix = None
     return matrix, "delivery", why
 
 
-def controller_T_glove(delivery: Delivery) -> tuple[dict[str, np.ndarray] | None, str | None]:
+def unavailable_fields(delivery: Delivery) -> frozenset[str]:
+    """The output fields the delivery declares unavailable: the four hand label fields when ``hands.evidence``
+    is ``unavailable``."""
+    if delivery.hand_evidence != UNAVAILABLE:
+        return frozenset()
+    return frozenset(f"{side}_hand_{kind}" for side in SIDES for kind in ("mask", "confidence"))
+
+
+def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[dict[str, np.ndarray] | None, str | None]:
+    """Controller-to-glove-wrist transforms: explicit per side, or ``from_session`` in the legacy convention."""
+    if delivery.raw.get("transforms", {}).get("controller_T_glove") == "from_session":
+        if delivery.convention != LEGACY_CONVENTION or take is None:
+            return None, "controller_T_glove: from_session is defined only for transforms.convention: legacy_umi"
+        return _legacy_wrist_offsets(take, delivery)
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
     if any(m is None for m in out.values()):
         return None, "controller_T_glove needs a rigid 4x4 for left and right"
-    if delivery.convention != CONVENTION:
-        return None, f"explicit transforms must declare transforms.convention: {CONVENTION}"
+    if delivery.convention not in CONVENTIONS:
+        return None, f"explicit transforms must declare transforms.convention: one of {CONVENTIONS}"
     return out, None  # type: ignore[return-value]
+
+
+def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.ndarray] | None, str | None]:
+    """The skeleton's frame in the controller frame per side, as the historical click calibration drew it:
+    ``inverse([R|t]) @ R_corr @ Rz(joint_z_side) @ Ry(flip)``.
+
+    ``R`` and ``t`` are the file's ``hand_<side>_pico_rotation`` and ``_translation`` (the export stores
+    ``inverse([R|t])`` as the wrist frame times ``R_corr`` transposed, so the wrist frame is recovered with
+    ``R_corr`` itself); ``R_corr`` is the fixed-axis xyz Euler turn ``corr_<side>_deg``. The skeleton is attached
+    at the wrist turned by the side's joint-frame rotation, which also rotates joint positions, so it is part of
+    this transform and the delivery's ``joint_basis`` stays identity. The joint-frame angles are not stored in the
+    session and must be stated by the delivery under ``transforms.legacy_joint_frame``."""
+    from scipy.spatial.transform import Rotation
+
+    data = take.session_json("wrist_calibration_offsets.json")
+    if not isinstance(data, dict):
+        return None, "wrist_calibration_offsets.json is absent or unreadable"
+    frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
+    try:
+        z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
+        flip = np.asarray(frame["flip_deg"], dtype=np.float64)
+        if flip.shape != (3,) or not np.isfinite(flip).all() or not np.isfinite(list(z_deg.values())).all():
+            raise ValueError
+    except (TypeError, KeyError, ValueError):
+        return None, "transforms.legacy_joint_frame needs z_deg for left and right and a 3-element flip_deg"
+    out: dict[str, np.ndarray] = {}
+    for side in SIDES:
+        entry = data.get(side) if isinstance(data.get(side), dict) else {}
+        try:
+            rot = np.asarray(entry.get(f"hand_{side}_pico_rotation"), dtype=np.float64)
+            trans = np.asarray(entry.get(f"hand_{side}_pico_translation"), dtype=np.float64)
+            corr = np.asarray(data.get(f"corr_{side}_deg"), dtype=np.float64)
+        except (TypeError, ValueError):
+            return None, f"{side} wrist offsets are not numbers"
+        if rot.shape != (3, 3) or trans.shape != (3,) or corr.shape != (3,) or not np.isfinite(corr).all():
+            return None, f"{side} wrist offsets need a 3x3 rotation, a 3-vector translation and corr_{side}_deg"
+        base = np.eye(4)
+        base[:3, :3], base[:3, 3] = rot, trans
+        if rigid(base) is None:
+            return None, f"{side} wrist offset rotation is not a rotation"
+        correction, joint = np.eye(4), np.eye(4)
+        correction[:3, :3] = Rotation.from_euler("xyz", corr, degrees=True).as_matrix()
+        joint[:3, :3] = (
+            Rotation.from_euler("xyz", [0.0, 0.0, z_deg[side]], degrees=True).as_matrix()
+            @ Rotation.from_euler("xyz", flip, degrees=True).as_matrix()
+        )
+        out[side] = np.linalg.inv(base) @ correction @ joint
+    return out, None
 
 
 def joint_basis(delivery: Delivery) -> tuple[np.ndarray | None, str | None]:

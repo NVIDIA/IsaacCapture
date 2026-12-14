@@ -106,8 +106,9 @@ def _scan_data(
     counts: dict[int, int] = {}
     last: dict[int, float] = {}
     expected = _Expected(group, delivery) if group is not None and delivery is not None else None
-    compared = list(rows_fields()) if expected else []
-    needed = ["episode_index", "timestamp", *compared, *(["subtask_index"] if expected else [])]
+    omitted = meta.unavailable_fields(delivery) if delivery is not None else frozenset()
+    compared = [n for n in rows_fields() if n not in omitted] if expected else []
+    needed = ["episode_index", "timestamp", *compared, *omitted, *(["subtask_index"] if expected else [])]
     assigned: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
     bad: set[str] = set()
     try:
@@ -146,7 +147,13 @@ def _scan_data(
                     return None
                 if not np.allclose(want["timestamp"], stamps, atol=TOLERANCE):
                     bad.add("delivered timestamps differ from the aligned source exposure times")
+                for name in omitted:
+                    if batch.column(name).null_count != index.size:
+                        bad.add(f"{name} is declared unavailable but holds values")
                 for name in compared:
+                    if batch.column(name).null_count:
+                        bad.add(f"{name} holds nulls but is not declared unavailable")
+                        continue
                     stored = np.asarray(batch.column(name).to_pylist(), dtype=np.float64).reshape(index.size, -1)
                     if not np.allclose(stored, want[name].reshape(index.size, -1), atol=TOLERANCE):
                         bad.add(f"{name} differs from the values recomputed from the source")

@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from .metadata import SIDES, Delivery
+from .metadata import LEGACY_CONVENTION, LEGACY_VALIDITY, R_HEADSET_TO_WORLD, SIDES, Delivery
 from .native import Take
 
 #: Glove slots that make the 21 delivered joints: wrist, then thumb to little finger.
@@ -62,7 +62,7 @@ class Inputs:
     head_T_camera: np.ndarray
     controller_T_glove: Mapping[str, np.ndarray]
     joint_basis: np.ndarray
-    labels: Mapping[str, np.ndarray]
+    labels: Mapping[str, np.ndarray] | None  # None when the delivery declares the hand labels unavailable
 
 
 def _clock(take: Take, source: str, offsets: Mapping[str, float]) -> np.ndarray:
@@ -242,8 +242,26 @@ class _Tracking:
             name = f"{side}_hand_joint_valid"
             if take.has(delivery.glove, name):
                 self.glove[name] = take.array(delivery.glove, name).astype(bool)
+            elif delivery.validity == LEGACY_VALIDITY:
+                self.glove[name] = _legacy_valid(self.glove[f"{side}_hand_pose"])
             else:
                 raise MissingEvidence(name, "legacy take without per-joint validity")
+        self.legacy = delivery.convention == LEGACY_CONVENTION
+
+
+def _legacy_valid(poses: np.ndarray) -> np.ndarray:
+    """Per-joint ``(rows, 25)``: a finite pose whose rotation block is a rotation. Known failures only."""
+    mats = np.asarray(poses, dtype=np.float64).reshape(len(poses), -1, 4, 4)
+    det = np.linalg.det(np.where(np.isfinite(mats), mats, 0.0)[..., :3, :3])
+    return np.isfinite(mats).all(axis=(2, 3)) & (det > 0.5)
+
+
+def _to_world_axes(matrix: np.ndarray) -> np.ndarray:
+    """A raw OpenXR pose in the legacy X-forward, Y-left, Z-up axes."""
+    out = matrix.copy()
+    out[:3, 3] = R_HEADSET_TO_WORLD @ matrix[:3, 3]
+    out[:3, :3] = R_HEADSET_TO_WORLD @ matrix[:3, :3] @ R_HEADSET_TO_WORLD.T
+    return out
 
 
 def _pose(arrays: np.ndarray, plan_b: tuple[np.ndarray, np.ndarray, np.ndarray], k: int, name: str) -> np.ndarray:
@@ -253,6 +271,10 @@ def _pose(arrays: np.ndarray, plan_b: tuple[np.ndarray, np.ndarray, np.ndarray],
     for matrix in (a, b):
         if np.array_equal(matrix, np.eye(4)):
             raise MissingEvidence(name, "untracked (identity placeholder)")
+        if not np.isfinite(matrix).all() or np.linalg.det(matrix[:3, :3]) <= 0.5:
+            raise MissingEvidence(
+                name, "unusable: the native matrix is not a rotation (a sensor that was not tracking)"
+            )
     return a if i0 == i1 else _interp(a, b, w)
 
 
@@ -308,20 +330,29 @@ def iter_fields(
         for side in SIDES:
             out[f"observation.state.hand_{side}_cam"] = np.zeros((count, 21, 3), np.float32)
             out[f"observation.state.hand_{side}_cam_rotation"] = np.zeros((count, 21, 4), np.float32)
-            out[f"{side}_hand_mask"] = inputs.labels[f"{side}_mask"][start : start + count].astype(np.float32)
-            out[f"{side}_hand_confidence"] = inputs.labels[f"{side}_confidence"][start : start + count].astype(
-                np.float32
-            )
+            if inputs.labels is not None:
+                out[f"{side}_hand_mask"] = inputs.labels[f"{side}_mask"][start : start + count].astype(np.float32)
+                out[f"{side}_hand_confidence"] = inputs.labels[f"{side}_confidence"][start : start + count].astype(
+                    np.float32
+                )
         for n in range(count):
             k = start + n
             try:
-                camera = _pose(tracking.pico["head_pose"], pico_b, k, "head_pose") @ inputs.head_T_camera
+                head = _pose(tracking.pico["head_pose"], pico_b, k, "head_pose")
+                camera = (_to_world_axes(head) if tracking.legacy else head) @ inputs.head_T_camera
                 inverse = np.linalg.inv(camera)
                 out["observation.state.camera_position"][n] = camera[:3, 3]
                 out["observation.state.camera_rotation"][n] = _quat(camera)
                 for side in SIDES:
-                    confidence = float(out[f"{side}_hand_confidence"][n])
                     joints, ok, any_valid = _hand(tracking, glove_b, k, side)
+                    if inputs.labels is None:
+                        if not ok.all():  # no confidence exists to carry a failed hand as the zero sentinel
+                            raise MissingEvidence(
+                                f"{side}_hand_joints", "tracking failed and no confidence is recorded to carry it"
+                            )
+                        confidence = None
+                    else:
+                        confidence = float(out[f"{side}_hand_confidence"][n])
                     if confidence == 0.0:
                         continue  # the format's zero sentinel: a hand with no measured confidence carries no geometry
                     if not ok.all():
@@ -331,6 +362,7 @@ def iter_fields(
                         stats[f"{side}_tracking_failed"] = stats.get(f"{side}_tracking_failed", 0) + 1
                         continue
                     world = _pose(tracking.pico[f"{side}_pose"], pico_b, k, f"{side}_pose")
+                    world = _to_world_axes(world) if tracking.legacy else world
                     moved = inverse @ world @ inputs.controller_T_glove[side] @ joints @ inputs.joint_basis
                     quats = Rotation.from_matrix(moved[:, :3, :3]).as_quat()
                     out[f"observation.state.hand_{side}_cam"][n] = moved[:, :3, 3]
