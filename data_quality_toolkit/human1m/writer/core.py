@@ -290,7 +290,7 @@ class ShardWriter:
         if rule is not None and rule.rank > self._rank:
             return
         if effect is None:
-            effect = "continues" if severity == "warning" else "input_rejected"
+            effect = "continues" if severity in ("info", "warning") else "input_rejected"
         where.setdefault("rule_version", 1 if rule is None else rule.version)
         finding = ValidationFinding(
             destination=self.destination,
@@ -416,10 +416,7 @@ class ShardWriter:
         """
         if self._closed or self._cancelled:
             raise UsageError("the shard is closed")
-        unavailable = frozenset(unavailable_fields) if not isinstance(unavailable_fields, (str, bytes)) else None
-        why = checks.check_unavailable(unavailable_fields if unavailable is None else unavailable)
-        if why:
-            raise UsageError(why)
+        unavailable = checks.normalize_unavailable(unavailable_fields)
         if self._open is not None:
             raise UsageError("end the open episode before beginning another")
         if not isinstance(metadata, Mapping):
@@ -448,6 +445,17 @@ class ShardWriter:
             )
         episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)
+        for side, check, missing in checks.skipped_checks(unavailable):
+            self.emit(
+                "validation.skipped",
+                f"{check} was not evaluated for the {side} hand: {missing} is unavailable for this episode",
+                phase="declaration",
+                severity="info",
+                episode=episode,
+                check=check,
+                side=side,
+                field=missing,
+            )
         for issue in (*issues, *cal_issues):
             self.emit_issue(issue, episode)
         self.episodes.append(episode)

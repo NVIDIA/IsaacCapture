@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-Severity = Literal["warning", "error"]
+Severity = Literal["info", "warning", "error"]
 Effect = Literal["continues", "input_rejected", "publication_blocked"]
 Phase = Literal["declaration", "observation", "video", "episode_close", "shard_close"]
 

@@ -88,7 +88,7 @@ def load(path: Path) -> tuple[dict[str, Labels], str | None]:
 
 def load_for(delivery: Any, report: Any) -> dict[str, Labels] | None:
     """The labels the delivery names, relative paths resolved against the delivery file; findings on failure."""
-    if not delivery.hand_evidence:
+    if not delivery.hand_evidence or delivery.hand_evidence == "unavailable":
         return None
     path = Path(delivery.hand_evidence)
     if not path.is_absolute() and delivery.base is not None:

@@ -36,6 +36,7 @@ class Prepared:
     occurrences: list[subtasks.Occurrence] = field(default_factory=list)
     subtask_columns: dict[str, str] = field(default_factory=dict)
     geometry: tuple[Any, ...] = ()
+    unavailable: frozenset[str] = frozenset()
 
     @property
     def video_ids(self) -> list[str]:
@@ -114,7 +115,7 @@ def prepare_take(
             )
     if delivery.glove in take.groups:
         for side in meta.SIDES:
-            if not take.has(delivery.glove, f"{side}_hand_joint_valid"):
+            if not take.has(delivery.glove, f"{side}_hand_joint_valid") and delivery.validity != meta.LEGACY_VALIDITY:
                 report.add(
                     "source.legacy_glove",
                     f"{delivery.glove} has no {side}_hand_joint_valid: per-joint validity is not recorded, so "
@@ -138,7 +139,7 @@ def prepare_take(
                 camera=camera,
             )
     head, head_source, why = meta.head_T_camera(delivery, take)
-    glove, glove_why = meta.controller_T_glove(delivery)
+    glove, glove_why = meta.controller_T_glove(delivery, take)
     basis, basis_why = meta.joint_basis(delivery)
     for value, what, reason in (
         (head, "head_camera_extrinsics", why),
@@ -183,7 +184,9 @@ def prepare_take(
         for camera in cameras
     }
     labels_for = (
-        hands.per_row(
+        (None, [])
+        if delivery.hand_evidence == meta.UNAVAILABLE
+        else hands.per_row(
             (labels or {}).get(episode_id),
             plan.index[reference],
             take.array(reference, "capture_time")[plan.index[reference]],
@@ -210,6 +213,15 @@ def prepare_take(
         take, report, episode_id, reference, cameras, views, plan, inputs, metadata, calibration, features, extrinsics, sizes,
         occurrences, columns,
     )  # fmt: skip
+    prepared.unavailable = meta.unavailable_fields(delivery)
+    if prepared.unavailable:
+        report.add(
+            "hand.tracking_quality_unknown",
+            "hand visibility and confidence are not recorded and are delivered as unavailable; the glove's "
+            "tracking quality is unknown for every row",
+            "warning",
+            unavailable=sorted(prepared.unavailable),
+        )
     prepared.geometry = (
         plan.fps,
         tuple(sorted((views[c], *sizes[c]) for c in cameras)),

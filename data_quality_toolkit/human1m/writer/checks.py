@@ -130,14 +130,37 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarra
     return arr
 
 
-def check_unavailable(names: Any) -> str | None:
-    """Why ``names`` cannot be declared unavailable, or None."""
+def normalize_unavailable(names: Any) -> frozenset[str]:
+    """The declared unavailable fields as a set; ``UsageError`` for a non-collection or an unusable name."""
     if isinstance(names, (str, bytes)) or not hasattr(names, "__iter__"):
-        return "unavailable_fields must be a collection of field names"
-    bad = sorted({str(n) for n in names if n not in schema.OMITTABLE_FIELDS}, key=str)
+        raise UsageError("unavailable_fields must be a collection of field names")
+    try:
+        declared = list(names)
+    except Exception as error:  # noqa: BLE001 - a broken iterable is a malformed argument
+        raise UsageError(f"unavailable_fields cannot be read: {error}") from error
+    bad = sorted({repr(n) for n in declared if not isinstance(n, str) or n not in schema.OMITTABLE_FIELDS})
     if bad:
-        return f"cannot declare {', '.join(bad)} unavailable; omittable fields: {sorted(schema.OMITTABLE_FIELDS)}"
-    return None
+        raise UsageError(
+            f"cannot declare {', '.join(bad)} unavailable; omittable fields: {sorted(schema.OMITTABLE_FIELDS)}"
+        )
+    return frozenset(declared)
+
+
+#: Checks that need an observation field: ``(check ID, required field kind)``.
+_FIELD_CHECKS = (
+    ("hand.zero_confidence_sentinel", "confidence"),
+    ("hand.mask_range", "mask"),
+)
+
+
+def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str]]:
+    """``(side, check ID, missing field)`` for each check whose input the episode declares unavailable."""
+    return [
+        (side, check, f"{side}_hand_{kind}")
+        for side in schema.SIDES
+        for check, kind in _FIELD_CHECKS
+        if f"{side}_hand_{kind}" in unavailable
+    ]
 
 
 def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:

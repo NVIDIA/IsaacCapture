@@ -208,7 +208,11 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
 
 def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Report) -> None:
     for finding in findings:
-        severity = "error" if finding.effect in ("input_rejected", "publication_blocked") else "warning"
+        severity = (
+            "error"
+            if finding.effect in ("input_rejected", "publication_blocked")
+            else finding.severity if finding.severity in ("info", "warning") else "warning"
+        )
         index = getattr(finding, "episode_index", None)
         target = group[index].report if isinstance(index, int) and 0 <= index < len(group) else report
         target.add("writer." + finding.code, finding.message, severity)
@@ -226,7 +230,7 @@ def _cleanup(shard: Any, encoders: dict[str, video.Encoder], shard_dir: Path, re
 def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: dict[str, video.Encoder]) -> None:
     plan, take = item.plan, item.take
     calibration = {"views": item.calibration, "extrinsics": item.extrinsics}
-    episode = shard.begin_episode(item.metadata, calibration)
+    episode = shard.begin_episode(item.metadata, calibration, unavailable_fields=item.unavailable)
     if episode is None:
         raise _Refused("the writer refused the episode")
     readers: dict[str, video.Selection] = {}

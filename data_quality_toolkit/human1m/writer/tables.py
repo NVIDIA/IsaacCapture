@@ -709,6 +709,7 @@ class ShardSink:
             {k for r in self.records for k in r["calibration"].get("extrinsics", {})}
             | {n.split("/", 1)[1] for n, d in shard.declared.items() if d.get("per_frame")}
         )
+        with_availability = any(rec["unavailable"] for rec in self.records)
         for r in self.records:
             m, cal = r["metadata"], r["calibration"]
             put("episode_index", pa.int64(), r["index"])
@@ -753,7 +754,7 @@ class ShardSink:
             else:
                 put("task_diversity_id", pa.large_string(), m.get("task_diversity_id"))
             put("tasks", pa.list_(pa.string()), [m["task"]] if m.get("task") else [])
-            if any(rec["unavailable"] for rec in self.records):
+            if with_availability:
                 put(schema.UNAVAILABLE_COLUMN, pa.list_(pa.large_string()), r["unavailable"])
         table = pa.table({k: pa.array(v, t) for k, (t, v) in cols.items()})
         self.episodes_schema = table.schema

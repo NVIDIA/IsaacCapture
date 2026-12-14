@@ -137,6 +137,16 @@ _HANDS = tuple(
 )
 
 
+def _declared(owners: np.ndarray, name: str, episode_of) -> np.ndarray:
+    """Per row: whether the owning episode declared ``name`` unavailable."""
+    out = np.zeros(owners.shape, dtype=bool)
+    for owner in np.unique(owners):
+        episode = episode_of(int(owner))
+        if episode is not None and name in episode.unavailable:
+            out[owners == owner] = True
+    return out
+
+
 def _read_failed(shard, episode, rel, phase, error) -> None:
     _block(
         shard, episode, "audit.read_failed",
@@ -180,11 +190,22 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0) -> No
             if name.startswith(("camera_intrinsics/", "camera_extrinsics/")):
                 continue  # NaN when a calibration is unavailable, by convention
             kind = column.type.value_type if pa.types.is_fixed_size_list(column.type) else column.type
+            if name in schema.OMITTABLE_FIELDS and pa.types.is_integer(kind):
+                null = column.is_null().to_numpy(zero_copy_only=False)
+                declared = _declared(owners, name, episode_of)
+                problems.append((name, null & ~declared, "missing required"))
+                problems.append((name, ~null & declared, "nonnull unavailable"))
+                continue
             if not pa.types.is_floating(kind):
                 continue
             bad = _bad_rows(column)
-            if column.null_count:  # an unavailable field is a null, not a nonfinite value
-                bad &= ~column.is_null().to_numpy(zero_copy_only=False)
+            if name in schema.OMITTABLE_FIELDS:
+                # Nulls are judged against each episode's declaration below, never as nonfinite values.
+                null = column.is_null().to_numpy(zero_copy_only=False)
+                bad &= ~null
+                declared = _declared(owners, name, episode_of)
+                problems.append((name, null & ~declared, "missing required"))
+                problems.append((name, ~null & declared, "nonnull unavailable"))
             problems.append((name, bad, "nonfinite"))
         for conf, pos, rot in _HANDS:
             if conf in names and pos in names and rot in names:
@@ -205,7 +226,10 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0) -> No
                 shard, owner, "episode.numeric_integrity",
                 f"{name} holds a {what} value in frame {int(frames[row])}",
                 phase=phase, frame_index=int(frames[row]), field=name, path=rel,
-                observed=what, expected="finite" if what == "nonfinite" else "zero",
+                observed=what,
+                expected={"nonfinite": "finite", "missing required": "a value", "nonnull unavailable": "null"}.get(
+                    what, "zero"
+                ),
             )  # fmt: skip
 
 
