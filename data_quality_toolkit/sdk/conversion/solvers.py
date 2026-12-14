@@ -80,7 +80,7 @@ class DlsSolver:
     """Arms by damped least squares on the model's own forward kinematics; hands from an optional callable."""
 
     name = "dls"
-    version = "1"
+    version = "2"
 
     def __init__(
         self,
@@ -143,13 +143,12 @@ class DlsSolver:
                     else:
                         status[side][row] = "held" if have else "invalid"
                         holds[side].append((row, "arm IK did not converge"))
-                    if self.hand_solver is not None and targets.hand_valid[side][row]:
-                        last_hand = np.asarray(
-                            self.hand_solver(targets.landmarks[side][row], side), dtype=np.float64
-                        )
                 else:
                     status[side][row] = "held" if have else "invalid"
                     holds[side].append((row, "source invalid"))
+                # The glove tracks independently of the controller, so a wrist dropout does not freeze the fingers.
+                if self.hand_solver is not None and targets.hand_valid[side][row]:
+                    last_hand = np.asarray(self.hand_solver(targets.landmarks[side][row], side), dtype=np.float64)
                 angles[row, arm_idx], angles[row, hand_idx] = last_arm, last_hand
             if not have:
                 raise EvidenceUnavailable(f"{side}: no row had a valid initial solution")
@@ -161,7 +160,7 @@ class IcSolver(DlsSolver):
     """The public Sharpa hand kinematics for the fingers, the NumPy arm solver for the wrists."""
 
     name = "ic"
-    version = "3"
+    version = "4"
 
     def __init__(self, **options) -> None:
         """Resolve the optional hand dependency now so a missing install is reported before any episode runs."""

@@ -80,6 +80,7 @@ def _info(frames: int, fps: float, art: JointArtifacts) -> dict[str, Any]:
         "total_tasks": 1,
         "fps": fps,
         "splits": {"train": "0:1"},
+        "chunks_size": 1000,
         "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
         "features": {
             "observation.state": {"dtype": "float32", "shape": [STATE_WIDTH]},
@@ -90,6 +91,29 @@ def _info(frames: int, fps: float, art: JointArtifacts) -> dict[str, Any]:
             "index": {"dtype": "int64", "shape": [1]},
             "task_index": {"dtype": "int64", "shape": [1]},
         },
+    }
+
+
+def _stats(state: np.ndarray, action: np.ndarray, t: np.ndarray, n: int) -> dict[str, Any]:
+    """Per-feature statistics in the shape of LeRobot v2.1's ``episodes_stats.jsonl``."""
+    columns = {
+        "observation.state": state,
+        "action": action,
+        "timestamp": t.reshape(-1, 1),
+        "frame_index": np.arange(n).reshape(-1, 1),
+        "episode_index": np.zeros((n, 1)),
+        "index": np.arange(n).reshape(-1, 1),
+        "task_index": np.zeros((n, 1)),
+    }
+    return {
+        name: {
+            "min": values.min(axis=0).tolist(),
+            "max": values.max(axis=0).tolist(),
+            "mean": values.mean(axis=0).tolist(),
+            "std": values.std(axis=0).tolist(),
+            "count": [n],
+        }
+        for name, values in columns.items()
     }
 
 
@@ -144,10 +168,10 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
             diagnostics[f"{side}_wrist_target"] = pose_9d(art.targets.wrist[side]).tolist()
             diagnostics[f"{side}_landmarks"] = art.targets.landmarks[side].reshape(n, -1).tolist()
         pq.write_table(pa.table(diagnostics), staging / DIAGNOSTICS_PATH)
-        # TODO(follow-up): LeRobot v2.1 also expects meta/episodes_stats.jsonl, and info.json's
-        # chunks_size is not honored. Write both, and add a round-trip test that loads the export
-        # with a LeRobot v2.1 reader (likely a new test dependency).
         (staging / "meta/info.json").write_text(json.dumps(_info(n, fps, art), indent=2))
+        (staging / "meta/episodes_stats.jsonl").write_text(
+            json.dumps({"episode_index": 0, "stats": _stats(state, action, t, n)}) + "\n"
+        )
         (staging / "meta/modality.json").write_text(json.dumps(_modality(art), indent=2))
         (staging / "meta/episodes.jsonl").write_text(
             json.dumps({"episode_index": 0, "tasks": [task], "length": n}) + "\n"
@@ -222,7 +246,9 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evalu
                 if not (root / MANIFEST_PATH).is_file():
                     raise
         pub = read_published(root)
-        if pub.action.shape[0] != len(art.times):  # a truncated export must not be scored as complete
+        expected = art.times - art.times[0]
+        # A truncated or substituted export must not be scored as complete; the file stores float32 seconds.
+        if pub.action.shape[0] != len(art.times) or not np.allclose(pub.timestamp, expected, atol=1e-4):
             raise EvidenceUnavailable("the published commands do not match the episode's rows")
         evaluation = Evaluation(
             art.robot, commands_from_rows(pub, art.robot), art.targets, art.status, art.hand_model

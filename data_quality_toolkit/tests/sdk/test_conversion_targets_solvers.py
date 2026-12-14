@@ -217,6 +217,15 @@ def test_zero_controller_is_untracked(tmp_path):
     assert not targets.valid["left"].any() and not targets.valid["right"].any()
 
 
+def test_missing_first_headset_pose_is_unavailable(tmp_path):
+    """The first headset pose is the reference for the whole take: a zero one rejects the take, not just row 0."""
+    take = read_take(write_world(tmp_path, n=2))
+    robot = load_robot_profile(tmp_path / "robot.yaml")
+    take.head[0] = 0.0
+    with pytest.raises(sdk.EvidenceUnavailable, match="first headset pose"):
+        compute_targets(take, robot)
+
+
 def test_invalid_rows_and_palm_local_landmarks(tmp_path):
     """Untracked or non-finite controllers and invalid landmark nodes make a row invalid; landmarks are read."""
 
@@ -314,6 +323,24 @@ def test_invalid_rows_hold_the_previous_solution(clean_art):
     assert (result.angles[:2, cols] == np.array(NEUTRAL_ARM)).all()
     assert (30, "source invalid") in result.hold_reasons["left"] and len(result.hold_reasons["left"]) == 12
     assert (result.status["right"] == "solved").all() and result.hands_solved is False
+
+
+def test_a_wrist_dropout_does_not_freeze_a_tracked_hand(clean_art):
+    """Rows whose controller is lost still solve the hand while the glove tracks it; the arm holds."""
+    targets = copy.deepcopy(clean_art.targets)
+    targets.valid["left"][30:40] = False
+    targets.hand_valid["left"][:] = True
+
+    def hand(landmarks, side):
+        """A pose that differs per call, so a frozen hand is visible."""
+        hand.calls += 1
+        return np.full(22, hand.calls / 1000.0)
+
+    hand.calls = 0
+    result = DlsSolver(hand_solver=hand).solve(targets, clean_art.robot)
+    col = clean_art.robot.joint_names().index("left_hand_3")
+    assert (result.status["left"][30:40] == "held").all()
+    assert len(set(result.angles[30:40, col])) == 10
 
 
 def test_unreachable_row_is_held(clean_art):
