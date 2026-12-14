@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""A Human-1M shard opened for reading: metadata, episode enumeration and file-level row access."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+from .. import schema
+from ._columns import Field, field_from_feature
+from .errors import (
+    AmbiguousIdentityError,
+    ReaderError,
+    ShardFormatError,
+    StaleReferenceError,
+    UnsupportedVersionError,
+)
+
+
+@dataclass(frozen=True)
+class EpisodeRef:
+    """A frozen, serializable reference to one episode of one shard.
+
+    ``revision`` pins the shard's metadata and files as they were when the reference was taken; the other fields
+    locate the episode's rows without reading them."""
+
+    shard: str
+    revision: str
+    episode_index: int
+    episode_id: str | None
+    frame_count: int
+    data_chunk: int
+    data_file: int
+    dataset_from: int
+    dataset_to: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, Any]) -> EpisodeRef:
+        try:
+            return cls(**{name: value[name] for name in cls.__dataclass_fields__})
+        except KeyError as error:
+            raise ReaderError(f"episode reference lacks {error.args[0]!r}") from error
+
+
+def open_shard(path: str | Path) -> Shard:
+    """Open the shard directory ``path`` (use it as a context manager to release cached file handles)."""
+    return Shard(path)
+
+
+def _positive(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+class Shard:
+    """The metadata of one shard; episodes are opened from references this object enumerates."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).resolve()
+        info_path = self.path / "meta" / "info.json"
+        if not info_path.is_file():
+            raise ShardFormatError("not a Human-1M shard: meta/info.json is missing", shard=self.path)
+        raw = info_path.read_bytes()
+        try:
+            self.info: dict[str, Any] = json.loads(raw)
+        except ValueError as error:
+            raise ShardFormatError(f"meta/info.json is not valid JSON: {error}", shard=self.path) from error
+        self._check_versions()
+        self.features: Mapping[str, Any] = MappingProxyType(self.info.get("features") or {})
+        self._lock = threading.RLock()
+        self._files: dict[Path, Any] = {}
+        self._bounds: dict[Path, tuple[list[int], int]] = {}
+        self._tables: dict[str, Any] = {}
+        self._episode_files = sorted((self.path / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+        if not self._episode_files:
+            raise ShardFormatError("the shard has no episode table", shard=self.path)
+        self._columns = self._load_episodes()
+        self._rows = len(self._columns["episode_index"])
+        self.revision = self._pin(raw)
+        self._unavailable = [
+            frozenset(names or ()) for names in self._columns.get(schema.UNAVAILABLE_COLUMN, [None] * self._rows)
+        ]
+        self._identities()
+        self.video_names: tuple[str, ...] = tuple(
+            name for name, f in self.features.items() if isinstance(f, dict) and f.get("dtype") == "video"
+        )
+        every = frozenset().union(*self._unavailable) if self._unavailable else frozenset()
+        self.observations: Mapping[str, Field] = self._fields(every)
+        self._subtasks: dict[int, list[dict[str, Any]]] | None = None
+
+    # -- context -------------------------------------------------------------------------------------------
+    def __enter__(self) -> Shard:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Drop cached Parquet handles and tables; the shard can still be used and reopens what it needs."""
+        with self._lock:
+            self._files.clear()
+            self._tables.clear()
+
+    # -- open ------------------------------------------------------------------------------------------------
+    def _check_versions(self) -> None:
+        for key, expected in (
+            ("codebase_version", schema.CODEBASE_VERSION),
+            ("data_format_version", schema.DATA_FORMAT_VERSION),
+        ):
+            found = self.info.get(key)
+            if found is None:
+                raise ShardFormatError(f"meta/info.json lacks {key}", shard=self.path)
+            if found != expected:
+                raise UnsupportedVersionError(
+                    f"{key} {found!r} is not supported; expected {expected!r}", shard=self.path
+                )
+        extension = self.info.get(schema.EXTENSION_KEY) or {}
+        version = extension.get(schema.UNAVAILABLE_COLUMN)
+        if version is not None and version != schema.EXTENSION_VERSION:
+            raise UnsupportedVersionError(
+                f"{schema.EXTENSION_KEY}.{schema.UNAVAILABLE_COLUMN} version {version!r} is not supported",
+                shard=self.path,
+            )
+
+    def _load_episodes(self) -> dict[str, list[Any]]:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        try:
+            tables = [pq.read_table(p) for p in self._episode_files]
+            table = pa.concat_tables(tables, promote_options="default") if len(tables) > 1 else tables[0]
+        except (OSError, pa.ArrowException) as error:
+            raise ShardFormatError(f"the episode table cannot be read: {error}", shard=self.path) from error
+        self._tables["episodes"] = table
+        columns = table.to_pydict()
+        for name in (
+            "episode_index",
+            "length",
+            "dataset_from_index",
+            "dataset_to_index",
+            "data/chunk_index",
+            "data/file_index",
+        ):
+            if name not in columns:
+                raise ShardFormatError(f"the episode table lacks {name}", shard=self.path)
+        return columns
+
+    def _pin(self, info_bytes: bytes) -> str:
+        digest = hashlib.sha256(info_bytes)
+        files = {*self._episode_files}
+        for chunk, file in sorted(
+            {*zip(self._columns["data/chunk_index"], self._columns["data/file_index"], strict=True)}
+        ):
+            files.add(self.path / schema.DATA_PATH.format(chunk_index=chunk, file_index=file))
+        for path in sorted(files):
+            try:
+                stat = path.stat()
+            except OSError as error:
+                raise ShardFormatError(
+                    f"{path.relative_to(self.path)} cannot be read: {error}", shard=self.path
+                ) from error
+            digest.update(f"{path.relative_to(self.path)}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+        return digest.hexdigest()
+
+    def _identities(self) -> None:
+        seen_index: set[int] = set()
+        seen_id: dict[str, int] = {}
+        ids = self._columns.get("episode_id", [None] * self._rows)
+        for i, index in enumerate(self._columns["episode_index"]):
+            if not _positive(index) or not _positive(self._columns["length"][i]):
+                raise ShardFormatError(
+                    f"episode table row {i} has an invalid episode_index or length", shard=self.path
+                )
+            if index in seen_index:
+                raise AmbiguousIdentityError(f"episode_index {index} appears twice", shard=self.path)
+            seen_index.add(index)
+            if ids[i] is not None:
+                if ids[i] in seen_id:
+                    raise AmbiguousIdentityError(
+                        f"episode_id {ids[i]!r} names episodes {seen_id[ids[i]]} and {index}", shard=self.path
+                    )
+                seen_id[ids[i]] = index
+        self._by_index = {index: i for i, index in enumerate(self._columns["episode_index"])}
+
+    def _fields(self, unavailable: frozenset[str]) -> Mapping[str, Field]:
+        out = {}
+        for name, feature in self.features.items():
+            field = field_from_feature(name, feature, unavailable) if isinstance(feature, dict) else None
+            if field is not None:
+                out[name] = field
+        return MappingProxyType(out)
+
+    # -- metadata ----------------------------------------------------------------------------------------------
+    @property
+    def frame_count(self) -> int:
+        """Observation rows across every episode, from the episode table."""
+        return sum(self._columns["length"])
+
+    @property
+    def tables(self) -> Mapping[str, Any]:
+        """The metadata tables as Arrow tables (loaded on first use): ``episodes``, ``tasks``, ``environments``,
+        ``scenes`` and ``subtasks``."""
+        import pyarrow.parquet as pq
+
+        with self._lock:
+            for name in ("tasks", "environments", "scenes", "subtasks"):
+                if name not in self._tables:
+                    path = self.path / schema.DICTIONARY_DIR / f"{name}.parquet"
+                    try:
+                        self._tables[name] = pq.read_table(path)
+                    except OSError as error:
+                        raise ShardFormatError(
+                            f"{name}.parquet cannot be read: {error}", shard=self.path
+                        ) from error
+            return MappingProxyType(dict(self._tables))
+
+    def episodes(self, filter: Callable[[EpisodeRef], bool] | None = None) -> Iterator[EpisodeRef]:  # noqa: A002
+        """Frozen references to the shard's episodes, in stored order, from metadata only."""
+        for i in range(self._rows):
+            ref = self._ref(i)
+            if filter is None or filter(ref):
+                yield ref
+
+    def _ref(self, i: int) -> EpisodeRef:
+        c = self._columns
+        ids = c.get("episode_id")
+        return EpisodeRef(
+            shard=str(self.path),
+            revision=self.revision,
+            episode_index=c["episode_index"][i],
+            episode_id=None if ids is None else ids[i],
+            frame_count=c["length"][i],
+            data_chunk=c["data/chunk_index"][i],
+            data_file=c["data/file_index"][i],
+            dataset_from=c["dataset_from_index"][i],
+            dataset_to=c["dataset_to_index"][i],
+        )
+
+    def open_episode(self, ref: EpisodeRef):
+        """The ``Episode`` ``ref`` names; ``StaleReferenceError`` when it no longer matches this shard."""
+        from .episode import Episode
+
+        if ref.shard != str(self.path) or ref.revision != self.revision:
+            raise StaleReferenceError(
+                "the reference was taken from a different shard or revision", shard=self.path
+            )
+        row = self._by_index.get(ref.episode_index)
+        if row is None or self._ref(row) != ref:
+            raise StaleReferenceError(
+                f"episode {ref.episode_index} no longer matches its reference", shard=self.path
+            )
+        if ref.dataset_to - ref.dataset_from != ref.frame_count:
+            raise ShardFormatError(
+                "the episode's row bounds disagree with its length", shard=self.path, episode=ref.episode_index
+            )
+        return Episode(self, row, ref)
+
+    # -- rows ----------------------------------------------------------------------------------------------------
+    def subtasks_of(self, episode_index: int) -> list[dict[str, Any]]:
+        """The stored subtask occurrences of one episode, in stored order, with every column."""
+        with self._lock:
+            if self._subtasks is None:
+                rows: dict[int, list[dict[str, Any]]] = {}
+                for row in self.tables["subtasks"].to_pylist():
+                    rows.setdefault(row.get("episode_index"), []).append(row)
+                self._subtasks = rows
+            return [dict(r) for r in self._subtasks.get(episode_index, [])]
+
+    def _parquet(self, path: Path):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        if path not in self._files:
+            try:
+                self._files[path] = pq.ParquetFile(path)
+            except (OSError, pa.ArrowException) as error:
+                raise ShardFormatError(
+                    f"{path.relative_to(self.path)} cannot be opened: {error}", shard=self.path
+                ) from error
+        return self._files[path]
+
+    def read_rows(self, path: Path, first_index: int, count: int, columns: list[str], where: dict[str, Any]):
+        """The rows with global indices ``[first_index, first_index + count)`` of one data file, as an Arrow table.
+
+        Only ``columns`` are read, and only the row groups that hold the range."""
+        import pyarrow as pa
+
+        with self._lock:
+            pf = self._parquet(path)
+            if path not in self._bounds:
+                base = (
+                    pf.read_row_group(0, columns=["index"]).column("index")[0].as_py() if pf.num_row_groups else 0
+                )
+                sizes = [pf.metadata.row_group(g).num_rows for g in range(pf.num_row_groups)]
+                self._bounds[path] = (sizes, base)
+            sizes, base = self._bounds[path]
+            start = first_index - base
+            total = sum(sizes)
+            if start < 0 or start + count > total:
+                raise ShardFormatError(
+                    f"rows {first_index}..{first_index + count} lie outside {path.name} "
+                    f"(global indices {base}..{base + total})",
+                    shard=self.path, **where,
+                )  # fmt: skip
+            groups, before, begin = [], 0, None
+            for g, size in enumerate(sizes):
+                if before + size > start and before < start + count:
+                    groups.append(g)
+                    begin = before if begin is None else begin
+                before += size
+            if not groups:
+                return pa.table({c: pa.array([]) for c in columns})
+            try:
+                table = pf.read_row_groups(groups, columns=columns)
+            except (OSError, pa.ArrowException) as error:
+                raise ShardFormatError(f"{path.name} cannot be read: {error}", shard=self.path, **where) from error
+            return table.slice(start - begin, count)
+
+    def file_columns(self, path: Path) -> list[str]:
+        """The column names of one data file."""
+        with self._lock:
+            return list(self._parquet(path).schema_arrow.names)
