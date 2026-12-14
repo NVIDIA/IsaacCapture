@@ -888,12 +888,13 @@ downloaded from <code class="docutils literal notranslate"><span class="pre">nvi
 <td><p><code class="docutils literal notranslate"><span class="pre">32</span></code></p></td>
 <td><p>Reconstruction batch size. RT-DETR uses <code class="docutils literal notranslate"><span class="pre">rtdetr_</span><wbr><span class="pre">config.</span><wbr><span class="pre">batch_</span><wbr><span class="pre">size</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--dino_compile</span></code></p></td>
-<td><p>off</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> each DINOv3 block for full-size inference batches.
-Speeds up long videos; warm-up can outweigh the gain on short ones.
-Output can differ from eager by up to ~1e-2, so validate once against
-an eager run.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--backbone_compile</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">off</span></code></p></td>
+<td><p>Use <code class="docutils literal notranslate"><span class="pre">block</span></code> to compile each DINOv3 transformer block or <code class="docutils literal notranslate"><span class="pre">whole</span></code>
+to compile the backbone as one graph. Only full inference batches
+use compiled code. Warm-up can outweigh the gain on short runs.
+Outputs can differ from eager execution; check against an eager run.
+The release profile only supports <code class="docutils literal notranslate"><span class="pre">off</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--device</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">cuda</span></code></p></td>
@@ -996,6 +997,12 @@ whole-clip tracking, use saved boxes from <code class="docutils literal notransl
 keeps the v1 mono model loaded. While the model processes one video’s hand
 crops, the first stage can prepare the next video. See the
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture_egopost/inference/scripts/README.md" rel="noopener noreferrer" target="_blank">queue format and options</a>.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">thr</span></code> (default) to share one model across threads. Benchmark
+<code class="docutils literal notranslate"><span class="pre">proc</span></code> if you need separate stage processes: it adds startup and data
+transfers. Put <code class="docutils literal notranslate"><span class="pre">--backbone_compile</span></code> before the queue driver’s <code class="docutils literal notranslate"><span class="pre">--</span></code>.</p>
+<p>When several workers share the same ordered queue, give them one fresh
+<code class="docutils literal notranslate"><span class="pre">--claim_dir</span></code> per run. A claim marks a queue index as taken even if the
+video fails. Use a new directory for retries and reruns.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>Long recordings can exhaust memory. Chunked decoding and the 4 GiB source
@@ -1913,7 +1920,7 @@ those materials. Use the software and external materials at your own risk.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 12, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 14, 2026.
       <br/>
     
   </p>

@@ -390,12 +390,13 @@ Command-line reference
    * - ``--batch_size``
      - ``32``
      - Reconstruction batch size. RT-DETR uses ``rtdetr_config.batch_size``.
-   * - ``--dino_compile``
-     - off
-     - ``torch.compile`` each DINOv3 block for full-size inference batches.
-       Speeds up long videos; warm-up can outweigh the gain on short ones.
-       Output can differ from eager by up to ~1e-2, so validate once against
-       an eager run.
+   * - ``--backbone_compile``
+     - ``off``
+     - Use ``block`` to compile each DINOv3 transformer block or ``whole``
+       to compile the backbone as one graph. Only full inference batches
+       use compiled code. Warm-up can outweigh the gain on short runs.
+       Outputs can differ from eager execution; check against an eager run.
+       The release profile only supports ``off``.
    * - ``--device``
      - ``cuda``
      - Torch device.
@@ -478,6 +479,14 @@ For throughput across independent videos on CUDA, the
 keeps the v1 mono model loaded. While the model processes one video's hand
 crops, the first stage can prepare the next video. See the
 :code-file:`queue format and options <src/python/isaaccapture_egopost/inference/scripts/README.md>`.
+
+Use ``--mode thr`` (default) to share one model across threads. Benchmark
+``proc`` if you need separate stage processes: it adds startup and data
+transfers. Put ``--backbone_compile`` before the queue driver's ``--``.
+
+When several workers share the same ordered queue, give them one fresh
+``--claim_dir`` per run. A claim marks a queue index as taken even if the
+video fails. Use a new directory for retries and reruns.
 
 .. warning::
 
