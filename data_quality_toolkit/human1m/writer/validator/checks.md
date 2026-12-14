@@ -144,10 +144,10 @@ The default level checks every input and stored result the writer needs to produ
 
 #### writer.io_failed
 
-- **Failure condition:** The writer failed to write, read or publish a file.
-- **Inputs:** Filesystem errors on the writer threads.
+- **Failure condition:** The writer failed to write, read or publish a file, or could not queue a finding for delivery.
+- **Inputs:** Filesystem errors on the writer threads, or a spill failure while queuing findings, which blocks publication at shard close.
 - **Policy:** None.
-- **Callback parameters:** `code` `writer.io_failed`; severity `error`; `rule_version` 1; phase / effect `observation` / `publication_blocked`; `episode_close` / `publication_blocked`; `shard_close` / `publication_blocked`. Location: Episode and ``path`` of the failing file; ``message`` carries the filesystem error.
+- **Callback parameters:** `code` `writer.io_failed`; severity `error`; `rule_version` 1; phase / effect `observation` / `publication_blocked`; `episode_close` / `publication_blocked`; `shard_close` / `publication_blocked`. Location: Episode and ``path`` of the failing file; ``message`` carries the error.
 - **Example evidence:** phase ``episode_close``, episode 0, ``episode_000.parquet``: ``OSError: No space left on device``.
 
 ### Frame sequence and observation validity

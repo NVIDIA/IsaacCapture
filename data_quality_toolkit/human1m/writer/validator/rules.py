@@ -174,10 +174,10 @@ _r(
     "integrity",
     _E,
     "obs:blk ep:blk shard:blk",
-    "The writer failed to write, read or publish a file.",
-    "Filesystem errors on the writer threads.",
+    "The writer failed to write, read or publish a file, or could not queue a finding for delivery.",
+    "Filesystem errors on the writer threads, or a spill failure while queuing findings, which blocks publication at shard close.",
     "",
-    "Episode and ``path`` of the failing file; ``message`` carries the filesystem error.",
+    "Episode and ``path`` of the failing file; ``message`` carries the error.",
     "phase ``episode_close``, episode 0, ``episode_000.parquet``: ``OSError: No space left on device``.",
 )
 
