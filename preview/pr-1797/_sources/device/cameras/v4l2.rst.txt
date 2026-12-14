@@ -125,6 +125,9 @@ What a camera publishes
   ``capture_moment`` is unknown. ``sdk_ready_ns`` is when the driver handed the frame over.
 - **Parameters.** A driver does not say where a lens looks or how the sensor exposes an
   image, so a stream has no intrinsics and no pose, and its ``shutter`` is unknown.
+- **Controls.** The plugin sets the format, the size and the rate, and no control.
+  Exposure, gain, or a depth camera's projector stay as they were last set, for example
+  with ``v4l2-ctl --set-ctrl``.
 
 Stereo cameras
 --------------
@@ -183,7 +186,9 @@ sets of its own.
      the camera asked for. The plugin serves its other cameras and looks again every two
      seconds.
    - A camera that is unplugged, or that delivers no frame for two seconds, is opened again
-     when it is back. Readers stay connected and see ``generation`` go up.
+     when it is back. Readers stay connected and see ``generation`` go up. A camera that
+     waits for an outside trigger is therefore opened again whenever the trigger is idle
+     for that long.
 
 Reference
 ---------
