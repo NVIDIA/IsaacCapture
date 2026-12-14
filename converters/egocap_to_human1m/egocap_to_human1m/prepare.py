@@ -87,6 +87,22 @@ def prepare_take(
     for name in (delivery.pico, delivery.glove):
         if name not in take.numeric:
             report.add("source.missing", f"the take has no {name} stream", source=name)
+    required = [(c, "capture_time") for c in cameras if c in take.cameras]
+    required += [(delivery.pico, a) for a in ("capture_time", "head_pose", "left_pose", "right_pose")]
+    required += [(delivery.glove, a) for a in ("capture_time", "left_hand_pose", "right_hand_pose")]
+    for source, array in required:
+        if source in take.groups and not take.has(source, array):
+            report.add("source.array_missing", f"{source} has no {array} array", source=source, array=array)
+    if delivery.glove in take.groups:
+        for side in meta.SIDES:
+            if not take.has(delivery.glove, f"{side}_hand_joint_valid"):
+                report.add(
+                    "source.legacy_glove",
+                    f"{delivery.glove} has no {side}_hand_joint_valid: per-joint validity is not recorded, so "
+                    "tracked joints cannot be told from zeroed ones; this take is not convertible without an "
+                    "independently qualified validity source",
+                    source=delivery.glove,
+                )
     views, problems = meta.view_ids(delivery, cameras, reference, take)
     for problem in problems:
         report.add("evidence.missing", problem)
@@ -179,6 +195,22 @@ def prepare_take(
         plan.fps,
         tuple(sorted((views[c], *sizes[c]) for c in cameras)),
         tuple(sorted(columns.items())),
+        tuple(
+            sorted(
+                (
+                    v,
+                    tuple(e["parameter_names"]) if e else None,
+                    tuple(
+                        sorted(
+                            features.get(f"camera_intrinsics/{v.removeprefix(meta.IMAGE_PREFIX)}", {})
+                            .get("frame", {})
+                            .items()
+                        )
+                    ),
+                )
+                for v, e in calibration.items()
+            )
+        ),
     )
     if fields:
         stats: dict[str, int] = {}
@@ -197,5 +229,5 @@ def prepare_take(
                 side=key,
             )
         report.streams["row_stats"] = stats
-    report.source_hashes.update({f"session:{p}": h for p, h in sorted(take.session_reads.items())})
+    report.source_hashes.update({f"session:{Path(p).name}": h for p, h in sorted(take.session_reads.items())})
     return report, prepared

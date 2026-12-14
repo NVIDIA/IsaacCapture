@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 
+from . import hands, rows, video
 from . import metadata as meta
-from . import rows, video
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
 from .reports import Report, TakeReport
@@ -24,6 +24,8 @@ BATCH = 256
 SAMPLES = 5
 #: Mean absolute pixel difference above which a delivered frame is not the source frame it claims to be.
 CONTENT_LIMIT = 30.0
+#: Mean absolute difference below which two neighboring source pictures are treated as the same picture.
+AMBIGUOUS_S = 1.0
 DICTIONARY = "meta/chunk_000"
 
 
@@ -80,8 +82,10 @@ def _column(batch: Any, name: str) -> np.ndarray:
 
 def _scan_data(
     shard: Path, group: Sequence[Prepared] | None, delivery: meta.Delivery | None, report: Report
-) -> list[int] | None:
-    """Stream the data table in bounded batches: per-episode counts, ordering and, given a source, every value."""
+) -> tuple[list[int], dict[int, list[tuple[np.ndarray, np.ndarray]]]] | None:
+    """Stream the data table in bounded batches: per-episode counts, ordering and, given a source, every value.
+
+    Also returns each episode's ``(timestamp, subtask_index)`` pairs for the annotation check."""
     import pyarrow.parquet as pq
 
     files = sorted((shard / "data").glob("chunk-*/file-*.parquet"))
@@ -92,7 +96,8 @@ def _scan_data(
     last: dict[int, float] = {}
     expected = _Expected(group, delivery) if group is not None and delivery is not None else None
     compared = list(rows_fields()) if expected else []
-    needed = ["episode_index", "timestamp", *compared]
+    needed = ["episode_index", "timestamp", *compared, *(["subtask_index"] if expected else [])]
+    assigned: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
     bad: set[str] = set()
     try:
         for file in files:
@@ -110,6 +115,9 @@ def _scan_data(
                     if (np.diff(sel) <= 0).any() or (int(e) in last and sel[0] <= last[int(e)]):
                         bad.add(f"episode {int(e)} timestamps do not increase")
                     last[int(e)] = float(sel[-1])
+                    if expected is not None:
+                        picked = np.asarray(batch.column("subtask_index").to_pylist(), dtype=np.int64)[index == e]
+                        assigned.setdefault(int(e), []).append((sel, picked))
                 if expected is None:
                     continue
                 want = expected.take(index.size)
@@ -127,7 +135,7 @@ def _scan_data(
         return None
     for message in sorted(bad):
         report.add("verify.values", message, shard=shard.name)
-    return [counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []
+    return ([counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []), assigned
 
 
 def rows_fields() -> list[str]:
@@ -162,9 +170,10 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     except (ValueError, OSError, KeyError) as error:
         report.add("verify.parquet", f"the episode table cannot be read: {error}", shard=shard.name)
         return
-    counts = _scan_data(shard, group, delivery, report)
-    if counts is None:
+    scanned = _scan_data(shard, group, delivery, report)
+    if scanned is None:
         return
+    counts, assigned = scanned
     if counts != lengths:
         report.add(
             "verify.rows", f"data rows per episode {counts} differ from episode lengths {lengths}", shard=shard.name
@@ -180,7 +189,7 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     for e, item in enumerate(group):
         if lengths[e] != item.plan.frames:
             item.report.add("verify.frames", f"delivered {lengths[e]} frames, the source plan has {item.plan.frames}")
-    _verify_subtasks(shard, table, group, report)
+    _verify_subtasks(shard, table, group, assigned, report)
     _verify_content(shard, info, table, group, report)
 
 
@@ -249,10 +258,17 @@ def _frame(path: Path, index: int) -> np.ndarray | None:
         cap.release()
 
 
+def _distance(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.abs(a.astype(np.float32) - b.astype(np.float32)).mean())
+
+
 def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequence[Prepared], report: Report) -> None:
     """Compare sampled delivered pictures with the source pictures the plan selected for those rows.
 
-    Equal counts and frame rates cannot prove identity: a shifted or swapped video of the same size has both."""
+    Equal counts and frame rates cannot prove identity: a shifted or swapped video of the same size has both. A
+    sample whose neighboring source pictures look the same cannot tell a shift from a match, so it is not counted;
+    a camera is reported as verified by content only when at least one distinguishing sample passed and none failed.
+    Sample coverage is always reported."""
     fps = float(info["fps"])
     for e, item in enumerate(group):
         for camera in item.cameras:
@@ -272,6 +288,7 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
                     *np.linspace(0, selected.size - 1, SAMPLES).astype(int).tolist(),
                 }
             )
+            failed, distinguishing = False, 0
             for row in picks:
                 delivered = _frame(path, round(first * fps) + row)
                 source = _frame(item.take.video_path(camera), int(selected[row]))
@@ -279,16 +296,20 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
                     item.report.add(
                         "verify.content", f"{camera} row {row}: a picture cannot be compared", camera=camera, row=row
                     )
+                    failed = True
                     break
-                same = float(np.abs(delivered.astype(np.float32) - source.astype(np.float32)).mean())
-                near = [
-                    float(np.abs(delivered.astype(np.float32) - n.astype(np.float32)).mean())
-                    for r in (row - 1, row + 1)
-                    if 0 <= r < selected.size
-                    and (n := _frame(item.take.video_path(camera), int(selected[r]))) is not None
-                    and n.shape == delivered.shape
-                ]
-                if same > CONTENT_LIMIT or (near and same > min(near) + 1.0):
+                same = _distance(delivered, source)
+                near = []
+                for r in (row - 1, row + 1):
+                    neighbor = (
+                        _frame(item.take.video_path(camera), int(selected[r])) if 0 <= r < selected.size else None
+                    )
+                    if neighbor is not None and neighbor.shape == delivered.shape:
+                        near.append((_distance(delivered, neighbor), _distance(source, neighbor)))
+                separable = any(apart > AMBIGUOUS_S for _, apart in near)
+                if same > CONTENT_LIMIT or (
+                    separable and any(d + 1.0 < same for d, apart in near if apart > AMBIGUOUS_S)
+                ):
                     item.report.add(
                         "verify.content",
                         f"{camera} row {row}: the delivered picture is not the selected source exposure",
@@ -296,12 +317,30 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
                         row=row,
                         difference=same,
                     )
+                    failed = True
                     break
-            else:
-                item.report.streams["correspondence"][camera]["verified_by_content"] = True
+                distinguishing += separable
+            entry = item.report.streams["correspondence"][camera]
+            entry.update(content_samples=len(picks), content_distinguishing=distinguishing, rows=int(selected.size))
+            entry["verified_by_content"] = not failed and distinguishing > 0
+            if not failed and distinguishing == 0:
+                item.report.add(
+                    "verify.content_unverified",
+                    f"{camera}: neighboring source pictures are alike, so sampled pictures cannot show the delivered "
+                    "video is not shifted; correspondence is unverified by content",
+                    "warning",
+                    camera=camera,
+                )
 
 
-def _verify_subtasks(shard: Path, table: Any, group: Sequence[Prepared], report: Report) -> None:
+def _verify_subtasks(
+    shard: Path,
+    table: Any,
+    group: Sequence[Prepared],
+    assigned: dict[int, list[tuple[np.ndarray, np.ndarray]]],
+    report: Report,
+) -> None:
+    """The stored tier, intervals, source IDs and attributes, and every row's frame assignment, against the source."""
     import pyarrow.parquet as pq
 
     try:
@@ -310,18 +349,39 @@ def _verify_subtasks(shard: Path, table: Any, group: Sequence[Prepared], report:
     except (ValueError, OSError, KeyError) as error:
         report.add("verify.subtasks", f"subtasks cannot be read: {error}", shard=shard.name)
         return
+    by_index = {r["subtask_index"]: r for r in stored}
+    standard = {"subtask_index", "episode_index", "timestamp_start", "timestamp_end", "source_id", "subtask"}
     for e, item in enumerate(group):
-        want = [(o.label, o.start, o.end) for o in item.occurrences]
-        have = sorted(
-            (r["subtask"], r["timestamp_start"], r["timestamp_end"]) for r in stored if r["episode_index"] == e
-        )
+        want = sorted(item.occurrences, key=lambda o: o.start)
         if tiers[e] != ("T1_T2" if want else "T1"):
             item.report.add("verify.subtasks", f"annotation tier {tiers[e]!r} does not match the supplied subtasks")
-        if len(have) != len(want) or any(
-            a[0] != b[0] or abs(a[1] - b[1]) > 1e-6 or abs(a[2] - b[2]) > 1e-6
-            for a, b in zip(have, sorted(want), strict=False)
-        ):
-            item.report.add("verify.subtasks", "stored subtask intervals differ from the trimmed source intervals")
+        have = sorted((r for r in stored if r["episode_index"] == e), key=lambda r: r["timestamp_start"])
+        if len(have) != len(want):
+            item.report.add("verify.subtasks", "the number of stored subtasks differs from the supplied ones")
+            continue
+        for row, occurrence in zip(have, want, strict=True):
+            extra = {k: v for k, v in row.items() if k not in standard}
+            wanted = {k: occurrence.attributes.get(k) for k in extra}
+            if (
+                row["subtask"] != occurrence.label
+                or row["source_id"] != occurrence.source_id
+                or abs(row["timestamp_start"] - occurrence.start) > 1e-6
+                or abs(row["timestamp_end"] - occurrence.end) > 1e-6
+                or extra != wanted
+            ):
+                item.report.add("verify.subtasks", f"stored subtask {occurrence.label!r} differs from the source")
+        stamps = np.concatenate([a for a, _ in assigned.get(e, [])]) if assigned.get(e) else np.zeros(0)
+        picked = np.concatenate([b for _, b in assigned.get(e, [])]) if assigned.get(e) else np.zeros(0, np.int64)
+        starts = np.asarray([o.start for o in want])
+        ends = np.asarray([o.end for o in want])
+        ordinal = np.searchsorted(starts, stamps, side="right") - 1 if want else np.full(stamps.size, -1)
+        ordinal = np.where((ordinal >= 0) & (stamps < ends[np.clip(ordinal, 0, None)] if want else False), ordinal, -1)
+        stored_ordinal = np.full(picked.size, -1)
+        for n, row in enumerate(have):
+            stored_ordinal[picked == row["subtask_index"]] = n
+        unknown = (picked != -1) & ~np.isin(picked, list(by_index))
+        if unknown.any() or not np.array_equal(ordinal, stored_ordinal):
+            item.report.add("verify.subtasks", "per-frame subtask assignments differ from the trimmed source intervals")
 
 
 def validate_delivery(output: Path, source: Any) -> Report:
@@ -352,9 +412,7 @@ def validate_delivery(output: Path, source: Any) -> Report:
     delivery = None
     if source is not None and record is not None:
         delivery = meta.load(record["delivery_metadata"])
-        from .convert import _labels
-
-        labels = _labels(delivery, report)
+        labels = hands.load_for(delivery, report)
         for path in discover(source):
             take_report, item = prepare_take(path, delivery, labels, fields=False)
             report.takes.append(take_report)
@@ -411,5 +469,8 @@ def _compare_source_hashes(take: TakeReport, record: dict[str, Any]) -> None:
         take.add("verify.source", "the source take is not part of the recorded delivery")
         return
     for name, digest in (then.get("source_hashes") or {}).items():
-        if take.source_hashes.get(name) not in (None, digest):
-            take.add("verify.source_changed", f"{name} changed since conversion", "warning")
+        now = take.source_hashes.get(name)
+        if now is None:
+            take.add("verify.input_missing", f"{name} was an input at conversion and is not available now")
+        elif now != digest:
+            take.add("verify.source_changed", f"{name} differs from the input used at conversion")

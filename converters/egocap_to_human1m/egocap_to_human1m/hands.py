@@ -34,30 +34,70 @@ class Labels:
     by_frame: dict[int, dict[str, Any]]
 
 
+def _valid(record: Any) -> bool:
+    """Whether a record has every column with an integral row key, a finite time, a 0/1 mask and a finite confidence."""
+    if not isinstance(record, dict) or any(c not in record for c in COLUMNS):
+        return False
+    frame, stamp = record["frame"], record["capture_time"]
+    if isinstance(frame, bool) or not isinstance(frame, int) and not (isinstance(frame, float) and frame.is_integer()):
+        return False
+    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+        return False
+    for side in SIDES:
+        mask, confidence = record[f"{side}_mask"], record[f"{side}_confidence"]
+        if isinstance(mask, bool) or mask not in (0, 1):
+            return False
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            return False
+        if not (math.isfinite(confidence) and 0.0 <= confidence <= 1.0):
+            return False
+    return isinstance(record["episode_id"], str) and bool(record["episode_id"])
+
+
 def load(path: Path) -> tuple[dict[str, Labels], str | None]:
     """All labels of a file grouped by episode ID, or a reason the file is unusable."""
     try:
         if path.suffix == ".parquet":
             import pyarrow.parquet as pq
 
-            table = pq.read_table(path)
-            missing = [c for c in COLUMNS if c not in table.column_names]
-            records = table.to_pylist() if not missing else []
+            records = pq.read_table(path).to_pylist()
+            columns = pq.read_schema(path).names
         else:
             records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-            missing = [c for c in COLUMNS if records and c not in records[0]]
+            columns = list(records[0]) if records and isinstance(records[0], dict) else []
     except (OSError, ValueError) as error:
         return {}, f"{path.name} cannot be read: {error}"
+    missing = [c for c in COLUMNS if c not in columns]
     if missing:
         return {}, f"{path.name} lacks columns {missing}"
     out: dict[str, Labels] = {}
+    malformed = 0
     for record in records:
-        labels = out.setdefault(str(record["episode_id"]), Labels({}))
-        frame = record["frame"]
+        if not _valid(record):
+            malformed += 1
+            continue
+        labels = out.setdefault(record["episode_id"], Labels({}))
+        frame = int(record["frame"])
         if frame in labels.by_frame:
             return {}, f"{path.name} has two records for episode {record['episode_id']} frame {frame}"
-        labels.by_frame[int(frame)] = record
+        labels.by_frame[frame] = record
+    if malformed:
+        return {}, f"{path.name} has {malformed} malformed records (key, time, mask or confidence)"
     return out, None
+
+
+def load_for(delivery: Any, report: Any) -> dict[str, Labels] | None:
+    """The labels the delivery names, relative paths resolved against the delivery file; findings on failure."""
+    if not delivery.hand_evidence:
+        return None
+    path = Path(delivery.hand_evidence)
+    if not path.is_absolute() and delivery.base is not None:
+        path = delivery.base / path
+    labels, problem = load(path)
+    if problem:
+        report.add("evidence.hand_labels", problem)
+        return None
+    return labels
 
 
 def per_row(
