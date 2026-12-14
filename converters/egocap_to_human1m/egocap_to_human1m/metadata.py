@@ -91,6 +91,9 @@ class Delivery:
     fps: int | None = None
     max_episodes_per_shard: int | None = None
     max_bracket_s: float = 0.25
+    #: ``None`` (strict): an exposure inside the recording without a one-to-one match in every view blocks the
+    #: take. ``omit``: only matched exposures are retained, gaps preserved in the timestamps and accounted.
+    missing_view: str | None = None
     base: Path | None = None
 
     def policy(self) -> dict[str, Any]:
@@ -108,6 +111,7 @@ class Delivery:
             "accepted_missing_continuity": self.accept_missing_continuity,
             "fps_override": self.fps,
             "max_bracket_s": self.max_bracket_s,
+            "alignment_missing_view": self.missing_view,
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
             "convention": self.convention,
         }
@@ -149,6 +153,10 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         max_episodes_per_shard=shard.get("max_episodes"),
         base=None if isinstance(path, Mapping) else Path(path).resolve().parent,
     )
+    alignment = raw.get("alignment") if isinstance(raw.get("alignment"), Mapping) else {}
+    if alignment.get("missing_view") not in (None, "omit"):
+        raise ValueError("alignment.missing_view must be omitted or 'omit'")
+    delivery.missing_view = alignment.get("missing_view")
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery

@@ -411,8 +411,8 @@ The default level checks every input and stored result the writer needs to produ
 - **Failure condition:** An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per episode, side and check; checks whose inputs are present still run.
 - **Inputs:** ``unavailable_fields`` of ``begin_episode``.
 - **Policy:** None.
-- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`. Location: Episode; ``check`` is the check ID, ``side`` the hand and ``field`` the unavailable input.
-- **Example evidence:** check hand.zero_confidence_sentinel; side left; field left_hand_confidence.
+- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the ID of the check that was not evaluated.
+- **Example evidence:** field left_hand_confidence; source_id left_hand; expected hand.zero_confidence_sentinel.
 
 ## Capture
 
