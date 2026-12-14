@@ -120,8 +120,8 @@ def start_run(
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
     if profile is not None:
         manifest["profile"] = dict(profile)
-    if configuration is not None and configuration.root is not None:
-        manifest["configuration"] = {"path": str(configuration.root), "digest": configuration.digest}
+    if configuration is not None and configuration.profile_file is not None:
+        manifest["configuration"] = {"path": str(configuration.profile_file), "digest": configuration.digest}
     try:
         with run_lock(directory):
             # Checked under the lock so two starts of one id cannot both pass it before either writes the manifest.
@@ -172,8 +172,8 @@ def resume_run(
     if registry is None:
         if bind is None:
             return EXIT_USAGE, f"run {run_id} cannot be resumed: no registry"
-        saved = saved_profile(run_id, work_dir)
-        registry = bind(loaded or (Profile.from_json(saved) if saved else None))
+        saved = manifest.get("profile")
+        registry = bind(loaded or (Profile.from_json(saved) if isinstance(saved, dict) else None))
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
     ]
