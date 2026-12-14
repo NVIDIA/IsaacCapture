@@ -749,8 +749,9 @@ std::vector<CameraConfig> discover()
                         { return std::find(offered.begin(), offered.end(), format.fourcc) != offered.end(); });
         if (readable)
         {
-            found.push_back(
-                { std::string(BACKEND_NAME) + "-" + name, BACKEND_NAME, { { "device", lasting_path_of(path) } } });
+            found.push_back({ .id = std::string(BACKEND_NAME) + "-" + name,
+                              .backend = BACKEND_NAME,
+                              .options = { { "device", lasting_path_of(path) } } });
         }
     }
     return found;
