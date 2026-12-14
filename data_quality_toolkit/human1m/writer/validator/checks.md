@@ -512,8 +512,8 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Failure condition:** A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once per episode and side.
 - **Why it matters:** The tracker reported a hand but the geometry was never filled in.
 - **Inputs:** Hand positions and confidence of each stored frame.
-- **Policy:** No threshold. Unknown confidence, a measured 0 (the sentinel) and a single zero joint are not reported; the visibility mask is not consulted.
-- **Callback parameters:** `code` `hand.geometry_missing`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
+- **Policy:** No threshold. Unknown confidence (reported as ``validation.skipped``), a measured 0 (the sentinel) and a single zero joint are not reported; the visibility mask is not consulted.
+- **Callback parameters:** `code` `hand.geometry_missing`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, first offending frame, ``source_id`` (the hand) and ``field``.
 - **Example evidence:** observed all zero; expected measured joint positions.
 
 ### Clock mapping and alignment
@@ -558,11 +558,11 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 
 #### timing.reference_offset
 
-- **Failure condition:** A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row times by more than ``reference_offset_s`` plus the mapping's stated uncertainty. The whole-take, first-third and last-third medians are judged, so a shift, a drift and a clock change each show, even when all cameras agree with one another.
+- **Failure condition:** A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row times by more than ``reference_offset_s`` plus the mapping's stated uncertainty on more than ``reference_offset_fraction`` of rows, even when all cameras agree with one another.
 - **Why it matters:** Cameras that agree with each other can still all be late or early against the rows they sit beside.
-- **Inputs:** Mapped capture-basis image times and the stored row timestamps.
-- **Policy:** ``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty. Unknown uncertainty is reported as ``validation.skipped``; a video with no capture clock is not judged.
-- **Callback parameters:** `code` `timing.reference_offset`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode and ``video_id``.
+- **Inputs:** Mapped capture-basis image times and the stored row timestamps, matched by position.
+- **Policy:** ``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty; ``reference_offset_fraction`` (default 0.10). Unknown uncertainty, or an image count different from the row count, is reported as ``validation.skipped``; a video with no capture clock is not judged.
+- **Callback parameters:** `code` `timing.reference_offset`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode, ``video_id`` and the worst row; the message gives the affected count and fraction.
 - **Example evidence:** observed +0.2 s; expected within 0.1 s.
 
 ### Capture cadence, coverage and take duration
@@ -721,19 +721,15 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `monitor_interval_s` | 0.25 | seconds |
 | `freeze_s` | 1 | seconds |
 | `freeze_tolerance` | 1e-06 | value of the checked field (pose units) |
-| `freeze_angle_rad` | 1e-06 | radians |
-| `freeze_version` | 2 | rule version (1 = legacy largest-component comparison, 2 = metres and radians) |
 | `stale_age_s` | 0.05 | seconds |
 | `interpolation_gap_s` | 0.05 | seconds |
 | `hand_liveness_s` | 2 | seconds |
-| `observation_gap_s` | 0.25 | seconds |
 | `hand_motion_tolerance` | 1e-06 | value of the checked field (pose units) |
 | `flat_s` | 2 | seconds |
 | `flat_tolerance` | 0.001 | value of the checked field (pose units) |
 | `mapping_age_s` | 5 | seconds |
 | `mapping_uncertainty_s` | 0.005 | seconds |
 | `alignment_tolerance_s` | 0.01 | seconds |
-| `reference_offset_s` | 0.1 | seconds |
 | `tracking_alignment_tolerance_s` | 0.05 | seconds |
 | `rate_span_s` | 1 | seconds |
 | `rate_ratio` | 0.86 | fraction |
@@ -743,3 +739,8 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `rate_deviation` | 0.1 | fraction |
 | `min_duration_s` | 1 | seconds |
 | `max_duration_s` | 600 | seconds |
+| `freeze_angle_rad` | 1e-06 | radians |
+| `freeze_version` | 2 | rule version (1 = legacy largest-component comparison, 2 = metres and radians) |
+| `reference_offset_s` | 0.1 | seconds |
+| `reference_offset_fraction` | 0.1 | fraction |
+| `observation_gap_s` | 0.25 | seconds |

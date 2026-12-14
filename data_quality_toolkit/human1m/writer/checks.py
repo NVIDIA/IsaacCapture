@@ -146,9 +146,10 @@ def normalize_unavailable(names: Any) -> frozenset[str]:
     return frozenset(declared)
 
 
-#: Checks that need an observation field: ``(check ID, required field kind)``.
+#: Checks that need an observation field: ``(rule code, required field kind, what is not checked)``.
 _FIELD_CHECKS = (
     ("observation.invalid", "confidence", "the zero-confidence hand sentinel check"),
+    ("hand.geometry_missing", "confidence", "the missing hand geometry check"),
     ("observation.invalid", "mask", "the hand mask range check"),
 )
 
