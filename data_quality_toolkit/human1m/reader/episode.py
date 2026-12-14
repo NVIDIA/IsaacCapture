@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
     from .shard import EpisodeRef, Shard
 
 #: Episode-table columns that describe layout rather than the episode.
+_KEYS = ("index", "episode_index", "frame_index")
+#: Stand-in for a null in a row key, distinct from any valid index.
+_NULL_KEY = -9
 _STRUCTURAL = ("data/", "meta/", "videos/", "camera_model/", "camera_intrinsics", "camera_extrinsics/", "dataset_")
 
 
@@ -105,27 +109,62 @@ class Episode:
         names = self._names(observations)
         return self._read(first, count, names)
 
+    def _where_for(self, first: int, count: int) -> dict[str, Any]:
+        return {"shard": self.shard.path, **self._where, "frames": f"{first}..{first + count}"}
+
     def _read(self, first: int, count: int, names: list[str]) -> dict[str, np.ndarray]:
         fields = [self.observations[n] for n in names]
         if count == 0:
             return {f.name: _columns.empty(f) for f in fields}
+        where = self._where_for(first, count)
+        columns = self._columns(fields, where)
+        table = self.shard.read_rows(self._path, self.ref.dataset_from + first, count, columns, where)
+        return self._convert(table, fields, first, where)
+
+    def _columns(self, fields: Sequence[Field], where: dict[str, Any]) -> list[str]:
+        """The stored columns to read: the row keys used to verify the selection, then the fields present."""
         present = set(self.shard.file_columns(self._path))
-        stored = [f.name for f in fields if f.name in present]
-        where = {"shard": self.shard.path, **self._where, "frames": f"{first}..{first + count}"}
-        table = (
-            self.shard.read_rows(self._path, self.ref.dataset_from + first, count, stored, where)
-            if stored
-            else None
-        )
+        missing = [k for k in _KEYS if k not in present]
+        if missing:
+            raise ShardFormatError(f"the data file lacks the row keys {missing}", **where)
+        return [*_KEYS, *dict.fromkeys(f.name for f in fields if f.name in present)]
+
+    def _convert(self, table, fields: Sequence[Field], first: int, where: dict[str, Any]) -> dict[str, np.ndarray]:
+        """Arrays for ``fields`` from a table of consecutive rows starting at episode frame ``first``."""
+        count = table.num_rows
+        keys = {k: table.column(k).fill_null(_NULL_KEY).to_numpy(zero_copy_only=False) for k in _KEYS}
+        expected = {
+            "index": self.ref.dataset_from + first + np.arange(count),
+            "episode_index": np.full(count, self.ref.episode_index),
+            "frame_index": first + np.arange(count),
+        }
+        for key, want in expected.items():
+            bad = np.flatnonzero(keys[key] != want)
+            if len(bad):
+                at = int(bad[0])
+                raise ShardFormatError(
+                    f"the rows read for this episode do not belong to it: {key} is {int(keys[key][at])} at "
+                    f"episode frame {first + at}, expected {int(want[at])}",
+                    **where,
+                )
         out: dict[str, np.ndarray] = {}
+        names = set(table.schema.names)
         for f in fields:
-            if f.name in present:
-                out[f.name] = _columns.to_numpy(table.column(f.name), f, location={**where, "field": f.name})
-            elif f.name in self.unavailable:
+            loc = {**where, "field": f.name}
+            if f.name not in names:
+                if f.name not in self.unavailable:
+                    raise ShardFormatError(f"the data file lacks {f.name}", **where)
+                data = np.zeros((count, *f.shape), dtype=f.dtype)
+                out[f.name] = np.ma.MaskedArray(data, mask=np.ones(data.shape, dtype=bool))
+                continue
+            column = table.column(f.name)
+            if f.name in self.unavailable:
+                if column.null_count != count:
+                    raise ShardFormatError(f"{f.name} is declared unavailable but stores values", **loc)
                 data = np.zeros((count, *f.shape), dtype=f.dtype)
                 out[f.name] = np.ma.MaskedArray(data, mask=np.ones(data.shape, dtype=bool))
             else:
-                raise ShardFormatError(f"the data file lacks {f.name}", **where)
+                out[f.name] = _columns.to_numpy(column, f, location=loc)
         return out
 
     def scan(
@@ -148,8 +187,15 @@ class Episode:
         return self._batches(first, count, size, names)
 
     def _batches(self, first: int, count: int, size: int, names: list[str]) -> Iterator[dict[str, np.ndarray]]:
-        for begin in range(first, first + count, size):
-            yield self._read(begin, min(size, first + count - begin), names)
+        fields = [self.observations[n] for n in names]
+        if count == 0:
+            return
+        where = self._where_for(first, count)
+        columns = self._columns(fields, where)
+        begin = first
+        for table in self.shard.iter_rows(self._path, self.ref.dataset_from + first, count, columns, where, size):
+            yield self._convert(table, fields, begin, {**where, "frames": f"{begin}..{begin + table.num_rows}"})
+            begin += table.num_rows
 
     # -- videos ----------------------------------------------------------------------------------------------
     @property
@@ -159,13 +205,23 @@ class Episode:
             shard, row = self.shard, self._row
             out = {}
             for name in shard.video_names:
+                where = {"shard": shard.path, **self._where, "view": name}
                 c = shard._columns
                 keys = [
                     f"videos/{name}/{k}" for k in ("chunk_index", "file_index", "from_timestamp", "to_timestamp")
                 ]
-                if not all(k in c for k in keys):
-                    continue
+                missing = [k for k in keys if k not in c]
+                if missing:
+                    raise ShardFormatError(f"the episode table lacks {missing}", **where)
                 chunk, file, start, end = (c[k][row] for k in keys)
+                ints = all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (chunk, file))
+                times = all(isinstance(v, (int, float)) and math.isfinite(v) for v in (start, end))
+                if not (ints and times and start < end):
+                    raise ShardFormatError(
+                        f"the video locator is null or invalid: chunk {chunk}, file {file}, "
+                        f"interval [{start}, {end})",
+                        **where,
+                    )
                 feature = shard.features[name]
                 height, width = (feature.get("shape") or [None, None, None])[:2]
                 info = feature.get("info") or {}

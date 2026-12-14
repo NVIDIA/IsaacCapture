@@ -8,7 +8,7 @@
 capture or scoring code."""
 
 from ._columns import Field
-from .discover import discover_shards
+from .discover import discover_episodes, discover_shards
 from .episode import Episode, VideoRef
 from .errors import (
     AmbiguousIdentityError,
@@ -30,6 +30,7 @@ __all__ = [
     "StaleReferenceError",
     "UnsupportedVersionError",
     "VideoRef",
+    "discover_episodes",
     "discover_shards",
     "open_shard",
 ]
