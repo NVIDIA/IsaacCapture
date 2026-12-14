@@ -60,6 +60,7 @@ class Delivery:
     episode_metadata: dict[str, Any] = field(default_factory=dict)
     reference: str | None = None
     views: dict[str, str] = field(default_factory=dict)
+    roles: dict[str, str] = field(default_factory=dict)
     pico: str = "pico_controller"
     glove: str = "manus_glove"
     head_T_camera: Any = None
@@ -114,6 +115,7 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         episode_metadata=dict(raw.get("episode_metadata") or {}),
         reference=cameras.get("reference"),
         views=dict(cameras.get("views") or {}),
+        roles=dict(cameras.get("roles") or {}),
         pico=tracking.get("pico", "pico_controller"),
         glove=tracking.get("glove", "manus_glove"),
         head_T_camera=transforms.get("head_T_camera", "from_session"),
@@ -156,6 +158,16 @@ def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
     return array
 
 
+def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[str, str]]:
+    """``({role: camera}, {camera: role})`` from the delivery's ``cameras.roles``, else the session's record."""
+    if delivery.roles:
+        by_camera = {str(c): str(r) for c, r in delivery.roles.items()}
+        return {r: c for c, r in by_camera.items()}, by_camera
+    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    roles = {r: c for r, c in roles.items() if isinstance(c, str)}
+    return roles, {c: r for r, c in roles.items()}
+
+
 def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:
     """The cameras the delivery requires, resolved before looking at the files: ``(cameras, reference, problems)``.
 
@@ -163,8 +175,7 @@ def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | N
     files the take happens to contain never decide it. A camera whose role the session records must be delivered
     as that role's view, and the session's ego camera is the reference."""
     problems: list[str] = []
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    roles, by_camera = camera_roles(delivery, take)
     if delivery.views:
         cameras = list(delivery.views)
         for camera in cameras:
@@ -192,8 +203,7 @@ def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | N
 def view_ids(
     delivery: Delivery, cameras: list[str], reference: str | None, take: Take
 ) -> tuple[dict[str, str], list[str]]:
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    by_camera = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    _roles, by_camera = camera_roles(delivery, take)
     views: dict[str, str] = {}
     for camera in cameras:
         suffix = delivery.views.get(camera) or (
@@ -251,8 +261,7 @@ def calibration(
     ``calibration_features`` that bind each intrinsics vector to its decoded frame size, the video IDs whose
     calibration is unavailable (delivered as explicit nulls) and the reasons a calibration is unusable."""
     explicit = delivery.calibration if isinstance(delivery.calibration, Mapping) else None
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    role_of = {camera: role for role, camera in roles.items() if isinstance(camera, str)}
+    _, role_of = camera_roles(delivery, take)
     out: dict[str, Any] = {}
     features: dict[str, Any] = {}
     unavailable: list[str] = []
@@ -299,7 +308,12 @@ def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, 
     model = data.get("model")
     if k is None or model not in DISTORTION:
         return None, None, "needs a 3x3 K and a pinhole or fisheye model"
-    coeffs = np.asarray(data.get("dist_coeffs") or [], dtype=np.float64).ravel()
+    if not isinstance(model, str):
+        return None, None, "the model is not a name"
+    try:
+        coeffs = np.asarray(data.get("dist_coeffs") or [], dtype=np.float64).ravel()
+    except (TypeError, ValueError):
+        return None, None, "dist_coeffs are not numbers"
     if coeffs.size and (coeffs.size not in DISTORTION[model] or not np.isfinite(coeffs).all()):
         return None, None, f"{model} distortion has {coeffs.size} coefficients; supported: {sorted(DISTORTION[model])}"
     names = DISTORTION[model][coeffs.size] if coeffs.size else ()
@@ -309,9 +323,11 @@ def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, 
         "intrinsics": [float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2]), *map(float, coeffs)],
     }
     size = data.get("image_size_wh")
-    frame = (
-        {"width": int(size[0]), "height": int(size[1])} if isinstance(size, (list, tuple)) and len(size) == 2 else None
-    )
+    frame = None
+    if isinstance(size, (list, tuple)) and len(size) == 2:
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in size):
+            return None, None, "image_size_wh must be two positive integers"
+        frame = {"width": int(size[0]), "height": int(size[1])}
     return entry, frame, None
 
 
