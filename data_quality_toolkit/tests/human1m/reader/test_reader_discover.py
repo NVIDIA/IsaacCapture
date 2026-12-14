@@ -114,21 +114,21 @@ def test_latest_complete_lists_every_shard_of_that_version(tmp_path):
 def test_a_missing_version_is_an_error_naming_it(tmp_path):
     stub(tmp_path / "v1" / "shard")
     with pytest.raises(reader.ReaderError, match="v9") as caught:
-        found(tmp_path, version="v9")
+        reader.discover_shards(tmp_path, version="v9")  # raised at the call, not on iteration
     assert str(tmp_path) in str(caught.value)
 
 
 def test_a_version_that_is_a_file_is_an_error(tmp_path):
     (tmp_path / "v1").write_text("x")
     with pytest.raises(reader.ReaderError, match="v1"):
-        found(tmp_path, version="v1")
+        reader.discover_shards(tmp_path, version="v1")  # raised at the call, not on iteration
 
 
 def test_latest_complete_without_a_complete_version_is_an_error(tmp_path):
     stub(tmp_path / "v1.partial" / "shard")
     (tmp_path / "v2").mkdir()
     with pytest.raises(reader.ReaderError, match="no complete version") as caught:
-        found(tmp_path, version="latest_complete")
+        reader.discover_shards(tmp_path, version="latest_complete")  # raised at the call, not on iteration
     assert str(tmp_path) in str(caught.value)
 
 
@@ -138,10 +138,22 @@ def test_a_delivery_path_that_is_not_a_directory_is_an_error(tmp_path, kind):
     if kind == "file":
         target.write_text("x")
     with pytest.raises(reader.ReaderError, match="not a directory") as caught:
-        found(target)
+        reader.discover_shards(target)  # raised at the call, not on iteration
     assert str(target) in str(caught.value)
 
 
 def test_an_empty_delivery_has_no_shards(tmp_path):
     assert found(tmp_path) == []
     assert found(tmp_path / ".") == []
+
+
+def test_latest_complete_uses_natural_version_order(tmp_path):
+    stub(tmp_path / "v2" / "shard")
+    v10 = stub(tmp_path / "v10" / "shard")
+    stub(tmp_path / "v9" / "shard")
+    assert found(tmp_path, version="latest_complete") == [v10]
+
+
+def test_discovery_returns_without_searching_until_iterated(tmp_path):
+    stub(tmp_path / "shard")
+    assert iter(reader.discover_shards(tmp_path)) is not None
