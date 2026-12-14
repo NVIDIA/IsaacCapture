@@ -149,7 +149,8 @@ A ``CameraSource`` is one camera and publishes one group of streams.
 - **describe()** — The camera's streams: for each, its id (``<camera>/left`` and
   ``<camera>/right`` for a pair), size, pixel format, rate, and where the frames are. Add
   ``intrinsics``, ``pose``, the shutter and the colour only where the SDK or the data sheet
-  says them, and leave the rest empty.
+  says them, and leave the rest empty. A camera without a lens of its own gets one from a
+  calibration file, which the library reads for every plugin (:doc:`calibration`).
 - **start(FrameOutput&)** — Begin capturing on a thread of the source's own. The
   ``FrameOutput`` is where the source gets a slot for an image and publishes a frame set.
 - **stop()** — End that thread.

@@ -69,7 +69,8 @@ bool has_coefficients(DistortionModel model, std::size_t count)
     return count == 0;
 }
 
-// What is wrong with a stream's intrinsics; nothing when they are usable.
+} // namespace
+
 std::string problem_with(const Intrinsics& intrinsics)
 {
     if (!std::isfinite(intrinsics.fx) || !std::isfinite(intrinsics.fy) || intrinsics.fx <= 0.0 ||
@@ -86,8 +87,6 @@ std::string problem_with(const Intrinsics& intrinsics)
     }
     return {};
 }
-
-} // namespace
 
 std::string problem_with(const GroupDescription& group)
 {

@@ -3,6 +3,7 @@
 
 #include "inc/camera/camera_plugin.hpp"
 
+#include "inc/camera/calibration.hpp"
 #include "inc/camera/camera_host.hpp"
 #include "inc/camera/config.hpp"
 #include "inc/camera/endpoint_path.hpp"
@@ -123,7 +124,7 @@ std::string usage(const std::string& program, const Backend& backend)
            "                    or ~/.config/isaaccapture/cameras.yaml); the cameras a file names for\n"
            "                    other backends are left to their plugins\n"
            "  --camera=...      one camera: the id readers ask for, then the backend's options for it;\n"
-           "                    give it once per camera\n"
+           "                    calibration=FILE names its calibration file; give it once per camera\n"
            "  --auto            serve every camera the backend finds plugged in, whatever a file says\n"
            "  --instance=NAME   the plugin's instance name (default: " +
            backend.name +
@@ -288,8 +289,13 @@ PluginConfig cameras_to_serve(const Arguments& arguments, const Backend& backend
 class MissingCameras
 {
 public:
-    MissingCameras(const Backend& backend, CameraHost& host, std::uint32_t slot_count, spdlog::logger& logger)
-        : m_backend(backend), m_host(host), m_slot_count(slot_count), m_logger(logger)
+    // `calibrations` are the ones of the cameras that have a calibration file, by camera id.
+    MissingCameras(const Backend& backend,
+                   CameraHost& host,
+                   std::uint32_t slot_count,
+                   const std::map<std::string, Calibration>& calibrations,
+                   spdlog::logger& logger)
+        : m_backend(backend), m_host(host), m_slot_count(slot_count), m_calibrations(calibrations), m_logger(logger)
     {
     }
 
@@ -343,7 +349,9 @@ public:
             }
             try
             {
-                m_host.add_camera(std::move(opened[i].source), m_slot_count);
+                const auto calibration = m_calibrations.find(camera.id);
+                m_host.add_camera(std::move(opened[i].source), m_slot_count,
+                                  calibration == m_calibrations.end() ? Calibration() : calibration->second);
                 m_reasons.erase(camera.id);
             }
             catch (const std::exception& error)
@@ -373,6 +381,7 @@ private:
     const Backend& m_backend;
     CameraHost& m_host;
     std::uint32_t m_slot_count;
+    const std::map<std::string, Calibration>& m_calibrations;
     spdlog::logger& m_logger;
     std::vector<CameraConfig> m_cameras;
     std::map<std::string, std::string> m_reasons; // what kept a camera away at the last look
@@ -425,7 +434,17 @@ int run_camera_plugin(int argc, char** argv, const Backend& backend)
         // A camera that is not there does not stop the plugin, also when none is: the plugin
         // serves what it has and keeps looking for the rest.
         std::vector<CameraConfig> cameras = config.cameras;
-        MissingCameras missing(backend, host, config.slot_count, *logger);
+        // A calibration file is read once, here: one that cannot be used is a mistake in the
+        // configuration, and a camera that comes back has the lens its readers were given.
+        std::map<std::string, Calibration> calibrations;
+        for (const CameraConfig& camera : cameras)
+        {
+            if (!camera.calibration.empty())
+            {
+                calibrations[camera.id] = load_calibration_file(camera.calibration);
+            }
+        }
+        MissingCameras missing(backend, host, config.slot_count, calibrations, *logger);
         for (const CameraConfig& camera : cameras)
         {
             missing.add(camera);

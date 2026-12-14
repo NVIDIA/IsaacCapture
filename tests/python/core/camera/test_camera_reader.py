@@ -509,6 +509,47 @@ def test_a_reader_is_read_from_an_event_loop(plugin, order):
         assert sequences == sorted(set(sequences))
 
 
+def test_a_calibration_file_gives_a_camera_its_lenses(short_directory, start_plugin):
+    # The file says what the left stream's lens is and where the right sensor is; it takes
+    # the place of what the camera says itself, and the rest stays the camera's.
+    calibration = short_directory / "head.yaml"
+    calibration.write_text(
+        "streams:\n"
+        "  left:\n"
+        "    width: 160\n"
+        "    height: 120\n"
+        "    intrinsics:\n"
+        "      fx: 151.5\n"
+        "      fy: 150.25\n"
+        "      cx: 80.5\n"
+        "      cy: 58.5\n"
+        "      distortion_model: opencv\n"
+        "      distortion: [0.1, -0.2, 0.001, 0.002, 0.03]\n"
+        "  right:\n"
+        "    pose:\n"
+        "      position: [0.05, 0.0, 0.0]\n"
+        "      orientation: [0.0, 0.0, 0.0, 1.0]\n"
+    )
+    endpoint = str(short_directory / "cameras.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        f"--camera=head:width=160,height=120,fps=120,calibration={calibration}",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with CameraReader.open("head", endpoint=endpoint) as reader:
+        left, right = reader.group.streams
+        assert np.array_equal(
+            left.intrinsics.matrix, [[151.5, 0, 80.5], [0, 150.25, 58.5], [0, 0, 1]]
+        )
+        assert left.intrinsics.distortion_model == "opencv"
+        assert left.intrinsics.distortion == [0.1, -0.2, 0.001, 0.002, 0.03]
+        assert left.pose.position == [0.0, 0.0, 0.0]
+        assert right.intrinsics.fx == 160.0
+        assert right.pose.position == [0.05, 0.0, 0.0]
+
+
 def test_a_camera_says_what_it_knows_of_its_lenses(plugin):
     endpoint, _ = plugin
     with CameraReader.open("head", endpoint=endpoint) as reader:

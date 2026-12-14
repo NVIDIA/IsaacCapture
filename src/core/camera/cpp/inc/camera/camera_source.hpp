@@ -25,6 +25,9 @@ struct CameraConfig
     std::string id; // the group readers ask for
     std::string backend; // the backend, and so the plugin, that opens it
     std::map<std::string, std::string> options; // the backend's own settings
+    // A file with the lens and the pose of the camera's streams (calibration.hpp), or nothing.
+    // The plugin reads it, whichever the backend; a backend never does.
+    std::string calibration;
 };
 
 // A free slot of one stream, for the next image. Which of the two is set follows the stream's

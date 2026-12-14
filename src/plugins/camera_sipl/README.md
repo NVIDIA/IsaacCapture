@@ -151,8 +151,10 @@ board.
   sensor's numbers is what was lost before publication.
 - **Colour.** The image processor writes BT.709 over the whole of 0 to 255, and the streams
   say so (`color_range` full, `color_matrix` BT.709).
-- **No lens and no pose.** SIPL does not give them, so a stream has neither, and its
-  `shutter` is unknown. The plugin publishes no inertial sensor.
+- **No lens and no pose.** SIPL does not give them, so a stream has neither unless the
+  camera is given a calibration file (`calibration=FILE`, "A camera's calibration file" in
+  the [camera library's README](../../core/camera/README.md)). Its `shutter` is unknown.
+  The plugin publishes no inertial sensor.
 - **Slow to start.** SIPL takes five to six seconds to bring the cameras up, and the plugin
   answers readers after that.
 
