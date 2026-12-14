@@ -719,7 +719,9 @@ def test_pyav_rotated_video_falls_back_and_matches_opencv(
         ],
         check=True,
     )
-    cv_frames = _read_all_opencv(rot_path)
+    # OpenCV's auto-rotation default varies by build. Rotate the original
+    # pixels explicitly so this reference catches missing and double rotations.
+    cv_frames = [np.rot90(frame, rotation // 90) for frame in _read_all_opencv(base)]
 
     fallback_called = False
     orig_read_batched = pyav_video.video_io.read_video_frames_batched
