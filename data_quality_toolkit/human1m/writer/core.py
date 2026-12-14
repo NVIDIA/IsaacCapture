@@ -408,7 +408,7 @@ class ShardWriter:
         Returns
         -------
         EpisodeWriter or None
-            ``None`` when the values were refused (finding ``episode.metadata`` or ``episode.duplicate``);
+            ``None`` when the values were refused (finding ``episode.metadata``, ``episode.duplicate`` or ``calibration.inconsistent``);
             nothing was opened.
 
         Raises
@@ -445,6 +445,15 @@ class ShardWriter:
                 f"episode {metadata['episode_id']} already exists in this shard",
                 phase="declaration",
                 episode_id=eid,
+            )
+        inconsistent, incon_where = tables.check_calibration_consistency(calibration, self.config)
+        if inconsistent:
+            raise self._refuse(
+                "calibration.inconsistent",
+                "; ".join(inconsistent),
+                phase="declaration",
+                episode_id=eid,
+                **incon_where,
             )
         episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)

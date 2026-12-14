@@ -56,7 +56,7 @@ Two other exceptions are not misuse. `OSError` is raised for a real filesystem f
 | Call | Returns when refused | Findings |
 |---|---|---|
 | `begin_shard` | `None` | `storage.free_space` |
-| `begin_episode` | `None` | `episode.metadata`, `episode.duplicate` |
+| `begin_episode` | `None` | `episode.metadata`, `episode.duplicate`, `calibration.inconsistent` |
 | `begin_frame` | `None` | `frame.timestamp`, `timing.invalid` |
 | `write` | `False` | `observation.invalid` |
 | `frame.end()` | `False`; the frame stays open | `observation.missing`, `observation.invalid` |
