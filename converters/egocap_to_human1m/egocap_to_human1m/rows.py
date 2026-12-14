@@ -262,7 +262,7 @@ def _hand(tracking: _Tracking, bracket: tuple[np.ndarray, np.ndarray, np.ndarray
     poses, valid = tracking.glove[f"{side}_hand_pose"], tracking.glove[f"{side}_hand_joint_valid"]
     a, va = np.asarray(poses[i0], np.float64)[slots], valid[i0][slots]
     if i0 == i1:
-        return a, va, bool(va.any())
+        return a, va, bool(va.any())  # (poses, valid, any joint tracked at either bracket end)
     b, vb = np.asarray(poses[i1], np.float64)[slots], valid[i1][slots]
     ok = va & vb
     out = np.zeros_like(a)
@@ -273,7 +273,7 @@ def _hand(tracking: _Tracking, bracket: tuple[np.ndarray, np.ndarray, np.ndarray
     ra_m[ok], rb_m[ok] = a[ok, :3, :3], b[ok, :3, :3]
     ra, rb = Rotation.from_matrix(ra_m), Rotation.from_matrix(rb_m)
     out[:, :3, :3] = (Rotation.from_rotvec((rb * ra.inv()).as_rotvec() * w) * ra).as_matrix()
-    return out, ok, bool((va & vb).any())
+    return out, ok, bool((va | vb).any())
 
 
 def _quat(matrix: np.ndarray) -> np.ndarray:

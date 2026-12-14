@@ -93,6 +93,25 @@ def prepare_take(
     for source, array in required:
         if source in take.groups and not take.has(source, array):
             report.add("source.array_missing", f"{source} has no {array} array", source=source, array=array)
+    shapes = {
+        (delivery.pico, "head_pose"): (4, 4),
+        (delivery.pico, "left_pose"): (4, 4),
+        (delivery.pico, "right_pose"): (4, 4),
+        (delivery.glove, "left_hand_pose"): (25, 4, 4),
+        (delivery.glove, "right_hand_pose"): (25, 4, 4),
+        (delivery.glove, "left_hand_joint_valid"): (25,),
+        (delivery.glove, "right_hand_joint_valid"): (25,),
+    }
+    for (source, array), tail in shapes.items():
+        if source in take.groups and take.has(source, array):
+            got, rows_ = take.shape(source, array), take.rows(source)
+            if got[1:] != tail or got[0] != rows_:
+                report.add(
+                    "source.array_shape",
+                    f"{source}.{array} has shape {got}, expected ({rows_}, {', '.join(map(str, tail))})",
+                    source=source,
+                    array=array,
+                )
     if delivery.glove in take.groups:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid"):

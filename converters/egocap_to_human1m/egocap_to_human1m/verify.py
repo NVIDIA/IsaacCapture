@@ -120,7 +120,16 @@ def _scan_data(
                         assigned.setdefault(int(e), []).append((sel, picked))
                 if expected is None:
                     continue
-                want = expected.take(index.size)
+                try:
+                    want = expected.take(index.size)
+                except (rows.MissingEvidence, KeyError, IndexError, ValueError) as error:
+                    report.add(
+                        "verify.source_evidence",
+                        f"the source no longer supports the delivered rows: {error}",
+                        shard=shard.name,
+                        episode=int(index[0]),
+                    )
+                    return None
                 if want is None or not np.array_equal(want["episode_index"], index):
                     report.add("verify.rows", "delivered rows do not follow the source episodes", shard=shard.name)
                     return None

@@ -19,22 +19,16 @@ import yaml
 import zarr
 
 _EPISODE = re.compile(r"^episode_\d+$")
-#: Session files the converter reads; every one is optional.
-SESSION_JSON = (
-    "camera_roles.json",
-    "camera_latency.json",
-    "head_camera_extrinsics.json",
-    "head_camera_intrinsics.json",
-    "left_wrist_camera_intrinsics.json",
-    "right_wrist_camera_intrinsics.json",
-    "rectification.json",
-)
+#: Attributes of a session's own Zarr group (the routed group), which a take's group does not carry.
+_SESSION_ATTRS = ("num_episodes", "episode_lengths", "recording_route_id")
 
 
 def discover(source: str | Path | Sequence[str | Path]) -> list[Path]:
-    """The take directories named by ``source``: one take, a session or group, or a frozen list of takes.
+    """The take directories named by ``source``: one take, a session, an archive of sessions, or a list of takes.
 
-    Pending takes, quarantined takes and bookkeeping directories are never returned."""
+    A session is told from a take by its own group attributes or by the ``episode_N`` takes it holds, so a take
+    may have any name. Pending takes, quarantined takes and bookkeeping directories are never returned; an empty
+    session yields no takes."""
     if isinstance(source, (str, Path)):
         root = Path(source)
         if not root.is_dir():
@@ -54,11 +48,25 @@ def discover(source: str | Path | Sequence[str | Path]) -> list[Path]:
     return takes
 
 
+def _is_session(path: Path) -> bool:
+    """A routed session group: it records how many episodes it holds, or it holds ``episode_N`` takes."""
+    if not path.is_dir():
+        return False
+    attrs = (load_json(path / "zarr.json") or {}).get("attributes")
+    if isinstance(attrs, dict) and any(k in attrs for k in _SESSION_ATTRS):
+        return True
+    return any(
+        p.is_dir() and _EPISODE.match(p.name) and not p.name.endswith(".pending") and (p / "zarr.json").is_file()
+        for p in path.iterdir()
+    )
+
+
 def _is_take(path: Path) -> bool:
     return (
         path.is_dir()
         and ((path / "zarr.json").is_file() or (path / ".zgroup").is_file())
         and not path.name.endswith(".pending")
+        and not _is_session(path)
     )
 
 
@@ -140,6 +148,9 @@ class Take:
 
     def array(self, source: str, name: str) -> np.ndarray:
         return np.asarray(self.group[source][name][...])
+
+    def shape(self, source: str, name: str) -> tuple[int, ...]:
+        return tuple(self.group[source][name].shape)
 
     def has(self, source: str, name: str) -> bool:
         return source in self.group and name in self.group[source]
