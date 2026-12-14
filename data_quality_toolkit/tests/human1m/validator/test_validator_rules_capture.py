@@ -1007,7 +1007,7 @@ def test_episode_duration_too_long(tmp_path, level):
 @pytest.mark.parametrize("level", LEVELS)
 def test_a_clean_take_raises_no_capture_finding(tmp_path, level):
     """With full timing on every camera and well-behaved tracking, nothing is reported at any level."""
-    segment = capture()
+    segment = capture(uncertainty=0.0)  # a stated uncertainty lets the reference-offset check run
     world = open_world(tmp_path, level)
     episode = clean_episode(
         world,

@@ -182,7 +182,7 @@ def test_invalid_unavailable_fields_raise_usage_error(tmp_path, bad):
     world = make_world(tmp_path)
     with pytest.raises(UsageError):
         world.shard.begin_episode(metadata("ep-1"), calibration(), unavailable_fields=bad)
-    assert world.rules(None) == []
+    assert [c for c in world.rules(None) if c != "validation.skipped"] == []  # skips are informational
     # nothing was opened: a valid episode can still begin
     assert world.shard.begin_episode(metadata("ep-2"), calibration()) is not None
 
