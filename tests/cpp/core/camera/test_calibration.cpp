@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -109,6 +110,13 @@ TEST_CASE("a calibration file gives the lens and the pose of a camera's streams"
     REQUIRE(right.pose->position == std::array<double, 3>{ 0.05, 0.0, 0.0 });
     REQUIRE(right.pose->orientation == std::array<double, 4>{ 0.0, 0.0, 0.0, 1.0 });
 
+    // An orientation written to a few decimals is taken as the rotation it is close to.
+    const Calibration rounded = load_calibration_file(directory.write(
+        "streams:\n  left:\n    pose:\n      position: [0, 0, 0]\n      orientation: [0.0, 0.71, 0.0, 0.71]\n"));
+    const std::array<double, 4>& turned = rounded.at("left").pose->orientation;
+    REQUIRE(std::abs(turned[1] * turned[1] + turned[3] * turned[3] - 1.0) < 1e-12);
+    REQUIRE(turned[1] == turned[3]);
+
     // A lens without a model is an ideal pinhole, and a fisheye is named as OpenCV names it.
     const std::string pinhole = std::string("streams:\n  left:\n") + LEFT_LENS;
     REQUIRE(load_calibration_file(directory.write(pinhole)).at("left").intrinsics->distortion_model ==
@@ -167,6 +175,21 @@ TEST_CASE("a calibration file that cannot be used is refused with its line", "[u
                  ContainsSubstring("`pose` of stream 'left' needs `orientation`"));
     REQUIRE_THAT(refusal("streams:\n  left:\n    pose:\n      position: [0, 0]\n      orientation: [0, 0, 0, 1]\n"),
                  ContainsSubstring("takes three numbers of metres"));
+
+    // Numbers that are not a lens or a rotation are found when the file is read, whether or
+    // not the camera is there.
+    const std::string pose = "streams:\n  left:\n    pose:\n      position: [0, 0, 0]\n      orientation: ";
+    REQUIRE_THAT(refusal(pose + "[0, 0, 0, 0]\n"),
+                 ContainsSubstring("head.yaml:4: `orientation` of stream 'left' is not a rotation"));
+    REQUIRE_THAT(refusal(pose + "[0, 0, 0.5, 1]\n"), ContainsSubstring("is not a rotation"));
+    REQUIRE_THAT(refusal(pose + "[0, 0, .nan, 1]\n"), ContainsSubstring("is not a rotation"));
+    REQUIRE_THAT(refusal("streams:\n  left:\n    width: 64\n    height: 48\n    intrinsics:\n      fx: 0\n"
+                         "      fy: 600\n      cx: 320\n      cy: 240\n"),
+                 ContainsSubstring("`intrinsics` of stream 'left' needs focal lengths above zero"));
+    REQUIRE_THAT(refusal(left + "      distortion_model: opencv\n      distortion: [0.1, 0.2, 0.3]\n"),
+                 ContainsSubstring("needs as many distortion coefficients as its lens model has"));
+    REQUIRE_THAT(refusal(left + "      distortion: [0.1, 0.2, 0.3, 0.4]\n"),
+                 ContainsSubstring("needs as many distortion coefficients as its lens model has"));
 }
 
 TEST_CASE("a calibration takes the place of what a camera says of its streams", "[unit][camera][calibration]")

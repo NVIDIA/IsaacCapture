@@ -102,6 +102,10 @@ CameraConfig parse_camera_argument(std::string_view argument, std::string_view b
         }
         if (key == "calibration")
         {
+            if (equals + 1 == pair.size())
+            {
+                fail("'calibration=' names no file");
+            }
             config.calibration = pair.substr(equals + 1);
         }
         else

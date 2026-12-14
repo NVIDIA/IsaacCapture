@@ -472,8 +472,9 @@ misspelt backend shows.
 `intrinsics` and no `pose`. Its lens and its sensors' poses then come from a file, named in
 the camera's configuration as `calibration:`, or as `calibration=FILE` in `--camera`. It is
 a setting of the camera as `backend:` is, read by this library and never shown to the
-backend, so it is the same for every camera plugin. A file named without its directory is
-beside the configuration file that names it.
+backend, so it is the same for every camera plugin. In the configuration file, a file named
+without its directory is beside that file; in `--camera` the path is as written, from the
+directory the plugin is started in.
 
 ```yaml
 # ~/.config/isaaccapture/cameras.yaml
@@ -516,11 +517,12 @@ says of a stream takes the place of what the camera says, so a camera with a cal
 its own can be given a better one; what the file leaves out stays the camera's. The images
 are published as they are: the file describes them and changes none.
 
-The file is read once, when the plugin starts, and a file that cannot be read stops the
-plugin as any mistake in the configuration does: one that is not there, or a name its form
-does not have. Whether its numbers are a lens and a pose, and whether it is for the camera,
-its streams and their size, shows when the camera is opened: at the start that stops the
-plugin too, and for a camera that comes later the camera is left out and the log says why.
+The file is read once, when the plugin starts, and a file that cannot be used stops the
+plugin as any mistake in the configuration does: one that is not there, a name its form
+does not have, numbers that are not a lens or a rotation. An orientation written to a few
+decimals is scaled to length one. Whether the file is for the camera, its streams and their
+size, shows when the camera is opened: at the start that stops the plugin too, and for a
+camera that comes later the camera is left out and the log says why.
 
 **A camera that is not there, or goes away.** A plugin runs with whichever of its cameras
 are there, also with none. Every two seconds it looks again for each camera that is not

@@ -124,7 +124,7 @@ TEST_CASE("a camera's calibration file is not an option of its backend", "[unit]
         "  head:\n"
         "    backend: rig\n"
         "    serial: 1234\n"
-        "    calibration: lenses/head.yaml\n"
+        "    calibration: lenses/../lenses/head.yaml\n"
         "  wrist:\n"
         "    backend: rig\n"
         "    calibration: /etc/cameras/wrist.yaml\n"
@@ -132,9 +132,10 @@ TEST_CASE("a camera's calibration file is not an option of its backend", "[unit]
         "    backend: rig\n");
     const PluginConfig config = load_config_file(file, "rig");
     REQUIRE(config.cameras.size() == 3);
-    // A file named by a relative path is looked for from the configuration that names it.
+    // A file named by a relative path is looked for from the configuration that names it. The
+    // path is kept as written: `..` after a link is not the same directory as without it.
     REQUIRE(config.cameras[0].calibration ==
-            (std::filesystem::path(file).parent_path() / "lenses" / "head.yaml").string());
+            (std::filesystem::path(file).parent_path() / "lenses" / ".." / "lenses" / "head.yaml").string());
     REQUIRE(config.cameras[0].options.size() == 1);
     REQUIRE(config.cameras[0].options.contains("serial"));
     REQUIRE(config.cameras[1].calibration == "/etc/cameras/wrist.yaml");

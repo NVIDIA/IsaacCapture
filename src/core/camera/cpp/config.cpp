@@ -48,8 +48,7 @@ CameraConfig read_camera(const std::string& path, const YAML::Node& id, const YA
         else if (setting.first.Scalar() == "calibration")
         {
             // A file named without its directory is beside the configuration that names it.
-            camera.calibration =
-                (std::filesystem::absolute(path).parent_path() / setting.second.Scalar()).lexically_normal().string();
+            camera.calibration = (std::filesystem::absolute(path).parent_path() / setting.second.Scalar()).string();
         }
         else
         {

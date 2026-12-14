@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,10 @@ namespace core::camera
 
 namespace
 {
+
+// How far from one the length of an orientation in a file may be and still be meant as a unit
+// quaternion: what rounding its parts to two decimals leaves.
+constexpr double MAX_ORIENTATION_LENGTH_ERROR = 0.01;
 
 [[noreturn]] void fail(const std::string& path, const YAML::Mark& mark, const std::string& what)
 {
@@ -110,6 +115,10 @@ Intrinsics read_intrinsics(const std::string& path, const YAML::Node& node, cons
             entries.required<std::vector<double>>("distortion", "a list of numbers, as in `[0.1, -0.2, 0.0, 0.0]`");
     }
     entries.finish();
+    if (const std::string problem = problem_with(intrinsics); !problem.empty())
+    {
+        fail(path, node.Mark(), "`intrinsics` of stream '" + stream + "' " + problem);
+    }
     return intrinsics;
 }
 
@@ -122,6 +131,28 @@ Pose read_pose(const std::string& path, const YAML::Node& node, const std::strin
     pose.orientation =
         entries.required<std::array<double, 4>>("orientation", "a quaternion x y z w, as in `[0.0, 0.0, 0.0, 1.0]`");
     entries.finish();
+
+    // A quaternion written to a few decimals is not of length one to the last digit. One that
+    // is close is made so; one that is not is a mistake, as four zeros are.
+    double length = 0.0;
+    for (const double part : pose.orientation)
+    {
+        length += part * part;
+    }
+    length = std::sqrt(length);
+    if (!std::isfinite(length) || std::abs(length - 1.0) > MAX_ORIENTATION_LENGTH_ERROR)
+    {
+        fail(path, node.Mark(),
+             "`orientation` of stream '" + stream + "' is not a rotation: a quaternion x y z w has length one");
+    }
+    for (double& part : pose.orientation)
+    {
+        part /= length;
+    }
+    if (!std::all_of(pose.position.begin(), pose.position.end(), [](double value) { return std::isfinite(value); }))
+    {
+        fail(path, node.Mark(), "`position` of stream '" + stream + "' takes three numbers of metres");
+    }
     return pose;
 }
 

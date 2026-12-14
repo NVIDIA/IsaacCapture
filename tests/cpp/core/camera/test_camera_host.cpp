@@ -330,7 +330,8 @@ TEST_CASE("a camera argument names an id and options, and the camera is the plug
     // What follows the id is options, each KEY=VALUE. Options with no id before them are not a
     // camera of that name.
     for (const char* malformed : { "", ":width=640", "width=640", "width=640,height=480", "head:synthetic", "head:width",
-                                   "head:=3", "head:width=1,width=2", "head:calibration=a.yaml,calibration=b.yaml" })
+                                   "head:=3", "head:width=1,width=2", "head:calibration=a.yaml,calibration=b.yaml",
+                                   "head:calibration=", "head:calibration=,calibration=b.yaml" })
     {
         REQUIRE_THROWS_WITH(parse_camera_argument(malformed, "synthetic"), ContainsSubstring("ID[:KEY=VALUE"));
     }

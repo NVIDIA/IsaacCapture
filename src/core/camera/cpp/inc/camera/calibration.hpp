@@ -49,7 +49,8 @@ using Calibration = std::map<std::string, StreamCalibration>;
  * @endcode
  *
  * A stream has `intrinsics`, a `pose` or both; `width` and `height` go with `intrinsics`.
- * The numbers mean what Intrinsics and Pose say.
+ * The numbers mean what Intrinsics and Pose say, and are checked as a description's are. An
+ * orientation close to length one, as one written to a few decimals is, is scaled to it.
  *
  * @throws std::invalid_argument naming the file and the line that cannot be used.
  */

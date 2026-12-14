@@ -45,7 +45,8 @@ OpenCV's distortion coefficients does, for example ``cv2.calibrateCamera`` or
      - Where the stream's sensor is in the camera's reference frame: a ``position`` in
        metres and an ``orientation``, a unit quaternion ``x y z w`` that turns the sensor's
        frame into the reference frame. Frames are optical ones: x to the right, y down, z
-       forward.
+       forward. An orientation written to two decimals or more is taken as the rotation it
+       rounds: the plugin scales it to length one.
 
 The reference frame is yours to choose, and one frame serves every stream of a camera. For
 a pair it is usually the left sensor, whose pose is then the origin.
@@ -105,8 +106,9 @@ a single sensor. Each stream has ``intrinsics``, a ``pose`` or both, and ``width
 Step 3: Name the file in the camera's configuration
 ---------------------------------------------------
 
-``calibration`` is a setting of the camera, beside its ``backend``. A file named without a
-directory is looked for beside the configuration file.
+``calibration`` is a setting of the camera, beside its ``backend``. In the configuration
+file, a file named without a directory is looked for beside the configuration file. On the
+command line the path is taken as written, from the directory the plugin is started in.
 
 .. tab-set::
 
@@ -162,9 +164,10 @@ The parameters are in the description a reader gets when it opens the camera.
    **The plugin does not run with a calibration file it cannot use.** A file that is not
    there, a name the file's form does not have, a stream the camera does not publish,
    intrinsics for another image size, or an orientation that is not a unit quaternion each
-   stop the plugin with a message that says which. Whether a file fits its camera shows
-   when the camera is opened, so for a camera that is plugged in after the plugin started
-   the plugin leaves that camera out and logs why.
+   stop the plugin with a message that says which. The file's form and its numbers are
+   checked when the plugin starts. Whether the file fits its camera, the streams and their
+   size, shows when the camera is opened, so for a camera that is plugged in after the
+   plugin started the plugin leaves that camera out and logs why.
 
 .. dropdown:: What the file changes, and what it leaves
 

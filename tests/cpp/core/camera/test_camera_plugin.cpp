@@ -795,16 +795,16 @@ TEST_CASE("a plugin publishes the calibration a camera's file gives, whichever t
     REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + user.file("missing.yaml") }).exit_code == 1);
     const std::string misspelt = user.write("misspelt.yaml", "streams:\n  '0':\n    pose:\n      positoin: [0, 0, 0]\n");
     REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + misspelt }).exit_code == 1);
+    const std::string no_rotation = user.write(
+        "no_rotation.yaml", "streams:\n  '0':\n    pose:\n      position: [0, 0, 0]\n      orientation: [0, 0, 0, 0]\n");
+    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + no_rotation }).exit_code == 1);
     REQUIRE(opened.calls().size() == opens);
 
-    // So is a file that is not for the camera's streams, or whose numbers are not a lens or a pose.
+    // So is a file that is not for the camera's streams, which shows when the camera is opened.
     const std::string other_stream =
         user.write("other_stream.yaml",
                    "streams:\n  left:\n    pose:\n      position: [0, 0, 0]\n      orientation: [0, 0, 0, 1]\n");
     REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + other_stream }).exit_code == 1);
-    const std::string no_rotation = user.write(
-        "no_rotation.yaml", "streams:\n  '0':\n    pose:\n      position: [0, 0, 0]\n      orientation: [0, 0, 0, 0]\n");
-    REQUIRE(run_to_end(backend, { "--camera=head:calibration=" + no_rotation }).exit_code == 1);
 }
 
 TEST_CASE("a plugin that serves what it finds also finds what is plugged in later", "[unit][camera]")
