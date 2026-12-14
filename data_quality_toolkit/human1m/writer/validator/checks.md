@@ -689,6 +689,24 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 - **Callback parameters:** `code` `audit.read_failed`; severity `error`; `rule_version` 1; phase / effect `episode_close` / `publication_blocked`; `shard_close` / `publication_blocked`. Location: Shard-relative ``path``; the episode when the file belongs to one. The message names the error type.
 - **Example evidence:** observed OSError; expected readable Parquet.
 
+#### audit.index_mismatch
+
+- **Failure condition:** The written data file's own indices are inconsistent: a global ``index`` that differs from the row's position, episodes that do not appear in order, or a ``frame_index`` that is not the row's position within its episode.
+- **Why it matters:** Readers address rows by these indices, so a wrong one silently pairs frames with the wrong episode.
+- **Inputs:** The data file as serialized. Nothing is taken from the writer's in-memory records.
+- **Policy:** Every row is checked, in bounded batches.
+- **Callback parameters:** `code` `audit.index_mismatch`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard-relative ``path``, ``field`` and, for a local index, the episode and ``frame_index``.
+- **Example evidence:** field frame_index; observed 7; expected 6.
+
+#### audit.reference_mismatch
+
+- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number or file reference that disagrees with the data file, or a task, subtask, environment or scene index that no written dictionary defines.
+- **Why it matters:** A wrong bound or reference makes a reader load another episode's rows or a missing file.
+- **Inputs:** The episode table, the dictionaries and the data file as serialized.
+- **Policy:** Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is allowed.
+- **Callback parameters:** `code` `audit.reference_mismatch`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.
+- **Example evidence:** field dataset_to_index; observed 140; expected 150.
+
 ## Capture policy thresholds
 
 `ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`
