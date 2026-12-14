@@ -103,10 +103,12 @@ fields = {
     "right_hand_confidence": right_confidence,
 }
 if not write_frame(episode, frame_index, timestamp_s, fields):
-    ...  # decide: drop this image's row, or fix the data and call write_frame again with the same index
+    ...  # fix the data and call write_frame again with the same index, or abort the take
 ```
 
 A successful field write copies the value, so your application can reuse its buffer. A call that refuses your data consumes nothing, sends a finding to your callback (asynchronously, so it may arrive just after the call returns) and returns `None` for a handle or `False` for `write` and `frame.end`. Calls with invalid arguments or in the wrong order, such as a repeated field or a frame index that is not the next one, raise `UsageError`.
+
+Each row must stay paired with its image in every view. If you encoded an image already, retry the same index or abort; omit an image only when you omit its row and the images of all other views together, before encoding any of them.
 
 A refused `frame.end()` leaves the frame open. If a field was only missing, write it and call `end()` again. If a field you already wrote is inconsistent with another (for example zero hand confidence with nonzero joint positions), you cannot overwrite it: call `frame.discard()` and rebuild the frame at the same index, as `write_frame` does. An accepted `end()` closes the frame, even if `frame.end(wait_for_validation=True)` later returns `False` because a check blocked publication, so do not rebuild that index. Use an explicit `end()` rather than a `with` block: leaving a `with` block discards a frame whose end was refused without telling you.
 
@@ -172,8 +174,8 @@ def record_shard(destination, camera, episodes, findings) -> bool:
                 return False
         return shard.end_shard()
     finally:
-        if not shard.published and not shard.discard():
-            logging.error("could not remove %s.partial; discard again once the cause is fixed", destination)
+        if not shard.published and not any(shard.discard() for _ in range(3)):
+            raise OSError(f"could not remove {destination}.partial")
 ```
 
-`record_shard` returns `True` only when the shard was published as verified. The `finally` block tests `shard.published`, not whether the destination exists, because the destination can pre-exist. It removes an unpublished shard, so a failed or interrupted run normally leaves no `.partial` directory behind. `discard()` returns `False` if the cleanup failed; the staging directory is then still there, so fix the cause and call it again before reusing the destination. A shard whose findings could not all be delivered is never published, and `end_shard()` returns `False`.
+`record_shard` returns `True` only when the shard was published as verified. The `finally` block tests `shard.published`, not whether the destination exists, because the destination can pre-exist. It removes an unpublished shard, so a failed or interrupted run normally leaves no `.partial` directory behind. `discard()` returns `False` if the cleanup failed; the staging directory is then still there, so the function retries it and raises if it still fails, because the caller cannot retry once it has lost the handle. A shard whose findings could not all be delivered is never published, and `end_shard()` returns `False`.
