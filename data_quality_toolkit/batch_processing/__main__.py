@@ -15,16 +15,7 @@ from pathlib import Path
 from ..sdk.config import Configuration, resolve_configuration
 from ..sdk.errors import ValidationError
 from ..sdk.profile import Profile
-from .app import (
-    EXIT_OK,
-    EXIT_USAGE,
-    RunSettings,
-    freeze_configuration,
-    resume_run,
-    saved_configuration,
-    saved_profile,
-    start_run,
-)
+from .app import EXIT_OK, EXIT_USAGE, RunSettings, resume_run, start_run
 from .processes import default_registry
 from .registry import Registry
 
@@ -96,29 +87,20 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         return EXIT_OK
     settings = RunSettings(args.workers, args.retries)
     if args.command == "resume":
-        try:
-            frozen = saved_configuration(args.run_id, args.work_dir)
-            saved = saved_profile(args.run_id, args.work_dir)
-            registry = registry or default_registry(frozen or (Profile.from_json(saved) if saved else None))
-        except ValidationError as exc:
-            print(exc, file=sys.stderr)
-            return EXIT_USAGE
-        code, message = resume_run(args.run_id, args.work_dir, registry, settings=settings)
+        code, message = resume_run(
+            args.run_id, args.work_dir, registry, settings=settings, bind=None if registry else default_registry
+        )
     else:
         try:
             overrides = _parse_options(args.option)
             configuration = resolve_configuration(args.profile) if args.profile else None
-            if configuration is not None:
-                if configuration.legacy is not None:
-                    configuration = Configuration.from_profile(_with_absolute_robot_profile(configuration.legacy))
-                # Frozen into --work-dir before start_run's overlap checks, so a rejected run leaves these files
-                # behind. Left as is: they are harmless (a later run with the same configuration reuses them) and
-                # moving the freeze into start_run would change how start_run and resume find the configuration.
-                configuration = freeze_configuration(configuration, args.work_dir)
+            if configuration is not None and configuration.legacy is not None:
+                configuration = Configuration.from_profile(_with_absolute_robot_profile(configuration.legacy))
         except (ValueError, ValidationError, OSError) as exc:
             print(exc, file=sys.stderr)
             return EXIT_USAGE
         legacy = configuration.legacy if configuration is not None else None
+        custom = registry is not None
         registry = registry or default_registry(configuration)
         code, message = start_run(
             args.source,
@@ -130,6 +112,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             settings=settings,
             profile=legacy.to_json() if legacy else None,
             configuration=configuration if configuration is not None and legacy is None else None,
+            bind=None if custom else default_registry,
         )
     print(message)
     return code

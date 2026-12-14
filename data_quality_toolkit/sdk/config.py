@@ -481,6 +481,8 @@ class Configuration:
         if self.legacy is not None or self.root is None:
             return self
         wanted = {logical: digest for c in self.gates.values() for logical, digest in c.assets.items()}
+        if not wanted:
+            return dataclasses.replace(self, root=directory)
         if not directory.exists():
             temporary = directory.parent / f".{directory.name}.{uuid.uuid4().hex}"
             try:
