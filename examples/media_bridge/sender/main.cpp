@@ -3,9 +3,15 @@
 #include "clock_responder.hpp"
 #include "config.hpp"
 
+#include <media_codec/encoder.hpp>
+#ifdef MEDIA_BRIDGE_V4L2
+#    include "frame_processor.hpp"
+
+#    include <gpu_ops/gpu_step_spec.hpp>
+#endif
+
 #include <camera/camera_reader.hpp>
 #include <log_bridge/logger.hpp>
-#include <media_codec/encoder.hpp>
 #include <media_transport/provider.hpp>
 
 #include <algorithm>
@@ -57,6 +63,7 @@ int main(int argc, char** argv)
 #endif
         std::vector<std::string> groups, stream_names, clock_peers;
         EncoderOptions encoder_options;
+        std::vector<std::string> gpu_specs;
         bool capture_timestamp = false;
         bool all_streams = false, explicit_track = false;
         double seconds = 15, camera_timeout = 5;
@@ -74,6 +81,7 @@ int main(int argc, char** argv)
                        "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
                        "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
                        "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
+                       "  [--gpu-step [STREAM:]NAME=ARGS ...] (V4L2 NV12 only)\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
                        "[--profiling on|off|verbose] controls timing metadata (default on; verbose equals on in sender); --latency is a legacy enable alias.\nOne encoded track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
@@ -157,6 +165,8 @@ int main(int argc, char** argv)
                 if (used != value.size() || !std::isfinite(camera_timeout) || camera_timeout <= 0 || camera_timeout > 15)
                     throw std::invalid_argument("camera-timeout must be in (0, 15] seconds");
             }
+            else if (arg == "--gpu-step")
+                gpu_specs.push_back(value);
             else if (arg == "--clock-peer")
                 clock_peers.push_back(value);
             else if (arg == "--timestamp")
@@ -232,12 +242,24 @@ int main(int argc, char** argv)
         if (encoder_backend != "v4l2" && encoder_backend != "software")
             throw std::invalid_argument("encoder must be v4l2 or software");
 #ifndef MEDIA_BRIDGE_V4L2
-        if (encoder_backend == "v4l2")
-            throw std::invalid_argument("This sender was built without V4L2");
+        if (encoder_backend == "v4l2" || !gpu_specs.empty())
+            throw std::invalid_argument("This sender was built without V4L2/GPU processing");
 #endif
 #ifndef MEDIA_BRIDGE_SOFTWARE_ENCODER
         if (encoder_backend == "software")
             throw std::invalid_argument("This sender was built without the software encoder");
+#endif
+#ifdef MEDIA_BRIDGE_V4L2
+        std::vector<camera_bridge::GpuStepOption> gpu_options;
+        for (const auto& spec : gpu_specs)
+        {
+            auto parsed = camera_bridge::parse_gpu_step_option(spec);
+            if (!parsed)
+                throw std::invalid_argument("Invalid --gpu-step: " + spec);
+            gpu_options.push_back(*parsed);
+        }
+        if (!gpu_options.empty() && encoder_backend != "v4l2")
+            throw std::invalid_argument("GPU steps require the V4L2 encoder");
 #endif
         if (check_config)
         {
@@ -254,6 +276,9 @@ int main(int argc, char** argv)
             std::shared_ptr<mt::Publisher> source;
             std::uint64_t bytes = 0, previous_bytes = 0, rejected_since = 0;
             std::uint32_t target_bitrate = 0;
+#ifdef MEDIA_BRIDGE_V4L2
+            std::unique_ptr<FrameProcessor> processor;
+#endif
         };
         struct Group
         {
@@ -304,6 +329,15 @@ int main(int argc, char** argv)
             throw std::runtime_error("Select between one and eight streams");
         if (track_count > 1 && (!output.empty() || explicit_track))
             throw std::runtime_error("--output and --track are single-stream options; multi-stream tracks use stream IDs");
+#ifdef MEDIA_BRIDGE_V4L2
+        if (auto bad = camera_bridge::gpu_step_for_unknown_stream(gpu_options, { found.begin(), found.end() }))
+            throw std::invalid_argument("Unknown processing stream: " + bad->stream);
+        if (camera_bridge::gpu_step_shared_between_cameras(gpu_options, track_count))
+            throw std::invalid_argument("Stereo rectification needs an explicit stream for each table");
+#else
+        if (!gpu_specs.empty())
+            throw std::invalid_argument("GPU steps require a V4L2 sender build");
+#endif
         mt::Connection connection;
         std::unique_ptr<mt::Provider> plugin;
         if (!url.empty())
@@ -328,11 +362,22 @@ int main(int argc, char** argv)
                 track.target_bitrate = bitrate;
                 const auto& stream = input->reader.group().streams[track.index];
                 const core::camera::StreamDescription* encoded = &stream;
+#ifdef MEDIA_BRIDGE_V4L2
+                const auto steps = camera_bridge::gpu_steps_for_stream(gpu_options, stream.id);
+                if (!steps.empty())
+                {
+                    track.processor = std::make_unique<FrameProcessor>(stream, steps, encoder_options.full_range);
+                    encoded = &track.processor->description();
+                }
+#endif
                 if (const auto alias = track_map.find(stream.id); alias != track_map.end())
                     track.name = alias->second;
                 else if (track_count == 1)
                     track.name = track_name;
                 auto track_options = encoder_options;
+#ifdef MEDIA_BRIDGE_V4L2
+                track_options.processed_dmabuf = bool(track.processor);
+#endif
                 track.encoder = make_encoder(encoder_backend, encoded->width, encoded->height, track.fps, bitrate,
                                              encoded->memory == core::camera::MemoryKind::DMABUF &&
                                                  encoded->pixel_format == core::camera::PixelFormat::NV12,
@@ -348,6 +393,10 @@ int main(int argc, char** argv)
             for (auto& track : input->tracks)
             {
                 const core::camera::StreamDescription* encoded = &input->reader.group().streams[track.index];
+#ifdef MEDIA_BRIDGE_V4L2
+                if (track.processor)
+                    encoded = &track.processor->description();
+#endif
                 if (plugin)
                     track.source = plugin->publisher(connection, { track.name, encoded->width, encoded->height,
                                                                    track.fps, bitrate, encoder_options.codec });
@@ -481,6 +530,10 @@ int main(int argc, char** argv)
                 for (auto& track : input->tracks)
                 {
                     auto image = frames->image(track.index);
+#ifdef MEDIA_BRIDGE_V4L2
+                    if (track.processor)
+                        timed("process", track.name, [&] { image = track.processor->process(image); });
+#endif
                     timed("prepare_input", track.name, [&] { track.encoder->prepare_input(image); });
                 }
                 for (auto& track : input->tracks)

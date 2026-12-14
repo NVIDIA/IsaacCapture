@@ -97,6 +97,13 @@ void GpuPipeline::add(std::unique_ptr<GpuStep> step)
 
 std::string GpuPipeline::prepare(const ImageSize& source)
 {
+    // prepare() is called only after outstanding enqueue work has completed.
+    for (auto& scratch : m_scratch)
+    {
+        cudaFree(scratch.y);
+        cudaFree(scratch.uv);
+    }
+    m_scratch.clear();
     m_source = source;
     m_inputs.clear();
     ImageSize size = source;
@@ -161,6 +168,22 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
     const auto equals = spec.find('=');
     const std::string name = spec.substr(0, equals);
     const std::string args = equals == std::string::npos ? std::string() : spec.substr(equals + 1);
+    if (name == "box-downscale")
+    {
+        std::size_t used = 0;
+        unsigned long divisor = 0;
+        try
+        {
+            divisor = std::stoul(args, &used);
+        }
+        catch (const std::exception&)
+        {
+            throw std::invalid_argument("box-downscale divisor must be 1..16");
+        }
+        if (used != args.size() || divisor < 1 || divisor > 16)
+            throw std::invalid_argument("box-downscale divisor must be 1..16");
+        return make_box_downscale_step(static_cast<uint32_t>(divisor));
+    }
     if (name == "sine-warp")
     {
         // sine-warp[=AMPLITUDE_PX[,WAVELENGTH_PX[,PHASE_RAD]]]: an EXAMPLE ripple, not rectification.
@@ -185,7 +208,7 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
         return std::make_unique<RectifyStep>(args);
     }
     // Add steps here.
-    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp, rectify)");
+    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp, rectify, box-downscale)");
 }
 
 } // namespace camera_bridge
