@@ -10,12 +10,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
 import reader_support as rs
 from data_quality_toolkit.human1m import reader
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+KEYS = ["index", "episode_index", "frame_index"]  # always projected, to verify row ownership
 GROUP = 10
 BASE = 500
 FIRST = BASE + 25  # episode starts inside the third row group
@@ -36,6 +38,7 @@ class Calls:
     def __init__(self, monkeypatch):
         self.groups: list[tuple[list[int], list[str]]] = []
         self.single: list[tuple[int, list[str]]] = []
+        self.streams: list[tuple[list[int], list[str]]] = []
         calls = self
         real_groups, real_single = pq.ParquetFile.read_row_groups, pq.ParquetFile.read_row_group
 
@@ -47,6 +50,13 @@ class Calls:
             calls.single.append((i, list(columns)))
             return real_single(self, i, columns, *args, **kwargs)
 
+        real_iter = pq.ParquetFile.iter_batches
+
+        def iter_batches(self, batch_size=65536, row_groups=None, columns=None, *args, **kwargs):
+            calls.streams.append((list(row_groups), list(columns)))
+            return real_iter(self, batch_size, row_groups, columns, *args, **kwargs)
+
+        monkeypatch.setattr(pq.ParquetFile, "iter_batches", iter_batches)
         monkeypatch.setattr(pq.ParquetFile, "read_row_groups", read_groups)
         monkeypatch.setattr(pq.ParquetFile, "read_row_group", read_one)
 
@@ -60,7 +70,7 @@ def test_only_requested_columns_are_read(many_groups, calls):
     with reader.open_shard(many_groups) as shard, shard.open_episode(next(shard.episodes())) as episode:
         rows = episode.read(observations=["timestamp", rs.POS])
         assert list(rows) == ["timestamp", rs.POS]
-    assert calls.groups == [([2, 3, 4], ["timestamp", rs.POS])]
+    assert calls.groups == [([2, 3, 4], [*KEYS, "timestamp", rs.POS])]
     assert calls.single == [(0, ["index"])]  # the file's first global index, from its first row group
 
 
@@ -74,12 +84,56 @@ def test_only_overlapping_row_groups_are_read_and_the_base_is_looked_up_once(man
     assert calls.single == [(0, ["index"])]
 
 
-def test_scan_reads_each_batch_from_its_own_groups(many_groups, calls):
+def test_a_scan_streams_each_overlapping_group_once(many_groups, calls):
     with reader.open_shard(many_groups) as shard, shard.open_episode(next(shard.episodes())) as episode:
-        batches = list(episode.scan(batch_size=10, observations=["timestamp"]))
-    assert [len(b["timestamp"]) for b in batches] == [10, 10, 5]
-    assert [g for g, _ in calls.groups] == [[2, 3], [3, 4], [4]]
-    assert all(columns == ["timestamp"] for _, columns in calls.groups)
+        batches = list(episode.scan(batch_size=4, observations=["timestamp"]))
+    assert [len(b["timestamp"]) for b in batches] == [4] * 6 + [1]
+    assert calls.streams == [([2, 3, 4], [*KEYS, "timestamp"])]  # one pass over groups 2..4
+    assert calls.groups == []  # no per-batch row-group reads
+    assert calls.single == [(0, ["index"])]
+
+
+def test_one_large_row_group_read_in_small_batches_is_decoded_once(tmp_path, calls):
+    files = [rs.PackedFile(0, 0, 0, 100, 100)]
+    path = rs.make_packed(tmp_path / "s", files, [rs.PackedEpisode(0, 80, 10)])
+    with reader.open_shard(path) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        batches = list(episode.scan(batch_size=7, observations=["index", rs.POS]))
+    assert [len(b["index"]) for b in batches] == [7] * 11 + [3]
+    assert np.concatenate([b["index"] for b in batches]).tolist() == list(range(10, 90))
+    (stream,) = calls.streams
+    assert stream[0] == [0] and list(dict.fromkeys(stream[1])) == [
+        *KEYS,
+        rs.POS,
+    ]  # requested "index" repeats a key
+    assert calls.groups == []
+
+
+@pytest.mark.parametrize("first,count", [(0, 25), (1, 23), (3, 7), (9, 2), (14, 11), (24, 1), (0, 1)])
+@pytest.mark.parametrize("size", [1, 3, 7, 10, 24, 25, 100])
+def test_scan_equals_read_with_both_ends_trimmed(many_groups, first, count, size):
+    names = ["index", "timestamp", rs.HAND_L, rs.LEFT_CONF]
+    with reader.open_shard(many_groups) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        whole = episode.read(first, count, observations=names)
+        batches = list(episode.scan(first, count, observations=names, batch_size=size))
+    assert [len(b["index"]) for b in batches] == [min(size, count - k) for k in range(0, count, size)]
+    for name in names:
+        joined = np.concatenate([b[name] for b in batches])
+        assert joined.dtype == whole[name].dtype and np.array_equal(joined, whole[name]), name
+    assert whole["index"].tolist() == list(range(FIRST + first, FIRST + first + count))
+
+
+def test_retained_scan_batches_stay_valid_after_the_stream_ends(many_groups):
+    with reader.open_shard(many_groups) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        batches = list(episode.scan(batch_size=6, observations=["index", rs.HAND_L]))
+        shard.close()
+        whole = episode.read(observations=["index", rs.HAND_L])
+    start = 0
+    for batch in batches:
+        n = len(batch["index"])
+        assert np.array_equal(batch["index"], whole["index"][start : start + n])
+        assert np.array_equal(batch[rs.HAND_L], whole[rs.HAND_L][start : start + n])
+        start += n
+    assert start == FRAMES
 
 
 def test_reading_everything_asks_for_every_stored_column_once(many_groups, calls):

@@ -69,7 +69,7 @@ class VideoRef:
         return video.read(self, first_frame, num_frames)
 
     def scan(self, first_frame: int = 0, num_frames: int | None = None, *, batch_size: int = 32):
-        """Sequential batches of at most ``batch_size`` pictures from one decoder; arguments checked at the call."""
+        """Sequential batches of at most ``batch_size`` pictures from one decoder; arguments checked early."""
         from . import video
 
         return video.scan(self, first_frame, num_frames, batch_size=batch_size)
@@ -155,7 +155,7 @@ class Episode:
         missing = [k for k in _KEYS if k not in present]
         if missing:
             raise ShardFormatError(f"the data file lacks the row keys {missing}", **where)
-        return [*_KEYS, *dict.fromkeys(f.name for f in fields if f.name in present)]
+        return list(dict.fromkeys([*_KEYS, *(f.name for f in fields if f.name in present)]))
 
     def _convert(self, table, fields: Sequence[Field], first: int, where: dict[str, Any]) -> dict[str, np.ndarray]:
         """Arrays for ``fields`` from a table of consecutive rows starting at episode frame ``first``."""
