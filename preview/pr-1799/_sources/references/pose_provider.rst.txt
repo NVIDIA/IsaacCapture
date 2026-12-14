@@ -311,7 +311,9 @@ How well a run tracks depends on the engine and on what the camera sees.
   run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
   that must catch this needs its own check on the poses.
 - **Drift.** Unless the engine closes loops, the pose drifts with the distance traveled. Move
-  steadily: a blurred image tracks poorly.
+  steadily: a blurred image tracks poorly. The cuVSLAM adapter closes loops with
+  ``--engine-settings='mode=slam'``; each loop closure then moves the pose in one step, which,
+  however large, does not end the run.
 
 With ``--episode-dir``, the run also writes ``pose_metadata.mcap``, a record of what the camera
 stated, what the engine received and what happened to each frame, ending with a summary of the
