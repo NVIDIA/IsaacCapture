@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+#include "clock_responder.hpp"
+#include "config.hpp"
 
 #include <camera/camera_reader.hpp>
 #include <log_bridge/logger.hpp>
@@ -44,14 +46,16 @@ int main(int argc, char** argv)
 {
     try
     {
-        const std::vector<std::string> args(argv, argv + argc);
+        const auto args = sender_arguments(argc, argv);
         std::string output, url, token_file, plugin_path, ca_file, track_name = "cam";
+        std::map<std::string, std::string> track_map;
+        bool check_config = false, segment_output = false;
 #ifdef MEDIA_BRIDGE_V4L2
         std::string encoder_backend = "v4l2";
 #else
         std::string encoder_backend = "software";
 #endif
-        std::vector<std::string> groups, stream_names;
+        std::vector<std::string> groups, stream_names, clock_peers;
         EncoderOptions encoder_options;
         bool capture_timestamp = false;
         bool all_streams = false, explicit_track = false;
@@ -64,14 +68,25 @@ int main(int argc, char** argv)
             if (arg == "--help")
             {
                 std::cout
-                    << "media_bridge_sender --list\n"
+                    << "media_bridge_sender --config FILE [--check-config] [CLI overrides]\n"
+                       "media_bridge_sender --list\n"
                        "media_bridge_sender --group NAME [--group NAME ...] [--stream STREAM_ID ... | --all-streams] [--seconds 15] [--camera-timeout 5] [--bitrate 4000000] [--encoder v4l2|software] [--codec h264|hevc|av1]\n"
                        "  [--idr-frames N] [--color-range limited|full] [--color-matrix bt601|bt709]\n"
-                       "  [--timestamp sdk-ready|capture]\n"
-                       "  [--ca-file FILE]\n"
+                       "  [--timestamp sdk-ready|capture] [--clock-peer RECORDER_ID ...]\n"
+                       "  [--track-map CAMERA_STREAM=PUBLISHED_TRACK ...] [--ca-file FILE] [--segment-output]\n"
                        "  [--transport-plugin /absolute/plugin.so] [--output FILE] [--url tcp-listen://IP:PORT/LOCAL_ID [--token-file FILE] --track cam]\n"
                        "[--profiling on|off|verbose] controls timing metadata (default on; verbose equals on in sender); --latency is a legacy enable alias.\nOne encoded track per selected stream; multi-stream track names equal camera stream IDs. Bitrate is per track.\n";
                 return 0;
+            }
+            if (arg == "--check-config")
+            {
+                check_config = true;
+                continue;
+            }
+            if (arg == "--segment-output")
+            {
+                segment_output = true;
+                continue;
             }
             if (arg == "--profiling")
             {
@@ -116,6 +131,13 @@ int main(int argc, char** argv)
                 token_file = value;
             else if (arg == "--ca-file")
                 ca_file = value;
+            else if (arg == "--track-map")
+            {
+                const auto equals = value.find('=');
+                if (equals == std::string::npos || equals == 0 || equals + 1 == value.size() ||
+                    !track_map.emplace(value.substr(0, equals), value.substr(equals + 1)).second)
+                    throw std::invalid_argument("Use distinct --track-map CAMERA_STREAM=PUBLISHED_TRACK entries");
+            }
             else if (arg == "--track")
             {
                 track_name = value;
@@ -135,6 +157,8 @@ int main(int argc, char** argv)
                 if (used != value.size() || !std::isfinite(camera_timeout) || camera_timeout <= 0 || camera_timeout > 15)
                     throw std::invalid_argument("camera-timeout must be in (0, 15] seconds");
             }
+            else if (arg == "--clock-peer")
+                clock_peers.push_back(value);
             else if (arg == "--timestamp")
             {
                 if (value != "sdk-ready" && value != "capture")
@@ -189,11 +213,22 @@ int main(int argc, char** argv)
             throw std::invalid_argument("--token-file requires --url");
         if (!url.empty() && !plugin_path.empty() && token_file.empty())
             throw std::invalid_argument("The selected transport plugin requires --token-file");
+        if (!clock_peers.empty() && url.empty())
+            throw std::invalid_argument("--clock-peer requires a transport connection");
+        if (clock_peers.size() > 8 ||
+            std::set<std::string>(clock_peers.begin(), clock_peers.end()).size() != clock_peers.size())
+            throw std::invalid_argument("Choose at most eight distinct clock peers");
         if (all_streams && !stream_names.empty())
             throw std::invalid_argument("Choose --all-streams or explicit --stream selections");
         if (std::set<std::string>(groups.begin(), groups.end()).size() != groups.size() ||
             std::set<std::string>(stream_names.begin(), stream_names.end()).size() != stream_names.size())
             throw std::invalid_argument("Duplicate group or stream selection");
+        if (!track_map.empty() && explicit_track)
+            throw std::invalid_argument("Use --track or --track-map, not both");
+        std::set<std::string> names;
+        for (const auto& [source, name] : track_map)
+            if (!names.insert(name).second)
+                throw std::invalid_argument("Published track names must be unique");
         if (encoder_backend != "v4l2" && encoder_backend != "software")
             throw std::invalid_argument("encoder must be v4l2 or software");
 #ifndef MEDIA_BRIDGE_V4L2
@@ -204,6 +239,11 @@ int main(int argc, char** argv)
         if (encoder_backend == "software")
             throw std::invalid_argument("This sender was built without the software encoder");
 #endif
+        if (check_config)
+        {
+            std::cout << "Sender configuration parsed successfully; camera and network readiness are not checked.\n";
+            return 0;
+        }
         if (!ca_file.empty() && setenv("SSL_CERT_FILE", ca_file.c_str(), 1) != 0)
             throw std::runtime_error("Cannot configure TLS CA file");
         struct Track
@@ -257,6 +297,9 @@ int main(int argc, char** argv)
         for (const auto& name : stream_names)
             if (!found.count(name))
                 throw std::runtime_error("Unknown stream: " + name);
+        for (const auto& [source, name] : track_map)
+            if (!found.count(source))
+                throw std::invalid_argument("Unknown track-map camera stream: " + source);
         if (!track_count || track_count > 8)
             throw std::runtime_error("Select between one and eight streams");
         if (track_count > 1 && (!output.empty() || explicit_track))
@@ -285,7 +328,9 @@ int main(int argc, char** argv)
                 track.target_bitrate = bitrate;
                 const auto& stream = input->reader.group().streams[track.index];
                 const core::camera::StreamDescription* encoded = &stream;
-                if (track_count == 1)
+                if (const auto alias = track_map.find(stream.id); alias != track_map.end())
+                    track.name = alias->second;
+                else if (track_count == 1)
                     track.name = track_name;
                 auto track_options = encoder_options;
                 track.encoder = make_encoder(encoder_backend, encoded->width, encoded->height, track.fps, bitrate,
@@ -293,7 +338,7 @@ int main(int argc, char** argv)
                                                  encoded->pixel_format == core::camera::PixelFormat::NV12,
                                              track_options);
             }
-        std::set<std::string> names;
+        names.clear();
         for (const auto& input : inputs)
             for (const auto& track : input->tracks)
                 if (!names.insert(track.name).second)
@@ -307,11 +352,22 @@ int main(int argc, char** argv)
                     track.source = plugin->publisher(connection, { track.name, encoded->width, encoded->height,
                                                                    track.fps, bitrate, encoder_options.codec });
             }
+        std::unique_ptr<ClockResponder> clock;
+        if (!clock_peers.empty())
+            clock = std::make_unique<ClockResponder>(*plugin, connection, clock_peers);
         const auto close_file = [](std::FILE* stream) { std::fclose(stream); };
         std::unique_ptr<std::FILE, decltype(close_file)> file(nullptr, close_file);
         if (!output.empty())
         {
-            const int fd = ::open(output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            // Supervised retries keep each partial recording in its own exclusively created file.
+            int fd;
+            if (segment_output)
+            {
+                output += ".XXXXXX";
+                fd = ::mkostemp(output.data(), O_CLOEXEC);
+            }
+            else
+                fd = ::open(output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (fd < 0)
                 throw std::runtime_error("Cannot create encoded output; choose a new writable path");
             file.reset(::fdopen(fd, "wb"));
@@ -353,6 +409,10 @@ int main(int argc, char** argv)
             if (elapsed > 250000000ULL)
                 logger->warn("Slow sender stage={} id={} elapsed_ms={:.2f}", stage, id, elapsed / 1e6);
         };
+        logger->info(
+            "Recorder timestamp={} on sender CLOCK_MONOTONIC; colour={}/{}; IDR={} (0=one second); clock peers={}",
+            capture_timestamp ? "sensor-capture" : "sdk-ready", encoder_options.full_range ? "full" : "limited",
+            encoder_options.bt709 ? "bt709" : "bt601", encoder_options.idr_frames, clock_peers.size());
         const auto start = now_ns();
         auto report = start;
         double previous_report_ms = 0;
@@ -362,6 +422,8 @@ int main(int argc, char** argv)
                      std::uint64_t(bitrate) * track_count);
         while (!stopped && (seconds == 0 || (now_ns() - start) / 1e9 < seconds))
         {
+            if (clock)
+                clock->check();
             for (auto& input : inputs)
             {
                 const auto read_begin = now_ns();
