@@ -1,0 +1,53 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# human1m.reader — read Human-1M shards
+
+`data_quality_toolkit.human1m.reader` reads Human-1M v1.7.1 (LeRobot v3.0) shards, of either delivery layout, with
+NumPy and `pyarrow` only: no decoder, capture runtime or scoring code is imported. Listing shards, episodes, fields
+and video references reads metadata only and never opens an MP4.
+
+```python
+from data_quality_toolkit.human1m import reader
+
+with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_shards(delivery, version="v2")
+    for name, field in shard.observations.items():
+        print(name, field.dtype, field.shape, field.nullable)
+
+    for ref in shard.episodes():
+        if ref.frame_count < 300:
+            continue
+        with shard.open_episode(ref) as episode:
+            rows = episode.read(
+                observations=["timestamp", "observation.state.hand_left_cam", "left_hand_confidence"],
+                num_frames=300,
+            )
+            joints = rows["observation.state.hand_left_cam"]  # (300, 21, 3)
+            video = episode.videos[episode.reference_view]
+            print(video.filename, video.start_s, video.end_s, video.frame_count)
+```
+
+- **Episode references.** `shard.episodes()` yields frozen `EpisodeRef` values that serialize with `to_dict()` and
+  `EpisodeRef.from_dict()`. A reference pins the shard's metadata and file revision; `open_episode` raises
+  `StaleReferenceError` if the shard changed or the reference came from another shard.
+- **Reading.** `episode.read(first_frame=0, num_frames=None, *, observations=None)` returns a dictionary of arrays in
+  stored frame order: scalars `(N,)`, camera position `(N, 3)` and rotation `(N, 4)` (XYZW), hands `(N, 21, 3)` and
+  `(N, 21, 4)`, declared per-frame transforms `(N, 4, 4)`, strings as object arrays. Ranges are zero-based and
+  episode-local; a negative or out-of-range request raises `ValueError`, and a read at the end returns typed empty
+  arrays. `episode.scan(..., batch_size=1024)` yields the same dictionary in bounded, independent batches.
+- **Availability.** A field an episode declares unavailable (`isaac_capture_extensions`, `unavailable_fields`) is read
+  as a masked array whose mask is true everywhere, and `field.nullable` is true. A stored zero, such as a
+  zero-confidence hand sentinel, is data and is not masked. A null in a field that is not declared nullable raises
+  `ShardFormatError`.
+- **Videos.** `episode.videos` maps each full feature key to an immutable `VideoRef` (`name`, `filename`, `start_s`,
+  `end_s`, `frame_count`, `width`, `height`, `fps`, `codec`). Frame k of every view is the k-th presented image of
+  that view's own `[start_s, end_s)` segment; nothing is inferred from frame rate and no frame is decoded.
+- **Metadata.** `shard.info`, `shard.features` and `shard.tables` (Arrow tables) expose what is stored;
+  `episode.metadata`, `calibration`, `annotations` and `capabilities` expose per-episode values. Null calibration
+  stays `None`.
+
+Errors name the shard, episode and range: `UnsupportedVersionError` (unknown codebase, format or extension
+version), `ShardFormatError` (missing, unreadable or inconsistent files), `AmbiguousIdentityError` (duplicate
+episode index or ID) and `StaleReferenceError`, all subclasses of `ReaderError`.

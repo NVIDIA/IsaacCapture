@@ -19,3 +19,4 @@ Every call returns immediately, except that `discard` waits and `end_shard` wait
 
 - [Validation API guide](writer/validator/README.md): validation levels, the finding fields and thread guarantees.
 - [Validation rules](writer/validator/checks.md): every rule code with its level, thresholds and evidence.
+- [Reader](reader/README.md): reading shards back with NumPy and Arrow.
