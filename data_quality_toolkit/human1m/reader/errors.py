@@ -29,3 +29,7 @@ class AmbiguousIdentityError(ReaderError):
 
 class StaleReferenceError(ReaderError):
     """An episode reference no longer matches the shard it was taken from."""
+
+
+class MediaError(ReaderError):
+    """A video file is missing, damaged or ambiguous in its timing, or the optional decoder is not installed."""

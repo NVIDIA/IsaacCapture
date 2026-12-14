@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -45,6 +45,34 @@ class VideoRef:
     height: int | None
     fps: float | None
     codec: str | None
+    _shard: Any = field(default=None, repr=False, compare=False)
+    _where: Any = field(default=None, repr=False, compare=False)
+
+    def timestamps(self) -> np.ndarray:
+        """Presentation times in seconds of the segment's pictures (``float64``, the MP4's own time origin).
+
+        Read from container packet timing without decoding pixels; needs PyAV and opens the MP4."""
+        from . import video
+
+        return video.timestamps(self)
+
+    def read_frame(self, frame: int) -> np.ndarray:
+        """The RGB ``uint8`` picture ``(H, W, 3)`` at the zero-based episode ordinal ``frame``."""
+        from . import video
+
+        return video.read_frame(self, frame)
+
+    def read(self, first_frame: int = 0, num_frames: int | None = None) -> np.ndarray:
+        """RGB ``uint8`` pictures ``(N, H, W, 3)``; ranges follow ``Episode.read``."""
+        from . import video
+
+        return video.read(self, first_frame, num_frames)
+
+    def scan(self, first_frame: int = 0, num_frames: int | None = None, *, batch_size: int = 32):
+        """Sequential batches of at most ``batch_size`` pictures from one decoder (arguments checked at the call)."""
+        from . import video
+
+        return video.scan(self, first_frame, num_frames, batch_size=batch_size)
 
 
 def _int_arg(value: Any, name: str) -> int:
@@ -236,6 +264,8 @@ class Episode:
                     height=height,
                     fps=info.get("video.fps"),
                     codec=info.get("video.codec"),
+                    _shard=shard,
+                    _where=where,
                 )
             self._videos = MappingProxyType(out)
         return self._videos
