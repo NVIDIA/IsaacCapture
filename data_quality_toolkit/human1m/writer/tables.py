@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import math
 import os
 import shutil
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +28,24 @@ if TYPE_CHECKING:
 
 #: Relative difference between a decoded and a declared frame rate that is still the same rate.
 FPS_TOLERANCE = 0.01
+
+
+def _publish(staging: Path, destination: Path) -> None:
+    """Rename ``staging`` to ``destination`` without replacing a directory that appeared there meanwhile.
+
+    On Linux this is one atomic ``renameat2(RENAME_NOREPLACE)``; an existing destination raises
+    ``FileExistsError``. Where the call is unavailable, a plain rename replaces an empty destination directory.
+    """
+    if sys.platform.startswith("linux"):
+        renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if renameat2 is not None:
+            at_fdcwd, no_replace = -100, 1
+            if renameat2(at_fdcwd, os.fsencode(staging), at_fdcwd, os.fsencode(destination), no_replace) == 0:
+                return
+            code = ctypes.get_errno()
+            if code not in (errno.ENOSYS, errno.EINVAL):
+                raise OSError(code, os.strerror(code), str(destination))
+    os.rename(staging, destination)
 
 
 def calibration_columns(
@@ -483,9 +504,7 @@ class ShardSink:
                 block("shard.verify", problem)
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
-            # rename() replaces an empty destination directory. An atomic no-replace rename
-            # (renameat2 RENAME_NOREPLACE) would close that, but it is Linux-only, so not done.
-            os.rename(shard.staging, shard.destination)
+            _publish(shard.staging, shard.destination)
         except OSError as error:
             block("shard.publish", f"{type(error).__name__}: {error}")
             return

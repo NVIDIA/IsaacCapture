@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -642,3 +643,53 @@ def test_interrupted_discard_cannot_remove_a_successor_reservation(tmp_path, mon
         assert successor.shard._thread.is_alive() and successor.shard._verifier.is_alive()
     finally:
         successor.shard.discard()
+
+
+def test_a_retried_discard_leaves_a_later_reservation_of_the_same_path_alone(tmp_path, monkeypatch):
+    world = make_world(tmp_path)
+    monkeypatch.setattr(
+        core,
+        "shutil",
+        SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
+    )
+    with pytest.raises(WriterError):
+        world.shard.discard()
+    monkeypatch.undo()
+    shutil.rmtree(
+        partial(world)
+    )  # an operator removes the remnant, and another writer reserves the same destination
+    successor = make_world(tmp_path)
+    sentinel = partial(successor) / "keep.bin"
+    sentinel.write_bytes(b"successor recording")
+    try:
+        world.shard.discard()
+        assert sentinel.read_bytes() == b"successor recording"
+    finally:
+        successor.shard.discard()
+
+
+def test_a_retried_discard_of_a_tree_that_is_already_gone_succeeds(tmp_path, monkeypatch):
+    world = make_world(tmp_path)
+    monkeypatch.setattr(
+        core,
+        "shutil",
+        SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
+    )
+    with pytest.raises(WriterError):
+        world.shard.discard()
+    monkeypatch.undo()
+    shutil.rmtree(partial(world))
+    world.shard.discard()
+
+
+def test_a_destination_created_after_open_is_never_replaced_by_publication(tmp_path):
+    world = make_world(tmp_path)
+    episode = add_episode(world, "ep-1", N)
+    world.destination.mkdir()  # an empty directory that appears between open and publication
+    close(world, episode)
+    (finding,) = world.of(code="shard.publish")
+    assert finding.effect == "publication_blocked"
+    assert world.destination.is_dir() and not any(world.destination.iterdir())
+    assert partial(world).is_dir() and not world.published
+    world.shard.discard()
+    assert not partial(world).exists() and world.destination.is_dir()

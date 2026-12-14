@@ -240,3 +240,25 @@ def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp
     closer.join()
     assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "video.missing"}
     world.shard.discard()
+
+
+def test_an_interrupt_during_deferred_delivery_settles_the_whole_batch(tmp_path, monkeypatch):
+    world = make_world(tmp_path)
+    real = world.shard._call_handler
+    calls = []
+
+    def interrupted(finding):
+        calls.append(finding)
+        if len(calls) == 1:
+            raise KeyboardInterrupt  # an asynchronous signal lands between handler calls
+        real(finding)
+
+    monkeypatch.setattr(world.shard, "_call_handler", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        world.shard.begin_episode(
+            metadata("ep-1", country=None, task=None), calibration()
+        )  # two backfill findings
+    assert len(calls) == 1 and world.shard._inflight == 0
+    done = threading.Event()
+    threading.Thread(target=lambda: (world.shard.discard(), done.set()), daemon=True).start()
+    assert done.wait(5), "discard waited forever for a finding that was never delivered"

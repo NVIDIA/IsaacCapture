@@ -20,6 +20,7 @@ import queue
 import re
 import shutil
 import threading
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -172,8 +173,7 @@ class ShardWriter:
         except ValueError as error:
             raise self._refuse("config.invalid", str(error), phase="declaration") from None
         self._check_config(self.config)
-        # Advisory only: publishing can still replace an empty destination directory created later.
-        # Closing that needs renameat2 RENAME_NOREPLACE (Linux-only), so it is not done.
+        # Advisory: publication itself refuses a destination that appears later.
         if destination.exists():
             raise self._refuse("shard.destination", f"{destination} already exists", phase="declaration")
         self.staging = destination.with_name(destination.name + ".partial")
@@ -186,6 +186,13 @@ class ShardWriter:
         tables.require_dependencies()
         try:
             self.staging.mkdir()
+            reserved = self.staging.lstat()
+            self._staging_id = (reserved.st_dev, reserved.st_ino)
+            # Names this handle's tree, so a retried discard never deletes a later reservation of the same path.
+            # It sits in .rows, which publication removes.
+            self._owner = uuid.uuid4().hex
+            (self.staging / ".rows").mkdir()
+            (self.staging / ".rows" / ".owner").write_text(self._owner)
         except OSError as error:
             raise self._refuse(
                 "shard.staging",
@@ -254,16 +261,16 @@ class ShardWriter:
             except BaseException:  # noqa: BLE001 - callbacks must not terminate a worker or strand delivery
                 logger.exception("validation handler raised for %s", finding.code)
 
-    # TODO(follow-up): settle a detached batch if an asynchronous signal interrupts delivery between callbacks.
     def _deliver_deferred(self) -> None:
         pending, self._local.pending = getattr(self._local, "pending", []), []
-        for finding in pending:
-            try:
+        try:
+            for finding in pending:
                 self._call_handler(finding)
-            finally:
-                with self._inflight_cv:
-                    self._inflight -= 1
-                    self._inflight_cv.notify_all()
+        finally:
+            # The whole detached batch is settled even if an interrupt unwinds delivery part-way.
+            with self._inflight_cv:
+                self._inflight -= len(pending)
+                self._inflight_cv.notify_all()
 
     def _await_deliveries(self) -> None:
         """Wait for producer-thread handler calls that were deferred past the admission lock."""
@@ -441,7 +448,6 @@ class ShardWriter:
                     self._discard_done = threading.Event()
                     self._tasks.put(("discard", self._discard_done))
                 else:
-                    # TODO(follow-up): verify staging ownership before retrying a failed cleanup.
                     self._remove_staging()
             if self._discard_done is not None:
                 self._discard_done.wait()
@@ -484,6 +490,16 @@ class ShardWriter:
                 self.sink.writer.close()
         except Exception:  # noqa: BLE001
             logger.exception("could not close the data file")
+        try:
+            current = self.staging.lstat()
+        except FileNotFoundError:
+            return  # already gone
+        try:
+            token = (self.staging / ".rows" / ".owner").read_text()
+        except OSError:
+            token = None  # this tree partly removed by an earlier attempt, or a reservation still being set up
+        if (current.st_dev, current.st_ino) != self._staging_id or token not in (None, self._owner):
+            return  # a later reservation of the same path, not this handle's tree
         failure: list[BaseException] = []
         shutil.rmtree(self.staging, onexc=lambda _f, _p, exc: failure.append(exc))
         if failure or self.staging.exists():
